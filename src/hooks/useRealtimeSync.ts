@@ -1,0 +1,109 @@
+import { useEffect, useRef } from 'react';
+import type { FeedPost } from '../types/miracle';
+import { getStoredToken, type LeaderboardEntry } from '../lib/api';
+
+interface RealtimeHandlers {
+  enabled: boolean;
+  onFeedNew: (post: FeedPost) => void;
+  onFeedLiked: (postId: string, likesCount: number) => void;
+  onLeaderboardUpdate: (leaderboard: LeaderboardEntry[]) => void;
+  onGroupUpdated: () => void;
+  onWorkspaceSync: () => void;
+  onPresenceCount: (onlineCount: number) => void;
+}
+
+export function useRealtimeSync(handlers: RealtimeHandlers): void {
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
+  useEffect(() => {
+    if (!handlers.enabled) return;
+
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let groupRefreshTimer: number | null = null;
+    let workspaceSyncTimer: number | null = null;
+    let closedByCleanup = false;
+
+    const scheduleGroupRefresh = () => {
+      if (groupRefreshTimer !== null) {
+        window.clearTimeout(groupRefreshTimer);
+      }
+      groupRefreshTimer = window.setTimeout(() => {
+        groupRefreshTimer = null;
+        handlersRef.current.onGroupUpdated();
+      }, 250);
+    };
+
+    const scheduleWorkspaceSync = () => {
+      if (workspaceSyncTimer !== null) {
+        window.clearTimeout(workspaceSyncTimer);
+      }
+      workspaceSyncTimer = window.setTimeout(() => {
+        workspaceSyncTimer = null;
+        handlersRef.current.onWorkspaceSync();
+      }, 200);
+    };
+
+    const connect = () => {
+      if (closedByCleanup) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const token = getStoredToken();
+      const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+      const wsUrl = `${protocol}//${window.location.host}/ws${qs}`;
+      socket = new WebSocket(wsUrl);
+
+      socket.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data) as {
+            type: string;
+            post?: FeedPost;
+            postId?: string;
+            likesCount?: number;
+            leaderboard?: LeaderboardEntry[];
+            onlineCount?: number;
+          };
+          if (msg.type === 'feed:new' && msg.post) {
+            handlersRef.current.onFeedNew(msg.post);
+          } else if (msg.type === 'feed:liked' && msg.postId && typeof msg.likesCount === 'number') {
+            handlersRef.current.onFeedLiked(msg.postId, msg.likesCount);
+          } else if (msg.type === 'leaderboard:update' && Array.isArray(msg.leaderboard)) {
+            handlersRef.current.onLeaderboardUpdate(msg.leaderboard);
+          } else if (msg.type === 'group:updated') {
+            scheduleGroupRefresh();
+          } else if (msg.type === 'workspace:sync') {
+            scheduleWorkspaceSync();
+          } else if (msg.type === 'presence:count' && typeof msg.onlineCount === 'number') {
+            handlersRef.current.onPresenceCount(msg.onlineCount);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      socket.onclose = () => {
+        if (!closedByCleanup) {
+          reconnectTimer = window.setTimeout(connect, 2800);
+        }
+      };
+    };
+
+    connect();
+
+    return () => {
+      closedByCleanup = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      if (groupRefreshTimer !== null) {
+        window.clearTimeout(groupRefreshTimer);
+      }
+      if (workspaceSyncTimer !== null) {
+        window.clearTimeout(workspaceSyncTimer);
+      }
+      if (socket && socket.readyState <= WebSocket.OPEN) {
+        socket.close();
+      }
+    };
+  }, [handlers.enabled]);
+}

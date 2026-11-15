@@ -1,0 +1,1691 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import {
+  AlarmClock,
+  BarChart3,
+  BellRing,
+  BookOpen,
+  Calendar,
+  Check,
+  Crosshair,
+  Feather,
+  Flag,
+  Flame,
+  ListChecks,
+  Play,
+  Share2,
+  SlidersHorizontal,
+  Sparkles,
+  Sunrise,
+  Target,
+  Timer,
+  Trophy,
+  X,
+} from 'lucide-react';
+import type {
+  AffirmationItem,
+  DailyLog,
+  GoalLevel10,
+  JournalEntry,
+  MorningTask,
+  ShareableAchievement,
+  UserProfile,
+  WidgetId,
+} from '../types/miracle';
+import {
+  WAKE_UP_STEPS,
+  buildConsistencySeries,
+  buildHorizonTimelineSeries,
+  computeAscendingTimelinePoints,
+  computeLevelFromXp,
+  evaluateContextualReminder,
+  getChallengePhase,
+  getLocalIsoDate,
+  getRecentDates,
+} from '../utils/miracleRules';
+import { SAVER_LABELS } from '../utils/themes';
+import { Avatar2D3D } from './Avatar2D3D';
+
+type HorizonMode = 'day' | 'week' | 'month';
+type GamePanelId =
+  | 'savers_progress'
+  | 'nma_wake'
+  | 'motivational_coach'
+  | 'weekly_consistency'
+  | 'challenge_30d'
+  | 'reading_pace';
+
+interface MorningGameArenaProps {
+  user: UserProfile;
+  tasks: MorningTask[];
+  goals: GoalLevel10[];
+  affirmations: AffirmationItem[];
+  logs: DailyLog[];
+  journals: JournalEntry[];
+  todayLog: DailyLog;
+  shareableAchievements: ShareableAchievement[];
+  onToggleTask: (taskId: string, date: string) => Promise<void>;
+  onToggleWakeStep: (step: number, date: string) => Promise<void>;
+  onChangeRoutineMode: (mode: 'full' | 'six_min') => Promise<void>;
+  onStartRunner: () => void;
+  onOpenJournal: (date?: string) => void;
+  onOpenTasksTab: () => void;
+  onShareAchievement: (achievementKey: string) => Promise<void>;
+}
+
+interface ArenaNode {
+  id: string;
+  kind: 'wake' | 'task' | 'summit' | 'day';
+  shortLabel: string;
+  subLabel?: string;
+  title: string;
+  subtitle: string;
+  completed: boolean;
+  partial?: boolean;
+  isFuture?: boolean;
+  date?: string;
+  task?: MorningTask;
+}
+
+export function MorningGameArena({
+  user,
+  tasks,
+  goals,
+  affirmations,
+  logs,
+  journals,
+  todayLog,
+  shareableAchievements,
+  onToggleTask,
+  onToggleWakeStep,
+  onChangeRoutineMode,
+  onStartRunner,
+  onOpenJournal,
+  onOpenTasksTab,
+  onShareAchievement,
+}: MorningGameArenaProps) {
+  const today = getLocalIsoDate();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const filterRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({
+    active: false,
+    startX: 0,
+    startScrollLeft: 0,
+    moved: false,
+  });
+
+  const prefersReducedMotion = useReducedMotion();
+
+  const [horizon, setHorizon] = useState<HorizonMode>('day');
+  const [onlyPending, setOnlyPending] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+
+  const activeTasks = useMemo(
+    () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
+    [tasks]
+  );
+  const completedSet = useMemo(
+    () => new Set(todayLog.completedTaskIds),
+    [todayLog.completedTaskIds]
+  );
+  const completedCount = activeTasks.filter((t) => completedSet.has(t.id)).length;
+  const allTasksDone = activeTasks.length > 0 && completedCount >= activeTasks.length;
+  const completionPct =
+    activeTasks.length > 0 ? Math.round((completedCount / activeTasks.length) * 100) : 0;
+  const totalFullMinutes = useMemo(
+    () => activeTasks.reduce((acc, t) => acc + t.durationMinutes, 0),
+    [activeTasks]
+  );
+
+  const levelInfo = computeLevelFromXp(user.xp);
+  const phaseInfo = getChallengePhase(user.totalCompletedDays);
+  const firstName = user.fullName.split(' ')[0] || 'Praticante';
+  const hasTodayJournal = useMemo(
+    () => journals.some((j) => j.date === today),
+    [journals, today]
+  );
+
+  const currentMonthLabel = useMemo(() => {
+    const label = new Intl.DateTimeFormat('pt-BR', {
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date());
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }, []);
+
+  const currentMonthShort = useMemo(() => {
+    const label = new Intl.DateTimeFormat('pt-BR', { month: 'short' })
+      .format(new Date())
+      .replace('.', '');
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }, []);
+
+  const nextPendingTask = activeTasks.find((t) => !completedSet.has(t.id));
+  const reminder = evaluateContextualReminder({
+    userName: user.fullName,
+    completedCount,
+    totalCount: activeTasks.length,
+    nmaScore: todayLog.nmaScore,
+    streak: user.streak,
+    nextPendingTitle: nextPendingTask?.title,
+  });
+
+  const recent14 = useMemo(() => getRecentDates(14), []);
+  const consistency14 = useMemo(
+    () => buildConsistencySeries(logs, tasks, recent14),
+    [logs, tasks, recent14]
+  );
+  const completed14Count = consistency14.filter((d) => d.status === 'completed').length;
+
+  const journalDates = useMemo(() => journals.map((j) => j.date), [journals]);
+
+  // Build nodes dynamically according to Day / Current Week / Current Month horizon
+  const nodes: ArenaNode[] = useMemo(() => {
+    if (horizon === 'day') {
+      const wakeNode: ArenaNode = {
+        id: 'node-wake',
+        kind: 'wake',
+        shortLabel: 'Despertar',
+        title: `Despertar Anti-Soneca (NMA ${todayLog.nmaScore}/6)`,
+        subtitle: `${todayLog.wakeStepsCompleted.length}/5 passos ao acordar`,
+        completed: todayLog.wakeStepsCompleted.length >= 3,
+      };
+
+      const visibleTasks = onlyPending
+        ? activeTasks.filter((t) => !completedSet.has(t.id))
+        : activeTasks;
+
+      const taskNodes: ArenaNode[] = visibleTasks.map((t) => {
+        const saver = SAVER_LABELS[t.saverType];
+        const dur =
+          user.preferences.routineMode === 'six_min'
+            ? `${t.sixMinDurationSeconds}s`
+            : `${t.durationMinutes} min`;
+        return {
+          id: `node-task-${t.id}`,
+          kind: 'task',
+          shortLabel: `${saver.letter} · ${saver.title.split(' ')[0]}`,
+          subLabel: t.scheduledTime,
+          title: t.title,
+          subtitle: `${t.scheduledTime} · ${dur} · ${t.targetMetricValue} ${t.targetMetricLabel}`,
+          completed: completedSet.has(t.id),
+          task: t,
+        };
+      });
+
+      const summitNode: ArenaNode = {
+        id: 'node-summit',
+        kind: 'summit',
+        shortLabel: 'Nível 10',
+        title: `Vitória Matinal · Fase ${phaseInfo.phaseNumber}`,
+        subtitle: allTasksDone
+          ? `${user.totalCompletedDays}/30 dias concluídos`
+          : `${completedCount}/${activeTasks.length} práticas concluídas hoje`,
+        completed: allTasksDone,
+      };
+
+      return [wakeNode, ...taskNodes, summitNode];
+    }
+
+    const horizonDays = buildHorizonTimelineSeries({
+      horizon,
+      logs,
+      tasks,
+      journalDates,
+    });
+
+    return horizonDays.map((day) => ({
+      id: `node-${horizon}-${day.date}`,
+      kind: 'day',
+      shortLabel: day.shortLabel,
+      subLabel: day.isFuture ? 'Previsto' : day.pct > 0 ? `${day.pct}%` : undefined,
+      title: day.title,
+      subtitle: day.subtitle,
+      completed: day.status === 'completed',
+      partial: day.status === 'partial',
+      isFuture: day.isFuture,
+      date: day.date,
+    }));
+  }, [
+    activeTasks,
+    allTasksDone,
+    completedCount,
+    completedSet,
+    horizon,
+    journalDates,
+    logs,
+    onlyPending,
+    phaseInfo.phaseNumber,
+    tasks,
+    todayLog.nmaScore,
+    todayLog.wakeStepsCompleted.length,
+    user.preferences.routineMode,
+    user.totalCompletedDays,
+  ]);
+
+  // Avatar stands on next pending step (Day) or on Today (Week/Month)
+  const avatarNodeIndex = useMemo(() => {
+    if (nodes.length === 0) return 0;
+    if (horizon === 'day') {
+      if (allTasksDone) return nodes.length - 1;
+      const idx = nodes.findIndex((n) => n.kind === 'task' && !n.completed);
+      return idx >= 0 ? idx : 0;
+    }
+    const todayIdx = nodes.findIndex((n) => n.date === today);
+    return todayIdx >= 0 ? todayIdx : nodes.length - 1;
+  }, [allTasksDone, horizon, nodes, today]);
+
+  const [selectedIndex, setSelectedIndex] = useState<number>(avatarNodeIndex);
+
+  useEffect(() => {
+    setSelectedIndex(avatarNodeIndex);
+  }, [avatarNodeIndex, horizon, onlyPending]);
+
+  const [containerWidth, setContainerWidth] = useState(960);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 0) {
+        setContainerWidth(el.clientWidth);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Close animated pop-out dialog or corner filter menu on Escape / outside click
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (filterOpen) setFilterOpen(false);
+        else if (activePanel) setActivePanel(null);
+      }
+    }
+    function onDocPointerDown(e: MouseEvent) {
+      if (filterOpen && filterRef.current && !filterRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onDocPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onDocPointerDown);
+    };
+  }, [activePanel, filterOpen]);
+
+  // Mouse drag-to-pan without visible scrollbars (touch uses native kinetic swipe)
+  useEffect(() => {
+    if (!isDragging) return;
+    function onMove(e: PointerEvent) {
+      const state = dragStateRef.current;
+      const el = scrollRef.current;
+      if (!state.active || !el) return;
+      const dx = e.clientX - state.startX;
+      if (Math.abs(dx) > 5) {
+        state.moved = true;
+      }
+      el.scrollLeft = state.startScrollLeft - dx;
+    }
+    function onEnd() {
+      dragStateRef.current.active = false;
+      setIsDragging(false);
+      window.setTimeout(() => {
+        dragStateRef.current.moved = false;
+      }, 0);
+    }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+  }, [isDragging]);
+
+  const minStepSpacing = horizon === 'month' ? 66 : 114;
+  const stageWidth = Math.max(containerWidth, nodes.length * minStepSpacing);
+  const stageHeight = 348;
+
+  const points = useMemo(
+    () => computeAscendingTimelinePoints(nodes.length, stageWidth, stageHeight),
+    [nodes.length, stageWidth]
+  );
+
+  const prevHorizonRef = useRef<HorizonMode>(horizon);
+
+  function centerTimelineOnAvatar(instant = false) {
+    const el = scrollRef.current;
+    const pt = points[avatarNodeIndex];
+    if (!el || !pt) return;
+    const targetLeft = Math.max(0, pt.x - el.clientWidth / 2);
+    el.scrollTo({
+      left: targetLeft,
+      behavior: instant || prefersReducedMotion ? 'auto' : 'smooth',
+    });
+  }
+
+  // Focus scroll viewport around Avatar node (snap immediately on horizon switch)
+  useEffect(() => {
+    const horizonChanged = prevHorizonRef.current !== horizon;
+    prevHorizonRef.current = horizon;
+    centerTimelineOnAvatar(horizonChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [avatarNodeIndex, horizon, points, prefersReducedMotion]);
+
+  const selectedNode = nodes[Math.min(selectedIndex, nodes.length - 1)] ?? nodes[0];
+  const avatarPoint = points[avatarNodeIndex] ?? points[0];
+
+  const nodeShareable = useMemo(() => {
+    if (!selectedNode || horizon !== 'day') return undefined;
+    if (selectedNode.kind === 'task' && selectedNode.task) {
+      return shareableAchievements.find((a) => a.taskId === selectedNode.task?.id);
+    }
+    if (selectedNode.kind === 'summit' && allTasksDone) {
+      return shareableAchievements.find((a) => a.key === `routine:${today}`);
+    }
+    return undefined;
+  }, [allTasksDone, horizon, selectedNode, shareableAchievements, today]);
+
+  async function handleQuickToggle(task: MorningTask) {
+    setBusyKey(task.id);
+    setShareFeedback(null);
+    try {
+      await onToggleTask(task.id, today);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleWakeClick(step: number) {
+    setBusyKey(`wake-${step}`);
+    try {
+      await onToggleWakeStep(step, today);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handlePrimaryStageAction() {
+    if (horizon === 'day') {
+      if (selectedNode?.kind === 'task' && selectedNode.task) {
+        await handleQuickToggle(selectedNode.task);
+        return;
+      }
+      if (selectedNode?.kind === 'wake') {
+        const nextStep = WAKE_UP_STEPS.find(
+          (w) => !todayLog.wakeStepsCompleted.includes(w.step)
+        );
+        if (nextStep) {
+          await handleWakeClick(nextStep.step);
+          return;
+        }
+        if (nextPendingTask) {
+          await handleQuickToggle(nextPendingTask);
+          return;
+        }
+      }
+      if (!allTasksDone && nextPendingTask) {
+        await handleQuickToggle(nextPendingTask);
+        return;
+      }
+      onOpenJournal(today);
+      return;
+    }
+
+    if (selectedNode?.isFuture) {
+      setHorizon('day');
+      return;
+    }
+
+    if (selectedNode?.date === today && nextPendingTask) {
+      await handleQuickToggle(nextPendingTask);
+      return;
+    }
+
+    onOpenJournal(selectedNode?.date ?? today);
+  }
+
+  const primaryActionState = useMemo(() => {
+    if (horizon === 'day') {
+      if (selectedNode?.kind === 'task' && selectedNode.task) {
+        return {
+          label: selectedNode.completed ? 'Etapa Concluída' : 'Concluir Etapa',
+          isDone: selectedNode.completed,
+          busy: busyKey === selectedNode.task.id,
+          icon: 'check' as const,
+        };
+      }
+      if (selectedNode?.kind === 'wake') {
+        const nextStep = WAKE_UP_STEPS.find(
+          (w) => !todayLog.wakeStepsCompleted.includes(w.step)
+        );
+        if (nextStep) {
+          return {
+            label: 'Concluir Etapa',
+            isDone: false,
+            busy: busyKey === `wake-${nextStep.step}`,
+            icon: 'check' as const,
+          };
+        }
+        if (nextPendingTask) {
+          return {
+            label: 'Concluir Etapa',
+            isDone: false,
+            busy: busyKey === nextPendingTask.id,
+            icon: 'check' as const,
+          };
+        }
+        return {
+          label: 'Despertar Concluído',
+          isDone: true,
+          busy: false,
+          icon: 'check' as const,
+        };
+      }
+      if (!allTasksDone && nextPendingTask) {
+        return {
+          label: 'Concluir Etapa',
+          isDone: false,
+          busy: busyKey === nextPendingTask.id,
+          icon: 'check' as const,
+        };
+      }
+      return {
+        label: 'Abrir Diário de Hoje',
+        isDone: false,
+        busy: false,
+        icon: 'journal' as const,
+      };
+    }
+
+    if (selectedNode?.isFuture) {
+      return {
+        label: 'Voltar para Hoje',
+        isDone: false,
+        busy: false,
+        icon: 'check' as const,
+      };
+    }
+
+    if (selectedNode?.date === today && nextPendingTask) {
+      return {
+        label: 'Concluir Etapa',
+        isDone: false,
+        busy: busyKey === nextPendingTask.id,
+        icon: 'check' as const,
+      };
+    }
+
+    return {
+      label:
+        selectedNode?.date && selectedNode.date !== today
+          ? 'Abrir Diário deste dia'
+          : 'Abrir Diário de Hoje',
+      isDone: false,
+      busy: false,
+      icon: 'journal' as const,
+    };
+  }, [
+    allTasksDone,
+    busyKey,
+    horizon,
+    nextPendingTask,
+    selectedNode,
+    today,
+    todayLog.wakeStepsCompleted,
+  ]);
+
+  async function handleQuickShare(key: string) {
+    setBusyKey(`share-${key}`);
+    setShareFeedback(null);
+    try {
+      await onShareAchievement(key);
+      setShareFeedback('Conquista compartilhada no Hub da Comunidade!');
+    } catch (err) {
+      setShareFeedback(
+        err instanceof Error ? err.message : 'Não foi possível compartilhar agora.'
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleTriggerReminderNotification() {
+    if (!('Notification' in window)) {
+      setNotifFeedback(`Lembrete ativo no painel: ${reminder.headline}`);
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      new Notification(`Aurora Nível 10 · ${reminder.headline}`, {
+        body: reminder.body,
+      });
+      setNotifFeedback('Lembrete motivacional enviado para suas notificações!');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      new Notification(`Aurora Nível 10 · ${reminder.headline}`, {
+        body: reminder.body,
+      });
+      setNotifFeedback('Notificações autorizadas e lembrete disparado.');
+    } else {
+      setNotifFeedback('Permissão de navegador recusada — lembretes continuam visíveis aqui.');
+    }
+  }
+
+  const fullCurvePath = useMemo(() => {
+    if (points.length < 2) return '';
+    return points
+      .map((pt, idx) => {
+        if (idx === 0) return `M ${pt.x} ${pt.y}`;
+        const prev = points[idx - 1];
+        const dx = pt.x - prev.x;
+        return `C ${prev.x + dx * 0.45} ${prev.y}, ${pt.x - dx * 0.45} ${pt.y}, ${pt.x} ${pt.y}`;
+      })
+      .join(' ');
+  }, [points]);
+
+  const areaFillPath = useMemo(() => {
+    if (points.length < 2 || !fullCurvePath) return '';
+    const last = points[points.length - 1];
+    const first = points[0];
+    return `${fullCurvePath} L ${last.x} ${stageHeight} L ${first.x} ${stageHeight} Z`;
+  }, [fullCurvePath, points, stageHeight]);
+
+  const enabledWidgets = user.preferences.widgets;
+  const showWidget = (id: WidgetId) => enabledWidgets.includes(id);
+
+  const hudOptions: Array<{
+    id: GamePanelId;
+    label: string;
+    metric: string;
+    sub: string;
+    Icon: typeof ListChecks;
+  }> = [
+    {
+      id: 'savers_progress',
+      label: 'Tarefas Diárias',
+      metric: `${completedCount}/${activeTasks.length}`,
+      sub: `${completionPct}% S.A.V.E.R.S.`,
+      Icon: ListChecks,
+    },
+    {
+      id: 'nma_wake',
+      label: 'Anti-Soneca (NMA)',
+      metric: `Nível ${todayLog.nmaScore}/6`,
+      sub: `${todayLog.wakeStepsCompleted.length}/5 passos`,
+      Icon: AlarmClock,
+    },
+    {
+      id: 'motivational_coach',
+      label: 'Lembrete & Coach',
+      metric: user.preferences.reminderTime,
+      sub: reminder.tone === 'victory' ? 'Dia vencido' : 'Mensagem ativa',
+      Icon: Sparkles,
+    },
+    {
+      id: 'weekly_consistency',
+      label: 'Avanço 14 Dias',
+      metric: `${completed14Count}/14`,
+      sub: 'Consistência recente',
+      Icon: BarChart3,
+    },
+    {
+      id: 'challenge_30d',
+      label: 'Desafio 30 Dias',
+      metric: `${user.totalCompletedDays}/30`,
+      sub: `Fase ${phaseInfo.phaseNumber}`,
+      Icon: Trophy,
+    },
+    {
+      id: 'reading_pace',
+      label: 'Leitura & Metas',
+      metric: `${user.totalPagesRead} págs`,
+      sub: `${goals.length} metas Nível 10`,
+      Icon: BookOpen,
+    },
+  ];
+
+  const visibleHudOptions = hudOptions.filter((opt) => showWidget(opt.id));
+
+  const ringRadius = 42;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset = ringCircumference * (1 - completionPct / 100);
+
+  const filterButtonSummary = `${
+    horizon === 'day' ? 'Dia' : horizon === 'week' ? 'Semana' : currentMonthShort
+  } · ${user.preferences.routineMode === 'six_min' ? '6m' : `${totalFullMinutes}m`}`;
+
+  return (
+    <div className="relative space-y-6 pb-4">
+      {/* 1. Top Greeting & Today's Intention (Clean, Centered, Frameless) */}
+      <section aria-label="Saudação e Intenção Matinal" className="pt-1 text-center">
+        <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
+          Sua Escalada Matinal, {firstName}!
+        </h1>
+        <p className="mx-auto mt-1.5 max-w-2xl text-xs leading-relaxed opacity-80 sm:text-sm">
+          {affirmations[0]?.whatIWant
+            ? `Intenção de hoje: “${affirmations[0].whatIWant}”`
+            : 'Transforme cada manhã em uma escalada real de propósito, foco e vida.'}
+        </p>
+      </section>
+
+      {/* 2. Centralized Game-Style Climbing Timeline + Corner Filter + Action Buttons */}
+      <section aria-label="Linha do tempo interativa da escalada" className="relative mx-auto w-full">
+        {/* Status summary + compact corner filter button right */}
+        <div className="relative mb-1 flex items-center justify-between px-2 sm:justify-center">
+          <p className="font-mono-tabular pr-2 text-left text-[11px] opacity-75 sm:px-28 sm:text-center">
+            {horizon === 'day'
+              ? `Hoje · ${completedCount}/${activeTasks.length} práticas concluídas`
+              : horizon === 'week'
+                ? 'Semana atual · toque em um dia ou arraste o mapa'
+                : `${currentMonthLabel} · mês atual`}
+          </p>
+
+          {/* Compact Corner Filter Trigger + Popover */}
+          <div ref={filterRef} className="relative z-30 shrink-0 sm:absolute sm:top-1/2 sm:right-0 sm:-translate-y-1/2">
+            <button
+              type="button"
+              onClick={() => setFilterOpen((prev) => !prev)}
+              aria-expanded={filterOpen}
+              aria-label="Filtrar visualização da escalada"
+              className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md transition ${
+                filterOpen
+                  ? 'border-accent-glow bg-accent-soft text-accent'
+                  : 'hover:border-[var(--accent)] hover:bg-white/5'
+              }`}
+              style={
+                !filterOpen
+                  ? {
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface)',
+                    }
+                  : undefined
+              }
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+              <span className="font-mono-tabular">{filterButtonSummary}</span>
+            </button>
+
+            <AnimatePresence>
+              {filterOpen && (
+                <motion.div
+                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.94, y: -6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                  className="surface-elevated absolute top-full right-0 z-40 mt-2 w-72 space-y-3 rounded-2xl border p-3.5 shadow-2xl"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <div>
+                    <p className="mb-1.5 font-mono-tabular text-[10px] font-semibold tracking-wider uppercase opacity-70">
+                      Progresso da Escalada
+                    </p>
+                    <div
+                      className="grid grid-cols-3 rounded-xl border p-1"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                      role="group"
+                      aria-label="Horizonte da linha do tempo"
+                    >
+                      {(
+                        [
+                          { id: 'day', label: 'Dia' },
+                          { id: 'week', label: 'Semana' },
+                          { id: 'month', label: 'Mês' },
+                        ] as const
+                      ).map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => {
+                            setHorizon(h.id);
+                            setFilterOpen(false);
+                          }}
+                          className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                            horizon === h.id ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          {h.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[10px] opacity-65">
+                      {horizon === 'month'
+                        ? `Exibindo todo o mês atual (${currentMonthLabel}).`
+                        : horizon === 'week'
+                          ? 'Exibindo todos os dias da semana atual.'
+                          : 'Exibindo as etapas da sua manhã de hoje.'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="mb-1.5 font-mono-tabular text-[10px] font-semibold tracking-wider uppercase opacity-70">
+                      Modo da Rotina
+                    </p>
+                    <div
+                      className="grid grid-cols-2 rounded-xl border p-1"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                      role="group"
+                      aria-label="Modo da rotina matinal"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onChangeRoutineMode('full');
+                          setFilterOpen(false);
+                        }}
+                        className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                          user.preferences.routineMode === 'full'
+                            ? 'accent-glow-btn'
+                            : 'opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        Completa ({totalFullMinutes}m)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onChangeRoutineMode('six_min');
+                          setFilterOpen(false);
+                        }}
+                        className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                          user.preferences.routineMode === 'six_min'
+                            ? 'accent-glow-btn'
+                            : 'opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        6 Minutos
+                      </button>
+                    </div>
+                  </div>
+
+                  {horizon === 'day' && (
+                    <label
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="font-medium">Ocultar concluídas</span>
+                      <input
+                        type="checkbox"
+                        checked={onlyPending}
+                        onChange={(e) => setOnlyPending(e.target.checked)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                    </label>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedIndex(avatarNodeIndex);
+                      centerTimelineOnAvatar(false);
+                      setFilterOpen(false);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <Crosshair className="h-3.5 w-3.5 text-accent" />
+                    Centralizar no Avatar
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Open-background scrollbar-free draggable SVG climb */}
+        <div
+          ref={scrollRef}
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'mouse' || e.button !== 0 || !scrollRef.current) return;
+            dragStateRef.current = {
+              active: true,
+              startX: e.clientX,
+              startScrollLeft: scrollRef.current.scrollLeft,
+              moved: false,
+            };
+            setIsDragging(true);
+          }}
+          onClickCapture={(e) => {
+            if (dragStateRef.current.moved) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+          className={`no-scrollbar relative overflow-x-auto touch-pan-x select-none ${
+            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+        >
+          <div
+            className="relative mx-auto select-none"
+            style={{ width: `${stageWidth}px`, height: `${stageHeight}px` }}
+          >
+            <svg
+              width={stageWidth}
+              height={stageHeight}
+              viewBox={`0 0 ${stageWidth} ${stageHeight}`}
+              className="pointer-events-none absolute inset-0"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="arenaClimbArea" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.02" />
+                  <stop offset="60%" stopColor="var(--accent)" stopOpacity="0.11" />
+                  <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.22" />
+                </linearGradient>
+                <linearGradient id="arenaClimbStroke" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.72" />
+                  <stop offset="100%" stopColor="var(--accent)" stopOpacity="1" />
+                </linearGradient>
+              </defs>
+
+              {[0.28, 0.54, 0.78].map((ratio) => {
+                const y = Math.round(stageHeight * ratio);
+                return (
+                  <line
+                    key={ratio}
+                    x1={0}
+                    y1={y}
+                    x2={stageWidth}
+                    y2={y}
+                    stroke="currentColor"
+                    strokeOpacity="0.07"
+                    strokeDasharray="4 7"
+                  />
+                );
+              })}
+
+              {areaFillPath && <path d={areaFillPath} fill="url(#arenaClimbArea)" />}
+
+              {points.slice(0, -1).map((pt, idx) => {
+                const next = points[idx + 1];
+                const dx = next.x - pt.x;
+                const d = `M ${pt.x} ${pt.y} C ${pt.x + dx * 0.45} ${pt.y}, ${next.x - dx * 0.45} ${next.y}, ${next.x} ${next.y}`;
+                const segmentDone =
+                  horizon === 'day'
+                    ? idx < avatarNodeIndex || allTasksDone
+                    : !nodes[idx].isFuture && (nodes[idx].completed || Boolean(nodes[idx].partial));
+                return (
+                  <g key={`${nodes[idx].id}-seg`}>
+                    {segmentDone && (
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="var(--accent)"
+                        strokeOpacity="0.24"
+                        strokeWidth="12"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={segmentDone ? 'url(#arenaClimbStroke)' : 'currentColor'}
+                      strokeOpacity={segmentDone ? 1 : 0.22}
+                      strokeWidth={segmentDone ? 4.5 : 3}
+                      strokeDasharray={segmentDone ? undefined : '7 7'}
+                      strokeLinecap="round"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Interactive Milestone Nodes Along the Upward Path */}
+            {nodes.map((node, idx) => {
+              const pt = points[idx];
+              if (!pt) return null;
+              const isAvatarHere = idx === avatarNodeIndex;
+              const isSelected = idx === selectedIndex;
+              const isMonthCompact = horizon === 'month';
+              const showCaption =
+                !isMonthCompact ||
+                idx === 0 ||
+                idx === nodes.length - 1 ||
+                idx % 3 === 0 ||
+                isAvatarHere ||
+                isSelected;
+
+              return (
+                <div
+                  key={node.id}
+                  className="absolute"
+                  style={{
+                    left: `${pt.x}px`,
+                    top: `${pt.y}px`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIndex(idx)}
+                    aria-label={`Etapa ${idx + 1}: ${node.title}`}
+                    aria-pressed={isSelected}
+                    className={`group relative flex items-center justify-center border-2 transition-transform duration-200 ${
+                      isMonthCompact ? 'h-8 w-8 rounded-xl' : 'h-12 w-12 rounded-2xl'
+                    } ${
+                      node.completed
+                        ? 'accent-glow-btn border-transparent shadow-md'
+                        : node.partial
+                          ? 'border-sky-400/70 bg-[var(--bg-elevated)] text-sky-400 shadow-md'
+                          : isAvatarHere
+                            ? 'border-[var(--accent)] bg-[var(--bg-elevated)] text-accent shadow-lg'
+                            : node.isFuture
+                              ? 'border-dashed bg-[var(--bg-elevated)] opacity-55 hover:opacity-85'
+                              : 'bg-[var(--bg-elevated)] opacity-90 hover:opacity-100'
+                    } ${isSelected ? 'scale-110 ring-4 ring-[var(--accent-soft)]' : 'hover:scale-105'}`}
+                    style={
+                      !node.completed && !node.partial && !isAvatarHere
+                        ? { borderColor: 'var(--border-strong)' }
+                        : undefined
+                    }
+                  >
+                    {node.completed ? (
+                      <Check className={isMonthCompact ? 'h-4 w-4 stroke-[2.5]' : 'h-5 w-5 stroke-[2.5]'} />
+                    ) : node.kind === 'wake' ? (
+                      <Sunrise className="h-5 w-5" />
+                    ) : node.kind === 'summit' ? (
+                      <Flag className="h-5 w-5" />
+                    ) : node.kind === 'day' ? (
+                      <span
+                        className={`font-mono-tabular font-bold ${
+                          isMonthCompact ? 'text-[9px]' : 'text-[10px]'
+                        }`}
+                      >
+                        {node.isFuture ? '•' : node.subLabel ?? '0%'}
+                      </span>
+                    ) : (
+                      <span className="font-mono-tabular text-sm font-bold">
+                        {SAVER_LABELS[node.task?.saverType ?? 'CUSTOM'].letter}
+                      </span>
+                    )}
+                  </button>
+
+                  {showCaption && (
+                    <div
+                      className={`pointer-events-none absolute left-1/2 -translate-x-1/2 text-center ${
+                        isMonthCompact ? 'top-10 w-16' : 'top-14 w-24'
+                      }`}
+                    >
+                      <p
+                        className={`truncate font-semibold ${
+                          isMonthCompact ? 'text-[10px]' : 'text-[11px]'
+                        } ${isAvatarHere || isSelected ? 'text-accent' : 'opacity-85'}`}
+                      >
+                        {node.shortLabel}
+                      </p>
+                      {node.subLabel && node.kind !== 'day' && (
+                        <p className="font-mono-tabular text-[10px] opacity-65">{node.subLabel}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* User Avatar Standing Directly on the Active Climbing Node */}
+            {avatarPoint && (
+              <div
+                key={`avatar-${horizon}`}
+                className="pointer-events-none absolute z-20 transition-[left,top] duration-300 ease-out"
+                style={{
+                  left: `${avatarPoint.x}px`,
+                  top: `${avatarPoint.y - (horizon === 'month' ? 18 : 24)}px`,
+                  transform: 'translate(-50%, -100%)',
+                }}
+              >
+                <div className="relative flex flex-col items-center">
+                  <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
+                    {horizon === 'day' && allTasksDone ? 'Topo Nível 10' : firstName}
+                  </span>
+                  <Avatar2D3D config={user.avatar} size="sm" pose="victory" />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Centered Stage Context + Primary (Concluir Etapa) & Smaller (Iniciar Guia Matinal) Buttons */}
+        <div className="mt-2 flex flex-col items-center gap-3 text-center">
+          {selectedNode && (
+            <div className="max-w-xl space-y-0.5 px-2">
+              <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                {horizon === 'day'
+                  ? `Etapa ${selectedIndex + 1} de ${nodes.length} · ${
+                      selectedNode.completed ? 'Concluída' : 'Etapa atual'
+                    }`
+                  : horizon === 'week'
+                    ? `Semana atual · Dia ${selectedIndex + 1} de ${nodes.length}`
+                    : `${currentMonthLabel} · Dia ${selectedIndex + 1} de ${nodes.length}`}
+              </p>
+              <h2 className="font-display text-base font-semibold sm:text-lg">
+                {selectedNode.title}
+              </h2>
+              <p className="text-xs opacity-75">{selectedNode.subtitle}</p>
+              {shareFeedback && <p className="pt-1 text-xs font-medium text-accent">{shareFeedback}</p>}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              disabled={primaryActionState.busy}
+              onClick={() => void handlePrimaryStageAction()}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.98] ${
+                primaryActionState.isDone
+                  ? 'border border-accent-glow bg-accent-soft text-accent'
+                  : 'accent-glow-btn'
+              }`}
+            >
+              {primaryActionState.icon === 'journal' ? (
+                <Feather className="h-4 w-4" />
+              ) : (
+                <Check className="h-4 w-4 stroke-[2.5]" />
+              )}
+              {primaryActionState.label}
+            </button>
+
+            <button
+              type="button"
+              onClick={onStartRunner}
+              className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap backdrop-blur-md transition hover:border-[var(--accent)] hover:bg-white/5"
+              style={{
+                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--bg-surface)',
+              }}
+            >
+              <Play className="h-3.5 w-3.5 text-accent" />
+              Iniciar Guia Matinal
+            </button>
+
+            {nodeShareable && user.preferences.shareAchievements && (
+              <button
+                type="button"
+                disabled={nodeShareable.alreadyShared || busyKey === `share-${nodeShareable.key}`}
+                onClick={() => handleQuickShare(nodeShareable.key)}
+                className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                  nodeShareable.alreadyShared
+                    ? 'border-accent-glow bg-accent-soft text-accent opacity-80'
+                    : 'hover:bg-white/5'
+                }`}
+                style={
+                  !nodeShareable.alreadyShared ? { borderColor: 'var(--border-subtle)' } : undefined
+                }
+              >
+                <Share2 className="h-3.5 w-3.5 text-accent" />
+                {nodeShareable.alreadyShared
+                  ? 'Compartilhada este mês'
+                  : busyKey === `share-${nodeShareable.key}`
+                    ? 'Compartilhando...'
+                    : 'Compartilhar'}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Real User Metrics Directly Below the Climb */}
+      <section aria-label="Resumo real do praticante" className="pt-1 text-center">
+        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono-tabular text-[11px] font-semibold tracking-wide text-accent uppercase sm:text-xs">
+          <span>{phaseInfo.phaseName}</span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Nível {levelInfo.level} ({levelInfo.title})
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-1">
+            <Flame className="h-3.5 w-3.5" />
+            {user.streak}d ofensiva
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>{user.xp} XP</span>
+        </div>
+      </section>
+
+      {/* 4. Below User Stats: Interactive Game HUD Triggers & Direct Diary Launch */}
+      <section aria-label="Painéis e opções interativas da rotina" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-mono-tabular text-[11px] font-semibold tracking-wider uppercase opacity-70">
+            Opções da Arena · Clique para abrir cada painel animado
+          </p>
+          <button
+            type="button"
+            onClick={onOpenTasksTab}
+            className="text-xs font-semibold text-accent hover:underline"
+          >
+            Gerenciar Rotina & Metas →
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+          {/* Direct Personal Diary Launcher Trigger */}
+          <button
+            type="button"
+            onClick={() => onOpenJournal(today)}
+            className="group flex min-h-[72px] items-center gap-3 rounded-2xl border px-3.5 py-3 text-left backdrop-blur-md transition-transform hover:-translate-y-0.5 hover:border-[var(--accent)]"
+            style={{
+              borderColor: hasTodayJournal ? 'var(--accent-glow)' : 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface)',
+            }}
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent transition-transform group-hover:scale-105">
+              <Feather className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold sm:text-sm">Diário Pessoal</p>
+              <p className="font-mono-tabular truncate text-[11px] text-accent">
+                {hasTodayJournal ? 'Registrado hoje ✓' : 'Escrever hoje'}
+              </p>
+            </div>
+          </button>
+
+          {visibleHudOptions.map((opt) => {
+            const Icon = opt.Icon;
+            const isOpen = activePanel === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setActivePanel(opt.id)}
+                className={`group flex min-h-[72px] items-center gap-3 rounded-2xl border px-3.5 py-3 text-left backdrop-blur-md transition-transform hover:-translate-y-0.5 hover:border-[var(--accent)] ${
+                  isOpen ? 'border-accent-glow bg-accent-soft' : ''
+                }`}
+                style={
+                  !isOpen
+                    ? {
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }
+                    : undefined
+                }
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent transition-transform group-hover:scale-105">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold sm:text-sm">{opt.label}</p>
+                  <p className="font-mono-tabular truncate text-[11px] font-semibold text-accent">
+                    {opt.metric}
+                  </p>
+                  <p className="truncate text-[10px] opacity-65">{opt.sub}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4. Animated Pop-Out Panels (Open & Close Springs via motion/react) */}
+      <AnimatePresence>
+        {activePanel && (
+          <motion.div
+            key="arena-panel-backdrop"
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setActivePanel(null);
+            }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Painel interativo da rotina matinal"
+          >
+            <motion.div
+              key={activePanel}
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.92, y: 28 }
+              }
+              animate={
+                prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }
+              }
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.94, y: 22 }
+              }
+              transition={{ type: 'spring', damping: 24, stiffness: 320 }}
+              className="surface-elevated mobile-sheet-pad max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-6"
+            >
+              {/* Pop-Out Modal Header */}
+              <div
+                className="flex items-center justify-between gap-3 border-b pb-4"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    {activePanel === 'savers_progress' && <ListChecks className="h-5 w-5" />}
+                    {activePanel === 'nma_wake' && <AlarmClock className="h-5 w-5" />}
+                    {activePanel === 'motivational_coach' && <Sparkles className="h-5 w-5" />}
+                    {activePanel === 'weekly_consistency' && <BarChart3 className="h-5 w-5" />}
+                    {activePanel === 'challenge_30d' && <Trophy className="h-5 w-5" />}
+                    {activePanel === 'reading_pace' && <BookOpen className="h-5 w-5" />}
+                  </span>
+                  <div>
+                    <h2 className="font-display text-lg font-semibold sm:text-xl">
+                      {activePanel === 'savers_progress' && 'Salvadores de Vida de Hoje'}
+                      {activePanel === 'nma_wake' && 'Estratégia Anti-Soneca (NMA)'}
+                      {activePanel === 'motivational_coach' && 'Lembrete Motivacional Adaptativo'}
+                      {activePanel === 'weekly_consistency' && 'Consistência dos Últimos 14 Dias'}
+                      {activePanel === 'challenge_30d' && 'Desafio de 30 Dias'}
+                      {activePanel === 'reading_pace' && 'Leitura & Metas Nível 10'}
+                    </h2>
+                    <p className="font-mono-tabular text-[11px] opacity-70">
+                      {activePanel === 'savers_progress' &&
+                        `${completedCount} de ${activeTasks.length} práticas concluídas · ${user.xp} XP`}
+                      {activePanel === 'nma_wake' &&
+                        `Nível de Motivação ao Acordar: ${todayLog.nmaScore}/6`}
+                      {activePanel === 'motivational_coach' &&
+                        `Alarme diário: ${user.preferences.reminderTime} · ${user.streak}d ofensiva`}
+                      {activePanel === 'weekly_consistency' &&
+                        `${completed14Count} dias 100% completos nas últimas duas semanas`}
+                      {activePanel === 'challenge_30d' &&
+                        `${user.totalCompletedDays}/30 dias concluídos · ${phaseInfo.phaseName}`}
+                      {activePanel === 'reading_pace' &&
+                        `${user.totalPagesRead} páginas lidas acumuladas`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
+                  aria-label="Fechar painel"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border hover:bg-white/5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Pop-Out Content by Panel */}
+              {activePanel === 'savers_progress' && (
+                <div className="mt-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3.5">
+                      <div className="relative flex h-20 w-20 shrink-0 items-center justify-center">
+                        <svg className="h-full w-full -rotate-90" viewBox="0 0 100 100">
+                          <circle
+                            cx="50"
+                            cy="50"
+                            r={ringRadius}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeOpacity="0.12"
+                            strokeWidth="8"
+                          />
+                          <circle
+                            cx="50"
+                            cy="50"
+                            r={ringRadius}
+                            fill="none"
+                            stroke="var(--accent)"
+                            strokeWidth="8"
+                            strokeLinecap="round"
+                            strokeDasharray={ringCircumference}
+                            strokeDashoffset={ringDashOffset}
+                            className="transition-all duration-500"
+                          />
+                        </svg>
+                        <span className="font-mono-tabular absolute text-base font-bold">
+                          {completionPct}%
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed opacity-80 sm:text-sm">
+                        Marque suas práticas conforme concluir ou inicie o cronômetro guiado.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          onOpenJournal(today);
+                        }}
+                        className="rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-strong)' }}
+                      >
+                        Abrir Diário
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          onOpenTasksTab();
+                        }}
+                        className="rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-strong)' }}
+                      >
+                        Editar Tarefas
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {activeTasks.map((task) => {
+                      const done = completedSet.has(task.id);
+                      const saverInfo = SAVER_LABELS[task.saverType];
+                      const durationLabel =
+                        user.preferences.routineMode === 'six_min'
+                          ? `${task.sixMinDurationSeconds}s`
+                          : `${task.durationMinutes} min`;
+                      const shareItem = done
+                        ? shareableAchievements.find((a) => a.taskId === task.id)
+                        : undefined;
+
+                      return (
+                        <div
+                          key={task.id}
+                          className={`rounded-2xl border p-3.5 transition ${
+                            done ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/[0.03]'
+                          }`}
+                          style={!done ? { borderColor: 'var(--border-subtle)' } : undefined}
+                        >
+                          <button
+                            type="button"
+                            disabled={busyKey === task.id}
+                            onClick={() => handleQuickToggle(task)}
+                            className="flex w-full items-start gap-3 text-left"
+                          >
+                            <span
+                              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
+                                done
+                                  ? 'border-transparent bg-[var(--accent)] text-[var(--accent-contrast)]'
+                                  : ''
+                              }`}
+                              style={!done ? { borderColor: 'var(--border-strong)' } : undefined}
+                            >
+                              {done ? (
+                                <Check className="h-4 w-4 stroke-[2.5]" />
+                              ) : (
+                                <span className="font-mono-tabular text-xs font-bold">
+                                  {saverInfo.letter}
+                                </span>
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <span
+                                  className={`text-sm font-semibold ${done ? 'line-through opacity-75' : ''}`}
+                                >
+                                  {task.title}
+                                </span>
+                                <span className="font-mono-tabular text-xs font-semibold text-accent">
+                                  {done
+                                    ? '+20 XP'
+                                    : `${task.targetMetricValue} ${task.targetMetricLabel}`}
+                                </span>
+                              </div>
+                              <p className="font-mono-tabular mt-0.5 text-[11px] opacity-65">
+                                {saverInfo.title} · {task.scheduledTime} · {durationLabel}
+                              </p>
+                              <p className="mt-1 text-xs opacity-75">{task.description}</p>
+                            </div>
+                          </button>
+
+                          {shareItem && user.preferences.shareAchievements && (
+                            <div
+                              className="mt-2.5 flex justify-end border-t pt-2"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              {shareItem.alreadyShared ? (
+                                <span className="font-mono-tabular inline-flex items-center gap-1 text-[11px] font-semibold text-accent">
+                                  <Check className="h-3.5 w-3.5" />
+                                  Compartilhada este mês
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `share-${shareItem.key}`}
+                                  onClick={() => handleQuickShare(shareItem.key)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:bg-white/5"
+                                  style={{ borderColor: 'var(--border-strong)' }}
+                                >
+                                  <Share2 className="h-3 w-3 text-accent" />
+                                  {busyKey === `share-${shareItem.key}`
+                                    ? 'Compartilhando...'
+                                    : 'Compartilhar conquista'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {activePanel === 'nma_wake' && (
+                <div className="mt-4 space-y-2.5">
+                  <p className="text-xs leading-relaxed opacity-80">
+                    5 passos práticos ao despertar (Hal Elrod) para sair da inércia do sono antes dos Salvadores de Vida.
+                  </p>
+                  {WAKE_UP_STEPS.map((item) => {
+                    const checked = todayLog.wakeStepsCompleted.includes(item.step);
+                    return (
+                      <button
+                        key={item.step}
+                        type="button"
+                        disabled={busyKey === `wake-${item.step}`}
+                        onClick={() => handleWakeClick(item.step)}
+                        className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
+                          checked ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/[0.03]'
+                        }`}
+                        style={!checked ? { borderColor: 'var(--border-subtle)' } : undefined}
+                      >
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-bold ${
+                            checked
+                              ? 'border-transparent bg-[var(--accent)] text-[var(--accent-contrast)]'
+                              : ''
+                          }`}
+                          style={!checked ? { borderColor: 'var(--border-strong)' } : undefined}
+                        >
+                          {checked ? <Check className="h-3.5 w-3.5" /> : item.step}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold sm:text-sm">{item.title}</span>
+                            <span className="font-mono-tabular text-[11px] text-accent">
+                              {item.nmaGain}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs opacity-70">{item.detail}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activePanel === 'motivational_coach' && (
+                <div className="mt-4 space-y-4">
+                  <div className="space-y-2 rounded-2xl border p-4" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <p className="text-base font-semibold">{reminder.headline}</p>
+                    <p className="text-sm leading-relaxed opacity-80">{reminder.body}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-mono-tabular text-xs opacity-75">
+                      <Timer className="mr-1 inline h-3.5 w-3.5 text-accent" />
+                      Alarme configurado: {user.preferences.reminderTime}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleTriggerReminderNotification}
+                      className="accent-glow-btn flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+                    >
+                      <BellRing className="h-3.5 w-3.5" />
+                      Disparar Lembrete Agora
+                    </button>
+                  </div>
+                  {notifFeedback && <p className="text-xs font-medium text-accent">{notifFeedback}</p>}
+                </div>
+              )}
+
+              {activePanel === 'weekly_consistency' && (
+                <div className="mt-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs opacity-80">
+                    <span>Clique em qualquer barra para abrir o Diário daquele dia.</span>
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" /> Concluído
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-sm bg-sky-400/75" /> Parcial
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-sm bg-white/15" /> Sem registro
+                      </span>
+                    </div>
+                  </div>
+                  <svg
+                    viewBox="0 0 560 132"
+                    className="h-40 w-full overflow-visible"
+                    role="img"
+                    aria-label="Gráfico de consistência dos últimos 14 dias"
+                  >
+                    {consistency14.map((day, idx) => {
+                      const colWidth = 560 / consistency14.length;
+                      const barWidth = 22;
+                      const x = idx * colWidth + (colWidth - barWidth) / 2;
+                      const maxH = 88;
+                      const barH =
+                        day.status === 'missed'
+                          ? 10
+                          : Math.max(16, Math.round((day.pct / 100) * maxH));
+                      const y = 98 - barH;
+                      const fill =
+                        day.status === 'completed'
+                          ? 'var(--accent)'
+                          : day.status === 'partial'
+                            ? 'rgba(56, 189, 248, 0.78)'
+                            : 'rgba(148, 163, 184, 0.24)';
+                      return (
+                        <g
+                          key={day.date}
+                          className="cursor-pointer"
+                          onClick={() => {
+                            setActivePanel(null);
+                            onOpenJournal(day.date);
+                          }}
+                        >
+                          <title>{`${day.label}: ${day.completedCount}/${day.totalCount} (${day.pct}%)`}</title>
+                          <rect x={x} y={y} width={barWidth} height={barH} rx="6" fill={fill} />
+                          <text
+                            x={x + barWidth / 2}
+                            y="118"
+                            textAnchor="middle"
+                            className="fill-current opacity-70"
+                            fontSize="9.5"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {day.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              )}
+
+              {activePanel === 'challenge_30d' && (
+                <div className="mt-4 space-y-4">
+                  <p className="text-sm leading-relaxed opacity-85">{phaseInfo.guidance}</p>
+                  <div className="grid grid-cols-3 gap-2.5 text-center">
+                    {[
+                      { num: 1, label: 'Dias 1–10', sub: 'Insuportável' },
+                      { num: 2, label: 'Dias 11–20', sub: 'Desconfortável' },
+                      { num: 3, label: 'Dias 21–30', sub: 'Irrefreável' },
+                    ].map((ph) => {
+                      const active = phaseInfo.phaseNumber >= ph.num;
+                      return (
+                        <div
+                          key={ph.num}
+                          className={`rounded-2xl border p-3 ${
+                            active ? 'border-accent-glow bg-accent-soft' : 'opacity-60'
+                          }`}
+                          style={!active ? { borderColor: 'var(--border-subtle)' } : undefined}
+                        >
+                          <p className="font-mono-tabular text-xs font-bold">{ph.label}</p>
+                          <p className="mt-1 text-xs font-semibold sm:text-sm">{ph.sub}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHorizon('month');
+                      setActivePanel(null);
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold hover:bg-white/5"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <Calendar className="h-4 w-4 text-accent" />
+                    Ver Jornada de 30 Dias na Linha do Tempo
+                  </button>
+                </div>
+              )}
+
+              {activePanel === 'reading_pace' && (
+                <div className="mt-4 space-y-4">
+                  <p className="text-xs leading-relaxed opacity-80 sm:text-sm">
+                    Ritmo sugerido pelo livro: 10 páginas/dia = 3.650 páginas por ano (~18 livros transformadores).
+                  </p>
+                  <div className="space-y-3">
+                    {goals.map((g) => (
+                      <div
+                        key={g.id}
+                        className="space-y-1.5 rounded-2xl border p-3.5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="flex items-center justify-between text-xs sm:text-sm">
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            <Target className="h-3.5 w-3.5 text-accent" />
+                            {g.title}
+                          </span>
+                          <span className="font-mono-tabular font-semibold text-accent">
+                            {g.currentScore}/10 → {g.targetScore}/10
+                          </span>
+                        </div>
+                        <div
+                          className="h-2 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: 'var(--border-subtle)' }}
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${g.progressPct}%`, backgroundColor: 'var(--accent)' }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

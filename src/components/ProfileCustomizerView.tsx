@@ -1,0 +1,717 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Award,
+  BellRing,
+  Check,
+  Download,
+  Lock,
+  Palette,
+  Save,
+  Send,
+  Share2,
+  Shield,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
+import type {
+  AchievementMedal,
+  AvatarConfig,
+  ShareableAchievement,
+  UserPreferences,
+  UserProfile,
+  WidgetId,
+} from '../types/miracle';
+import { deleteAccount, exportAccountData } from '../lib/api';
+import {
+  getActivePushSubscription,
+  isWebPushSupported,
+  sendTestPushNotification,
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+} from '../lib/pushClient';
+import { ACCENT_PRESETS, THEME_PRESETS, WIDGET_CATALOG } from '../utils/themes';
+import { computeLevelFromXp } from '../utils/miracleRules';
+import { normalizeAvatarConfig } from '../utils/avatarCatalog';
+import { AvatarBuilderStudio } from './AvatarBuilderStudio';
+
+interface ProfileCustomizerViewProps {
+  user: UserProfile;
+  medals: AchievementMedal[];
+  shareableAchievements: ShareableAchievement[];
+  onShareAchievement: (achievementKey: string) => Promise<void>;
+  onSaveProfile: (payload: {
+    fullName?: string;
+    bio?: string;
+    avatar?: AvatarConfig;
+    preferences?: UserPreferences;
+  }) => Promise<void>;
+  onAccountDeleted: () => void;
+}
+
+export function ProfileCustomizerView({
+  user,
+  medals,
+  shareableAchievements,
+  onShareAchievement,
+  onSaveProfile,
+  onAccountDeleted,
+}: ProfileCustomizerViewProps) {
+  const [fullName, setFullName] = useState(user.fullName);
+  const [bio, setBio] = useState(user.bio);
+  const [avatar, setAvatar] = useState<AvatarConfig>(() => normalizeAvatarConfig(user.avatar));
+  const [prefs, setPrefs] = useState<UserPreferences>(user.preferences);
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [sharingKey, setSharingKey] = useState<string | null>(null);
+  const [medalShareNotice, setMedalShareNotice] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [exportingData, setExportingData] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [accountNotice, setAccountNotice] = useState<string | null>(null);
+
+  const webPushSupported = isWebPushSupported();
+  const lvl = computeLevelFromXp(user.xp);
+
+  useEffect(() => {
+    let active = true;
+    void getActivePushSubscription().then((sub) => {
+      if (active) setPushSubscribed(Boolean(sub));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleEnablePush() {
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const res = await subscribeToWebPush();
+      setNotifPermission(res.permission);
+      setPushSubscribed(res.ok);
+      setPushFeedback(res.message);
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : 'Erro ao ativar Push em segundo plano.');
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleDisablePush() {
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      await unsubscribeFromWebPush();
+      setPushSubscribed(false);
+      setPushFeedback('Inscrição Web Push removida deste dispositivo.');
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : 'Erro ao desativar Push.');
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleTestPush() {
+    setPushBusy(true);
+    setPushFeedback(null);
+    try {
+      const res = await sendTestPushNotification();
+      setPushFeedback(res.message);
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : 'Falha ao enviar push de teste.');
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleExportArchive() {
+    setExportingData(true);
+    setAccountNotice(null);
+    try {
+      const archive = await exportAccountData();
+      const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `aurora-nivel10-dados-${user.username}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setAccountNotice('Arquivo JSON com todo o seu histórico baixado com sucesso.');
+    } catch (err) {
+      setAccountNotice(err instanceof Error ? err.message : 'Erro ao exportar seus dados.');
+    } finally {
+      setExportingData(false);
+    }
+  }
+
+  async function handleConfirmDeleteAccount() {
+    if (deleteConfirmText.trim().toUpperCase() !== 'EXCLUIR') {
+      setAccountNotice('Digite EXCLUIR em letras maiúsculas para confirmar a exclusão definitiva.');
+      return;
+    }
+    setDeletingAccount(true);
+    setAccountNotice(null);
+    try {
+      await deleteAccount();
+      onAccountDeleted();
+    } catch (err) {
+      setAccountNotice(err instanceof Error ? err.message : 'Não foi possível excluir a conta.');
+      setDeletingAccount(false);
+    }
+  }
+
+  async function handleShareMedal(key: string) {
+    setSharingKey(key);
+    setMedalShareNotice(null);
+    try {
+      await onShareAchievement(key);
+      setMedalShareNotice('Conquista compartilhada no Hub da Comunidade!');
+    } catch (err) {
+      setMedalShareNotice(err instanceof Error ? err.message : 'Erro ao compartilhar medalha.');
+    } finally {
+      setSharingKey(null);
+    }
+  }
+
+  function toggleWidget(id: WidgetId) {
+    setPrefs((prev) => {
+      const exists = prev.widgets.includes(id);
+      const next = exists ? prev.widgets.filter((w) => w !== id) : [...prev.widgets, id];
+      return { ...prev, widgets: next.length > 0 ? next : [id] };
+    });
+  }
+
+  function moveWidget(id: WidgetId, direction: -1 | 1) {
+    setPrefs((prev) => {
+      const idx = prev.widgets.indexOf(id);
+      if (idx < 0) return prev;
+      const target = idx + direction;
+      if (target < 0 || target >= prev.widgets.length) return prev;
+      const copy = [...prev.widgets];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return { ...prev, widgets: copy };
+    });
+  }
+
+  async function handleSave(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setSavedNotice(null);
+    try {
+      await onSaveProfile({ fullName, bio, avatar, preferences: prefs });
+      setSavedNotice('Avatar, tema, widgets e preferências salvos e sincronizados.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSave} className="space-y-4 sm:space-y-6">
+      {/* Full Visual Cute Avatar Studio */}
+      <section className="surface-card space-y-5 rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="min-w-0">
+            <h1 className="font-display text-xl font-semibold sm:text-2xl">Estúdio Visual do Avatar</h1>
+            <p className="mt-0.5 text-xs opacity-75">
+              Personalize rosto, olhos, nariz, orelhas, boca, expressões, cabelo, barba, roupas, sapatos, acessórios, cores e tamanho.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {savedNotice && <span className="hidden text-xs font-medium text-accent sm:inline">{savedNotice}</span>}
+            <button
+              type="submit"
+              disabled={saving}
+              className="accent-glow-btn inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? 'Salvando...' : 'Salvar Avatar & Perfil'}
+            </button>
+          </div>
+        </div>
+
+        <AvatarBuilderStudio
+          value={avatar}
+          onChange={setAvatar}
+          username={user.username}
+          userFullName={fullName}
+          userLevel={lvl.level}
+          userXp={user.xp}
+          userStreak={user.streak}
+        />
+      </section>
+
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+        {/* Bio, Themes, Widgets & Privacy */}
+        <div className="space-y-4 sm:space-y-6 lg:col-span-6">
+          <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex items-center gap-2">
+              <UserCheck className="h-5 w-5 text-accent" />
+              <h2 className="font-display text-lg font-semibold">Identidade & Bio Pública</h2>
+            </div>
+
+            <div>
+              <label htmlFor="prof-name" className="mb-1 block text-xs font-medium opacity-80">
+                Nome de exibição
+              </label>
+              <input
+                id="prof-name"
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="min-h-[42px] w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="prof-bio" className="mb-1 block text-xs font-medium opacity-80">
+                Biografia & Propósito Matinal
+              </label>
+              <textarea
+                id="prof-bio"
+                rows={3}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Conte sua meta de 30 dias, profissão ou horário em que realiza seus Salvadores..."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl border p-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-start gap-2.5">
+                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div>
+                  <p className="text-xs font-semibold">Compartilhar vitórias no Hub da Comunidade</p>
+                  <p className="text-[11px] opacity-75">
+                    Suas tarefas e diário íntimo permanecem sempre privados; apenas conquistas e medalhas vão para o feed quando ativado.
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Permitir compartilhar conquistas na comunidade"
+                checked={prefs.shareAchievements}
+                onChange={(e) => setPrefs({ ...prefs, shareAchievements: e.target.checked })}
+                className="h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+            </div>
+          </section>
+
+          {/* Wake-up Target & Motivational Reminders */}
+          <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-5 w-5 text-accent" />
+              <h2 className="font-display text-lg font-semibold">Despertar & Lembretes Motivacionais</h2>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="pref-wakeup" className="mb-1 block text-xs font-medium opacity-80">
+                  Horário alvo ao despertar
+                </label>
+                <input
+                  id="pref-wakeup"
+                  type="time"
+                  value={prefs.wakeUpTarget}
+                  onChange={(e) => setPrefs({ ...prefs, wakeUpTarget: e.target.value })}
+                  className="min-h-[42px] w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <div>
+                <label htmlFor="pref-reminder-time" className="mb-1 block text-xs font-medium opacity-80">
+                  Horário do lembrete diário
+                </label>
+                <input
+                  id="pref-reminder-time"
+                  type="time"
+                  value={prefs.reminderTime}
+                  onChange={(e) => setPrefs({ ...prefs, reminderTime: e.target.value })}
+                  className="min-h-[42px] w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl border p-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div>
+                <p className="text-xs font-semibold">Ativar lembretes motivacionais inteligentes</p>
+                <p className="text-[11px] opacity-75">
+                  Envia incentivo no horário escolhido e celebra automaticamente marcos de 50%, 100% e Metas Nível 10.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Ativar lembrete motivacional diário"
+                checked={prefs.reminderEnabled}
+                onChange={(e) => setPrefs({ ...prefs, reminderEnabled: e.target.checked })}
+                className="h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+            </div>
+
+            <div className="space-y-3 rounded-2xl border p-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold">Push em Segundo Plano (App Fechado)</p>
+                  <p className="text-[11px] opacity-75">
+                    {!webPushSupported
+                      ? 'Web Push indisponível neste navegador — lembretes locais seguem ativos dentro do app.'
+                      : pushSubscribed
+                        ? 'Dispositivo inscrito via VAPID · recebe lembrete mesmo com a aba fechada.'
+                        : notifPermission === 'denied'
+                          ? 'Permissão bloqueada nas configurações do navegador.'
+                          : 'Ative para receber o lembrete diário direto no celular ou computador.'}
+                  </p>
+                </div>
+                {webPushSupported && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {pushSubscribed ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={handleTestPush}
+                          className="accent-glow-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          Testar Push
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={handleDisablePush}
+                          className="inline-flex min-h-[36px] items-center rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5 disabled:opacity-60"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        >
+                          Desativar Push
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={pushBusy || notifPermission === 'denied'}
+                        onClick={handleEnablePush}
+                        className="accent-glow-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+                      >
+                        <BellRing className="h-3.5 w-3.5" />
+                        {pushBusy ? 'Ativando...' : 'Ativar Push em 2º Plano'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {pushFeedback && <p className="text-xs font-medium text-accent">{pushFeedback}</p>}
+            </div>
+          </section>
+        </div>
+
+        {/* Themes & Widgets (Right Column) */}
+        <div className="space-y-4 sm:space-y-6 lg:col-span-6">
+          {/* Theme & Accent Personalization */}
+          <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex items-center gap-2">
+              <Palette className="h-5 w-5 text-accent" />
+              <h2 className="font-display text-lg font-semibold">Tema, Luz & Cores do App</h2>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {THEME_PRESETS.map((t) => {
+                const selected = prefs.theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setPrefs({ ...prefs, theme: t.id });
+                      document.documentElement.setAttribute('data-theme', t.id);
+                      if (t.isDark) {
+                        document.documentElement.classList.add('dark');
+                      } else {
+                        document.documentElement.classList.remove('dark');
+                      }
+                    }}
+                    className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                      selected ? 'border-accent-glow bg-accent-soft' : 'hover:bg-current/5'
+                    }`}
+                    style={!selected ? { borderColor: 'var(--border-subtle)' } : undefined}
+                  >
+                    <span
+                      className="h-8 w-8 shrink-0 rounded-lg border border-white/20"
+                      style={{ background: `linear-gradient(135deg, ${t.swatchBg} 50%, ${t.swatchSurface} 50%)` }}
+                    />
+                    <div>
+                      <p className="text-xs font-semibold">{t.name}</p>
+                      <p className="text-[11px] opacity-70">{t.subtitle}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <span className="mb-2 block text-xs font-medium opacity-80">Cor de Destaque (Glow & Foco)</span>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {ACCENT_PRESETS.map((a) => {
+                  const selected = prefs.accent === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setPrefs({ ...prefs, accent: a.id });
+                        document.documentElement.setAttribute('data-accent', a.id);
+                      }}
+                      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        selected ? 'border-accent-glow bg-accent-soft' : ''
+                      }`}
+                      style={!selected ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: a.color }} />
+                      {a.name.split(' ')[0]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Interactive Widgets Manager */}
+          <section className="surface-card space-y-3 rounded-3xl p-4 sm:p-6">
+            <h2 className="font-display text-lg font-semibold">Widgets Interativos da Página Inicial</h2>
+            <div className="space-y-2">
+              {WIDGET_CATALOG.map((w) => {
+                const enabled = prefs.widgets.includes(w.id);
+                return (
+                  <div
+                    key={w.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border p-3"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleWidget(w.id)}
+                      className="flex flex-1 items-center gap-3 text-left"
+                    >
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                          enabled ? 'border-transparent bg-[var(--accent)] text-[var(--accent-contrast)]' : ''
+                        }`}
+                        style={!enabled ? { borderColor: 'var(--border-strong)' } : undefined}
+                      >
+                        {enabled && <Check className="h-3.5 w-3.5" />}
+                      </span>
+                      <div>
+                        <p className="text-xs font-semibold">{w.label}</p>
+                        <p className="text-[11px] opacity-70">{w.description}</p>
+                      </div>
+                    </button>
+                    {enabled && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Mover ${w.label} para cima`}
+                          onClick={() => moveWidget(w.id, -1)}
+                          className="rounded-lg border p-2 hover:bg-white/5 sm:p-1.5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Mover ${w.label} para baixo`}
+                          onClick={() => moveWidget(w.id, 1)}
+                          className="rounded-lg border p-2 hover:bg-white/5 sm:p-1.5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-3 pt-3 sm:flex-row sm:items-center sm:justify-between">
+              {savedNotice ? <span className="text-xs font-medium text-accent">{savedNotice}</span> : <span className="hidden sm:inline" />}
+              <button
+                type="submit"
+                disabled={saving}
+                className="accent-glow-btn flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold whitespace-nowrap sm:min-h-0 sm:w-auto"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? 'Salvando...' : 'Salvar Personalização'}
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Full Medal Showcase Section */}
+      <section className="surface-card rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Award className="h-5 w-5 text-accent" />
+            <h2 className="font-display text-xl font-semibold">Vitrine de Conquistas & Medalhas</h2>
+          </div>
+          <span className="font-mono-tabular text-xs font-semibold text-accent">
+            {medals.filter((m) => m.unlockedAt).length} de {medals.length} desbloqueadas
+          </span>
+        </div>
+        {medalShareNotice && <p className="mt-2 text-xs font-medium text-accent">{medalShareNotice}</p>}
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {medals.map((m) => {
+            const unlocked = Boolean(m.unlockedAt);
+            const shareItem = shareableAchievements.find((a) => a.medalCode === m.code);
+            return (
+              <div
+                key={m.code}
+                className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                  unlocked ? 'border-accent-glow bg-accent-soft' : 'opacity-75'
+                }`}
+                style={!unlocked ? { borderColor: 'var(--border-subtle)' } : undefined}
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tabular text-[11px] font-bold text-accent uppercase">
+                      {m.tier}
+                    </span>
+                    {unlocked ? (
+                      <Award className="h-4 w-4 text-accent" />
+                    ) : (
+                      <Lock className="h-4 w-4 opacity-60" />
+                    )}
+                  </div>
+                  <h3 className="mt-2 text-sm font-semibold">{m.title}</h3>
+                  <p className="mt-1 text-xs leading-relaxed opacity-80">{m.description}</p>
+                </div>
+
+                {unlocked && shareItem && prefs.shareAchievements && (
+                  <div className="mt-3 border-t pt-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {shareItem.alreadyShared ? (
+                      <span className="font-mono-tabular inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent">
+                        <Check className="h-3.5 w-3.5" />
+                        Compartilhada este mês
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={sharingKey === shareItem.key}
+                        onClick={() => handleShareMedal(shareItem.key)}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-strong)' }}
+                      >
+                        <Share2 className="h-3.5 w-3.5 text-accent" />
+                        {sharingKey === shareItem.key ? 'Compartilhando...' : 'Compartilhar'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* LGPD Privacy, Export & Permanent Account Deletion */}
+      <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Shield className="h-5 w-5 text-accent" />
+            <div>
+              <h2 className="font-display text-lg font-semibold">Privacidade & Dados da Conta (LGPD)</h2>
+              <p className="text-xs opacity-75">
+                Exporte seu histórico completo (diário, metas, tarefas e registros) ou encerre sua conta permanentemente.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={exportingData}
+              onClick={handleExportArchive}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-60"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <Download className="h-4 w-4 text-accent" />
+              {exportingData ? 'Gerando JSON...' : 'Exportar Meus Dados (JSON)'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteConfirmOpen((prev) => !prev);
+                setDeleteConfirmText('');
+                setAccountNotice(null);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-red-500/40 px-4 py-2 text-xs font-semibold text-red-400 transition hover:bg-red-500/10"
+            >
+              <Trash2 className="h-4 w-4" />
+              Excluir Minha Conta
+            </button>
+          </div>
+        </div>
+
+        {accountNotice && <p className="text-xs font-medium text-accent">{accountNotice}</p>}
+
+        {deleteConfirmOpen && (
+          <div className="space-y-3 rounded-2xl border border-red-500/40 bg-red-500/5 p-4">
+            <p className="text-xs leading-relaxed">
+              Esta ação apaga permanentemente sua conta, diário pessoal privado, tarefas, metas e inscrições no Supabase e neste servidor. Digite{' '}
+              <strong className="font-mono-tabular text-red-400">EXCLUIR</strong> para confirmar:
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="Digite EXCLUIR"
+                aria-label="Confirmação para excluir conta"
+                className="min-h-[40px] flex-1 rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-red-400"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={handleConfirmDeleteAccount}
+                  className="min-h-[40px] rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
+                >
+                  {deletingAccount ? 'Excluindo...' : 'Confirmar Exclusão'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteConfirmOpen(false);
+                    setDeleteConfirmText('');
+                  }}
+                  className="min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold hover:bg-white/5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+    </form>
+  );
+}

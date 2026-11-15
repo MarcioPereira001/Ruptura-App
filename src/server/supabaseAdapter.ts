@@ -1,0 +1,972 @@
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  AffirmationItem,
+  AvatarConfig,
+  DailyLog,
+  FeedPost,
+  GoalLevel10,
+  JournalEntry,
+  MorningTask,
+  UserPreferences,
+} from '../types/miracle';
+import { DEFAULT_AVATAR, DEFAULT_PREFERENCES } from '../utils/miracleRules';
+import { computeRetryDelayMs, hasNonUuidKeys, isValidUuid } from './serverUtils';
+
+let supabaseAdmin: SupabaseClient | null = null;
+let supabasePublic: SupabaseClient | null = null;
+
+const MAX_SYNC_RETRIES = 3;
+const MAX_RETRY_QUEUE_SIZE = 200;
+let activeRetryQueueCount = 0;
+
+export interface HydratedSupabaseUser {
+  uid: string;
+  email: string;
+  username: string;
+  fullName: string;
+  bio: string;
+  xp: number;
+  streak: number;
+  bestStreak: number;
+  totalCompletedDays: number;
+  totalPagesRead: number;
+  totalJournalEntries: number;
+  avatar: AvatarConfig;
+  preferences: UserPreferences;
+  createdAt: string;
+  goals: GoalLevel10[];
+  tasks: MorningTask[];
+  affirmations: AffirmationItem[];
+  logs: DailyLog[];
+  journals: JournalEntry[];
+  medalCodes: Array<{ code: string; unlockedAt: string }>;
+  groupIds: string[];
+}
+
+export interface CommunitySupabaseSnapshot {
+  profiles: Array<{
+    id: string;
+    username: string;
+    email: string;
+    fullName: string;
+    bio: string;
+    xp: number;
+    streak: number;
+    bestStreak: number;
+    totalCompletedDays: number;
+    totalPagesRead: number;
+    totalJournalEntries: number;
+    avatar: AvatarConfig;
+    preferences: UserPreferences;
+    createdAt: string;
+  }>;
+  groups: Array<{
+    id: string;
+    name: string;
+    focusArea: string;
+    description: string;
+    wakeUpWindow: string;
+  }>;
+  memberships: Array<{
+    groupId: string;
+    userId: string;
+    joinedAt: string;
+  }>;
+  posts: Array<{
+    id: string;
+    userId: string;
+    postType: FeedPost['postType'];
+    title: string;
+    message: string;
+    badgeLabel: string;
+    createdAt: string;
+  }>;
+  likes: Array<{
+    postId: string;
+    userId: string;
+    createdAt: string;
+  }>;
+  medals: Array<{
+    userId: string;
+    code: string;
+    unlockedAt: string;
+  }>;
+  fetchedFullPostList: boolean;
+}
+
+export interface PublicProfileSnapshot {
+  profile: CommunitySupabaseSnapshot['profiles'][number];
+  medals: Array<{ code: string; unlockedAt: string }>;
+  posts: CommunitySupabaseSnapshot['posts'];
+  likes: CommunitySupabaseSnapshot['likes'];
+}
+
+export interface SupabaseRealtimeChange {
+  table:
+    | 'community_posts'
+    | 'post_likes'
+    | 'group_members'
+    | 'profiles'
+    | 'user_medals'
+    | 'daily_logs'
+    | 'journal_entries'
+    | 'morning_tasks'
+    | 'goals_level10'
+    | 'affirmations';
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  newRow: Record<string, unknown> | null;
+  oldRow: Record<string, unknown> | null;
+}
+
+function normalizeSupabaseUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    return new URL(raw.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function isSupabaseConfigured(): boolean {
+  return Boolean(normalizeSupabaseUrl(process.env.SUPABASE_URL) && process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
+export function getSupabaseAdmin(): SupabaseClient | null {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  if (!supabaseAdmin) {
+    supabaseAdmin = createClient(url, key, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
+  }
+  return supabaseAdmin;
+}
+
+export function getSupabasePublic(): SupabaseClient | null {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !anonKey) return null;
+  if (!supabasePublic) {
+    supabasePublic = createClient(url, anonKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
+  }
+  return supabasePublic;
+}
+
+function scheduleRetry(label: string, fn: () => Promise<boolean>, attempt = 0): void {
+  if (attempt >= MAX_SYNC_RETRIES || activeRetryQueueCount >= MAX_RETRY_QUEUE_SIZE) {
+    console.error(`[SupabaseSync] Desistindo após ${attempt} tentativa(s): ${label}`);
+    return;
+  }
+  activeRetryQueueCount += 1;
+  const delayMs = computeRetryDelayMs(attempt, 2000, 30000);
+  const timer = setTimeout(async () => {
+    activeRetryQueueCount = Math.max(0, activeRetryQueueCount - 1);
+    try {
+      const ok = await fn();
+      if (!ok) {
+        scheduleRetry(label, fn, attempt + 1);
+      }
+    } catch (err) {
+      console.error(`[SupabaseSync] Falha na retentativa (${label}):`, err);
+      scheduleRetry(label, fn, attempt + 1);
+    }
+  }, delayMs);
+  timer.unref?.();
+}
+
+/**
+ * Registers user in Supabase Auth with email_confirm: true (instant login without email verification)
+ * and creates matching profile row. Returns the canonical Supabase auth UUID when configured.
+ */
+export async function syncRegisterToSupabase(params: {
+  email: string;
+  password: string;
+  username: string;
+  fullName: string;
+  bio: string;
+  avatar: AvatarConfig;
+  preferences: UserPreferences;
+}): Promise<{ uid: string | null; error?: string }> {
+  const client = getSupabaseAdmin();
+  if (!client) return { uid: null };
+  try {
+    const { data, error } = await client.auth.admin.createUser({
+      email: params.email,
+      password: params.password,
+      email_confirm: true,
+      user_metadata: { username: params.username, full_name: params.fullName },
+    });
+    if (error || !data.user) {
+      return { uid: null, error: error?.message };
+    }
+    const uid = data.user.id;
+    const { error: upsertError } = await client.from('profiles').upsert({
+      id: uid,
+      username: params.username,
+      email: params.email,
+      full_name: params.fullName,
+      bio: params.bio,
+      avatar_config: params.avatar,
+      preferences: params.preferences,
+      share_achievements: params.preferences.shareAchievements,
+      updated_at: new Date().toISOString(),
+    });
+    if (upsertError) {
+      console.error('[SupabaseSync] Erro ao gravar profile pós-cadastro:', upsertError.message);
+    }
+    return { uid };
+  } catch (err) {
+    return { uid: null, error: err instanceof Error ? err.message : 'Supabase registration error' };
+  }
+}
+
+export async function fetchFullUserWorkspaceFromSupabase(
+  uid: string
+): Promise<HydratedSupabaseUser | null> {
+  if (!isValidUuid(uid)) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+
+  try {
+    const [
+      { data: profile, error: profileErr },
+      { data: goals },
+      { data: tasks },
+      { data: affirmations },
+      { data: logs },
+      { data: journals },
+      { data: medals },
+      { data: memberships },
+    ] = await Promise.all([
+      admin.from('profiles').select('*').eq('id', uid).maybeSingle(),
+      admin.from('goals_level10').select('*').eq('user_id', uid),
+      admin.from('morning_tasks').select('*').eq('user_id', uid).order('sort_order', { ascending: true }),
+      admin.from('affirmations').select('*').eq('user_id', uid),
+      admin.from('daily_logs').select('*').eq('user_id', uid),
+      admin.from('journal_entries').select('*').eq('user_id', uid),
+      admin.from('user_medals').select('medal_code, unlocked_at').eq('user_id', uid),
+      admin.from('group_members').select('group_id').eq('user_id', uid),
+    ]);
+
+    if (profileErr) {
+      console.error('[SupabaseSync] Erro ao hidratar perfil:', profileErr.message);
+      return null;
+    }
+    if (!profile) return null;
+
+    return {
+      uid,
+      email: String(profile.email),
+      username: String(profile.username),
+      fullName: String(profile.full_name),
+      bio: String(profile.bio ?? ''),
+      xp: Number(profile.xp ?? 0),
+      streak: Number(profile.streak ?? 0),
+      bestStreak: Number(profile.best_streak ?? 0),
+      totalCompletedDays: Number(profile.total_completed_days ?? 0),
+      totalPagesRead: Number(profile.total_pages_read ?? 0),
+      totalJournalEntries: Number(profile.total_journal_entries ?? 0),
+      avatar: { ...DEFAULT_AVATAR, ...((profile.avatar_config as Partial<AvatarConfig>) || {}) },
+      preferences: {
+        ...DEFAULT_PREFERENCES,
+        ...((profile.preferences as Partial<UserPreferences>) || {}),
+      },
+      createdAt: String(profile.created_at || new Date().toISOString()),
+      goals: (goals || []).map((g) => ({
+        id: String(g.id),
+        userId: uid,
+        title: String(g.title),
+        lifeArea: g.life_area as GoalLevel10['lifeArea'],
+        currentScore: Number(g.current_score),
+        targetScore: Number(g.target_score),
+        deepWhy: String(g.deep_why ?? ''),
+        identityCommitment: String(g.identity_commitment ?? ''),
+        committedAction: String(g.committed_action ?? ''),
+        frequencyLabel: String(g.frequency_label ?? 'Diário'),
+        targetDate: String(g.target_date ?? ''),
+        progressPct: Number(g.progress_pct ?? 0),
+        status: (g.status as GoalLevel10['status']) ?? 'active',
+      })),
+      tasks: (tasks || []).map((t) => ({
+        id: String(t.id),
+        userId: uid,
+        goalId: t.goal_id ? String(t.goal_id) : null,
+        title: String(t.title),
+        description: String(t.description ?? ''),
+        saverType: t.saver_type as MorningTask['saverType'],
+        fiee: t.fiee as MorningTask['fiee'],
+        lifeArea: t.life_area as MorningTask['lifeArea'],
+        durationMinutes: Number(t.duration_minutes ?? 10),
+        sixMinDurationSeconds: Number(t.six_min_duration_seconds ?? 60),
+        scheduledTime: String(t.scheduled_time ?? '05:30'),
+        priority: (t.priority as MorningTask['priority']) ?? 'essencial',
+        targetMetricLabel: String(t.target_metric_label ?? 'minutos'),
+        targetMetricValue: Number(t.target_metric_value ?? 10),
+        daysOfWeek: Array.isArray(t.days_of_week) ? (t.days_of_week as number[]) : [0, 1, 2, 3, 4, 5, 6],
+        subtasks: Array.isArray(t.subtasks) ? (t.subtasks as MorningTask['subtasks']) : [],
+        sortOrder: Number(t.sort_order ?? 1),
+        isDefaultBookTask: Boolean(t.is_default_book_task),
+        active: Boolean(t.active),
+      })),
+      affirmations: (affirmations || []).map((a) => ({
+        id: String(a.id),
+        userId: uid,
+        lifeArea: a.life_area as AffirmationItem['lifeArea'],
+        whatIWant: String(a.what_i_want),
+        whyIWantIt: String(a.why_i_want_it),
+        whoICommitToBe: String(a.who_i_commit_to_be),
+        whatICommitToDo: String(a.what_i_commit_to_do),
+        inspiringQuote: String(a.inspiring_quote ?? ''),
+        active: Boolean(a.active),
+      })),
+      logs: (logs || []).map((l) => ({
+        date: String(l.log_date),
+        completedTaskIds: Array.isArray(l.completed_task_ids) ? (l.completed_task_ids as string[]) : [],
+        wakeStepsCompleted: Array.isArray(l.wake_steps_completed)
+          ? (l.wake_steps_completed as number[])
+          : [],
+        nmaScore: Number(l.nma_score ?? 1),
+        minutesFocused: Number(l.minutes_focused ?? 0),
+        pagesReadToday: Number(l.pages_read_today ?? 0),
+        routineCompleted: Boolean(l.routine_completed),
+      })),
+      journals: (journals || []).map((j) => ({
+        id: String(j.id),
+        userId: uid,
+        date: String(j.entry_date),
+        gratitude: String(j.gratitude ?? ''),
+        accomplishments: String(j.accomplishments ?? ''),
+        improvements: String(j.improvements ?? ''),
+        commitments: String(j.commitments ?? ''),
+        dailySynopsis: String(j.daily_synopsis ?? ''),
+        dominantFeeling: String(j.dominant_feeling ?? ''),
+        whatIDid: String(j.what_i_did ?? ''),
+        likedMost: String(j.liked_most ?? ''),
+        dislikedMost: String(j.disliked_most ?? ''),
+        feelingsNotes: String(j.feelings_notes ?? ''),
+        privateDiaryText: String(j.private_diary_text ?? ''),
+        moodScore: Number(j.mood_score ?? 8),
+        energyScore: Number(j.energy_score ?? 8),
+        pagesRead: Number(j.pages_read ?? 0),
+        bookTitle: String(j.book_title ?? ''),
+        sharedToFeed: Boolean(j.shared_to_feed),
+        updatedAt: String(j.updated_at ?? new Date().toISOString()),
+      })),
+      medalCodes: (medals || []).map((m) => ({
+        code: String(m.medal_code),
+        unlockedAt: String(m.unlocked_at),
+      })),
+      groupIds: (memberships || []).map((g) => String(g.group_id)),
+    };
+  } catch (err) {
+    console.error('[SupabaseSync] Exceção ao hidratar workspace:', err);
+    return null;
+  }
+}
+
+/**
+ * Verifies user credentials against Supabase Auth + fetches full private & profile data
+ * so Render stateless restarts can seamlessly rehydrate SQLite from Supabase PostgreSQL.
+ */
+export async function hydrateUserFromSupabaseLogin(
+  identifier: string,
+  password: string
+): Promise<HydratedSupabaseUser | null> {
+  const admin = getSupabaseAdmin();
+  const pub = getSupabasePublic();
+  if (!admin || !pub) return null;
+
+  try {
+    let emailToUse = identifier;
+    if (!identifier.includes('@')) {
+      const { data: profLookup } = await admin
+        .from('profiles')
+        .select('email')
+        .ilike('username', identifier)
+        .maybeSingle();
+      if (!profLookup?.email) return null;
+      emailToUse = String(profLookup.email);
+    }
+
+    const { data: authData, error: authError } = await pub.auth.signInWithPassword({
+      email: emailToUse,
+      password,
+    });
+    if (authError || !authData.user) return null;
+    return await fetchFullUserWorkspaceFromSupabase(authData.user.id);
+  } catch (err) {
+    console.error('[SupabaseSync] Erro no login via Supabase:', err);
+    return null;
+  }
+}
+
+export async function hydrateUserFromSupabaseById(
+  uid: string
+): Promise<HydratedSupabaseUser | null> {
+  return fetchFullUserWorkspaceFromSupabase(uid);
+}
+
+export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySupabaseSnapshot | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+
+  try {
+    const [
+      { data: profileRows, error: profErr },
+      { data: groupRows, error: grpErr },
+      { data: memberRows },
+      { data: postRows, error: postErr },
+    ] = await Promise.all([
+      admin
+        .from('profiles')
+        .select(
+          'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
+        )
+        .order('xp', { ascending: false })
+        .limit(60),
+      admin.from('accountability_groups').select('id, name, focus_area, description, wake_up_window'),
+      admin.from('group_members').select('group_id, user_id, joined_at'),
+      admin
+        .from('community_posts')
+        .select('id, user_id, post_type, title, message, badge_label, created_at')
+        .order('created_at', { ascending: false })
+        .limit(50),
+    ]);
+
+    if (profErr || grpErr || postErr) {
+      console.error(
+        '[SupabaseSync] Erro ao buscar comunidade:',
+        profErr?.message || grpErr?.message || postErr?.message
+      );
+      return null;
+    }
+
+    const postIds = (postRows || []).map((p) => String(p.id));
+    const profileIds = Array.from(
+      new Set([
+        ...(profileRows || []).map((p) => String(p.id)),
+        ...(postRows || []).map((p) => String(p.user_id)),
+        ...(memberRows || []).map((m) => String(m.user_id)),
+      ])
+    );
+
+    const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
+      postIds.length > 0
+        ? admin.from('post_likes').select('post_id, user_id, created_at').in('post_id', postIds)
+        : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+      profileIds.length > 0
+        ? admin
+            .from('user_medals')
+            .select('user_id, medal_code, unlocked_at')
+            .in('user_id', profileIds)
+        : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    ]);
+
+    // Ensure post authors or group members missing from top-60 XP profiles are also fetched
+    const loadedProfileSet = new Set((profileRows || []).map((p) => String(p.id)));
+    const missingProfileIds = profileIds.filter((id) => !loadedProfileSet.has(id) && isValidUuid(id));
+    let extraProfiles: Array<Record<string, unknown>> = [];
+    if (missingProfileIds.length > 0) {
+      const { data: extraRows } = await admin
+        .from('profiles')
+        .select(
+          'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
+        )
+        .in('id', missingProfileIds);
+      extraProfiles = extraRows || [];
+    }
+
+    const allProfiles = [...(profileRows || []), ...extraProfiles];
+
+    return {
+      profiles: allProfiles.map((p) => ({
+        id: String(p.id),
+        username: String(p.username),
+        email: String(p.email || `${String(p.id)}@supabase.local`),
+        fullName: String(p.full_name),
+        bio: String(p.bio ?? ''),
+        xp: Number(p.xp ?? 0),
+        streak: Number(p.streak ?? 0),
+        bestStreak: Number(p.best_streak ?? 0),
+        totalCompletedDays: Number(p.total_completed_days ?? 0),
+        totalPagesRead: Number(p.total_pages_read ?? 0),
+        totalJournalEntries: Number(p.total_journal_entries ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...((p.avatar_config as Partial<AvatarConfig>) || {}) },
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...((p.preferences as Partial<UserPreferences>) || {}),
+        },
+        createdAt: String(p.created_at || new Date().toISOString()),
+      })),
+      groups: (groupRows || []).map((g) => ({
+        id: String(g.id),
+        name: String(g.name),
+        focusArea: String(g.focus_area),
+        description: String(g.description),
+        wakeUpWindow: String(g.wake_up_window),
+      })),
+      memberships: (memberRows || []).map((m) => ({
+        groupId: String(m.group_id),
+        userId: String(m.user_id),
+        joinedAt: String(m.joined_at || new Date().toISOString()),
+      })),
+      posts: (postRows || []).map((p) => ({
+        id: String(p.id),
+        userId: String(p.user_id),
+        postType: p.post_type as FeedPost['postType'],
+        title: String(p.title),
+        message: String(p.message),
+        badgeLabel: String(p.badge_label),
+        createdAt: String(p.created_at),
+      })),
+      likes: (likeRows || []).map((l) => ({
+        postId: String(l.post_id),
+        userId: String(l.user_id),
+        createdAt: String(l.created_at || new Date().toISOString()),
+      })),
+      medals: (medalRows || []).map((m) => ({
+        userId: String(m.user_id),
+        code: String(m.medal_code),
+        unlockedAt: String(m.unlocked_at),
+      })),
+      fetchedFullPostList: (postRows || []).length < 50,
+    };
+  } catch (err) {
+    console.error('[SupabaseSync] Exceção ao sincronizar comunidade:', err);
+    return null;
+  }
+}
+
+export async function fetchUserHistoryRangeFromSupabase(
+  uid: string,
+  startDate: string,
+  endDate: string
+): Promise<{ logs: DailyLog[]; journals: JournalEntry[] } | null> {
+  if (!isValidUuid(uid)) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+
+  try {
+    const [{ data: logs, error: logErr }, { data: journals, error: jErr }] = await Promise.all([
+      admin
+        .from('daily_logs')
+        .select('*')
+        .eq('user_id', uid)
+        .gte('log_date', startDate)
+        .lte('log_date', endDate)
+        .order('log_date', { ascending: false }),
+      admin
+        .from('journal_entries')
+        .select('*')
+        .eq('user_id', uid)
+        .gte('entry_date', startDate)
+        .lte('entry_date', endDate)
+        .order('entry_date', { ascending: false }),
+    ]);
+
+    if (logErr || jErr) {
+      console.error('[SupabaseSync] Erro ao buscar histórico estendido:', logErr?.message || jErr?.message);
+      return null;
+    }
+
+    return {
+      logs: (logs || []).map((l) => ({
+        date: String(l.log_date),
+        completedTaskIds: Array.isArray(l.completed_task_ids) ? (l.completed_task_ids as string[]) : [],
+        wakeStepsCompleted: Array.isArray(l.wake_steps_completed)
+          ? (l.wake_steps_completed as number[])
+          : [],
+        nmaScore: Number(l.nma_score ?? 1),
+        minutesFocused: Number(l.minutes_focused ?? 0),
+        pagesReadToday: Number(l.pages_read_today ?? 0),
+        routineCompleted: Boolean(l.routine_completed),
+      })),
+      journals: (journals || []).map((j) => ({
+        id: String(j.id),
+        userId: uid,
+        date: String(j.entry_date),
+        gratitude: String(j.gratitude ?? ''),
+        accomplishments: String(j.accomplishments ?? ''),
+        improvements: String(j.improvements ?? ''),
+        commitments: String(j.commitments ?? ''),
+        dailySynopsis: String(j.daily_synopsis ?? ''),
+        dominantFeeling: String(j.dominant_feeling ?? ''),
+        whatIDid: String(j.what_i_did ?? ''),
+        likedMost: String(j.liked_most ?? ''),
+        dislikedMost: String(j.disliked_most ?? ''),
+        feelingsNotes: String(j.feelings_notes ?? ''),
+        privateDiaryText: String(j.private_diary_text ?? ''),
+        moodScore: Number(j.mood_score ?? 8),
+        energyScore: Number(j.energy_score ?? 8),
+        pagesRead: Number(j.pages_read ?? 0),
+        bookTitle: String(j.book_title ?? ''),
+        sharedToFeed: Boolean(j.shared_to_feed),
+        updatedAt: String(j.updated_at ?? new Date().toISOString()),
+      })),
+    };
+  } catch (err) {
+    console.error('[SupabaseSync] Exceção ao buscar histórico estendido:', err);
+    return null;
+  }
+}
+
+export async function fetchPublicProfileSnapshotFromSupabase(
+  userId: string
+): Promise<PublicProfileSnapshot | null> {
+  if (!isValidUuid(userId)) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+
+  try {
+    const [{ data: profile }, { data: medals }, { data: posts }] = await Promise.all([
+      admin
+        .from('profiles')
+        .select(
+          'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
+        )
+        .eq('id', userId)
+        .maybeSingle(),
+      admin.from('user_medals').select('medal_code, unlocked_at').eq('user_id', userId),
+      admin
+        .from('community_posts')
+        .select('id, user_id, post_type, title, message, badge_label, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(8),
+    ]);
+
+    if (!profile) return null;
+
+    const postIds = (posts || []).map((p) => String(p.id));
+    const { data: likes } =
+      postIds.length > 0
+        ? await admin.from('post_likes').select('post_id, user_id, created_at').in('post_id', postIds)
+        : { data: [] as Array<Record<string, unknown>> };
+
+    return {
+      profile: {
+        id: String(profile.id),
+        username: String(profile.username),
+        email: String(profile.email || `${String(profile.id)}@supabase.local`),
+        fullName: String(profile.full_name),
+        bio: String(profile.bio ?? ''),
+        xp: Number(profile.xp ?? 0),
+        streak: Number(profile.streak ?? 0),
+        bestStreak: Number(profile.best_streak ?? 0),
+        totalCompletedDays: Number(profile.total_completed_days ?? 0),
+        totalPagesRead: Number(profile.total_pages_read ?? 0),
+        totalJournalEntries: Number(profile.total_journal_entries ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...((profile.avatar_config as Partial<AvatarConfig>) || {}) },
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...((profile.preferences as Partial<UserPreferences>) || {}),
+        },
+        createdAt: String(profile.created_at || new Date().toISOString()),
+      },
+      medals: (medals || []).map((m) => ({
+        code: String(m.medal_code),
+        unlockedAt: String(m.unlocked_at),
+      })),
+      posts: (posts || []).map((p) => ({
+        id: String(p.id),
+        userId: String(p.user_id),
+        postType: p.post_type as FeedPost['postType'],
+        title: String(p.title),
+        message: String(p.message),
+        badgeLabel: String(p.badge_label),
+        createdAt: String(p.created_at),
+      })),
+      likes: (likes || []).map((l) => ({
+        postId: String(l.post_id),
+        userId: String(l.user_id),
+        createdAt: String(l.created_at || new Date().toISOString()),
+      })),
+    };
+  } catch (err) {
+    console.error('[SupabaseSync] Erro ao buscar perfil público:', err);
+    return null;
+  }
+}
+
+async function executeUpsert(
+  client: SupabaseClient,
+  table: string,
+  payload: Record<string, unknown>,
+  onConflict?: string
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (
+    table === 'profiles' &&
+    typeof payload.id === 'string' &&
+    (!payload.username || !payload.email || !payload.full_name)
+  ) {
+    const { id, ...updateFields } = payload;
+    const updRes = await client.from('profiles').update(updateFields).eq('id', id);
+    if (updRes.error) {
+      return { ok: false, errorMessage: updRes.error.message };
+    }
+    return { ok: true };
+  }
+
+  const res = onConflict
+    ? await client.from(table).upsert(payload, { onConflict })
+    : await client.from(table).upsert(payload);
+
+  if (res.error && table === 'journal_entries') {
+    const {
+      dominant_feeling: _df,
+      what_i_did: _wd,
+      liked_most: _lm,
+      disliked_most: _dm,
+      feelings_notes: _fn,
+      private_diary_text: _pd,
+      ...corePayload
+    } = payload;
+    const fallback = onConflict
+      ? await client.from(table).upsert(corePayload, { onConflict })
+      : await client.from(table).upsert(corePayload);
+    if (!fallback.error) return { ok: true };
+    return { ok: false, errorMessage: fallback.error.message };
+  }
+
+  if (res.error) {
+    return { ok: false, errorMessage: res.error.message };
+  }
+  return { ok: true };
+}
+
+export async function syncRecordToSupabase(
+  table: string,
+  payload: Record<string, unknown>,
+  onConflict?: string
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+
+  // Skip local demo seed accounts/posts with non-UUID identifiers cleanly
+  if (
+    hasNonUuidKeys(
+      payload,
+      ['id', 'user_id', 'post_id', 'group_id'],
+      ['goal_id']
+    )
+  ) {
+    return;
+  }
+
+  const runOnce = async (): Promise<boolean> => {
+    const result = await executeUpsert(client, table, payload, onConflict);
+    if (!result.ok) {
+      console.error(`[SupabaseSync] Falha em upsert (${table}):`, result.errorMessage);
+      return false;
+    }
+    return true;
+  };
+
+  try {
+    const ok = await runOnce();
+    if (!ok) {
+      scheduleRetry(`upsert:${table}`, runOnce, 0);
+    }
+  } catch (err) {
+    console.error(`[SupabaseSync] Exceção em upsert (${table}):`, err);
+    scheduleRetry(`upsert:${table}`, runOnce, 0);
+  }
+}
+
+export async function deleteRecordFromSupabase(
+  table: string,
+  match: Record<string, unknown>
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+
+  if (hasNonUuidKeys(match, ['id', 'user_id', 'post_id', 'group_id'])) {
+    return;
+  }
+
+  const runOnce = async (): Promise<boolean> => {
+    let query = client.from(table).delete();
+    for (const [k, v] of Object.entries(match)) {
+      query = query.eq(k, v);
+    }
+    const { error } = await query;
+    if (error) {
+      console.error(`[SupabaseSync] Falha em delete (${table}):`, error.message);
+      return false;
+    }
+    return true;
+  };
+
+  try {
+    const ok = await runOnce();
+    if (!ok) {
+      scheduleRetry(`delete:${table}`, runOnce, 0);
+    }
+  } catch (err) {
+    console.error(`[SupabaseSync] Exceção em delete (${table}):`, err);
+    scheduleRetry(`delete:${table}`, runOnce, 0);
+  }
+}
+
+export async function syncStarterDataToSupabase(params: {
+  userId: string;
+  goal: GoalLevel10;
+  tasks: MorningTask[];
+  affirmation: AffirmationItem;
+}): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client || !isValidUuid(params.userId)) return;
+
+  const runOnce = async (): Promise<boolean> => {
+    const { error: goalErr } = await client.from('goals_level10').upsert({
+      id: params.goal.id,
+      user_id: params.userId,
+      title: params.goal.title,
+      life_area: params.goal.lifeArea,
+      current_score: params.goal.currentScore,
+      target_score: params.goal.targetScore,
+      deep_why: params.goal.deepWhy,
+      identity_commitment: params.goal.identityCommitment,
+      committed_action: params.goal.committedAction,
+      frequency_label: params.goal.frequencyLabel,
+      target_date: params.goal.targetDate,
+      progress_pct: params.goal.progressPct,
+      status: params.goal.status,
+    });
+    if (goalErr) {
+      console.error('[SupabaseSync] Erro starter goal:', goalErr.message);
+      return false;
+    }
+
+    if (params.tasks.length > 0) {
+      const { error: tasksErr } = await client.from('morning_tasks').upsert(
+        params.tasks.map((t) => ({
+          id: t.id,
+          user_id: params.userId,
+          goal_id: t.goalId,
+          title: t.title,
+          description: t.description,
+          saver_type: t.saverType,
+          fiee: t.fiee,
+          life_area: t.lifeArea,
+          duration_minutes: t.durationMinutes,
+          six_min_duration_seconds: t.sixMinDurationSeconds,
+          scheduled_time: t.scheduledTime,
+          priority: t.priority,
+          target_metric_label: t.targetMetricLabel,
+          target_metric_value: t.targetMetricValue,
+          days_of_week: t.daysOfWeek,
+          subtasks: t.subtasks,
+          sort_order: t.sortOrder,
+          is_default_book_task: t.isDefaultBookTask,
+          active: t.active,
+        }))
+      );
+      if (tasksErr) {
+        console.error('[SupabaseSync] Erro starter tasks:', tasksErr.message);
+        return false;
+      }
+    }
+
+    const { error: affErr } = await client.from('affirmations').upsert({
+      id: params.affirmation.id,
+      user_id: params.userId,
+      life_area: params.affirmation.lifeArea,
+      what_i_want: params.affirmation.whatIWant,
+      why_i_want_it: params.affirmation.whyIWantIt,
+      who_i_commit_to_be: params.affirmation.whoICommitToBe,
+      what_i_commit_to_do: params.affirmation.whatICommitToDo,
+      inspiring_quote: params.affirmation.inspiringQuote,
+      active: params.affirmation.active,
+    });
+    if (affErr) {
+      console.error('[SupabaseSync] Erro starter affirmation:', affErr.message);
+      return false;
+    }
+    return true;
+  };
+
+  try {
+    const ok = await runOnce();
+    if (!ok) {
+      scheduleRetry(`starter:${params.userId}`, runOnce, 0);
+    }
+  } catch (err) {
+    console.error('[SupabaseSync] Exceção starter data:', err);
+    scheduleRetry(`starter:${params.userId}`, runOnce, 0);
+  }
+}
+
+export function subscribeToSupabaseCommunityRealtime(
+  onChange: (change: SupabaseRealtimeChange) => void
+): () => void {
+  const admin = getSupabaseAdmin();
+  if (!admin) return () => {};
+
+  const tables: SupabaseRealtimeChange['table'][] = [
+    'community_posts',
+    'post_likes',
+    'group_members',
+    'profiles',
+    'user_medals',
+    'daily_logs',
+    'journal_entries',
+    'morning_tasks',
+    'goals_level10',
+    'affirmations',
+  ];
+
+  const channel: RealtimeChannel = admin.channel('aurora-server-realtime-bridge');
+  for (const table of tables) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table },
+      (payload) => {
+        onChange({
+          table,
+          eventType: payload.eventType as SupabaseRealtimeChange['eventType'],
+          newRow: (payload.new as Record<string, unknown>) || null,
+          oldRow: (payload.old as Record<string, unknown>) || null,
+        });
+      }
+    );
+  }
+
+  channel.subscribe((status, err) => {
+    if (status === 'SUBSCRIBED') {
+      console.log('[SupabaseRealtime] Ponte servidor inscrita em tabelas comunitárias e privadas.');
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      console.error('[SupabaseRealtime] Erro/timeout na ponte servidor:', status, err?.message);
+    }
+  });
+
+  return () => {
+    void admin.removeChannel(channel);
+  };
+}
+
+export async function deleteAuthUserFromSupabase(uid: string): Promise<boolean> {
+  if (!isValidUuid(uid)) return false;
+  const admin = getSupabaseAdmin();
+  if (!admin) return false;
+  try {
+    const { error } = await admin.auth.admin.deleteUser(uid);
+    if (error) {
+      console.error('[SupabaseSync] Erro ao excluir usuário no Auth:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[SupabaseSync] Exceção ao excluir usuário no Auth:', err);
+    return false;
+  }
+}

@@ -1,0 +1,353 @@
+export type SaverType =
+  | 'SILENCE'
+  | 'AFFIRMATIONS'
+  | 'VISUALIZATION'
+  | 'EXERCISE'
+  | 'READING'
+  | 'SCRIBING'
+  | 'CUSTOM';
+
+export type FieeDimension = 'FISICA' | 'INTELECTUAL' | 'EMOCIONAL' | 'ESPIRITUAL';
+
+export type LifeArea =
+  | 'SAUDE'
+  | 'FINANCAS'
+  | 'CARREIRA'
+  | 'RELACIONAMENTOS'
+  | 'MENTALIDADE'
+  | 'ESPIRITUALIDADE';
+
+export type ThemePreset = 'auroral-dark' | 'obsidiana' | 'alvorada-clara' | 'sandalo';
+export type AccentPreset = 'amber' | 'emerald' | 'cobalt' | 'terracotta';
+
+export type WidgetId =
+  | 'nma_wake'
+  | 'savers_progress'
+  | 'challenge_30d'
+  | 'motivational_coach'
+  | 'reading_pace'
+  | 'weekly_consistency';
+
+export type AvatarGender = 'male' | 'female';
+export type AvatarBodyType = 'petite' | 'slim' | 'athletic' | 'executive' | 'curvy' | 'broad';
+export type AvatarFaceShape = 'round' | 'oval' | 'heart' | 'chubby' | 'square' | 'diamond';
+export type AvatarEyeStyle =
+  | 'sparkle'
+  | 'happy'
+  | 'calm'
+  | 'cat'
+  | 'wink'
+  | 'sleepy'
+  | 'starry'
+  | 'almond';
+export type AvatarEyebrowStyle =
+  | 'soft'
+  | 'arched'
+  | 'thick'
+  | 'straight'
+  | 'cheerful'
+  | 'determined';
+export type AvatarNoseStyle = 'button' | 'round' | 'pointed' | 'wide' | 'upturned' | 'minimal';
+export type AvatarEarStyle = 'round' | 'small' | 'pointed' | 'elf' | 'wide' | 'pierced';
+export type AvatarMouthStyle =
+  | 'smile'
+  | 'big_grin'
+  | 'cat_smile'
+  | 'gentle'
+  | 'smirk'
+  | 'open_happy'
+  | 'pout'
+  | 'kiss';
+export type AvatarExpressionLine =
+  | 'none'
+  | 'blush'
+  | 'freckles'
+  | 'rosy_freckles'
+  | 'dimples'
+  | 'laugh_lines'
+  | 'mole'
+  | 'anime_shine';
+export type AvatarHairStyle =
+  | 'short'
+  | 'fade'
+  | 'spiky'
+  | 'side_part'
+  | 'wavy'
+  | 'curly'
+  | 'afro'
+  | 'bob'
+  | 'bun'
+  | 'twin_buns'
+  | 'ponytail'
+  | 'pigtails'
+  | 'long'
+  | 'bald';
+export type AvatarFacialHair =
+  | 'none'
+  | 'stubble'
+  | 'mustache'
+  | 'goatee'
+  | 'anchor'
+  | 'beard'
+  | 'full_fluffy';
+export type AvatarExpression = 'serene' | 'focused' | 'determined' | 'radiant';
+export type AvatarOutfitStyle =
+  | 'executive'
+  | 'athlete'
+  | 'zen'
+  | 'explorer'
+  | 'hoodie'
+  | 'cardigan'
+  | 'varsity'
+  | 'overalls'
+  | 'dress'
+  | 'kimono';
+export type AvatarShoeStyle =
+  | 'sneakers'
+  | 'high_tops'
+  | 'boots'
+  | 'loafers'
+  | 'mary_jane'
+  | 'sandals'
+  | 'barefoot';
+export type AvatarAccessory =
+  | 'none'
+  | 'glasses'
+  | 'round_glasses'
+  | 'sunglasses'
+  | 'headphones'
+  | 'headband'
+  | 'bow'
+  | 'flower'
+  | 'crown'
+  | 'cat_ears'
+  | 'cap'
+  | 'beanie'
+  | 'earrings'
+  | 'scarf'
+  | 'watch';
+export type AvatarAura = 'none' | 'dawn' | 'vital' | 'master' | 'sakura' | 'cosmos';
+
+export interface AvatarConfig {
+  gender?: AvatarGender;
+  bodyType: AvatarBodyType;
+  avatarScale?: number; // 0.82 .. 1.18
+  skinTone: string;
+  faceShape?: AvatarFaceShape;
+  eyeStyle?: AvatarEyeStyle;
+  eyeColor?: string;
+  eyebrowStyle?: AvatarEyebrowStyle;
+  noseStyle?: AvatarNoseStyle;
+  earStyle?: AvatarEarStyle;
+  mouthStyle?: AvatarMouthStyle;
+  expressionLines?: AvatarExpressionLine;
+  hairStyle: AvatarHairStyle;
+  hairColor: string;
+  facialHair: AvatarFacialHair;
+  expression: AvatarExpression;
+  outfit: AvatarOutfitStyle;
+  outfitColor: string;
+  pantsColor?: string;
+  shoeStyle?: AvatarShoeStyle;
+  shoeColor?: string;
+  accessory: AvatarAccessory;
+  accessoryColor?: string;
+  accessory2?: AvatarAccessory;
+  accessory2Color?: string;
+  aura: AvatarAura;
+}
+
+export interface UserPreferences {
+  theme: ThemePreset;
+  accent: AccentPreset;
+  widgets: WidgetId[];
+  routineMode: 'full' | 'six_min';
+  wakeUpTarget: string;
+  reminderEnabled: boolean;
+  reminderTime: string;
+  shareAchievements: boolean;
+  avatarSetupDone?: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  email: string;
+  fullName: string;
+  bio: string;
+  xp: number;
+  streak: number;
+  bestStreak: number;
+  totalCompletedDays: number;
+  totalPagesRead: number;
+  totalJournalEntries: number;
+  avatar: AvatarConfig;
+  preferences: UserPreferences;
+  createdAt: string;
+}
+
+export interface SubtaskItem {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
+export interface MorningTask {
+  id: string;
+  userId: string;
+  title: string;
+  description: string;
+  saverType: SaverType;
+  fiee: FieeDimension;
+  lifeArea: LifeArea;
+  goalId: string | null;
+  durationMinutes: number;
+  sixMinDurationSeconds: number;
+  scheduledTime: string;
+  priority: 'alta' | 'media' | 'essencial';
+  targetMetricLabel: string;
+  targetMetricValue: number;
+  daysOfWeek: number[]; // 0=Dom .. 6=Sab
+  subtasks: SubtaskItem[];
+  sortOrder: number;
+  isDefaultBookTask: boolean;
+  active: boolean;
+}
+
+export interface GoalLevel10 {
+  id: string;
+  userId: string;
+  title: string;
+  lifeArea: LifeArea;
+  currentScore: number; // 1..10
+  targetScore: number; // default 10
+  deepWhy: string;
+  identityCommitment: string;
+  committedAction: string;
+  frequencyLabel: string;
+  targetDate: string;
+  progressPct: number;
+  status: 'active' | 'achieved';
+}
+
+export interface AffirmationItem {
+  id: string;
+  userId: string;
+  lifeArea: LifeArea;
+  whatIWant: string;
+  whyIWantIt: string;
+  whoICommitToBe: string;
+  whatICommitToDo: string;
+  inspiringQuote: string;
+  active: boolean;
+}
+
+export interface DailyLog {
+  date: string; // YYYY-MM-DD
+  completedTaskIds: string[];
+  wakeStepsCompleted: number[]; // indices 1..5
+  nmaScore: number; // 1..6
+  minutesFocused: number;
+  pagesReadToday: number;
+  routineCompleted: boolean;
+}
+
+export interface JournalEntry {
+  id: string;
+  userId: string;
+  date: string; // YYYY-MM-DD
+  gratitude: string;
+  accomplishments: string;
+  improvements: string;
+  commitments: string;
+  dailySynopsis: string;
+  dominantFeeling: string;
+  whatIDid: string;
+  likedMost: string;
+  dislikedMost: string;
+  feelingsNotes: string;
+  privateDiaryText: string;
+  moodScore: number; // 1..10
+  energyScore: number; // 1..10
+  pagesRead: number;
+  bookTitle: string;
+  sharedToFeed: boolean;
+  updatedAt: string;
+}
+
+export interface AchievementMedal {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  tier: 'bronze' | 'prata' | 'ouro' | 'platina';
+  iconName: string;
+  unlockedAt: string | null;
+}
+
+export interface FeedPost {
+  id: string;
+  userId: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar: AvatarConfig;
+  authorLevel: number;
+  authorStreak: number;
+  postType: 'routine_completed' | 'medal_unlocked' | 'journal_milestone' | 'goal_achieved' | 'custom_win';
+  title: string;
+  message: string;
+  badgeLabel: string;
+  likesCount: number;
+  likedByMe: boolean;
+  createdAt: string;
+}
+
+export interface AccountabilityGroup {
+  id: string;
+  name: string;
+  focusArea: string;
+  description: string;
+  wakeUpWindow: string;
+  memberCount: number;
+  joinedByMe: boolean;
+  membersPreview: Array<{
+    id: string;
+    fullName: string;
+    username: string;
+    streak: number;
+    avatar: AvatarConfig;
+  }>;
+}
+
+export interface PublicProfileData {
+  id: string;
+  username: string;
+  fullName: string;
+  bio: string;
+  xp: number;
+  level: number;
+  levelTitle: string;
+  streak: number;
+  bestStreak: number;
+  totalCompletedDays: number;
+  totalPagesRead: number;
+  avatar: AvatarConfig;
+  medals: AchievementMedal[];
+  recentPosts: FeedPost[];
+}
+
+export interface ShareableAchievement {
+  key: string;
+  source: 'profile' | 'tasks';
+  postType: FeedPost['postType'];
+  title: string;
+  message: string;
+  badgeLabel: string;
+  achievedDate: string;
+  monthKey: string;
+  alreadyShared: boolean;
+  medalCode?: string;
+  taskId?: string;
+  goalId?: string;
+}
+

@@ -1,0 +1,6 @@
+{
+  "name": "Aurora Nível 10 — O Milagre da Manhã",
+  "description": "Guia interativo, diário matinal, metas Nível 10 e comunidade em tempo real baseada nos Salvadores de Vida de O Milagre da Manhã.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

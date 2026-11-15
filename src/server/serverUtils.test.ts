@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildDailyLogSupabasePayload,
+  computeRetryDelayMs,
+  createRateLimiter,
+  hasNonUuidKeys,
+  isValidUuid,
+} from './serverUtils';
+
+test('isValidUuid accepts RFC 4122 UUIDs and rejects legacy seed IDs', () => {
+  assert.equal(isValidUuid('00000000-0000-4000-a000-000000000001'), true);
+  assert.equal(isValidUuid('550e8400-e29b-41d4-a716-446655440000'), true);
+  assert.equal(isValidUuid('seed-demo'), false);
+  assert.equal(isValidUuid('post-camila-33'), false);
+  assert.equal(isValidUuid(''), false);
+  assert.equal(isValidUuid(null), false);
+});
+
+test('hasNonUuidKeys detects non-UUID foreign/primary keys while allowing null optional FKs', () => {
+  assert.equal(
+    hasNonUuidKeys(
+      { id: '550e8400-e29b-41d4-a716-446655440000', user_id: 'seed-demo', goal_id: null },
+      ['id', 'user_id'],
+      ['goal_id']
+    ),
+    true
+  );
+  assert.equal(
+    hasNonUuidKeys(
+      {
+        id: '550e8400-e29b-41d4-a716-446655440000',
+        user_id: '550e8400-e29b-41d4-a716-446655440001',
+        goal_id: null,
+      },
+      ['id', 'user_id'],
+      ['goal_id']
+    ),
+    false
+  );
+});
+
+test('createRateLimiter enforces window limits and resets after expiry', () => {
+  const limiter = createRateLimiter({ windowMs: 60_000, maxRequests: 3 });
+  const t0 = 1_000_000;
+
+  assert.equal(limiter.check('1.2.3.4', t0).allowed, true);
+  assert.equal(limiter.check('1.2.3.4', t0 + 1000).remaining, 1);
+  assert.equal(limiter.check('1.2.3.4', t0 + 2000).allowed, true);
+
+  const blocked = limiter.check('1.2.3.4', t0 + 3000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+  assert.ok(blocked.retryAfterSeconds >= 57);
+
+  // Different key stays independent
+  assert.equal(limiter.check('5.6.7.8', t0 + 3000).allowed, true);
+
+  // Window expires cleanly
+  const afterWindow = limiter.check('1.2.3.4', t0 + 61_000);
+  assert.equal(afterWindow.allowed, true);
+  assert.equal(afterWindow.remaining, 2);
+});
+
+test('computeRetryDelayMs applies bounded exponential backoff', () => {
+  assert.equal(computeRetryDelayMs(0, 2000, 30000), 2000);
+  assert.equal(computeRetryDelayMs(1, 2000, 30000), 4000);
+  assert.equal(computeRetryDelayMs(2, 2000, 30000), 8000);
+  assert.equal(computeRetryDelayMs(10, 2000, 30000), 30000);
+});
+
+test('buildDailyLogSupabasePayload always outputs complete normalized daily_logs columns', () => {
+  const payload = buildDailyLogSupabasePayload({
+    userId: '550e8400-e29b-41d4-a716-446655440000',
+    logDate: '2026-11-15',
+    completedTaskIds: ['t1', 't2'],
+    wakeStepsCompleted: [1, 2, 3],
+    nmaScore: 4,
+    minutesFocused: 35,
+    pagesReadToday: 12,
+    routineCompleted: false,
+    updatedAt: '2026-11-15T06:30:00.000Z',
+  });
+
+  assert.deepEqual(payload, {
+    user_id: '550e8400-e29b-41d4-a716-446655440000',
+    log_date: '2026-11-15',
+    completed_task_ids: ['t1', 't2'],
+    wake_steps_completed: [1, 2, 3],
+    nma_score: 4,
+    minutes_focused: 35,
+    pages_read_today: 12,
+    routine_completed: false,
+    updated_at: '2026-11-15T06:30:00.000Z',
+  });
+});
+
+test('computeLocalTimeAtOffset converts UTC timestamp into user local date and HH:MM', async () => {
+  const { computeLocalTimeAtOffset } = await import('./serverUtils');
+  // 2026-11-15T08:35:00Z in Sao Paulo (UTC-3 => getTimezoneOffset = +180) is 05:35 on 2026-11-15
+  const br = computeLocalTimeAtOffset(new Date('2026-11-15T08:35:00.000Z'), 180);
+  assert.deepEqual(br, { hhmm: '05:35', isoDate: '2026-11-15' });
+
+  // Crossing midnight backward (02:10 UTC at UTC-3 = 23:10 previous day)
+  const prevDay = computeLocalTimeAtOffset(new Date('2026-11-15T02:10:00.000Z'), 180);
+  assert.deepEqual(prevDay, { hhmm: '23:10', isoDate: '2026-11-14' });
+});

@@ -1,0 +1,502 @@
+-- ============================================================================
+-- AURORA NÍVEL 10 — SCHEMA COMPLETO IDEMPOTENTE SUPABASE
+-- PostgreSQL + Auth Trigger + RLS + Segurança de E-mail + RPC + Realtime
+-- Baseado em "O Milagre da Manhã" (Hal Elrod)
+-- ============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- 1. Perfis de Usuários (sincronizado com auth.users)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  username text unique not null,
+  email text unique not null,
+  full_name text not null,
+  bio text not null default '',
+  xp integer not null default 0,
+  streak integer not null default 0,
+  best_streak integer not null default 0,
+  total_completed_days integer not null default 0,
+  total_pages_read integer not null default 0,
+  total_journal_entries integer not null default 0,
+  avatar_config jsonb not null default '{}'::jsonb,
+  preferences jsonb not null default '{}'::jsonb,
+  share_achievements boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 2. Metas Nível 10 (por área da vida)
+create table if not exists public.goals_level10 (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null,
+  life_area text not null check (life_area in ('SAUDE','FINANCAS','CARREIRA','RELACIONAMENTOS','MENTALIDADE','ESPIRITUALIDADE')),
+  current_score integer not null default 5 check (current_score between 1 and 10),
+  target_score integer not null default 10 check (target_score between 1 and 10),
+  deep_why text not null default '',
+  identity_commitment text not null default '',
+  committed_action text not null default '',
+  frequency_label text not null default 'Diário',
+  target_date date,
+  progress_pct integer not null default 0 check (progress_pct between 0 and 100),
+  status text not null default 'active' check (status in ('active','achieved')),
+  created_at timestamptz not null default now()
+);
+
+-- 3. Tarefas Matinais (6 Salvadores de Vida + Tarefas Personalizadas)
+create table if not exists public.morning_tasks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  goal_id uuid references public.goals_level10(id) on delete set null,
+  title text not null,
+  description text not null default '',
+  saver_type text not null check (saver_type in ('SILENCE','AFFIRMATIONS','VISUALIZATION','EXERCISE','READING','SCRIBING','CUSTOM')),
+  fiee text not null check (fiee in ('FISICA','INTELECTUAL','EMOCIONAL','ESPIRITUAL')),
+  life_area text not null,
+  duration_minutes integer not null default 10,
+  six_min_duration_seconds integer not null default 60,
+  scheduled_time text not null default '05:30',
+  priority text not null default 'essencial' check (priority in ('essencial','alta','media')),
+  target_metric_label text not null default 'minutos',
+  target_metric_value integer not null default 10,
+  days_of_week jsonb not null default '[0,1,2,3,4,5,6]'::jsonb,
+  subtasks jsonb not null default '[]'::jsonb,
+  sort_order integer not null default 1,
+  is_default_book_task boolean not null default false,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 4. Afirmações Estruturadas (5 Passos de Hal Elrod)
+create table if not exists public.affirmations (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  life_area text not null,
+  what_i_want text not null,
+  why_i_want_it text not null,
+  who_i_commit_to_be text not null,
+  what_i_commit_to_do text not null,
+  inspiring_quote text not null default '',
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 5. Registro Diário de Progresso & NMA (100% Individual)
+create table if not exists public.daily_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  log_date date not null,
+  completed_task_ids jsonb not null default '[]'::jsonb,
+  wake_steps_completed jsonb not null default '[]'::jsonb,
+  nma_score integer not null default 1 check (nma_score between 1 and 6),
+  minutes_focused integer not null default 0,
+  pages_read_today integer not null default 0,
+  routine_completed boolean not null default false,
+  updated_at timestamptz not null default now(),
+  unique(user_id, log_date)
+);
+
+-- 6. Diário Matinal Estruturado + Diário Pessoal Íntimo (100% Privado do Usuário)
+create table if not exists public.journal_entries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  entry_date date not null,
+  gratitude text not null default '',
+  accomplishments text not null default '',
+  improvements text not null default '',
+  commitments text not null default '',
+  daily_synopsis text not null default '',
+  dominant_feeling text not null default '',
+  what_i_did text not null default '',
+  liked_most text not null default '',
+  disliked_most text not null default '',
+  feelings_notes text not null default '',
+  private_diary_text text not null default '',
+  mood_score integer not null default 8 check (mood_score between 1 and 10),
+  energy_score integer not null default 8 check (energy_score between 1 and 10),
+  pages_read integer not null default 0,
+  book_title text not null default '',
+  shared_to_feed boolean not null default false,
+  updated_at timestamptz not null default now(),
+  unique(user_id, entry_date)
+);
+
+-- 5.1. Inscrições Web Push (VAPID · Lembretes mesmo com app fechado)
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  timezone_offset_minutes integer not null default 180,
+  last_sent_date text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.journal_entries add column if not exists dominant_feeling text not null default '';
+alter table public.journal_entries add column if not exists what_i_did text not null default '';
+alter table public.journal_entries add column if not exists liked_most text not null default '';
+alter table public.journal_entries add column if not exists disliked_most text not null default '';
+alter table public.journal_entries add column if not exists feelings_notes text not null default '';
+alter table public.journal_entries add column if not exists private_diary_text text not null default '';
+
+-- 7. Medalhas & Conquistas Desbloqueadas
+create table if not exists public.user_medals (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  medal_code text not null,
+  unlocked_at timestamptz not null default now(),
+  unique(user_id, medal_code)
+);
+
+-- 8. Hub da Comunidade (Opt-in Social Feed estilo Duolingo)
+create table if not exists public.community_posts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  post_type text not null,
+  title text not null,
+  message text not null,
+  badge_label text not null default 'Conquista',
+  likes_count integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.post_likes (
+  post_id uuid not null references public.community_posts(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
+);
+
+-- 9. Grupos de Responsabilização (Accountability Partners)
+create table if not exists public.accountability_groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  focus_area text not null,
+  description text not null,
+  wake_up_window text not null default '05:00 - 06:30',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.group_members (
+  group_id uuid not null references public.accountability_groups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  joined_at timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+
+-- ============================================================================
+-- ÍNDICES DE PERFORMANCE
+-- ============================================================================
+create index if not exists idx_profiles_xp_desc on public.profiles (xp desc);
+create index if not exists idx_goals_user on public.goals_level10 (user_id);
+create index if not exists idx_tasks_user_sort on public.morning_tasks (user_id, sort_order);
+create index if not exists idx_affirmations_user on public.affirmations (user_id);
+create index if not exists idx_daily_logs_user_date on public.daily_logs (user_id, log_date desc);
+create index if not exists idx_journal_user_date on public.journal_entries (user_id, entry_date desc);
+create index if not exists idx_user_medals_user on public.user_medals (user_id);
+create index if not exists idx_community_posts_created on public.community_posts (created_at desc);
+create index if not exists idx_community_posts_user on public.community_posts (user_id, created_at desc);
+create index if not exists idx_group_members_user on public.group_members (user_id);
+create index if not exists idx_push_subs_user on public.push_subscriptions (user_id);
+
+-- ============================================================================
+-- TRIGGERS: updated_at + likes_count + Auto-Criação de Profile em auth.users
+-- ============================================================================
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_daily_logs_updated_at on public.daily_logs;
+create trigger trg_daily_logs_updated_at
+  before update on public.daily_logs
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_journal_entries_updated_at on public.journal_entries;
+create trigger trg_journal_entries_updated_at
+  before update on public.journal_entries
+  for each row execute function public.set_updated_at();
+
+create or replace function public.sync_post_likes_count()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if (tg_op = 'INSERT') then
+    update public.community_posts
+      set likes_count = (select count(*) from public.post_likes where post_id = new.post_id)
+      where id = new.post_id;
+    return new;
+  elsif (tg_op = 'DELETE') then
+    update public.community_posts
+      set likes_count = (select count(*) from public.post_likes where post_id = old.post_id)
+      where id = old.post_id;
+    return old;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_post_likes_sync on public.post_likes;
+create trigger trg_post_likes_sync
+  after insert or delete on public.post_likes
+  for each row execute function public.sync_post_likes_count();
+
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_username text;
+  v_full_name text;
+begin
+  v_username := coalesce(
+    nullif(trim(new.raw_user_meta_data->>'username'), ''),
+    split_part(coalesce(new.email, new.id::text), '@', 1)
+  );
+  v_full_name := coalesce(
+    nullif(trim(new.raw_user_meta_data->>'full_name'), ''),
+    v_username
+  );
+
+  insert into public.profiles (id, username, email, full_name)
+  values (new.id, v_username, coalesce(new.email, new.id::text || '@local.app'), v_full_name)
+  on conflict (id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_auth_user();
+
+-- ============================================================================
+-- VIEW PÚBLICA SEGURA & PROTEÇÃO DA COLUNA EMAIL
+-- ============================================================================
+create or replace view public.public_profiles as
+select
+  id,
+  username,
+  full_name,
+  bio,
+  xp,
+  streak,
+  best_streak,
+  total_completed_days,
+  total_pages_read,
+  total_journal_entries,
+  avatar_config,
+  share_achievements,
+  created_at,
+  updated_at
+from public.profiles;
+
+grant select on public.public_profiles to anon, authenticated;
+
+revoke select on public.profiles from anon, authenticated;
+grant select (
+  id, username, full_name, bio, xp, streak, best_streak,
+  total_completed_days, total_pages_read, total_journal_entries,
+  avatar_config, preferences, share_achievements, created_at, updated_at
+) on public.profiles to authenticated;
+
+-- ============================================================================
+-- RPC ATÔMICA DE CURTIDA ("Incentivar")
+-- ============================================================================
+create or replace function public.toggle_post_like(p_post_id uuid)
+returns table (liked boolean, likes_count integer)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_exists boolean;
+begin
+  if v_uid is null then
+    raise exception 'Usuário não autenticado';
+  end if;
+
+  select exists(
+    select 1 from public.post_likes where post_id = p_post_id and user_id = v_uid
+  ) into v_exists;
+
+  if v_exists then
+    delete from public.post_likes where post_id = p_post_id and user_id = v_uid;
+    liked := false;
+  else
+    insert into public.post_likes (post_id, user_id) values (p_post_id, v_uid)
+    on conflict do nothing;
+    liked := true;
+  end if;
+
+  select cp.likes_count into likes_count
+  from public.community_posts cp
+  where cp.id = p_post_id;
+
+  return next;
+end;
+$$;
+
+grant execute on function public.toggle_post_like(uuid) to authenticated;
+
+-- ============================================================================
+-- ROW LEVEL SECURITY (RLS) — IDEMPOTENTE
+-- ============================================================================
+alter table public.profiles enable row level security;
+alter table public.goals_level10 enable row level security;
+alter table public.morning_tasks enable row level security;
+alter table public.affirmations enable row level security;
+alter table public.daily_logs enable row level security;
+alter table public.journal_entries enable row level security;
+alter table public.user_medals enable row level security;
+alter table public.community_posts enable row level security;
+alter table public.post_likes enable row level security;
+alter table public.accountability_groups enable row level security;
+alter table public.group_members enable row level security;
+alter table public.push_subscriptions enable row level security;
+
+drop policy if exists "Tasks: owner only" on public.morning_tasks;
+create policy "Tasks: owner only" on public.morning_tasks
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Goals: owner only" on public.goals_level10;
+create policy "Goals: owner only" on public.goals_level10
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Affirmations: owner only" on public.affirmations;
+create policy "Affirmations: owner only" on public.affirmations
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Daily logs: owner only" on public.daily_logs;
+create policy "Daily logs: owner only" on public.daily_logs
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Journal: owner only" on public.journal_entries;
+create policy "Journal: owner only" on public.journal_entries
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Push subscriptions: owner only" on public.push_subscriptions;
+create policy "Push subscriptions: owner only" on public.push_subscriptions
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Profiles: readable by authenticated" on public.profiles;
+create policy "Profiles: readable by authenticated" on public.profiles
+  for select using (auth.role() = 'authenticated');
+
+drop policy if exists "Profiles: self update" on public.profiles;
+create policy "Profiles: self update" on public.profiles
+  for update using (auth.uid() = id) with check (auth.uid() = id);
+
+drop policy if exists "Medals: readable" on public.user_medals;
+create policy "Medals: readable" on public.user_medals
+  for select using (auth.role() = 'authenticated');
+
+drop policy if exists "Medals: insert own" on public.user_medals;
+create policy "Medals: insert own" on public.user_medals
+  for insert with check (auth.uid() = user_id);
+
+drop policy if exists "Feed: readable" on public.community_posts;
+create policy "Feed: readable" on public.community_posts
+  for select using (auth.role() = 'authenticated');
+
+drop policy if exists "Feed: insert own when opt-in" on public.community_posts;
+create policy "Feed: insert own when opt-in" on public.community_posts
+  for insert with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.profiles p where p.id = auth.uid() and p.share_achievements = true
+    )
+  );
+
+drop policy if exists "Likes: readable" on public.post_likes;
+create policy "Likes: readable" on public.post_likes
+  for select using (auth.role() = 'authenticated');
+
+drop policy if exists "Likes: manage own" on public.post_likes;
+create policy "Likes: manage own" on public.post_likes
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "Groups: readable" on public.accountability_groups;
+create policy "Groups: readable" on public.accountability_groups
+  for select using (auth.role() = 'authenticated');
+
+drop policy if exists "Group members: readable" on public.group_members;
+create policy "Group members: readable" on public.group_members
+  for select using (auth.role() = 'authenticated');
+
+drop policy if exists "Group members: manage own" on public.group_members;
+create policy "Group members: manage own" on public.group_members
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- ============================================================================
+-- REALTIME PUBLICATION + REPLICA IDENTITY FULL (Comunidade + Multi-Dispositivo)
+-- ============================================================================
+alter table public.community_posts replica identity full;
+alter table public.post_likes replica identity full;
+alter table public.profiles replica identity full;
+alter table public.group_members replica identity full;
+alter table public.user_medals replica identity full;
+alter table public.daily_logs replica identity full;
+alter table public.journal_entries replica identity full;
+alter table public.morning_tasks replica identity full;
+alter table public.goals_level10 replica identity full;
+alter table public.affirmations replica identity full;
+
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'community_posts',
+    'post_likes',
+    'profiles',
+    'group_members',
+    'user_medals',
+    'daily_logs',
+    'journal_entries',
+    'morning_tasks',
+    'goals_level10',
+    'affirmations'
+  ] loop
+    if not exists (
+      select 1
+      from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = tbl
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', tbl);
+    end if;
+  end loop;
+end;
+$$;
+
+-- ============================================================================
+-- GRUPOS INICIAIS DE RESPONSABILIZAÇÃO (Idempotente)
+-- ============================================================================
+insert into public.accountability_groups (id, name, focus_area, description, wake_up_window)
+values
+  ('00000000-0000-4000-a000-000000000001', 'Clube das 5h · Foco & Carreira', 'CARREIRA', 'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.', '05:00 - 06:30'),
+  ('00000000-0000-4000-a000-000000000002', 'Desafio 30 Dias · Nível 10', 'SAUDE', 'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.', '05:30 - 07:30'),
+  ('00000000-0000-4000-a000-000000000003', 'Leitores & Milagre de 6 Minutos', 'MENTALIDADE', 'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.', '06:00 - 08:00')
+on conflict (id) do nothing;

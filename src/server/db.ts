@@ -1,0 +1,1697 @@
+import Database from 'better-sqlite3';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AccountabilityGroup,
+  AchievementMedal,
+  AffirmationItem,
+  AvatarConfig,
+  DailyLog,
+  FeedPost,
+  GoalLevel10,
+  JournalEntry,
+  MorningTask,
+  PublicProfileData,
+  UserPreferences,
+  UserProfile,
+} from '../types/miracle';
+import {
+  DEFAULT_AVATAR,
+  DEFAULT_PREFERENCES,
+  MEDAL_CATALOG,
+  computeLevelFromXp,
+  evaluateUnlockedMedals,
+  getLocalIsoDate,
+} from '../utils/miracleRules';
+import { hashPassword } from './auth';
+import { isValidUuid } from './serverUtils';
+import type {
+  CommunitySupabaseSnapshot,
+  HydratedSupabaseUser,
+  PublicProfileSnapshot,
+} from './supabaseAdapter';
+import {
+  buildDefaultAffirmation,
+  buildDefaultBookTasks,
+  buildDefaultGoal,
+} from './seedDefaults';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const DB_PATH = path.join(DATA_DIR, 'miracle.db');
+export const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+export function initDatabase(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      bio TEXT NOT NULL DEFAULT '',
+      xp INTEGER NOT NULL DEFAULT 0,
+      streak INTEGER NOT NULL DEFAULT 0,
+      best_streak INTEGER NOT NULL DEFAULT 0,
+      total_completed_days INTEGER NOT NULL DEFAULT 0,
+      total_pages_read INTEGER NOT NULL DEFAULT 0,
+      total_journal_entries INTEGER NOT NULL DEFAULT 0,
+      avatar_json TEXT NOT NULL,
+      preferences_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS goals_level10 (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      life_area TEXT NOT NULL,
+      current_score INTEGER NOT NULL DEFAULT 5,
+      target_score INTEGER NOT NULL DEFAULT 10,
+      deep_why TEXT NOT NULL DEFAULT '',
+      identity_commitment TEXT NOT NULL DEFAULT '',
+      committed_action TEXT NOT NULL DEFAULT '',
+      frequency_label TEXT NOT NULL DEFAULT 'Diário',
+      target_date TEXT NOT NULL,
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active'
+    );
+
+    CREATE TABLE IF NOT EXISTS morning_tasks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      goal_id TEXT REFERENCES goals_level10(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      saver_type TEXT NOT NULL,
+      fiee TEXT NOT NULL,
+      life_area TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL DEFAULT 10,
+      six_min_duration_seconds INTEGER NOT NULL DEFAULT 60,
+      scheduled_time TEXT NOT NULL DEFAULT '05:30',
+      priority TEXT NOT NULL DEFAULT 'essencial',
+      target_metric_label TEXT NOT NULL DEFAULT 'minutos',
+      target_metric_value INTEGER NOT NULL DEFAULT 10,
+      days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+      subtasks_json TEXT NOT NULL DEFAULT '[]',
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      is_default_book_task INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS affirmations (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      life_area TEXT NOT NULL,
+      what_i_want TEXT NOT NULL,
+      why_i_want_it TEXT NOT NULL,
+      who_i_commit_to_be TEXT NOT NULL,
+      what_i_commit_to_do TEXT NOT NULL,
+      inspiring_quote TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      log_date TEXT NOT NULL,
+      completed_task_ids_json TEXT NOT NULL DEFAULT '[]',
+      wake_steps_json TEXT NOT NULL DEFAULT '[]',
+      nma_score INTEGER NOT NULL DEFAULT 1,
+      minutes_focused INTEGER NOT NULL DEFAULT 0,
+      pages_read_today INTEGER NOT NULL DEFAULT 0,
+      routine_completed INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(user_id, log_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS journal_entries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      entry_date TEXT NOT NULL,
+      gratitude TEXT NOT NULL DEFAULT '',
+      accomplishments TEXT NOT NULL DEFAULT '',
+      improvements TEXT NOT NULL DEFAULT '',
+      commitments TEXT NOT NULL DEFAULT '',
+      daily_synopsis TEXT NOT NULL DEFAULT '',
+      dominant_feeling TEXT NOT NULL DEFAULT '',
+      what_i_did TEXT NOT NULL DEFAULT '',
+      liked_most TEXT NOT NULL DEFAULT '',
+      disliked_most TEXT NOT NULL DEFAULT '',
+      feelings_notes TEXT NOT NULL DEFAULT '',
+      private_diary_text TEXT NOT NULL DEFAULT '',
+      mood_score INTEGER NOT NULL DEFAULT 8,
+      energy_score INTEGER NOT NULL DEFAULT 8,
+      pages_read INTEGER NOT NULL DEFAULT 0,
+      book_title TEXT NOT NULL DEFAULT '',
+      shared_to_feed INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, entry_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_medals (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      medal_code TEXT NOT NULL,
+      unlocked_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, medal_code)
+    );
+
+    CREATE TABLE IF NOT EXISTS community_posts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      post_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      badge_label TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS post_likes (
+      post_id TEXT NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (post_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS accountability_groups (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      focus_area TEXT NOT NULL,
+      description TEXT NOT NULL,
+      wake_up_window TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS group_members (
+      group_id TEXT NOT NULL REFERENCES accountability_groups(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      joined_at TEXT NOT NULL,
+      PRIMARY KEY (group_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint TEXT UNIQUE NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      timezone_offset_minutes INTEGER NOT NULL DEFAULT 180,
+      last_sent_date TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+
+  seedCommunityIfEmpty();
+  ensureSeedGenderAndUuidConsistency();
+}
+
+function ensureSeedGenderAndUuidConsistency(): void {
+  // Safe idempotent migration for pre-existing local SQLite databases
+  for (const id of ['seed-marina', 'seed-camila']) {
+    const row = db.prepare('SELECT avatar_json FROM users WHERE id = ?').get(id) as
+      | { avatar_json: string }
+      | undefined;
+    if (row) {
+      const av = JSON.parse(row.avatar_json || '{}') as Record<string, unknown>;
+      if (av.gender !== 'female') {
+        av.gender = 'female';
+        db.prepare('UPDATE users SET avatar_json = ? WHERE id = ?').run(JSON.stringify(av), id);
+      }
+    }
+  }
+
+  // Migrate legacy non-UUID accountability group IDs if a pre-existing SQLite DB has them
+  const legacyMap: Array<[string, string]> = [
+    ['grp-5am-club', '00000000-0000-4000-a000-000000000001'],
+    ['grp-30d-challenge', '00000000-0000-4000-a000-000000000002'],
+    ['grp-6min-readers', '00000000-0000-4000-a000-000000000003'],
+  ];
+
+  const migrateGroups = db.transaction(() => {
+    for (const [legacyId, uuidId] of legacyMap) {
+      const legacyRow = db
+        .prepare('SELECT name, focus_area, description, wake_up_window FROM accountability_groups WHERE id = ?')
+        .get(legacyId) as
+        | { name: string; focus_area: string; description: string; wake_up_window: string }
+        | undefined;
+      if (!legacyRow) continue;
+
+      db.prepare(
+        'INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window) VALUES (?, ?, ?, ?, ?)'
+      ).run(uuidId, legacyRow.name, legacyRow.focus_area, legacyRow.description, legacyRow.wake_up_window);
+
+      db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) SELECT ?, user_id, joined_at FROM group_members WHERE group_id = ?').run(
+        uuidId,
+        legacyId
+      );
+      db.prepare('DELETE FROM group_members WHERE group_id = ?').run(legacyId);
+      db.prepare('DELETE FROM accountability_groups WHERE id = ?').run(legacyId);
+    }
+  });
+  migrateGroups();
+
+  const journalCols = new Set(
+    (db.prepare('PRAGMA table_info(journal_entries)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  const newJournalCols = [
+    'dominant_feeling',
+    'what_i_did',
+    'liked_most',
+    'disliked_most',
+    'feelings_notes',
+    'private_diary_text',
+  ];
+  for (const col of newJournalCols) {
+    if (!journalCols.has(col)) {
+      db.exec(`ALTER TABLE journal_entries ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
+}
+
+export function createUserStarterData(userId: string): {
+  goal: GoalLevel10;
+  tasks: MorningTask[];
+  affirmation: AffirmationItem;
+} {
+  const goalId = crypto.randomUUID();
+  const goalBase = buildDefaultGoal(userId);
+  const goal: GoalLevel10 = { id: goalId, ...goalBase };
+  db.prepare(`
+    INSERT INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    goal.id,
+    goal.userId,
+    goal.title,
+    goal.lifeArea,
+    goal.currentScore,
+    goal.targetScore,
+    goal.deepWhy,
+    goal.identityCommitment,
+    goal.committedAction,
+    goal.frequencyLabel,
+    goal.targetDate,
+    goal.progressPct,
+    goal.status
+  );
+
+  const tasksBase = buildDefaultBookTasks(userId, goalId);
+  const tasks: MorningTask[] = tasksBase.map((t) => ({ id: crypto.randomUUID(), ...t }));
+  const insertTask = db.prepare(`
+    INSERT INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const t of tasks) {
+    insertTask.run(
+      t.id,
+      t.userId,
+      t.goalId,
+      t.title,
+      t.description,
+      t.saverType,
+      t.fiee,
+      t.lifeArea,
+      t.durationMinutes,
+      t.sixMinDurationSeconds,
+      t.scheduledTime,
+      t.priority,
+      t.targetMetricLabel,
+      t.targetMetricValue,
+      JSON.stringify(t.daysOfWeek),
+      JSON.stringify(t.subtasks),
+      t.sortOrder,
+      t.isDefaultBookTask ? 1 : 0,
+      t.active ? 1 : 0
+    );
+  }
+
+  const affBase = buildDefaultAffirmation(userId);
+  const affirmation: AffirmationItem = { id: crypto.randomUUID(), ...affBase };
+  db.prepare(`
+    INSERT INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    affirmation.id,
+    affirmation.userId,
+    affirmation.lifeArea,
+    affirmation.whatIWant,
+    affirmation.whyIWantIt,
+    affirmation.whoICommitToBe,
+    affirmation.whatICommitToDo,
+    affirmation.inspiringQuote,
+    affirmation.active ? 1 : 0
+  );
+
+  return { goal, tasks, affirmation };
+}
+
+function seedCommunityIfEmpty(): void {
+  const countRow = db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number };
+  if (countRow.c > 0) return;
+
+  const now = new Date();
+  const demoPassHash = hashPassword('aurora123');
+
+  const seedUsers: Array<{
+    id: string;
+    username: string;
+    email: string;
+    fullName: string;
+    bio: string;
+    xp: number;
+    streak: number;
+    bestStreak: number;
+    totalCompletedDays: number;
+    totalPagesRead: number;
+    totalJournalEntries: number;
+    avatar: AvatarConfig;
+    medals: string[];
+  }> = [
+    {
+      id: 'seed-marina',
+      username: 'marina.nivel10',
+      email: 'marina@auroranivel10.app',
+      fullName: 'Marina Vasconcelos',
+      bio: 'Arquiteta de produto · Fase 3 Irrefreável no Desafio de 30 Dias. Acordando às 05:20 com foco em clareza e leitura.',
+      xp: 1680,
+      streak: 24,
+      bestStreak: 24,
+      totalCompletedDays: 24,
+      totalPagesRead: 240,
+      totalJournalEntries: 22,
+      avatar: {
+        gender: 'female',
+        bodyType: 'slim',
+        skinTone: '#F5D0B5',
+        hairStyle: 'bun',
+        hairColor: '#3B2314',
+        facialHair: 'none',
+        expression: 'radiant',
+        outfit: 'executive',
+        outfitColor: '#0F766E',
+        accessory: 'glasses',
+        aura: 'vital',
+      },
+      medals: ['FIRST_DAWN', 'NO_SNOOZE', 'PHASE_1_10D', 'PHASE_2_20D', 'READER_100P', 'SCRIBE_7', 'TRIBE_MENTOR'],
+    },
+    {
+      id: 'seed-rafael',
+      username: 'rafael.mendes',
+      email: 'rafael@auroranivel10.app',
+      fullName: 'Rafael Mendes',
+      bio: 'Engenheiro & corredor matinal · Substituí a soneca por 20min de corrida e diário de gratidão antes das 7h.',
+      xp: 1120,
+      streak: 14,
+      bestStreak: 16,
+      totalCompletedDays: 16,
+      totalPagesRead: 145,
+      totalJournalEntries: 15,
+      avatar: {
+        gender: 'male',
+        bodyType: 'athletic',
+        skinTone: '#C6865C',
+        hairStyle: 'fade',
+        hairColor: '#111827',
+        facialHair: 'stubble',
+        expression: 'radiant',
+        outfit: 'athlete',
+        outfitColor: '#D97706',
+        accessory: 'headband',
+        aura: 'dawn',
+      },
+      medals: ['FIRST_DAWN', 'NO_SNOOZE', 'PHASE_1_10D', 'READER_100P', 'SCRIBE_7', 'TRIBE_MENTOR'],
+    },
+    {
+      id: 'seed-camila',
+      username: 'camila.nogueira',
+      email: 'camila@auroranivel10.app',
+      fullName: 'Camila Nogueira',
+      bio: 'Médica residente · Usando o Milagre da Manhã de 6 Minutos nos dias de plantão para manter o eixo F.I.E.E.',
+      xp: 2350,
+      streak: 33,
+      bestStreak: 33,
+      totalCompletedDays: 33,
+      totalPagesRead: 310,
+      totalJournalEntries: 30,
+      avatar: {
+        gender: 'female',
+        bodyType: 'executive',
+        skinTone: '#D9A077',
+        hairStyle: 'wavy',
+        hairColor: '#1F1B18',
+        facialHair: 'none',
+        expression: 'radiant',
+        outfit: 'zen',
+        outfitColor: '#2563EB',
+        accessory: 'watch',
+        aura: 'master',
+      },
+      medals: [
+        'FIRST_DAWN',
+        'NO_SNOOZE',
+        'PHASE_1_10D',
+        'PHASE_2_20D',
+        'UNSTOPPABLE_30D',
+        'READER_100P',
+        'SCRIBE_7',
+        'TRIBE_MENTOR',
+      ],
+    },
+    {
+      id: 'seed-demo',
+      username: 'alex.despertar',
+      email: 'alex@auroranivel10.app',
+      fullName: 'Alexandro Costa',
+      bio: 'Empreendedor · Construindo meu hábito matinal de 30 dias com os 6 Salvadores de Vida antes das 8h.',
+      xp: 480,
+      streak: 5,
+      bestStreak: 7,
+      totalCompletedDays: 7,
+      totalPagesRead: 68,
+      totalJournalEntries: 5,
+      avatar: { ...DEFAULT_AVATAR },
+      medals: ['FIRST_DAWN', 'NO_SNOOZE', 'TRIBE_MENTOR'],
+    },
+  ];
+
+  const insertUser = db.prepare(`
+    INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const u of seedUsers) {
+    insertUser.run(
+      u.id,
+      u.username,
+      u.email,
+      demoPassHash,
+      u.fullName,
+      u.bio,
+      u.xp,
+      u.streak,
+      u.bestStreak,
+      u.totalCompletedDays,
+      u.totalPagesRead,
+      u.totalJournalEntries,
+      JSON.stringify(u.avatar),
+      JSON.stringify(DEFAULT_PREFERENCES),
+      now.toISOString()
+    );
+    createUserStarterData(u.id);
+    for (const code of u.medals) {
+      db.prepare('INSERT INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)').run(
+        u.id,
+        code,
+        now.toISOString()
+      );
+    }
+  }
+
+  // Seed 6 days of history for demo account alex@auroranivel10.app so charts & calendar feel alive immediately
+  const demoTasks = db
+    .prepare('SELECT id FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC')
+    .all('seed-demo') as Array<{ id: string }>;
+  const demoTaskIds = demoTasks.map((t) => t.id);
+
+  for (let offset = 6; offset >= 1; offset--) {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - offset);
+    const iso = getLocalIsoDate(dt);
+    const isPartial = offset === 3;
+    const completed = isPartial ? demoTaskIds.slice(0, 4) : demoTaskIds;
+    db.prepare(`
+      INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      crypto.randomUUID(),
+      'seed-demo',
+      iso,
+      JSON.stringify(completed),
+      JSON.stringify([1, 2, 3, 4, 5]),
+      6,
+      isPartial ? 35 : 60,
+      10,
+      isPartial ? 0 : 1
+    );
+
+    if (offset !== 3) {
+      db.prepare(`
+        INSERT INTO journal_entries (
+          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+          book_title, shared_to_feed, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        crypto.randomUUID(),
+        'seed-demo',
+        iso,
+        'Pelo silêncio antes das 6h e pela clareza para conduzir meus projetos sem pressa.',
+        'Mantive o celular fora do quarto e concluí a leitura de 10 páginas sem interrupções.',
+        'Iniciar os exercícios imediatamente após a visualização sem checar mensagens.',
+        'Revisar minhas afirmações em voz alta com postura ereta e foco total.',
+        `Dia ${7 - offset} do desafio: energia elevada e mente centrada desde o primeiro copo de água.`,
+        'Sereno',
+        'Realizei os 6 Salvadores logo cedo, foquei no trabalho profundo pela manhã e caminhei no fim da tarde.',
+        'Ler 10 páginas em silêncio tomando café sem olhar o celular.',
+        'Me distraí por alguns minutos com notificações após o almoço.',
+        'Senti paz e firmeza nas decisões importantes do dia.',
+        'Espaço reservado para minhas reflexões íntimas: percebo que quando cuido da minha primeira hora, todo o resto do dia flui com leveza.',
+        8,
+        9,
+        10,
+        'O Milagre da Manhã — Hal Elrod',
+        0,
+        dt.toISOString()
+      );
+    }
+  }
+
+  // Seed Accountability Groups (deterministic UUIDs matching supabase/schema.sql)
+  const groups = [
+    {
+      id: '00000000-0000-4000-a000-000000000001',
+      name: 'Clube das 5h · Foco & Carreira',
+      focusArea: 'CARREIRA',
+      description:
+        'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.',
+      wakeUpWindow: '05:00 - 06:30',
+    },
+    {
+      id: '00000000-0000-4000-a000-000000000002',
+      name: 'Desafio 30 Dias · Nível 10',
+      focusArea: 'SAUDE',
+      description:
+        'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.',
+      wakeUpWindow: '05:30 - 07:30',
+    },
+    {
+      id: '00000000-0000-4000-a000-000000000003',
+      name: 'Leitores & Milagre de 6 Minutos',
+      focusArea: 'MENTALIDADE',
+      description:
+        'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.',
+      wakeUpWindow: '06:00 - 08:00',
+    },
+  ];
+  for (const g of groups) {
+    db.prepare(
+      'INSERT INTO accountability_groups (id, name, focus_area, description, wake_up_window) VALUES (?, ?, ?, ?, ?)'
+    ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+  }
+
+  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
+    '00000000-0000-4000-a000-000000000001',
+    'seed-marina',
+    now.toISOString()
+  );
+  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
+    '00000000-0000-4000-a000-000000000001',
+    'seed-demo',
+    now.toISOString()
+  );
+  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
+    '00000000-0000-4000-a000-000000000002',
+    'seed-rafael',
+    now.toISOString()
+  );
+  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
+    '00000000-0000-4000-a000-000000000002',
+    'seed-camila',
+    now.toISOString()
+  );
+
+  // Seed Community Feed Posts
+  const feedSeeds = [
+    {
+      id: 'post-camila-33',
+      userId: 'seed-camila',
+      postType: 'medal_unlocked',
+      title: 'Conquistou a medalha Irrefreável Nível 10',
+      message:
+        '33 dias consecutivos! Mesmo após plantões longos, a versão de 6 minutos salvou minha consistência.',
+      badgeLabel: 'Platina · 30+ Dias',
+      minutesAgo: 38,
+    },
+    {
+      id: 'post-marina-24',
+      userId: 'seed-marina',
+      postType: 'routine_completed',
+      title: 'Completou todos os 6 Salvadores antes das 06:30',
+      message:
+        'Fase 3 Irrefreável em andamento. 15 páginas lidas hoje e NMA 6/6 sem tocar no botão soneca.',
+      badgeLabel: 'Ofensiva 24d',
+      minutesAgo: 95,
+    },
+    {
+      id: 'post-rafael-14',
+      userId: 'seed-rafael',
+      postType: 'custom_win',
+      title: 'Superou a Fase 1 (Insuportável) e avançou na corrida matinal',
+      message:
+        'Deixar o tênis ao lado da água na noite anterior reduziu minha resistência ao acordar a zero.',
+      badgeLabel: 'NMA 6/6',
+      minutesAgo: 210,
+    },
+  ];
+  for (const p of feedSeeds) {
+    const ts = new Date(Date.now() - p.minutesAgo * 60000).toISOString();
+    db.prepare(
+      'INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(p.id, p.userId, p.postType, p.title, p.message, p.badgeLabel, ts);
+  }
+  db.prepare('INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)').run(
+    'post-camila-33',
+    'seed-marina',
+    now.toISOString()
+  );
+  db.prepare('INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)').run(
+    'post-camila-33',
+    'seed-rafael',
+    now.toISOString()
+  );
+  db.prepare('INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)').run(
+    'post-marina-24',
+    'seed-camila',
+    now.toISOString()
+  );
+}
+
+export function mapUserRow(row: Record<string, unknown>): UserProfile {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    email: String(row.email),
+    fullName: String(row.full_name),
+    bio: String(row.bio ?? ''),
+    xp: Number(row.xp ?? 0),
+    streak: Number(row.streak ?? 0),
+    bestStreak: Number(row.best_streak ?? 0),
+    totalCompletedDays: Number(row.total_completed_days ?? 0),
+    totalPagesRead: Number(row.total_pages_read ?? 0),
+    totalJournalEntries: Number(row.total_journal_entries ?? 0),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || '{}')) },
+    preferences: { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || '{}')) },
+    createdAt: String(row.created_at),
+  };
+}
+
+export function getUserMedals(userId: string): AchievementMedal[] {
+  const rows = db
+    .prepare('SELECT medal_code, unlocked_at FROM user_medals WHERE user_id = ?')
+    .all(userId) as Array<{ medal_code: string; unlocked_at: string }>;
+  const map = new Map(rows.map((r) => [r.medal_code, r.unlocked_at]));
+  return MEDAL_CATALOG.map((m) => ({
+    ...m,
+    unlockedAt: map.get(m.code) ?? null,
+  }));
+}
+
+export function syncUserMedals(userId: string): string[] {
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!userRow) return [];
+  const user = mapUserRow(userRow);
+  const maxNmaRow = db
+    .prepare('SELECT COALESCE(MAX(nma_score), 1) as m FROM daily_logs WHERE user_id = ?')
+    .get(userId) as { m: number };
+  const groupCountRow = db
+    .prepare('SELECT COUNT(*) as c FROM group_members WHERE user_id = ?')
+    .get(userId) as { c: number };
+  const postCountRow = db
+    .prepare('SELECT COUNT(*) as c FROM community_posts WHERE user_id = ?')
+    .get(userId) as { c: number };
+
+  const shouldHave = evaluateUnlockedMedals({
+    totalCompletedDays: user.totalCompletedDays,
+    bestStreak: user.bestStreak,
+    maxNmaScore: maxNmaRow.m,
+    totalPagesRead: user.totalPagesRead,
+    totalJournalEntries: user.totalJournalEntries,
+    hasSharedOrJoinedGroup: groupCountRow.c > 0 || postCountRow.c > 0,
+  });
+
+  const existing = new Set(
+    (
+      db.prepare('SELECT medal_code FROM user_medals WHERE user_id = ?').all(userId) as Array<{
+        medal_code: string;
+      }>
+    ).map((r) => r.medal_code)
+  );
+
+  const newlyUnlocked: string[] = [];
+  const now = new Date().toISOString();
+  for (const code of shouldHave) {
+    if (!existing.has(code)) {
+      db.prepare('INSERT INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)').run(
+        userId,
+        code,
+        now
+      );
+      newlyUnlocked.push(code);
+    }
+  }
+  return newlyUnlocked;
+}
+
+export function getUserWorkspace(userId: string): {
+  user: UserProfile;
+  tasks: MorningTask[];
+  goals: GoalLevel10[];
+  affirmations: AffirmationItem[];
+  logs: DailyLog[];
+  journals: JournalEntry[];
+  medals: AchievementMedal[];
+} | null {
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!userRow) return null;
+
+  const user = mapUserRow(userRow);
+  const taskRows = db
+    .prepare('SELECT * FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC, rowid ASC')
+    .all(userId) as Array<Record<string, unknown>>;
+  const tasks: MorningTask[] = taskRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    goalId: r.goal_id ? String(r.goal_id) : null,
+    title: String(r.title),
+    description: String(r.description),
+    saverType: r.saver_type as MorningTask['saverType'],
+    fiee: r.fiee as MorningTask['fiee'],
+    lifeArea: r.life_area as MorningTask['lifeArea'],
+    durationMinutes: Number(r.duration_minutes),
+    sixMinDurationSeconds: Number(r.six_min_duration_seconds),
+    scheduledTime: String(r.scheduled_time),
+    priority: r.priority as MorningTask['priority'],
+    targetMetricLabel: String(r.target_metric_label),
+    targetMetricValue: Number(r.target_metric_value),
+    daysOfWeek: JSON.parse(String(r.days_of_week_json || '[0,1,2,3,4,5,6]')),
+    subtasks: JSON.parse(String(r.subtasks_json || '[]')),
+    sortOrder: Number(r.sort_order),
+    isDefaultBookTask: Boolean(r.is_default_book_task),
+    active: Boolean(r.active),
+  }));
+
+  const goalRows = db
+    .prepare('SELECT * FROM goals_level10 WHERE user_id = ? ORDER BY rowid DESC')
+    .all(userId) as Array<Record<string, unknown>>;
+  const goals: GoalLevel10[] = goalRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    title: String(r.title),
+    lifeArea: r.life_area as GoalLevel10['lifeArea'],
+    currentScore: Number(r.current_score),
+    targetScore: Number(r.target_score),
+    deepWhy: String(r.deep_why),
+    identityCommitment: String(r.identity_commitment),
+    committedAction: String(r.committed_action),
+    frequencyLabel: String(r.frequency_label),
+    targetDate: String(r.target_date),
+    progressPct: Number(r.progress_pct),
+    status: r.status as GoalLevel10['status'],
+  }));
+
+  const affRows = db
+    .prepare('SELECT * FROM affirmations WHERE user_id = ? ORDER BY rowid DESC')
+    .all(userId) as Array<Record<string, unknown>>;
+  const affirmations: AffirmationItem[] = affRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    lifeArea: r.life_area as AffirmationItem['lifeArea'],
+    whatIWant: String(r.what_i_want),
+    whyIWantIt: String(r.why_i_want_it),
+    whoICommitToBe: String(r.who_i_commit_to_be),
+    whatICommitToDo: String(r.what_i_commit_to_do),
+    inspiringQuote: String(r.inspiring_quote),
+    active: Boolean(r.active),
+  }));
+
+  const logRows = db
+    .prepare('SELECT * FROM daily_logs WHERE user_id = ? ORDER BY log_date DESC LIMIT 365')
+    .all(userId) as Array<Record<string, unknown>>;
+  const logs: DailyLog[] = logRows.map((r) => ({
+    date: String(r.log_date),
+    completedTaskIds: JSON.parse(String(r.completed_task_ids_json || '[]')),
+    wakeStepsCompleted: JSON.parse(String(r.wake_steps_json || '[]')),
+    nmaScore: Number(r.nma_score ?? 1),
+    minutesFocused: Number(r.minutes_focused ?? 0),
+    pagesReadToday: Number(r.pages_read_today ?? 0),
+    routineCompleted: Boolean(r.routine_completed),
+  }));
+
+  const journalRows = db
+    .prepare('SELECT * FROM journal_entries WHERE user_id = ? ORDER BY entry_date DESC LIMIT 365')
+    .all(userId) as Array<Record<string, unknown>>;
+  const journals: JournalEntry[] = journalRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    date: String(r.entry_date),
+    gratitude: String(r.gratitude ?? ''),
+    accomplishments: String(r.accomplishments ?? ''),
+    improvements: String(r.improvements ?? ''),
+    commitments: String(r.commitments ?? ''),
+    dailySynopsis: String(r.daily_synopsis ?? ''),
+    dominantFeeling: String(r.dominant_feeling ?? ''),
+    whatIDid: String(r.what_i_did ?? ''),
+    likedMost: String(r.liked_most ?? ''),
+    dislikedMost: String(r.disliked_most ?? ''),
+    feelingsNotes: String(r.feelings_notes ?? ''),
+    privateDiaryText: String(r.private_diary_text ?? ''),
+    moodScore: Number(r.mood_score),
+    energyScore: Number(r.energy_score),
+    pagesRead: Number(r.pages_read),
+    bookTitle: String(r.book_title),
+    sharedToFeed: Boolean(r.shared_to_feed),
+    updatedAt: String(r.updated_at),
+  }));
+
+  const medals = getUserMedals(userId);
+  return { user, tasks, goals, affirmations, logs, journals, medals };
+}
+
+export function getUserHistoryRange(
+  userId: string,
+  startDate: string,
+  endDate: string
+): { logs: DailyLog[]; journals: JournalEntry[] } {
+  const logRows = db
+    .prepare(
+      'SELECT * FROM daily_logs WHERE user_id = ? AND log_date >= ? AND log_date <= ? ORDER BY log_date DESC'
+    )
+    .all(userId, startDate, endDate) as Array<Record<string, unknown>>;
+
+  const journalRows = db
+    .prepare(
+      'SELECT * FROM journal_entries WHERE user_id = ? AND entry_date >= ? AND entry_date <= ? ORDER BY entry_date DESC'
+    )
+    .all(userId, startDate, endDate) as Array<Record<string, unknown>>;
+
+  return {
+    logs: logRows.map((r) => ({
+      date: String(r.log_date),
+      completedTaskIds: JSON.parse(String(r.completed_task_ids_json || '[]')),
+      wakeStepsCompleted: JSON.parse(String(r.wake_steps_json || '[]')),
+      nmaScore: Number(r.nma_score ?? 1),
+      minutesFocused: Number(r.minutes_focused ?? 0),
+      pagesReadToday: Number(r.pages_read_today ?? 0),
+      routineCompleted: Boolean(r.routine_completed),
+    })),
+    journals: journalRows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      date: String(r.entry_date),
+      gratitude: String(r.gratitude ?? ''),
+      accomplishments: String(r.accomplishments ?? ''),
+      improvements: String(r.improvements ?? ''),
+      commitments: String(r.commitments ?? ''),
+      dailySynopsis: String(r.daily_synopsis ?? ''),
+      dominantFeeling: String(r.dominant_feeling ?? ''),
+      whatIDid: String(r.what_i_did ?? ''),
+      likedMost: String(r.liked_most ?? ''),
+      dislikedMost: String(r.disliked_most ?? ''),
+      feelingsNotes: String(r.feelings_notes ?? ''),
+      privateDiaryText: String(r.private_diary_text ?? ''),
+      moodScore: Number(r.mood_score),
+      energyScore: Number(r.energy_score),
+      pagesRead: Number(r.pages_read),
+      bookTitle: String(r.book_title),
+      sharedToFeed: Boolean(r.shared_to_feed),
+      updatedAt: String(r.updated_at),
+    })),
+  };
+}
+
+export function mergeUserHistoryRangeIntoSqlite(
+  userId: string,
+  logs: DailyLog[],
+  journals: JournalEntry[]
+): void {
+  const tx = db.transaction(() => {
+    for (const l of logs) {
+      db.prepare(`
+        INSERT OR REPLACE INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
+        VALUES (
+          COALESCE((SELECT id FROM daily_logs WHERE user_id = ? AND log_date = ?), ?),
+          ?, ?, ?, ?, ?, ?, ?, ?
+        )
+      `).run(
+        userId,
+        l.date,
+        crypto.randomUUID(),
+        userId,
+        l.date,
+        JSON.stringify(l.completedTaskIds),
+        JSON.stringify(l.wakeStepsCompleted),
+        l.nmaScore,
+        l.minutesFocused,
+        l.pagesReadToday,
+        l.routineCompleted ? 1 : 0
+      );
+    }
+
+    for (const j of journals) {
+      db.prepare(`
+        INSERT OR REPLACE INTO journal_entries (
+          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+          book_title, shared_to_feed, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        j.id,
+        userId,
+        j.date,
+        j.gratitude,
+        j.accomplishments,
+        j.improvements,
+        j.commitments,
+        j.dailySynopsis,
+        j.dominantFeeling ?? '',
+        j.whatIDid ?? '',
+        j.likedMost ?? '',
+        j.dislikedMost ?? '',
+        j.feelingsNotes ?? '',
+        j.privateDiaryText ?? '',
+        j.moodScore,
+        j.energyScore,
+        j.pagesRead,
+        j.bookTitle,
+        j.sharedToFeed ? 1 : 0,
+        j.updatedAt
+      );
+    }
+  });
+  tx();
+}
+
+export function getCommunityFeed(viewerUserId: string, limit = 40, before?: string): FeedPost[] {
+  const safeLimit = Math.min(60, Math.max(1, limit));
+  const query = before
+    ? `
+      SELECT
+        p.id, p.user_id, p.post_type, p.title, p.message, p.badge_label, p.created_at,
+        u.full_name, u.username, u.avatar_json, u.xp, u.streak,
+        (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
+        (SELECT COUNT(*) FROM post_likes pl2 WHERE pl2.post_id = p.id AND pl2.user_id = ?) as liked_by_me
+      FROM community_posts p
+      JOIN users u ON u.id = p.user_id
+      WHERE p.created_at < ?
+      ORDER BY p.created_at DESC
+      LIMIT ?
+    `
+    : `
+      SELECT
+        p.id, p.user_id, p.post_type, p.title, p.message, p.badge_label, p.created_at,
+        u.full_name, u.username, u.avatar_json, u.xp, u.streak,
+        (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
+        (SELECT COUNT(*) FROM post_likes pl2 WHERE pl2.post_id = p.id AND pl2.user_id = ?) as liked_by_me
+      FROM community_posts p
+      JOIN users u ON u.id = p.user_id
+      ORDER BY p.created_at DESC
+      LIMIT ?
+    `;
+
+  const rows = (
+    before
+      ? db.prepare(query).all(viewerUserId, before, safeLimit)
+      : db.prepare(query).all(viewerUserId, safeLimit)
+  ) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    authorName: String(r.full_name),
+    authorUsername: String(r.username),
+    authorAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+    authorLevel: computeLevelFromXp(Number(r.xp ?? 0)).level,
+    authorStreak: Number(r.streak ?? 0),
+    postType: r.post_type as FeedPost['postType'],
+    title: String(r.title),
+    message: String(r.message),
+    badgeLabel: String(r.badge_label),
+    likesCount: Number(r.likes_count ?? 0),
+    likedByMe: Number(r.liked_by_me ?? 0) > 0,
+    createdAt: String(r.created_at),
+  }));
+}
+
+export function getLeaderboard(limit = 10): Array<{
+  id: string;
+  fullName: string;
+  username: string;
+  xp: number;
+  level: number;
+  streak: number;
+  totalCompletedDays: number;
+  avatar: AvatarConfig;
+}> {
+  const rows = db
+    .prepare('SELECT id, full_name, username, xp, streak, total_completed_days, avatar_json FROM users ORDER BY xp DESC LIMIT ?')
+    .all(limit) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    fullName: String(r.full_name),
+    username: String(r.username),
+    xp: Number(r.xp ?? 0),
+    level: computeLevelFromXp(Number(r.xp ?? 0)).level,
+    streak: Number(r.streak ?? 0),
+    totalCompletedDays: Number(r.total_completed_days ?? 0),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+  }));
+}
+
+export function getAccountabilityGroups(viewerUserId: string): AccountabilityGroup[] {
+  const groupRows = db
+    .prepare('SELECT * FROM accountability_groups ORDER BY rowid ASC')
+    .all() as Array<Record<string, unknown>>;
+
+  return groupRows.map((g) => {
+    const groupId = String(g.id);
+    const members = db
+      .prepare(`
+        SELECT u.id, u.full_name, u.username, u.streak, u.avatar_json
+        FROM group_members gm
+        JOIN users u ON u.id = gm.user_id
+        WHERE gm.group_id = ?
+        ORDER BY u.streak DESC
+      `)
+      .all(groupId) as Array<Record<string, unknown>>;
+
+    return {
+      id: groupId,
+      name: String(g.name),
+      focusArea: String(g.focus_area),
+      description: String(g.description),
+      wakeUpWindow: String(g.wake_up_window),
+      memberCount: members.length,
+      joinedByMe: members.some((m) => String(m.id) === viewerUserId),
+      membersPreview: members.slice(0, 6).map((m) => ({
+        id: String(m.id),
+        fullName: String(m.full_name),
+        username: String(m.username),
+        streak: Number(m.streak ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(m.avatar_json || '{}')) },
+      })),
+    };
+  });
+}
+
+export function getPublicProfile(targetUserId: string, viewerUserId: string): PublicProfileData | null {
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+  const user = mapUserRow(row);
+  const lvl = computeLevelFromXp(user.xp);
+  const medals = getUserMedals(user.id);
+  const recentPosts = getCommunityFeed(viewerUserId).filter((p) => p.userId === user.id).slice(0, 8);
+  return {
+    id: user.id,
+    username: user.username,
+    fullName: user.fullName,
+    bio: user.bio,
+    xp: user.xp,
+    level: lvl.level,
+    levelTitle: lvl.title,
+    streak: user.streak,
+    bestStreak: user.bestStreak,
+    totalCompletedDays: user.totalCompletedDays,
+    totalPagesRead: user.totalPagesRead,
+    avatar: user.avatar,
+    medals,
+    recentPosts,
+  };
+}
+
+const SUPABASE_MANAGED_PASSWORD_SENTINEL = '!supabase-auth-managed!';
+
+function cleanupConflictingStubUser(id: string, username: string, email: string): void {
+  const conflicts = db
+    .prepare(
+      'SELECT id, password_hash FROM users WHERE (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)) AND id != ?'
+    )
+    .all(email, username, id) as Array<{ id: string; password_hash: string }>;
+  for (const c of conflicts) {
+    if (c.password_hash === SUPABASE_MANAGED_PASSWORD_SENTINEL || isValidUuid(c.id)) {
+      db.prepare('DELETE FROM users WHERE id = ?').run(c.id);
+    }
+  }
+}
+
+export function upsertHydratedUserFromSupabase(
+  hydrated: HydratedSupabaseUser,
+  rawPassword?: string
+): void {
+  const existingRow = db
+    .prepare('SELECT password_hash FROM users WHERE id = ?')
+    .get(hydrated.uid) as { password_hash: string } | undefined;
+
+  const passHash =
+    typeof rawPassword === 'string' && rawPassword.length > 0
+      ? hashPassword(rawPassword)
+      : existingRow?.password_hash || SUPABASE_MANAGED_PASSWORD_SENTINEL;
+
+  const tx = db.transaction(() => {
+    cleanupConflictingStubUser(hydrated.uid, hydrated.username, hydrated.email);
+
+    db.prepare(`
+      INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        username = excluded.username,
+        email = excluded.email,
+        password_hash = excluded.password_hash,
+        full_name = excluded.full_name,
+        bio = excluded.bio,
+        xp = excluded.xp,
+        streak = excluded.streak,
+        best_streak = excluded.best_streak,
+        total_completed_days = excluded.total_completed_days,
+        total_pages_read = excluded.total_pages_read,
+        total_journal_entries = excluded.total_journal_entries,
+        avatar_json = excluded.avatar_json,
+        preferences_json = excluded.preferences_json
+    `).run(
+      hydrated.uid,
+      hydrated.username,
+      hydrated.email,
+      passHash,
+      hydrated.fullName,
+      hydrated.bio,
+      hydrated.xp,
+      hydrated.streak,
+      hydrated.bestStreak,
+      hydrated.totalCompletedDays,
+      hydrated.totalPagesRead,
+      hydrated.totalJournalEntries,
+      JSON.stringify(hydrated.avatar),
+      JSON.stringify(hydrated.preferences),
+      hydrated.createdAt
+    );
+
+    // Reconcile private tables cleanly so deletions on another device propagate
+    const goalIds = new Set(hydrated.goals.map((g) => g.id));
+    const existingGoals = db
+      .prepare('SELECT id FROM goals_level10 WHERE user_id = ?')
+      .all(hydrated.uid) as Array<{ id: string }>;
+    for (const eg of existingGoals) {
+      if (!goalIds.has(eg.id)) {
+        db.prepare('DELETE FROM goals_level10 WHERE id = ? AND user_id = ?').run(eg.id, hydrated.uid);
+      }
+    }
+    for (const g of hydrated.goals) {
+      db.prepare(`
+        INSERT OR REPLACE INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        g.id,
+        hydrated.uid,
+        g.title,
+        g.lifeArea,
+        g.currentScore,
+        g.targetScore,
+        g.deepWhy,
+        g.identityCommitment,
+        g.committedAction,
+        g.frequencyLabel,
+        g.targetDate,
+        g.progressPct,
+        g.status
+      );
+    }
+
+    const taskIds = new Set(hydrated.tasks.map((t) => t.id));
+    const existingTasks = db
+      .prepare('SELECT id FROM morning_tasks WHERE user_id = ?')
+      .all(hydrated.uid) as Array<{ id: string }>;
+    for (const et of existingTasks) {
+      if (!taskIds.has(et.id)) {
+        db.prepare('DELETE FROM morning_tasks WHERE id = ? AND user_id = ?').run(et.id, hydrated.uid);
+      }
+    }
+    for (const t of hydrated.tasks) {
+      db.prepare(`
+        INSERT OR REPLACE INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        t.id,
+        hydrated.uid,
+        t.goalId,
+        t.title,
+        t.description,
+        t.saverType,
+        t.fiee,
+        t.lifeArea,
+        t.durationMinutes,
+        t.sixMinDurationSeconds,
+        t.scheduledTime,
+        t.priority,
+        t.targetMetricLabel,
+        t.targetMetricValue,
+        JSON.stringify(t.daysOfWeek),
+        JSON.stringify(t.subtasks),
+        t.sortOrder,
+        t.isDefaultBookTask ? 1 : 0,
+        t.active ? 1 : 0
+      );
+    }
+
+    const affIds = new Set(hydrated.affirmations.map((a) => a.id));
+    const existingAffs = db
+      .prepare('SELECT id FROM affirmations WHERE user_id = ?')
+      .all(hydrated.uid) as Array<{ id: string }>;
+    for (const ea of existingAffs) {
+      if (!affIds.has(ea.id)) {
+        db.prepare('DELETE FROM affirmations WHERE id = ? AND user_id = ?').run(ea.id, hydrated.uid);
+      }
+    }
+    for (const a of hydrated.affirmations) {
+      db.prepare(`
+        INSERT OR REPLACE INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        a.id,
+        hydrated.uid,
+        a.lifeArea,
+        a.whatIWant,
+        a.whyIWantIt,
+        a.whoICommitToBe,
+        a.whatICommitToDo,
+        a.inspiringQuote,
+        a.active ? 1 : 0
+      );
+    }
+
+    for (const l of hydrated.logs) {
+      db.prepare(`
+        INSERT OR REPLACE INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
+        VALUES (
+          COALESCE((SELECT id FROM daily_logs WHERE user_id = ? AND log_date = ?), ?),
+          ?, ?, ?, ?, ?, ?, ?, ?
+        )
+      `).run(
+        hydrated.uid,
+        l.date,
+        crypto.randomUUID(),
+        hydrated.uid,
+        l.date,
+        JSON.stringify(l.completedTaskIds),
+        JSON.stringify(l.wakeStepsCompleted),
+        l.nmaScore,
+        l.minutesFocused,
+        l.pagesReadToday,
+        l.routineCompleted ? 1 : 0
+      );
+    }
+
+    for (const j of hydrated.journals) {
+      db.prepare(`
+        INSERT OR REPLACE INTO journal_entries (
+          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+          book_title, shared_to_feed, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        j.id,
+        hydrated.uid,
+        j.date,
+        j.gratitude,
+        j.accomplishments,
+        j.improvements,
+        j.commitments,
+        j.dailySynopsis,
+        j.dominantFeeling ?? '',
+        j.whatIDid ?? '',
+        j.likedMost ?? '',
+        j.dislikedMost ?? '',
+        j.feelingsNotes ?? '',
+        j.privateDiaryText ?? '',
+        j.moodScore,
+        j.energyScore,
+        j.pagesRead,
+        j.bookTitle,
+        j.sharedToFeed ? 1 : 0,
+        j.updatedAt
+      );
+    }
+
+    for (const m of hydrated.medalCodes) {
+      db.prepare('INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)').run(
+        hydrated.uid,
+        m.code,
+        m.unlockedAt
+      );
+    }
+
+    db.prepare('DELETE FROM group_members WHERE user_id = ?').run(hydrated.uid);
+    for (const gid of hydrated.groupIds) {
+      db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
+        gid,
+        hydrated.uid,
+        new Date().toISOString()
+      );
+    }
+  });
+
+  tx();
+}
+
+function upsertCommunityProfileRow(
+  p: CommunitySupabaseSnapshot['profiles'][number]
+): void {
+  cleanupConflictingStubUser(p.id, p.username, p.email);
+  db.prepare(`
+    INSERT INTO users (
+      id, username, email, password_hash, full_name, bio, xp, streak, best_streak,
+      total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      username = excluded.username,
+      email = excluded.email,
+      full_name = excluded.full_name,
+      bio = excluded.bio,
+      xp = excluded.xp,
+      streak = excluded.streak,
+      best_streak = excluded.best_streak,
+      total_completed_days = excluded.total_completed_days,
+      total_pages_read = excluded.total_pages_read,
+      total_journal_entries = excluded.total_journal_entries,
+      avatar_json = excluded.avatar_json,
+      preferences_json = excluded.preferences_json
+  `).run(
+    p.id,
+    p.username,
+    p.email,
+    SUPABASE_MANAGED_PASSWORD_SENTINEL,
+    p.fullName,
+    p.bio,
+    p.xp,
+    p.streak,
+    p.bestStreak,
+    p.totalCompletedDays,
+    p.totalPagesRead,
+    p.totalJournalEntries,
+    JSON.stringify(p.avatar),
+    JSON.stringify(p.preferences),
+    p.createdAt
+  );
+}
+
+export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnapshot): void {
+  const tx = db.transaction(() => {
+    for (const g of snapshot.groups) {
+      db.prepare(`
+        INSERT OR REPLACE INTO accountability_groups (id, name, focus_area, description, wake_up_window)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+    }
+
+    const loadedProfileIds = new Set<string>();
+    for (const p of snapshot.profiles) {
+      upsertCommunityProfileRow(p);
+      loadedProfileIds.add(p.id);
+    }
+
+    // Reconcile group memberships for Supabase UUID users
+    const existingMembers = db
+      .prepare('SELECT group_id, user_id FROM group_members')
+      .all() as Array<{ group_id: string; user_id: string }>;
+    for (const em of existingMembers) {
+      if (isValidUuid(em.user_id)) {
+        db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(
+          em.group_id,
+          em.user_id
+        );
+      }
+    }
+    for (const m of snapshot.memberships) {
+      if (loadedProfileIds.has(m.userId)) {
+        db.prepare(
+          'INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
+        ).run(m.groupId, m.userId, m.joinedAt);
+      }
+    }
+
+    // Reconcile user_medals for fetched Supabase users
+    for (const m of snapshot.medals) {
+      if (loadedProfileIds.has(m.userId)) {
+        db.prepare(
+          'INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)'
+        ).run(m.userId, m.code, m.unlockedAt);
+      }
+    }
+
+    // Reconcile community_posts
+    const fetchedPostIds = new Set<string>();
+    for (const post of snapshot.posts) {
+      if (!loadedProfileIds.has(post.userId)) continue;
+      fetchedPostIds.add(post.id);
+      db.prepare(`
+        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
+    }
+
+    if (snapshot.fetchedFullPostList) {
+      const localPosts = db.prepare('SELECT id FROM community_posts').all() as Array<{ id: string }>;
+      for (const lp of localPosts) {
+        if (isValidUuid(lp.id) && !fetchedPostIds.has(lp.id)) {
+          db.prepare('DELETE FROM community_posts WHERE id = ?').run(lp.id);
+        }
+      }
+    }
+
+    // Reconcile post_likes for fetched posts
+    for (const postId of fetchedPostIds) {
+      db.prepare('DELETE FROM post_likes WHERE post_id = ?').run(postId);
+    }
+    for (const like of snapshot.likes) {
+      if (fetchedPostIds.has(like.postId) && loadedProfileIds.has(like.userId)) {
+        db.prepare(
+          'INSERT OR IGNORE INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)'
+        ).run(like.postId, like.userId, like.createdAt);
+      }
+    }
+  });
+
+  tx();
+}
+
+export function mergePublicProfileSnapshotIntoSqlite(snapshot: PublicProfileSnapshot): void {
+  const tx = db.transaction(() => {
+    upsertCommunityProfileRow(snapshot.profile);
+
+    for (const m of snapshot.medals) {
+      db.prepare(
+        'INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)'
+      ).run(snapshot.profile.id, m.code, m.unlockedAt);
+    }
+
+    for (const post of snapshot.posts) {
+      db.prepare(`
+        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
+    }
+
+    for (const like of snapshot.likes) {
+      if (isValidUuid(like.userId)) {
+        const authorExists = db.prepare('SELECT id FROM users WHERE id = ?').get(like.userId) as
+          | { id: string }
+          | undefined;
+        if (authorExists) {
+          db.prepare(
+            'INSERT OR IGNORE INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)'
+          ).run(like.postId, like.userId, like.createdAt);
+        }
+      }
+    }
+  });
+
+  tx();
+}
+
+export function getOrCreateAppSetting(key: string, generator: () => string): string {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  if (row?.value) return row.value;
+  const generated = generator();
+  db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').run(key, generated);
+  return generated;
+}
+
+export interface PushSubscriptionRow {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezoneOffsetMinutes: number;
+  lastSentDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function upsertPushSubscription(params: {
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezoneOffsetMinutes: number;
+}): PushSubscriptionRow {
+  const nowIso = new Date().toISOString();
+  const existing = db
+    .prepare('SELECT id, created_at, last_sent_date FROM push_subscriptions WHERE endpoint = ?')
+    .get(params.endpoint) as { id: string; created_at: string; last_sent_date: string | null } | undefined;
+
+  const id = existing?.id ?? crypto.randomUUID();
+  const createdAt = existing?.created_at ?? nowIso;
+  const lastSentDate = existing?.last_sent_date ?? null;
+
+  db.prepare(`
+    INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET
+      user_id = excluded.user_id,
+      p256dh = excluded.p256dh,
+      auth = excluded.auth,
+      timezone_offset_minutes = excluded.timezone_offset_minutes,
+      updated_at = excluded.updated_at
+  `).run(
+    id,
+    params.userId,
+    params.endpoint,
+    params.p256dh,
+    params.auth,
+    params.timezoneOffsetMinutes,
+    lastSentDate,
+    createdAt,
+    nowIso
+  );
+
+  return {
+    id,
+    userId: params.userId,
+    endpoint: params.endpoint,
+    p256dh: params.p256dh,
+    auth: params.auth,
+    timezoneOffsetMinutes: params.timezoneOffsetMinutes,
+    lastSentDate,
+    createdAt,
+    updatedAt: nowIso,
+  };
+}
+
+export function deletePushSubscription(userId: string, endpoint?: string): void {
+  if (endpoint) {
+    db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(userId, endpoint);
+  } else {
+    db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(userId);
+  }
+}
+
+export function deletePushSubscriptionByEndpoint(endpoint: string): void {
+  db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+}
+
+export function getUserPushSubscriptions(userId: string): PushSubscriptionRow[] {
+  const rows = db
+    .prepare('SELECT * FROM push_subscriptions WHERE user_id = ?')
+    .all(userId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    endpoint: String(r.endpoint),
+    p256dh: String(r.p256dh),
+    auth: String(r.auth),
+    timezoneOffsetMinutes: Number(r.timezone_offset_minutes ?? 180),
+    lastSentDate: r.last_sent_date ? String(r.last_sent_date) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function getAllPushSubscriptionsForScheduler(): Array<
+  PushSubscriptionRow & {
+    fullName: string;
+    streak: number;
+    preferences: UserPreferences;
+  }
+> {
+  const rows = db
+    .prepare(`
+      SELECT ps.*, u.full_name, u.streak, u.preferences_json
+      FROM push_subscriptions ps
+      JOIN users u ON u.id = ps.user_id
+    `)
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    endpoint: String(r.endpoint),
+    p256dh: String(r.p256dh),
+    auth: String(r.auth),
+    timezoneOffsetMinutes: Number(r.timezone_offset_minutes ?? 180),
+    lastSentDate: r.last_sent_date ? String(r.last_sent_date) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    fullName: String(r.full_name),
+    streak: Number(r.streak ?? 0),
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...JSON.parse(String(r.preferences_json || '{}')),
+    },
+  }));
+}
+
+export function markPushSubscriptionSentDate(id: string, isoDate: string): void {
+  db.prepare('UPDATE push_subscriptions SET last_sent_date = ?, updated_at = ? WHERE id = ?').run(
+    isoDate,
+    new Date().toISOString(),
+    id
+  );
+}
+
+export function exportUserArchive(userId: string): Record<string, unknown> | null {
+  const ws = getUserWorkspace(userId);
+  if (!ws) return null;
+  const allRange = getUserHistoryRange(userId, '1970-01-01', '2999-12-31');
+  return {
+    exportedAt: new Date().toISOString(),
+    service: 'Aurora Nível 10 — O Milagre da Manhã',
+    user: ws.user,
+    tasks: ws.tasks,
+    goals: ws.goals,
+    affirmations: ws.affirmations,
+    medals: ws.medals,
+    logs: allRange.logs,
+    journals: allRange.journals,
+  };
+}
+
+export function deleteUserAccountLocal(userId: string): void {
+  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+}
+
+

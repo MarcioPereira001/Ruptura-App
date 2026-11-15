@@ -1,0 +1,1097 @@
+import { useState, type FormEvent } from 'react';
+import { Check, CheckCircle2, Edit3, Plus, Share2, Sparkles, Target, Trash2 } from 'lucide-react';
+import type {
+  AffirmationItem,
+  FieeDimension,
+  GoalLevel10,
+  LifeArea,
+  MorningTask,
+  SaverType,
+  ShareableAchievement,
+  SubtaskItem,
+} from '../types/miracle';
+import { FIEE_LABELS, LIFE_AREA_LABELS, SAVER_LABELS } from '../utils/themes';
+import { getLocalIsoDate } from '../utils/miracleRules';
+
+interface TasksGoalsManagerProps {
+  tasks: MorningTask[];
+  goals: GoalLevel10[];
+  affirmations: AffirmationItem[];
+  shareableAchievements: ShareableAchievement[];
+  shareEnabled: boolean;
+  onShareAchievement: (achievementKey: string) => Promise<void>;
+  onCreateTask: (payload: Partial<MorningTask>) => Promise<void>;
+  onUpdateTask: (id: string, payload: Partial<MorningTask>) => Promise<void>;
+  onDeleteTask: (id: string) => Promise<void>;
+  onCreateGoal: (payload: Partial<GoalLevel10>) => Promise<void>;
+  onUpdateGoal: (id: string, payload: Partial<GoalLevel10>) => Promise<void>;
+  onDeleteGoal: (id: string) => Promise<void>;
+  onCreateAffirmation: (payload: Partial<AffirmationItem>) => Promise<void>;
+  onDeleteAffirmation: (id: string) => Promise<void>;
+}
+
+const WEEK_DAYS = [
+  { id: 0, label: 'Dom' },
+  { id: 1, label: 'Seg' },
+  { id: 2, label: 'Ter' },
+  { id: 3, label: 'Qua' },
+  { id: 4, label: 'Qui' },
+  { id: 5, label: 'Sex' },
+  { id: 6, label: 'Sáb' },
+];
+
+export function TasksGoalsManager({
+  tasks,
+  goals,
+  affirmations,
+  shareableAchievements,
+  shareEnabled,
+  onShareAchievement,
+  onCreateTask,
+  onUpdateTask,
+  onDeleteTask,
+  onCreateGoal,
+  onUpdateGoal,
+  onDeleteGoal,
+  onCreateAffirmation,
+  onDeleteAffirmation,
+}: TasksGoalsManagerProps) {
+  const [subTab, setSubTab] = useState<'tasks' | 'goals' | 'affirmations'>('tasks');
+  const [sharingKey, setSharingKey] = useState<string | null>(null);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+
+  async function handleShareItem(key: string) {
+    setSharingKey(key);
+    setShareNotice(null);
+    try {
+      await onShareAchievement(key);
+      setShareNotice('Conquista compartilhada no Hub da Comunidade!');
+    } catch (err) {
+      setShareNotice(err instanceof Error ? err.message : 'Erro ao compartilhar conquista.');
+    } finally {
+      setSharingKey(null);
+    }
+  }
+
+  // Task Form State
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskDesc, setTaskDesc] = useState('');
+  const [saverType, setSaverType] = useState<SaverType>('CUSTOM');
+  const [fiee, setFiee] = useState<FieeDimension>('INTELECTUAL');
+  const [lifeArea, setLifeArea] = useState<LifeArea>('MENTALIDADE');
+  const [linkedGoalId, setLinkedGoalId] = useState<string>('');
+  const [durationMinutes, setDurationMinutes] = useState(10);
+  const [sixMinDurationSeconds, setSixMinDurationSeconds] = useState(60);
+  const [scheduledTime, setScheduledTime] = useState('06:35');
+  const [priority, setPriority] = useState<'essencial' | 'alta' | 'media'>('alta');
+  const [targetMetricLabel, setTargetMetricLabel] = useState('minutos');
+  const [targetMetricValue, setTargetMetricValue] = useState(10);
+  const [daysOfWeek, setDaysOfWeek] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+  const [subtasksText, setSubtasksText] = useState('');
+  const [savingTask, setSavingTask] = useState(false);
+
+  // Goal Form State
+  const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
+  const [goalTitle, setGoalTitle] = useState('');
+  const [goalArea, setGoalArea] = useState<LifeArea>('CARREIRA');
+  const [goalCurrentScore, setGoalCurrentScore] = useState(5);
+  const [goalWhy, setGoalWhy] = useState('');
+  const [goalIdentity, setGoalIdentity] = useState('');
+  const [goalAction, setGoalAction] = useState('');
+  const [goalFreq, setGoalFreq] = useState('Diário · Antes das 08:00');
+  const [goalDate, setGoalDate] = useState(() => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + 30);
+    return getLocalIsoDate(dt);
+  });
+  const [goalProgress, setGoalProgress] = useState(20);
+  const [savingGoal, setSavingGoal] = useState(false);
+
+  // Affirmation 5-step Form State
+  const [affArea, setAffArea] = useState<LifeArea>('MENTALIDADE');
+  const [whatIWant, setWhatIWant] = useState('');
+  const [whyIWantIt, setWhyIWantIt] = useState('');
+  const [whoICommitToBe, setWhoICommitToBe] = useState('');
+  const [whatICommitToDo, setWhatICommitToDo] = useState('');
+  const [inspiringQuote, setInspiringQuote] = useState('');
+  const [savingAff, setSavingAff] = useState(false);
+
+  function resetTaskForm() {
+    setEditingTaskId(null);
+    setTaskTitle('');
+    setTaskDesc('');
+    setSaverType('CUSTOM');
+    setFiee('INTELECTUAL');
+    setLifeArea('MENTALIDADE');
+    setLinkedGoalId('');
+    setDurationMinutes(10);
+    setSixMinDurationSeconds(60);
+    setScheduledTime('06:35');
+    setPriority('alta');
+    setTargetMetricLabel('minutos');
+    setTargetMetricValue(10);
+    setDaysOfWeek([0, 1, 2, 3, 4, 5, 6]);
+    setSubtasksText('');
+  }
+
+  function loadTaskForEdit(task: MorningTask) {
+    setEditingTaskId(task.id);
+    setTaskTitle(task.title);
+    setTaskDesc(task.description);
+    setSaverType(task.saverType);
+    setFiee(task.fiee);
+    setLifeArea(task.lifeArea);
+    setLinkedGoalId(task.goalId || '');
+    setDurationMinutes(task.durationMinutes);
+    setSixMinDurationSeconds(task.sixMinDurationSeconds);
+    setScheduledTime(task.scheduledTime);
+    setPriority(task.priority);
+    setTargetMetricLabel(task.targetMetricLabel);
+    setTargetMetricValue(task.targetMetricValue);
+    setDaysOfWeek(task.daysOfWeek);
+    setSubtasksText(task.subtasks.map((s) => s.label).join('\n'));
+    setSubTab('tasks');
+  }
+
+  async function handleTaskSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!taskTitle.trim()) return;
+    setSavingTask(true);
+    try {
+      const subtasks: SubtaskItem[] = subtasksText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((label, idx) => ({ id: `sub-${Date.now()}-${idx}`, label, done: false }));
+
+      const payload: Partial<MorningTask> = {
+        title: taskTitle.trim(),
+        description: taskDesc.trim(),
+        saverType,
+        fiee,
+        lifeArea,
+        goalId: linkedGoalId || null,
+        durationMinutes,
+        sixMinDurationSeconds,
+        scheduledTime,
+        priority,
+        targetMetricLabel: targetMetricLabel.trim() || 'minutos',
+        targetMetricValue,
+        daysOfWeek,
+        subtasks,
+      };
+      if (editingTaskId) {
+        await onUpdateTask(editingTaskId, payload);
+      } else {
+        await onCreateTask(payload);
+      }
+      resetTaskForm();
+    } finally {
+      setSavingTask(false);
+    }
+  }
+
+  function resetGoalForm() {
+    setEditingGoalId(null);
+    setGoalTitle('');
+    setGoalArea('CARREIRA');
+    setGoalCurrentScore(5);
+    setGoalWhy('');
+    setGoalIdentity('');
+    setGoalAction('');
+    setGoalFreq('Diário · Antes das 08:00');
+    setGoalProgress(20);
+  }
+
+  function loadGoalForEdit(goal: GoalLevel10) {
+    setEditingGoalId(goal.id);
+    setGoalTitle(goal.title);
+    setGoalArea(goal.lifeArea);
+    setGoalCurrentScore(goal.currentScore);
+    setGoalWhy(goal.deepWhy);
+    setGoalIdentity(goal.identityCommitment);
+    setGoalAction(goal.committedAction);
+    setGoalFreq(goal.frequencyLabel);
+    setGoalDate(goal.targetDate);
+    setGoalProgress(goal.progressPct);
+  }
+
+  async function handleGoalSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!goalTitle.trim()) return;
+    setSavingGoal(true);
+    try {
+      const payload: Partial<GoalLevel10> = {
+        title: goalTitle.trim(),
+        lifeArea: goalArea,
+        currentScore: goalCurrentScore,
+        targetScore: 10,
+        deepWhy: goalWhy.trim(),
+        identityCommitment: goalIdentity.trim(),
+        committedAction: goalAction.trim(),
+        frequencyLabel: goalFreq.trim(),
+        targetDate: goalDate,
+        progressPct: goalProgress,
+      };
+      if (editingGoalId) {
+        await onUpdateGoal(editingGoalId, payload);
+      } else {
+        await onCreateGoal(payload);
+      }
+      resetGoalForm();
+    } finally {
+      setSavingGoal(false);
+    }
+  }
+
+  async function handleAffirmationSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!whatIWant.trim()) return;
+    setSavingAff(true);
+    try {
+      await onCreateAffirmation({
+        lifeArea: affArea,
+        whatIWant: whatIWant.trim(),
+        whyIWantIt: whyIWantIt.trim(),
+        whoICommitToBe: whoICommitToBe.trim(),
+        whatICommitToDo: whatICommitToDo.trim(),
+        inspiringQuote: inspiringQuote.trim(),
+      });
+      setWhatIWant('');
+      setWhyIWantIt('');
+      setWhoICommitToBe('');
+      setWhatICommitToDo('');
+      setInspiringQuote('');
+    } finally {
+      setSavingAff(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation bar */}
+      <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-4 sm:p-5">
+        <div>
+          <h1 className="font-display text-xl font-semibold sm:text-2xl">Rotina, Metas Nível 10 & Afirmações</h1>
+          <p className="mt-1 text-xs opacity-75 sm:text-sm">
+            Personalize os 6 Salvadores de Vida, vincule hábitos personalizados às suas metas e estruture afirmações em 5 passos.
+          </p>
+        </div>
+
+        <div className="grid w-full grid-cols-3 rounded-xl border p-1 sm:flex sm:w-auto" style={{ borderColor: 'var(--border-subtle)' }}>
+          <button
+            type="button"
+            onClick={() => setSubTab('tasks')}
+            className={`min-h-[38px] rounded-lg px-2 py-2 text-center text-xs font-semibold transition sm:min-h-0 sm:px-3.5 ${
+              subTab === 'tasks' ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+            }`}
+          >
+            Tarefas ({tasks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('goals')}
+            className={`min-h-[38px] rounded-lg px-2 py-2 text-center text-xs font-semibold transition sm:min-h-0 sm:px-3.5 ${
+              subTab === 'goals' ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+            }`}
+          >
+            Metas ({goals.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('affirmations')}
+            className={`min-h-[38px] rounded-lg px-2 py-2 text-center text-xs font-semibold transition sm:min-h-0 sm:px-3.5 ${
+              subTab === 'affirmations' ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+            }`}
+          >
+            Afirmações ({affirmations.length})
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'tasks' && (
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+          {/* Task Config Form */}
+          <form onSubmit={handleTaskSubmit} className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-semibold">
+                {editingTaskId ? 'Editar Tarefa Matinal' : 'Nova Tarefa / Hábito Matinal'}
+              </h2>
+              {editingTaskId && (
+                <button
+                  type="button"
+                  onClick={resetTaskForm}
+                  className="text-xs font-semibold text-accent hover:underline"
+                >
+                  Cancelar edição
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="task-title" className="mb-1 block text-xs font-medium opacity-80">
+                Título da tarefa
+              </label>
+              <input
+                id="task-title"
+                type="text"
+                required
+                value={taskTitle}
+                onChange={(e) => setTaskTitle(e.target.value)}
+                placeholder="Ex.: Planejar as 3 prioridades do dia"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="task-desc" className="mb-1 block text-xs font-medium opacity-80">
+                Descrição e instrução prática
+              </label>
+              <textarea
+                id="task-desc"
+                rows={2}
+                value={taskDesc}
+                onChange={(e) => setTaskDesc(e.target.value)}
+                placeholder="Como executar essa prática com excelência logo cedo..."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="task-saver" className="mb-1 block text-xs font-medium opacity-80">
+                  Salvador de Vida (S.A.V.E.R.S.)
+                </label>
+                <select
+                  id="task-saver"
+                  value={saverType}
+                  onChange={(e) => setSaverType(e.target.value as SaverType)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  {Object.entries(SAVER_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.letter} · {v.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="task-fiee" className="mb-1 block text-xs font-medium opacity-80">
+                  Dimensão F.I.E.E.
+                </label>
+                <select
+                  id="task-fiee"
+                  value={fiee}
+                  onChange={(e) => setFiee(e.target.value as FieeDimension)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  {Object.entries(FIEE_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="task-area" className="mb-1 block text-xs font-medium opacity-80">
+                  Área da vida
+                </label>
+                <select
+                  id="task-area"
+                  value={lifeArea}
+                  onChange={(e) => setLifeArea(e.target.value as LifeArea)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  {Object.entries(LIFE_AREA_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="task-goal" className="mb-1 block text-xs font-medium opacity-80">
+                  Vincular à Meta Nível 10
+                </label>
+                <select
+                  id="task-goal"
+                  value={linkedGoalId}
+                  onChange={(e) => setLinkedGoalId(e.target.value)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <option value="">Sem vínculo específico</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div>
+                <label htmlFor="task-dur" className="mb-1 block text-xs font-medium opacity-80">
+                  Minutos
+                </label>
+                <input
+                  id="task-dur"
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  className="min-h-[42px] w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none sm:min-h-0"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <div>
+                <label htmlFor="task-6min" className="mb-1 block text-xs font-medium opacity-80">
+                  Modo 6m (seg)
+                </label>
+                <input
+                  id="task-6min"
+                  type="number"
+                  min={15}
+                  max={300}
+                  value={sixMinDurationSeconds}
+                  onChange={(e) => setSixMinDurationSeconds(Number(e.target.value))}
+                  className="min-h-[42px] w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none sm:min-h-0"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label htmlFor="task-time" className="mb-1 block text-xs font-medium opacity-80">
+                  Horário
+                </label>
+                <input
+                  id="task-time"
+                  type="time"
+                  value={scheduledTime}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                  className="min-h-[42px] w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none sm:min-h-0"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="col-span-2 sm:col-span-1">
+                <label htmlFor="task-prio" className="mb-1 block text-xs font-medium opacity-80">
+                  Prioridade
+                </label>
+                <select
+                  id="task-prio"
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as 'essencial' | 'alta' | 'media')}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <option value="essencial">Essencial</option>
+                  <option value="alta">Alta</option>
+                  <option value="media">Média</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="task-metric-val" className="mb-1 block text-xs font-medium opacity-80">
+                  Meta numérica
+                </label>
+                <input
+                  id="task-metric-val"
+                  type="number"
+                  min={1}
+                  value={targetMetricValue}
+                  onChange={(e) => setTargetMetricValue(Number(e.target.value))}
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <div>
+                <label htmlFor="task-metric-lbl" className="mb-1 block text-xs font-medium opacity-80">
+                  Unidade
+                </label>
+                <input
+                  id="task-metric-lbl"
+                  type="text"
+                  value={targetMetricLabel}
+                  onChange={(e) => setTargetMetricLabel(e.target.value)}
+                  placeholder="páginas / min"
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-medium opacity-80">Dias da semana</span>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEK_DAYS.map((d) => {
+                  const selected = daysOfWeek.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() =>
+                        setDaysOfWeek((prev) =>
+                          prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id].sort()
+                        )
+                      }
+                      className={`min-h-[36px] min-w-[42px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition sm:min-h-0 sm:min-w-0 ${
+                        selected ? 'accent-glow-btn border-transparent' : 'opacity-70 hover:opacity-100'
+                      }`}
+                      style={!selected ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="task-subtasks" className="mb-1 block text-xs font-medium opacity-80">
+                Subetapas (uma por linha)
+              </label>
+              <textarea
+                id="task-subtasks"
+                rows={2}
+                value={subtasksText}
+                onChange={(e) => setSubtasksText(e.target.value)}
+                placeholder="Ex.: Preparar caderno&#10;Desligar notificações"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingTask}
+              className="accent-glow-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition sm:min-h-0"
+            >
+              <Plus className="h-4 w-4" />
+              {savingTask ? 'Salvando...' : editingTaskId ? 'Salvar Alterações da Tarefa' : 'Adicionar Tarefa à Rotina'}
+            </button>
+          </form>
+
+          {/* Existing Tasks List */}
+          <div className="surface-card space-y-3 rounded-3xl p-4 sm:p-6 lg:col-span-7">
+            <h2 className="font-display text-lg font-semibold">Estrutura Atual da Rotina</h2>
+            {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
+            <div className="space-y-3">
+              {tasks.map((task) => {
+                const shareTask = shareableAchievements.find((a) => a.taskId === task.id);
+                return (
+                  <div
+                    key={task.id}
+                    className={`rounded-2xl border p-4 transition ${!task.active ? 'opacity-55' : ''}`}
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-tabular text-xs font-bold text-accent">
+                            {SAVER_LABELS[task.saverType].letter}
+                          </span>
+                          <h3 className="text-sm font-semibold">{task.title}</h3>
+                          <span className="font-mono-tabular text-xs opacity-65">
+                            {task.scheduledTime} · {task.durationMinutes} min · {FIEE_LABELS[task.fiee]}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs opacity-75">{task.description}</p>
+                        <p className="mt-1.5 text-[11px] opacity-65">
+                          Meta: {task.targetMetricValue} {task.targetMetricLabel} · Área:{' '}
+                          {LIFE_AREA_LABELS[task.lifeArea]}
+                          {task.isDefaultBookTask ? ' · Padrão do livro' : ' · Personalizada'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateTask(task.id, { active: !task.active })}
+                          className="rounded-lg border px-2.5 py-1 text-xs font-semibold transition hover:bg-white/5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          {task.active ? 'Ativa' : 'Pausada'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => loadTaskForEdit(task)}
+                          aria-label={`Editar tarefa ${task.title}`}
+                          className="rounded-lg border p-1.5 transition hover:bg-white/5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        {!task.isDefaultBookTask && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteTask(task.id)}
+                            aria-label={`Excluir tarefa ${task.title}`}
+                            className="rounded-lg border p-1.5 text-red-400 transition hover:bg-red-500/10"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {shareTask && shareEnabled && (
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t pt-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                        <span className="font-mono-tabular text-[11px] opacity-70">
+                          Realizada em {shareTask.achievedDate.split('-').reverse().slice(0, 2).join('/')}
+                        </span>
+                        {shareTask.alreadyShared ? (
+                          <span className="font-mono-tabular inline-flex items-center gap-1 text-[11px] font-semibold text-accent">
+                            <Check className="h-3.5 w-3.5" />
+                            Compartilhada este mês
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={sharingKey === shareTask.key}
+                            onClick={() => handleShareItem(shareTask.key)}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition hover:bg-white/5"
+                            style={{ borderColor: 'var(--border-strong)' }}
+                          >
+                            <Share2 className="h-3.5 w-3.5 text-accent" />
+                            {sharingKey === shareTask.key ? 'Compartilhando...' : 'Compartilhar conquista'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'goals' && (
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+          <form onSubmit={handleGoalSubmit} className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-semibold">
+                {editingGoalId ? 'Editar Meta Nível 10' : 'Nova Meta Nível 10'}
+              </h2>
+              {editingGoalId && (
+                <button type="button" onClick={resetGoalForm} className="text-xs font-semibold text-accent">
+                  Cancelar
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="goal-title" className="mb-1 block text-xs font-medium opacity-80">
+                Objetivo claro (Nível 10)
+              </label>
+              <input
+                id="goal-title"
+                type="text"
+                required
+                value={goalTitle}
+                onChange={(e) => setGoalTitle(e.target.value)}
+                placeholder="Ex.: Ler 18 livros e alcançar 10% de reserva de caixa"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="goal-area" className="mb-1 block text-xs font-medium opacity-80">
+                  Área da vida
+                </label>
+                <select
+                  id="goal-area"
+                  value={goalArea}
+                  onChange={(e) => setGoalArea(e.target.value as LifeArea)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  {Object.entries(LIFE_AREA_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="goal-score" className="mb-1 block text-xs font-medium opacity-80">
+                  Nota atual (1 a 10)
+                </label>
+                <input
+                  id="goal-score"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={goalCurrentScore}
+                  onChange={(e) => setGoalCurrentScore(Number(e.target.value))}
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="goal-why" className="mb-1 block text-xs font-medium opacity-80">
+                Por que profundo (Propósito emocional)
+              </label>
+              <textarea
+                id="goal-why"
+                rows={2}
+                value={goalWhy}
+                onChange={(e) => setGoalWhy(e.target.value)}
+                placeholder="O que muda na sua vida e na de quem você ama ao atingir Nível 10..."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="goal-identity" className="mb-1 block text-xs font-medium opacity-80">
+                Quem você se compromete a ser
+              </label>
+              <input
+                id="goal-identity"
+                type="text"
+                value={goalIdentity}
+                onChange={(e) => setGoalIdentity(e.target.value)}
+                placeholder="Ex.: Alguém disciplinado, sereno e confiável"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="goal-action" className="mb-1 block text-xs font-medium opacity-80">
+                Ação diária comprometida
+              </label>
+              <input
+                id="goal-action"
+                type="text"
+                value={goalAction}
+                onChange={(e) => setGoalAction(e.target.value)}
+                placeholder="Ex.: 30 min de bloco estratégico antes das 9h"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="goal-freq" className="mb-1 block text-xs font-medium opacity-80">
+                  Cadência
+                </label>
+                <input
+                  id="goal-freq"
+                  type="text"
+                  value={goalFreq}
+                  onChange={(e) => setGoalFreq(e.target.value)}
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <div>
+                <label htmlFor="goal-date" className="mb-1 block text-xs font-medium opacity-80">
+                  Data alvo
+                </label>
+                <input
+                  id="goal-date"
+                  type="date"
+                  value={goalDate}
+                  onChange={(e) => setGoalDate(e.target.value)}
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="goal-prog" className="mb-1 flex justify-between text-xs font-medium opacity-80">
+                <span>Progresso atual</span>
+                <span className="font-mono-tabular text-accent">{goalProgress}%</span>
+              </label>
+              <input
+                id="goal-prog"
+                type="range"
+                min={0}
+                max={100}
+                value={goalProgress}
+                onChange={(e) => setGoalProgress(Number(e.target.value))}
+                className="w-full accent-[var(--accent)]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingGoal}
+              className="accent-glow-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+            >
+              <Target className="h-4 w-4" />
+              {savingGoal ? 'Salvando...' : editingGoalId ? 'Atualizar Meta Nível 10' : 'Criar Meta Nível 10'}
+            </button>
+          </form>
+
+          <div className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-7">
+            <h2 className="font-display text-lg font-semibold">Suas Metas Nível 10</h2>
+            {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
+            {goals.map((g) => {
+              const shareGoal = shareableAchievements.find((a) => a.goalId === g.id);
+              return (
+                <div
+                  key={g.id}
+                  className="space-y-2.5 rounded-2xl border p-4"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-mono-tabular text-xs text-accent">
+                        {LIFE_AREA_LABELS[g.lifeArea]} · Nota {g.currentScore}/10 → {g.targetScore}/10 · Prazo {g.targetDate}
+                      </p>
+                      <h3 className="mt-0.5 text-base font-semibold">{g.title}</h3>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => loadGoalForEdit(g)}
+                        aria-label={`Editar meta ${g.title}`}
+                        className="rounded-lg border p-1.5 hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteGoal(g.id)}
+                        aria-label={`Excluir meta ${g.title}`}
+                        className="rounded-lg border p-1.5 text-red-400 hover:bg-red-500/10"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {g.deepWhy && <p className="text-xs opacity-80"><strong>Por quê:</strong> {g.deepWhy}</p>}
+                  {g.identityCommitment && (
+                    <p className="text-xs opacity-80"><strong>Identidade:</strong> {g.identityCommitment}</p>
+                  )}
+                  {g.committedAction && (
+                    <p className="text-xs opacity-80"><strong>Ação:</strong> {g.committedAction} ({g.frequencyLabel})</p>
+                  )}
+                  <div className="flex items-center gap-3 pt-1">
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{ width: `${g.progressPct}%`, backgroundColor: 'var(--accent)' }}
+                      />
+                    </div>
+                    <span className="font-mono-tabular text-xs font-semibold text-accent">{g.progressPct}%</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateGoal(g.id, { progressPct: Math.min(100, g.progressPct + 10) })
+                      }
+                      className="rounded-lg border px-2 py-1 text-[11px] font-semibold hover:bg-white/5"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      +10%
+                    </button>
+                  </div>
+
+                  {shareGoal && shareEnabled && (
+                    <div className="flex items-center justify-end border-t pt-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                      {shareGoal.alreadyShared ? (
+                        <span className="font-mono-tabular inline-flex items-center gap-1 text-[11px] font-semibold text-accent">
+                          <Check className="h-3.5 w-3.5" />
+                          Compartilhada este mês
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={sharingKey === shareGoal.key}
+                          onClick={() => handleShareItem(shareGoal.key)}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition hover:bg-white/5"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        >
+                          <Share2 className="h-3.5 w-3.5 text-accent" />
+                          {sharingKey === shareGoal.key ? 'Compartilhando...' : 'Compartilhar conquista'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'affirmations' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <form onSubmit={handleAffirmationSubmit} className="surface-card space-y-4 rounded-3xl p-6 lg:col-span-5">
+            <h2 className="font-display text-lg font-semibold">Construtor de Afirmação (5 Passos)</h2>
+            <p className="text-xs opacity-75">
+              Baseado no Capítulo 6: afirmações verdadeiras e acionáveis reprogramam seu subconsciente sem autoengano.
+            </p>
+
+            <div>
+              <label htmlFor="aff-area" className="mb-1 block text-xs font-medium opacity-80">
+                Área da vida
+              </label>
+              <select
+                id="aff-area"
+                value={affArea}
+                onChange={(e) => setAffArea(e.target.value as LifeArea)}
+                className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                {Object.entries(LIFE_AREA_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="aff-1" className="mb-1 block text-xs font-medium opacity-80">
+                1. O que você realmente quer
+              </label>
+              <input
+                id="aff-1"
+                type="text"
+                required
+                value={whatIWant}
+                onChange={(e) => setWhatIWant(e.target.value)}
+                placeholder="Ex.: Ter vitalidade e foco inabalável durante toda a manhã."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="aff-2" className="mb-1 block text-xs font-medium opacity-80">
+                2. Por que você quer isso
+              </label>
+              <input
+                id="aff-2"
+                type="text"
+                value={whyIWantIt}
+                onChange={(e) => setWhyIWantIt(e.target.value)}
+                placeholder="Ex.: Para produzir meu melhor trabalho e estar presente com minha família."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="aff-3" className="mb-1 block text-xs font-medium opacity-80">
+                3. Quem você se compromete a ser
+              </label>
+              <input
+                id="aff-3"
+                type="text"
+                value={whoICommitToBe}
+                onChange={(e) => setWhoICommitToBe(e.target.value)}
+                placeholder="Ex.: Uma pessoa disciplinada que age apesar da preguiça."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="aff-4" className="mb-1 block text-xs font-medium opacity-80">
+                4. O que se compromete a fazer (ação concreta)
+              </label>
+              <input
+                id="aff-4"
+                type="text"
+                value={whatICommitToDo}
+                onChange={(e) => setWhatICommitToDo(e.target.value)}
+                placeholder="Ex.: Acordar às 05:30 e concluir os 6 Salvadores antes de olhar o celular."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="aff-5" className="mb-1 block text-xs font-medium opacity-80">
+                5. Citação ou princípio âncora
+              </label>
+              <input
+                id="aff-5"
+                type="text"
+                value={inspiringQuote}
+                onChange={(e) => setInspiringQuote(e.target.value)}
+                placeholder="Ex.: Tudo o que você precisa já está dentro de você."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingAff}
+              className="accent-glow-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+            >
+              <Sparkles className="h-4 w-4" />
+              {savingAff ? 'Salvando...' : 'Salvar Afirmação Estruturada'}
+            </button>
+          </form>
+
+          <div className="surface-card space-y-4 rounded-3xl p-6 lg:col-span-7">
+            <h2 className="font-display text-lg font-semibold">Biblioteca Pessoal de Afirmações</h2>
+            {affirmations.map((a) => (
+              <div
+                key={a.id}
+                className="space-y-2 rounded-2xl border p-5"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="font-mono-tabular text-xs font-semibold text-accent uppercase">
+                    {LIFE_AREA_LABELS[a.lifeArea]}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteAffirmation(a.id)}
+                    aria-label="Excluir afirmação"
+                    className="rounded-lg border p-1.5 text-red-400 hover:bg-red-500/10"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <p className="text-sm font-semibold">“{a.whatIWant}”</p>
+                {a.whyIWantIt && <p className="text-xs opacity-80"><strong>Por quê:</strong> {a.whyIWantIt}</p>}
+                {a.whoICommitToBe && (
+                  <p className="text-xs opacity-80"><strong>Identidade:</strong> {a.whoICommitToBe}</p>
+                )}
+                {a.whatICommitToDo && (
+                  <p className="text-xs opacity-80"><strong>Compromisso diário:</strong> {a.whatICommitToDo}</p>
+                )}
+                {a.inspiringQuote && (
+                  <p className="flex items-center gap-1.5 pt-1 text-xs italic opacity-75">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-accent" /> {a.inspiringQuote}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

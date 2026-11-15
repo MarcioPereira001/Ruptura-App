@@ -1,0 +1,568 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildConsistencySeries,
+  buildHorizonTimelineSeries,
+  buildMilestoneMotivationalAlert,
+  buildShareableAchievements,
+  calculateNmaScore,
+  computeAscendingTimelinePoints,
+  computeDayStatus,
+  computeLevelFromXp,
+  deterministicAchievementUuid,
+  evaluateContextualReminder,
+  evaluateUnlockedMedals,
+  getChallengePhase,
+  getMonthRangeIso,
+  shouldFireScheduledReminder,
+} from './miracleRules';
+import type { AchievementMedal, DailyLog, FeedPost, GoalLevel10, MorningTask } from '../types/miracle';
+import {
+  ACCESSORY_OPTIONS,
+  AURA_OPTIONS,
+  BODY_TYPE_OPTIONS,
+  EAR_STYLE_OPTIONS,
+  EXPRESSION_LINE_OPTIONS,
+  EYEBROW_STYLE_OPTIONS,
+  EYE_STYLE_OPTIONS,
+  FACE_SHAPE_OPTIONS,
+  FACIAL_HAIR_OPTIONS,
+  HAIR_STYLE_OPTIONS,
+  MOUTH_STYLE_OPTIONS,
+  NOSE_STYLE_OPTIONS,
+  OUTFIT_STYLE_OPTIONS,
+  SECONDARY_ACCESSORY_OPTIONS,
+  SHOE_STYLE_OPTIONS,
+  clampAvatarScale,
+  mapExpressionToMouth,
+  normalizeAvatarConfig,
+  randomizeAvatarConfig,
+} from './avatarCatalog';
+
+test('computeLevelFromXp calculates level, title and progress accurately', () => {
+  const lvl1 = computeLevelFromXp(0);
+  assert.equal(lvl1.level, 1);
+  assert.equal(lvl1.title, 'Despertando');
+  assert.equal(lvl1.progressPct, 0);
+
+  const lvl2 = computeLevelFromXp(375);
+  assert.equal(lvl2.level, 2);
+  assert.equal(lvl2.title, 'Consistente');
+  assert.equal(lvl2.currentLevelXp, 125);
+  assert.equal(lvl2.progressPct, 50);
+});
+
+test('getChallengePhase maps Hal Elrod 30-day phases accurately', () => {
+  assert.equal(getChallengePhase(1).phaseNumber, 1);
+  assert.equal(getChallengePhase(10).phaseNumber, 1);
+  assert.equal(getChallengePhase(11).phaseNumber, 2);
+  assert.equal(getChallengePhase(20).phaseNumber, 2);
+  assert.equal(getChallengePhase(25).phaseNumber, 3);
+  assert.equal(getChallengePhase(30).phaseNumber, 4);
+});
+
+test('calculateNmaScore starts at 1 and scales to 6 with unique valid steps', () => {
+  assert.equal(calculateNmaScore([]), 1);
+  assert.equal(calculateNmaScore([1, 2, 2, 99]), 3);
+  assert.equal(calculateNmaScore([1, 2, 3, 4, 5]), 6);
+});
+
+test('evaluateContextualReminder returns appropriate tone for 0%, partial, and 100%', () => {
+  const start = evaluateContextualReminder({
+    userName: 'Ana Silva',
+    completedCount: 0,
+    totalCount: 6,
+    nmaScore: 2,
+    streak: 0,
+    nextPendingTitle: 'Silêncio',
+  });
+  assert.equal(start.tone, 'calm');
+
+  const mid = evaluateContextualReminder({
+    userName: 'Ana Silva',
+    completedCount: 3,
+    totalCount: 6,
+    nmaScore: 5,
+    streak: 4,
+    nextPendingTitle: 'Leitura',
+  });
+  assert.equal(mid.tone, 'momentum');
+  assert.match(mid.headline, /50%/);
+
+  const done = evaluateContextualReminder({
+    userName: 'Ana Silva',
+    completedCount: 6,
+    totalCount: 6,
+    nmaScore: 6,
+    streak: 5,
+  });
+  assert.equal(done.tone, 'victory');
+});
+
+test('evaluateUnlockedMedals unlocks earned badges deterministically', () => {
+  const medals = evaluateUnlockedMedals({
+    totalCompletedDays: 12,
+    bestStreak: 12,
+    maxNmaScore: 6,
+    totalPagesRead: 120,
+    totalJournalEntries: 7,
+    hasSharedOrJoinedGroup: true,
+  });
+  assert.ok(medals.includes('FIRST_DAWN'));
+  assert.ok(medals.includes('NO_SNOOZE'));
+  assert.ok(medals.includes('PHASE_1_10D'));
+  assert.ok(!medals.includes('PHASE_2_20D'));
+  assert.ok(medals.includes('READER_100P'));
+  assert.ok(medals.includes('SCRIBE_7'));
+  assert.ok(medals.includes('TRIBE_MENTOR'));
+});
+
+test('buildConsistencySeries aligns completed, partial, and missed days', () => {
+  const tasks: MorningTask[] = [
+    {
+      id: 't1',
+      userId: 'u1',
+      title: 'Silêncio',
+      description: '',
+      saverType: 'SILENCE',
+      fiee: 'ESPIRITUAL',
+      lifeArea: 'ESPIRITUALIDADE',
+      goalId: null,
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: '05:30',
+      priority: 'essencial',
+      targetMetricLabel: 'min',
+      targetMetricValue: 5,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [],
+      sortOrder: 1,
+      isDefaultBookTask: true,
+      active: true,
+    },
+    {
+      id: 't2',
+      userId: 'u1',
+      title: 'Leitura',
+      description: '',
+      saverType: 'READING',
+      fiee: 'INTELECTUAL',
+      lifeArea: 'MENTALIDADE',
+      goalId: null,
+      durationMinutes: 20,
+      sixMinDurationSeconds: 60,
+      scheduledTime: '06:00',
+      priority: 'alta',
+      targetMetricLabel: 'páginas',
+      targetMetricValue: 10,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [],
+      sortOrder: 2,
+      isDefaultBookTask: true,
+      active: true,
+    },
+  ];
+  const logs: DailyLog[] = [
+    {
+      date: '2026-11-12',
+      completedTaskIds: ['t1', 't2'],
+      wakeStepsCompleted: [1, 2, 3, 4, 5],
+      nmaScore: 6,
+      minutesFocused: 25,
+      pagesReadToday: 10,
+      routineCompleted: true,
+    },
+    {
+      date: '2026-11-13',
+      completedTaskIds: ['t1'],
+      wakeStepsCompleted: [1, 2],
+      nmaScore: 3,
+      minutesFocused: 5,
+      pagesReadToday: 0,
+      routineCompleted: false,
+    },
+  ];
+  const series = buildConsistencySeries(logs, tasks, ['2026-11-12', '2026-11-13', '2026-11-14']);
+  assert.equal(series[0].status, 'completed');
+  assert.equal(series[0].pct, 100);
+  assert.equal(series[1].status, 'partial');
+  assert.equal(series[1].pct, 50);
+  assert.equal(series[2].status, 'missed');
+  assert.equal(computeDayStatus(0, 2), 'missed');
+});
+
+test('buildShareableAchievements filters strictly to current month and marks already shared items', () => {
+  const user = { id: 'u1', xp: 520, streak: 4, totalCompletedDays: 8 };
+  const medals: AchievementMedal[] = [
+    {
+      id: 'm1',
+      code: 'FIRST_DAWN',
+      title: 'Primeiro Amanhecer',
+      description: 'Concluiu 100% dos Salvadores em um dia.',
+      tier: 'bronze',
+      iconName: 'Sunrise',
+      unlockedAt: '2026-11-10T06:30:00.000Z',
+    },
+    {
+      id: 'm2',
+      code: 'NO_SNOOZE',
+      title: 'À Prova de Soneca',
+      description: 'NMA Nível 6',
+      tier: 'bronze',
+      iconName: 'AlarmClockCheck',
+      unlockedAt: '2026-10-28T06:30:00.000Z', // previous month — must be excluded!
+    },
+  ];
+  const tasks: MorningTask[] = [
+    {
+      id: 't1',
+      userId: 'u1',
+      title: 'Silêncio Intencional',
+      description: '',
+      saverType: 'SILENCE',
+      fiee: 'ESPIRITUAL',
+      lifeArea: 'ESPIRITUALIDADE',
+      goalId: null,
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: '05:30',
+      priority: 'essencial',
+      targetMetricLabel: 'min',
+      targetMetricValue: 5,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [],
+      sortOrder: 1,
+      isDefaultBookTask: true,
+      active: true,
+    },
+  ];
+  const goals: GoalLevel10[] = [
+    {
+      id: 'g1',
+      userId: 'u1',
+      title: 'Ler 1 livro no mês',
+      lifeArea: 'MENTALIDADE',
+      currentScore: 10,
+      targetScore: 10,
+      deepWhy: '',
+      identityCommitment: '',
+      committedAction: '',
+      frequencyLabel: 'Diário',
+      targetDate: '2026-11-14',
+      progressPct: 100,
+      status: 'achieved',
+    },
+  ];
+  const logs: DailyLog[] = [
+    {
+      date: '2026-11-13',
+      completedTaskIds: ['t1'],
+      wakeStepsCompleted: [1, 2, 3, 4, 5],
+      nmaScore: 6,
+      minutesFocused: 5,
+      pagesReadToday: 0,
+      routineCompleted: true,
+    },
+    {
+      date: '2026-10-29',
+      completedTaskIds: ['t1'],
+      wakeStepsCompleted: [1, 2, 3],
+      nmaScore: 4,
+      minutesFocused: 5,
+      pagesReadToday: 0,
+      routineCompleted: true,
+    },
+  ];
+
+  const sharedKey = 'medal:FIRST_DAWN:2026-11';
+  const existingFeedPosts: FeedPost[] = [
+    {
+      id: deterministicAchievementUuid('u1', sharedKey),
+      userId: 'u1',
+      authorName: 'Ana',
+      authorUsername: 'ana',
+      authorAvatar: {
+        bodyType: 'athletic',
+        skinTone: '#F5D0B5',
+        hairStyle: 'short',
+        hairColor: '#111',
+        facialHair: 'none',
+        expression: 'radiant',
+        outfit: 'zen',
+        outfitColor: '#000',
+        accessory: 'none',
+        aura: 'none',
+      },
+      authorLevel: 3,
+      authorStreak: 4,
+      postType: 'medal_unlocked',
+      title: 'Conquistou a medalha Primeiro Amanhecer',
+      message: 'Desc',
+      badgeLabel: 'Medalha · BRONZE',
+      likesCount: 0,
+      likedByMe: false,
+      createdAt: '2026-11-10T07:00:00.000Z',
+    },
+  ];
+
+  const list = buildShareableAchievements({
+    user,
+    medals,
+    tasks,
+    goals,
+    logs,
+    existingFeedPosts,
+    referenceDate: '2026-11-14',
+  });
+
+  // Must NOT include October medal or October log
+  assert.ok(list.every((item) => item.monthKey === '2026-11'));
+  assert.ok(!list.some((item) => item.medalCode === 'NO_SNOOZE'));
+  assert.ok(!list.some((item) => item.key === 'routine:2026-10-29'));
+
+  const sharedMedal = list.find((item) => item.key === sharedKey);
+  assert.ok(sharedMedal);
+  assert.equal(sharedMedal.alreadyShared, true);
+
+  const unsharedRoutine = list.find((item) => item.key === 'routine:2026-11-13');
+  assert.ok(unsharedRoutine);
+  assert.equal(unsharedRoutine.alreadyShared, false);
+  assert.equal(unsharedRoutine.source, 'tasks');
+
+  // UUID must match RFC 4122 format
+  assert.match(
+    deterministicAchievementUuid('u1', sharedKey),
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  );
+});
+
+test('computeAscendingTimelinePoints rises monotonically from left to right', () => {
+  const pts = computeAscendingTimelinePoints(8, 960, 380);
+  assert.equal(pts.length, 8);
+  for (let i = 1; i < pts.length; i++) {
+    assert.ok(pts[i].x > pts[i - 1].x, 'x must increase left to right');
+    assert.ok(pts[i].y < pts[i - 1].y, 'y must decrease (rise vertically upward) at every step');
+  }
+});
+
+test('buildHorizonTimelineSeries builds current calendar week and current calendar month series', () => {
+  const endDate = new Date('2026-11-14T12:00:00');
+  const tasks: MorningTask[] = [
+    {
+      id: 't1',
+      userId: 'u1',
+      title: 'Silêncio',
+      description: '',
+      saverType: 'SILENCE',
+      fiee: 'ESPIRITUAL',
+      lifeArea: 'ESPIRITUALIDADE',
+      goalId: null,
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: '05:30',
+      priority: 'essencial',
+      targetMetricLabel: 'min',
+      targetMetricValue: 5,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [],
+      sortOrder: 1,
+      isDefaultBookTask: true,
+      active: true,
+    },
+  ];
+  const logs: DailyLog[] = [
+    {
+      date: '2026-11-14',
+      completedTaskIds: ['t1'],
+      wakeStepsCompleted: [1, 2, 3, 4, 5],
+      nmaScore: 6,
+      minutesFocused: 5,
+      pagesReadToday: 10,
+      routineCompleted: true,
+    },
+  ];
+
+  const week = buildHorizonTimelineSeries({
+    horizon: 'week',
+    logs,
+    tasks,
+    journalDates: ['2026-11-14'],
+    endDate,
+  });
+  assert.equal(week.length, 7);
+  assert.equal(week[0].date, '2026-11-08'); // Sunday of that week
+  assert.equal(week[6].date, '2026-11-14'); // Saturday of that week
+  assert.equal(week[6].isToday, true);
+  assert.equal(week[6].isFuture, false);
+  assert.equal(week[6].shortLabel, 'Hoje');
+  assert.equal(week[6].status, 'completed');
+  assert.equal(week[6].hasJournal, true);
+
+  const month = buildHorizonTimelineSeries({
+    horizon: 'month',
+    logs,
+    tasks,
+    journalDates: ['2026-11-14'],
+    endDate,
+  });
+  assert.equal(month.length, 30);
+  assert.equal(month[0].date, '2026-11-01');
+  assert.equal(month[13].date, '2026-11-14');
+  assert.equal(month[13].isToday, true);
+  assert.equal(month[13].isFuture, false);
+  assert.equal(month[29].date, '2026-11-30');
+  assert.equal(month[29].isFuture, true);
+});
+
+test('getMonthRangeIso computes exact start and end dates including leap-year February', () => {
+  assert.deepEqual(getMonthRangeIso(2024, 1), { start: '2024-02-01', end: '2024-02-29' });
+  assert.deepEqual(getMonthRangeIso(2026, 10), { start: '2026-11-01', end: '2026-11-30' });
+});
+
+test('shouldFireScheduledReminder enforces enabled flag, time threshold, completion state, and daily dedup', () => {
+  assert.equal(
+    shouldFireScheduledReminder({
+      reminderEnabled: true,
+      reminderTime: '05:35',
+      currentTimeHHMM: '05:34',
+      todayIso: '2026-11-15',
+      lastFiredDate: null,
+      routineCompleted: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldFireScheduledReminder({
+      reminderEnabled: true,
+      reminderTime: '05:35',
+      currentTimeHHMM: '05:35',
+      todayIso: '2026-11-15',
+      lastFiredDate: null,
+      routineCompleted: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldFireScheduledReminder({
+      reminderEnabled: true,
+      reminderTime: '05:35',
+      currentTimeHHMM: '06:00',
+      todayIso: '2026-11-15',
+      lastFiredDate: '2026-11-15',
+      routineCompleted: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldFireScheduledReminder({
+      reminderEnabled: true,
+      reminderTime: '05:35',
+      currentTimeHHMM: '06:00',
+      todayIso: '2026-11-15',
+      lastFiredDate: null,
+      routineCompleted: true,
+    }),
+    false
+  );
+});
+
+test('buildMilestoneMotivationalAlert produces contextual alerts for 50%, 100%, and Level 10 goal achieved', () => {
+  const half = buildMilestoneMotivationalAlert({
+    userName: 'Marina Silva',
+    prevCompletedCount: 2,
+    nextCompletedCount: 3,
+    totalTasks: 6,
+    streak: 4,
+  });
+  assert.ok(half && half.title.includes('50%'));
+
+  const full = buildMilestoneMotivationalAlert({
+    userName: 'Marina Silva',
+    prevCompletedCount: 5,
+    nextCompletedCount: 6,
+    totalTasks: 6,
+    streak: 5,
+  });
+  assert.ok(full && full.title.includes('Manhã Nível 10 completa'));
+
+  const goal = buildMilestoneMotivationalAlert({
+    userName: 'Marina Silva',
+    prevCompletedCount: 3,
+    nextCompletedCount: 3,
+    totalTasks: 6,
+    streak: 5,
+    goalJustAchievedTitle: 'Correr 5km sem parar',
+  });
+  assert.ok(goal && goal.body.includes('Correr 5km sem parar'));
+});
+
+test('avatarCatalog exposes comprehensive options across all cute customization categories', () => {
+  assert.equal(FACE_SHAPE_OPTIONS.length, 6);
+  assert.equal(EYE_STYLE_OPTIONS.length, 8);
+  assert.equal(EYEBROW_STYLE_OPTIONS.length, 6);
+  assert.equal(NOSE_STYLE_OPTIONS.length, 6);
+  assert.equal(EAR_STYLE_OPTIONS.length, 6);
+  assert.equal(MOUTH_STYLE_OPTIONS.length, 8);
+  assert.equal(EXPRESSION_LINE_OPTIONS.length, 8);
+  assert.equal(HAIR_STYLE_OPTIONS.length, 14);
+  assert.equal(FACIAL_HAIR_OPTIONS.length, 7);
+  assert.equal(BODY_TYPE_OPTIONS.length, 6);
+  assert.equal(OUTFIT_STYLE_OPTIONS.length, 10);
+  assert.equal(SHOE_STYLE_OPTIONS.length, 7);
+  assert.equal(ACCESSORY_OPTIONS.length, 15);
+  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 10);
+  assert.equal(AURA_OPTIONS.length, 6);
+});
+
+test('clampAvatarScale and normalizeAvatarConfig preserve legacy configs and enforce bounds', () => {
+  assert.equal(clampAvatarScale(undefined), 1);
+  assert.equal(clampAvatarScale(Number.NaN), 1);
+  assert.equal(clampAvatarScale(0.5), 0.82);
+  assert.equal(clampAvatarScale(1.8), 1.18);
+  assert.equal(clampAvatarScale(1.046), 1.05);
+
+  assert.equal(mapExpressionToMouth('radiant'), 'big_grin');
+  assert.equal(mapExpressionToMouth('determined'), 'smirk');
+  assert.equal(mapExpressionToMouth('focused'), 'gentle');
+  assert.equal(mapExpressionToMouth('serene'), 'smile');
+
+  const legacyNormalized = normalizeAvatarConfig({
+    gender: 'female',
+    expression: 'radiant',
+    outfitColor: '#EC4899',
+  });
+  assert.equal(legacyNormalized.gender, 'female');
+  assert.equal(legacyNormalized.mouthStyle, 'big_grin');
+  assert.equal(legacyNormalized.shoeColor, '#EC4899');
+  assert.equal(legacyNormalized.avatarScale, 1);
+  assert.equal(legacyNormalized.faceShape, 'round');
+  assert.equal(legacyNormalized.accessory2, 'none');
+});
+
+test('randomizeAvatarConfig builds complete valid male and female avatars within scale bounds', () => {
+  for (const gender of ['female', 'male'] as const) {
+    const generated = randomizeAvatarConfig(gender);
+    assert.equal(generated.gender, gender);
+    assert.ok(
+      typeof generated.avatarScale === 'number' &&
+        generated.avatarScale >= 0.82 &&
+        generated.avatarScale <= 1.18
+    );
+    assert.ok(FACE_SHAPE_OPTIONS.some((f) => f.id === generated.faceShape));
+    assert.ok(EYE_STYLE_OPTIONS.some((e) => e.id === generated.eyeStyle));
+    assert.ok(NOSE_STYLE_OPTIONS.some((n) => n.id === generated.noseStyle));
+    assert.ok(EAR_STYLE_OPTIONS.some((e) => e.id === generated.earStyle));
+    assert.ok(MOUTH_STYLE_OPTIONS.some((m) => m.id === generated.mouthStyle));
+    assert.ok(EXPRESSION_LINE_OPTIONS.some((l) => l.id === generated.expressionLines));
+    assert.ok(HAIR_STYLE_OPTIONS.some((h) => h.id === generated.hairStyle));
+    assert.ok(OUTFIT_STYLE_OPTIONS.some((o) => o.id === generated.outfit));
+    assert.ok(SHOE_STYLE_OPTIONS.some((s) => s.id === generated.shoeStyle));
+    assert.ok(ACCESSORY_OPTIONS.some((a) => a.id === generated.accessory));
+    if (gender === 'female') {
+      assert.equal(generated.facialHair, 'none');
+    }
+  }
+});
+
+
+

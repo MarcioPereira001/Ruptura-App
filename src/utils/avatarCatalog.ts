@@ -1,0 +1,368 @@
+import type {
+  AvatarAccessory,
+  AvatarAura,
+  AvatarBodyType,
+  AvatarConfig,
+  AvatarEarStyle,
+  AvatarExpressionLine,
+  AvatarEyebrowStyle,
+  AvatarEyeStyle,
+  AvatarFaceShape,
+  AvatarFacialHair,
+  AvatarGender,
+  AvatarHairStyle,
+  AvatarMouthStyle,
+  AvatarNoseStyle,
+  AvatarOutfitStyle,
+  AvatarShoeStyle,
+} from '../types/miracle';
+import { DEFAULT_AVATAR } from './miracleRules';
+
+export interface AvatarCatalogOption<T extends string> {
+  id: T;
+  label: string;
+  genderHint?: 'male' | 'female' | 'unisex';
+}
+
+export const AVATAR_SKIN_TONES = [
+  { hex: '#FCE2D0', label: 'Porcelana' },
+  { hex: '#F5D0B5', label: 'Claro Quente' },
+  { hex: '#F0C4B4', label: 'Rosado' },
+  { hex: '#E8B89A', label: 'Pêssego' },
+  { hex: '#D9A077', label: 'Mel Dourado' },
+  { hex: '#C6865C', label: 'Caramelo' },
+  { hex: '#A96B42', label: 'Bronze' },
+  { hex: '#8D5524', label: 'Castanho' },
+  { hex: '#6E3F1C', label: 'Cacau' },
+  { hex: '#4F2C14', label: 'Ébano' },
+] as const;
+
+export const AVATAR_EYE_COLORS = [
+  { hex: '#1E293B', label: 'Ônix' },
+  { hex: '#4A2C18', label: 'Castanho' },
+  { hex: '#854D0E', label: 'Âmbar Mel' },
+  { hex: '#15803D', label: 'Esmeralda' },
+  { hex: '#0284C7', label: 'Azul Céu' },
+  { hex: '#4338CA', label: 'Índigo' },
+  { hex: '#7E22CE', label: 'Violeta' },
+  { hex: '#BE185D', label: 'Rubi Fofo' },
+] as const;
+
+export const AVATAR_HAIR_COLORS = [
+  { hex: '#111827', label: 'Preto Noite' },
+  { hex: '#3B2314', label: 'Castanho Escuro' },
+  { hex: '#6D4C2F', label: 'Chocolate' },
+  { hex: '#B45309', label: 'Caramelo Ruivo' },
+  { hex: '#D97706', label: 'Loiro Mel' },
+  { hex: '#FDE047', label: 'Loiro Solar' },
+  { hex: '#DC2626', label: 'Ruivo Cereja' },
+  { hex: '#F472B6', label: 'Rosa Sakura' },
+  { hex: '#A78BFA', label: 'Lilás Pastel' },
+  { hex: '#38BDF8', label: 'Azul Céu' },
+  { hex: '#34D399', label: 'Menta' },
+  { hex: '#CBD5E1', label: 'Prata Luar' },
+] as const;
+
+export const AVATAR_OUTFIT_COLORS = [
+  { hex: '#D97706', label: 'Âmbar' },
+  { hex: '#0F766E', label: 'Esmeralda' },
+  { hex: '#2563EB', label: 'Cobalto' },
+  { hex: '#BE123C', label: 'Carmesim' },
+  { hex: '#EC4899', label: 'Rosa Chiclete' },
+  { hex: '#7C3AED', label: 'Lavanda Viva' },
+  { hex: '#0EA5E9', label: 'Turquesa' },
+  { hex: '#334155', label: 'Grafite' },
+  { hex: '#F59E0B', label: 'Girassol' },
+  { hex: '#10B981', label: 'Menta' },
+] as const;
+
+export const AVATAR_PANTS_COLORS = [
+  { hex: '#1E293B', label: 'Jeans Escuro' },
+  { hex: '#334155', label: 'Grafite' },
+  { hex: '#1D4ED8', label: 'Denim Azul' },
+  { hex: '#78350F', label: 'Caqui Café' },
+  { hex: '#0F766E', label: 'Verde Musgo' },
+  { hex: '#BE185D', label: 'Framboesa' },
+  { hex: '#4C1D95', label: 'Uva' },
+  { hex: '#E2E8F0', label: 'Off-White' },
+] as const;
+
+export const AVATAR_SHOE_COLORS = [
+  { hex: '#D97706', label: 'Âmbar' },
+  { hex: '#0F172A', label: 'Preto' },
+  { hex: '#F8FAFC', label: 'Branco' },
+  { hex: '#EF4444', label: 'Vermelho' },
+  { hex: '#EC4899', label: 'Rosa' },
+  { hex: '#2563EB', label: 'Azul' },
+  { hex: '#10B981', label: 'Verde' },
+  { hex: '#92400E', label: 'Couro Café' },
+] as const;
+
+export const AVATAR_ACCESSORY_COLORS = [
+  { hex: '#F59E0B', label: 'Dourado' },
+  { hex: '#334155', label: 'Grafite' },
+  { hex: '#EC4899', label: 'Rosa Fofo' },
+  { hex: '#38BDF8', label: 'Azul Céu' },
+  { hex: '#10B981', label: 'Esmeralda' },
+  { hex: '#EF4444', label: 'Cereja' },
+  { hex: '#8B5CF6', label: 'Lilás' },
+  { hex: '#F8FAFC', label: 'Pérola' },
+  { hex: '#111827', label: 'Ônix' },
+  { hex: '#FB7185', label: 'Coral' },
+] as const;
+
+export const FACE_SHAPE_OPTIONS: AvatarCatalogOption<AvatarFaceShape>[] = [
+  { id: 'round', label: 'Redondinho Fofo' },
+  { id: 'chubby', label: 'Bochechudo Kawaii' },
+  { id: 'oval', label: 'Oval Suave' },
+  { id: 'heart', label: 'Coração Delicado' },
+  { id: 'square', label: 'Marcado Jovem' },
+  { id: 'diamond', label: 'Diamante Fino' },
+];
+
+export const EYE_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyeStyle>[] = [
+  { id: 'sparkle', label: 'Brilhantes' },
+  { id: 'happy', label: 'Sorridentes ^_^' },
+  { id: 'calm', label: 'Serenos' },
+  { id: 'cat', label: 'Gatinho Charmoso' },
+  { id: 'wink', label: 'Piscadinha' },
+  { id: 'sleepy', label: 'Sonolento Fofo' },
+  { id: 'starry', label: 'Estrelinhas' },
+  { id: 'almond', label: 'Amendoados' },
+];
+
+export const EYEBROW_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyebrowStyle>[] = [
+  { id: 'soft', label: 'Suaves' },
+  { id: 'arched', label: 'Arqueadas' },
+  { id: 'thick', label: 'Cheias' },
+  { id: 'straight', label: 'Retas Modernas' },
+  { id: 'cheerful', label: 'Alegres' },
+  { id: 'determined', label: 'Determinadas' },
+];
+
+export const NOSE_STYLE_OPTIONS: AvatarCatalogOption<AvatarNoseStyle>[] = [
+  { id: 'button', label: 'Botãozinho' },
+  { id: 'round', label: 'Arredondado' },
+  { id: 'upturned', label: 'Arrebitado' },
+  { id: 'pointed', label: 'Delicado' },
+  { id: 'wide', label: 'Larguinho' },
+  { id: 'minimal', label: 'Pontinho Minimal' },
+];
+
+export const EAR_STYLE_OPTIONS: AvatarCatalogOption<AvatarEarStyle>[] = [
+  { id: 'round', label: 'Redondinha' },
+  { id: 'small', label: 'Pequena' },
+  { id: 'wide', label: 'Aberta Fofa' },
+  { id: 'pointed', label: 'Pontudinha' },
+  { id: 'elf', label: 'Elfo Fantasia' },
+  { id: 'pierced', label: 'Com Piercing' },
+];
+
+export const MOUTH_STYLE_OPTIONS: AvatarCatalogOption<AvatarMouthStyle>[] = [
+  { id: 'smile', label: 'Sorriso Doce' },
+  { id: 'big_grin', label: 'Sorridente Aberto' },
+  { id: 'cat_smile', label: 'Boquinha :3' },
+  { id: 'gentle', label: 'Leve Sereno' },
+  { id: 'open_happy', label: 'Alegre D' },
+  { id: 'smirk', label: 'Confiante' },
+  { id: 'pout', label: 'Biquinho Fofo' },
+  { id: 'kiss', label: 'Beijinho' },
+];
+
+export const EXPRESSION_LINE_OPTIONS: AvatarCatalogOption<AvatarExpressionLine>[] = [
+  { id: 'blush', label: 'Bochechas Rosadas' },
+  { id: 'freckles', label: 'Sardinhas' },
+  { id: 'rosy_freckles', label: 'Sardas + Rubor' },
+  { id: 'dimples', label: 'Covinhas' },
+  { id: 'laugh_lines', label: 'Linhas de Sorriso' },
+  { id: 'anime_shine', label: 'Brilho Kawaii' },
+  { id: 'mole', label: 'Pinta Charmosa' },
+  { id: 'none', label: 'Pele Lisa' },
+];
+
+export const HAIR_STYLE_OPTIONS: AvatarCatalogOption<AvatarHairStyle>[] = [
+  { id: 'short', label: 'Curto Clássico', genderHint: 'male' },
+  { id: 'fade', label: 'Degradê Topete', genderHint: 'male' },
+  { id: 'spiky', label: 'Espetado Jovem', genderHint: 'male' },
+  { id: 'side_part', label: 'Franja Lateral', genderHint: 'unisex' },
+  { id: 'curly', label: 'Cacheado Fofo', genderHint: 'unisex' },
+  { id: 'afro', label: 'Black Power', genderHint: 'unisex' },
+  { id: 'wavy', label: 'Ondulado Médio', genderHint: 'female' },
+  { id: 'bob', label: 'Channel Fofo', genderHint: 'female' },
+  { id: 'bun', label: 'Coque Alto', genderHint: 'female' },
+  { id: 'twin_buns', label: 'Dois Coques', genderHint: 'female' },
+  { id: 'ponytail', label: 'Rabo de Cavalo', genderHint: 'female' },
+  { id: 'pigtails', label: 'Maria-Chiquinha', genderHint: 'female' },
+  { id: 'long', label: 'Longo Fluido', genderHint: 'female' },
+  { id: 'bald', label: 'Careca Brilhante', genderHint: 'unisex' },
+];
+
+export const FACIAL_HAIR_OPTIONS: AvatarCatalogOption<AvatarFacialHair>[] = [
+  { id: 'none', label: 'Rosto Limpo' },
+  { id: 'stubble', label: 'Por Fazer' },
+  { id: 'mustache', label: 'Bigode Fofo' },
+  { id: 'goatee', label: 'Cavanhaque' },
+  { id: 'anchor', label: 'Âncora' },
+  { id: 'beard', label: 'Barba Cheia' },
+  { id: 'full_fluffy', label: 'Barba Lenhador' },
+];
+
+export const BODY_TYPE_OPTIONS: AvatarCatalogOption<AvatarBodyType>[] = [
+  { id: 'petite', label: 'Mignon / Fofo' },
+  { id: 'slim', label: 'Esguio' },
+  { id: 'athletic', label: 'Atlético' },
+  { id: 'executive', label: 'Equilibrado' },
+  { id: 'curvy', label: 'Curvilíneo' },
+  { id: 'broad', label: 'Robusto' },
+];
+
+export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
+  { id: 'hoodie', label: 'Moletom Fofo', genderHint: 'unisex' },
+  { id: 'athlete', label: 'Treino Matinal', genderHint: 'unisex' },
+  { id: 'executive', label: 'Blazer & Gravata', genderHint: 'unisex' },
+  { id: 'cardigan', label: 'Cardigã Aconchego', genderHint: 'unisex' },
+  { id: 'varsity', label: 'Jaqueta College', genderHint: 'unisex' },
+  { id: 'overalls', label: 'Jardineira', genderHint: 'unisex' },
+  { id: 'dress', label: 'Vestido Fofo', genderHint: 'female' },
+  { id: 'zen', label: 'Túnica Zen', genderHint: 'unisex' },
+  { id: 'explorer', label: 'Explorador', genderHint: 'unisex' },
+  { id: 'kimono', label: 'Quimono Leve', genderHint: 'unisex' },
+];
+
+export const SHOE_STYLE_OPTIONS: AvatarCatalogOption<AvatarShoeStyle>[] = [
+  { id: 'sneakers', label: 'Tênis Chunky' },
+  { id: 'high_tops', label: 'Cano Alto' },
+  { id: 'boots', label: 'Botinha Fofa' },
+  { id: 'loafers', label: 'Mocassim' },
+  { id: 'mary_jane', label: 'Sapatilha Fofa' },
+  { id: 'sandals', label: 'Sandália Leve' },
+  { id: 'barefoot', label: 'Pés Descalços' },
+];
+
+export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
+  { id: 'none', label: 'Nenhum', genderHint: 'unisex' },
+  { id: 'glasses', label: 'Óculos Retangular', genderHint: 'unisex' },
+  { id: 'round_glasses', label: 'Óculos Redondo', genderHint: 'unisex' },
+  { id: 'sunglasses', label: 'Óculos de Sol', genderHint: 'unisex' },
+  { id: 'headphones', label: 'Headphone Foco', genderHint: 'unisex' },
+  { id: 'headband', label: 'Faixa Esportiva', genderHint: 'unisex' },
+  { id: 'cap', label: 'Boné Urbano', genderHint: 'male' },
+  { id: 'beanie', label: 'Gorro Quentinho', genderHint: 'unisex' },
+  { id: 'bow', label: 'Laço Grande', genderHint: 'female' },
+  { id: 'flower', label: 'Flor Delicada', genderHint: 'female' },
+  { id: 'crown', label: 'Coroa Nível 10', genderHint: 'unisex' },
+  { id: 'cat_ears', label: 'Tiara Gatinho', genderHint: 'female' },
+  { id: 'earrings', label: 'Brincos Brilho', genderHint: 'female' },
+  { id: 'scarf', label: 'Cachecol Fofo', genderHint: 'unisex' },
+  { id: 'watch', label: 'Relógio Smart', genderHint: 'male' },
+];
+
+export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
+  { id: 'none', label: 'Nenhum' },
+  { id: 'earrings', label: 'Brincos' },
+  { id: 'watch', label: 'Relógio' },
+  { id: 'scarf', label: 'Cachecol' },
+  { id: 'bow', label: 'Laço' },
+  { id: 'flower', label: 'Flor' },
+  { id: 'glasses', label: 'Óculos' },
+  { id: 'round_glasses', label: 'Redondo' },
+  { id: 'sunglasses', label: 'Sol' },
+  { id: 'headphones', label: 'Fones' },
+];
+
+export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
+  { id: 'none', label: 'Sem Aura' },
+  { id: 'dawn', label: 'Aurora Azul' },
+  { id: 'vital', label: 'Vitalidade Verde' },
+  { id: 'master', label: 'Ouro Nível 10' },
+  { id: 'sakura', label: 'Pétalas Sakura' },
+  { id: 'cosmos', label: 'Cosmos Violeta' },
+];
+
+export function clampAvatarScale(scale?: number): number {
+  if (typeof scale !== 'number' || Number.isNaN(scale)) return 1;
+  return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
+}
+
+export function mapExpressionToMouth(expr?: AvatarConfig['expression']): AvatarMouthStyle {
+  if (expr === 'radiant') return 'big_grin';
+  if (expr === 'determined') return 'smirk';
+  if (expr === 'focused') return 'gentle';
+  return 'smile';
+}
+
+export function normalizeAvatarConfig(raw?: Partial<AvatarConfig> | null): AvatarConfig {
+  const merged = { ...DEFAULT_AVATAR, ...(raw || {}) };
+  return {
+    ...merged,
+    gender: merged.gender === 'female' ? 'female' : 'male',
+    avatarScale: clampAvatarScale(merged.avatarScale),
+    faceShape: merged.faceShape || 'round',
+    eyeStyle: merged.eyeStyle || 'sparkle',
+    eyeColor: merged.eyeColor || '#1E293B',
+    eyebrowStyle: merged.eyebrowStyle || 'soft',
+    noseStyle: merged.noseStyle || 'button',
+    earStyle: merged.earStyle || 'round',
+    mouthStyle: raw?.mouthStyle || mapExpressionToMouth(raw?.expression ?? merged.expression),
+    expressionLines: merged.expressionLines || 'blush',
+    pantsColor: merged.pantsColor || '#1E293B',
+    shoeStyle: merged.shoeStyle || 'sneakers',
+    shoeColor: raw?.shoeColor || raw?.outfitColor || merged.shoeColor || '#D97706',
+    accessoryColor: merged.accessoryColor || '#F59E0B',
+    accessory2: merged.accessory2 || 'none',
+    accessory2Color: merged.accessory2Color || '#EC4899',
+  };
+}
+
+function pickRandom<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function randomizeAvatarConfig(genderOverride?: AvatarGender): AvatarConfig {
+  const gender: AvatarGender = genderOverride ?? (Math.random() > 0.5 ? 'female' : 'male');
+  const hairPool = HAIR_STYLE_OPTIONS.filter(
+    (h) => h.id !== 'bald' && (h.genderHint === 'unisex' || h.genderHint === gender)
+  );
+  const accPool = ACCESSORY_OPTIONS.filter(
+    (a) => a.id !== 'none' && (a.genderHint === 'unisex' || a.genderHint === gender)
+  );
+  const outfitPool = OUTFIT_STYLE_OPTIONS.filter(
+    (o) => o.genderHint === 'unisex' || o.genderHint === gender
+  );
+
+  const outfitColor = pickRandom(AVATAR_OUTFIT_COLORS).hex;
+  return {
+    gender,
+    bodyType: pickRandom(BODY_TYPE_OPTIONS).id,
+    avatarScale: Number((0.92 + Math.random() * 0.2).toFixed(2)),
+    skinTone: pickRandom(AVATAR_SKIN_TONES).hex,
+    faceShape: pickRandom(FACE_SHAPE_OPTIONS).id,
+    eyeStyle: pickRandom(EYE_STYLE_OPTIONS).id,
+    eyeColor: pickRandom(AVATAR_EYE_COLORS).hex,
+    eyebrowStyle: pickRandom(EYEBROW_STYLE_OPTIONS).id,
+    noseStyle: pickRandom(NOSE_STYLE_OPTIONS).id,
+    earStyle: pickRandom(EAR_STYLE_OPTIONS).id,
+    mouthStyle: pickRandom(MOUTH_STYLE_OPTIONS).id,
+    expressionLines: pickRandom(EXPRESSION_LINE_OPTIONS).id,
+    hairStyle: pickRandom(hairPool).id,
+    hairColor: pickRandom(AVATAR_HAIR_COLORS).hex,
+    facialHair:
+      gender === 'male' && Math.random() > 0.55
+        ? pickRandom(FACIAL_HAIR_OPTIONS.filter((f) => f.id !== 'none')).id
+        : 'none',
+    expression: 'radiant',
+    outfit: pickRandom(outfitPool).id,
+    outfitColor,
+    pantsColor: pickRandom(AVATAR_PANTS_COLORS).hex,
+    shoeStyle: pickRandom(SHOE_STYLE_OPTIONS.filter((s) => s.id !== 'barefoot')).id,
+    shoeColor: Math.random() > 0.4 ? outfitColor : pickRandom(AVATAR_SHOE_COLORS).hex,
+    accessory: pickRandom(accPool).id,
+    accessoryColor: pickRandom(AVATAR_ACCESSORY_COLORS).hex,
+    accessory2:
+      Math.random() > 0.45
+        ? pickRandom(SECONDARY_ACCESSORY_OPTIONS.filter((s) => s.id !== 'none')).id
+        : 'none',
+    accessory2Color: pickRandom(AVATAR_ACCESSORY_COLORS).hex,
+    aura: pickRandom(AURA_OPTIONS).id,
+  };
+}

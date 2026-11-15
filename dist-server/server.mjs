@@ -1,0 +1,4403 @@
+// server.ts
+import "dotenv/config";
+import crypto3 from "node:crypto";
+import http from "node:http";
+import path2 from "node:path";
+import express from "express";
+import * as webpush from "web-push";
+import { WebSocket, WebSocketServer } from "ws";
+
+// src/server/auth.ts
+import crypto from "node:crypto";
+var DEV_FALLBACK_SECRET = "aurora-nivel-10-dev-secret-change-in-prod";
+function resolveAuthSecret() {
+  const configured = process.env.AUTH_SECRET?.trim();
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || configured.length < 16 || configured === DEV_FALLBACK_SECRET) {
+      throw new Error(
+        "FATAL: AUTH_SECRET deve estar configurado com ao menos 16 caracteres em produ\xE7\xE3o (NODE_ENV=production)."
+      );
+    }
+    return configured;
+  }
+  return configured || DEV_FALLBACK_SECRET;
+}
+var AUTH_SECRET = resolveAuthSecret();
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+function verifyPassword(password, storedHash) {
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, "hex");
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+function signSessionToken(userId, username) {
+  const payload = {
+    userId,
+    username,
+    exp: Date.now() + 1e3 * 60 * 60 * 24 * 30
+    // 30 days
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifySessionToken(token) {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!parsed.userId || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function extractTokenFromRequest(req) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies = cookieHeader.split(";").map((c) => c.trim());
+    for (const c of cookies) {
+      if (c.startsWith("an10_token=")) {
+        return decodeURIComponent(c.slice("an10_token=".length));
+      }
+    }
+  }
+  return null;
+}
+
+// src/server/db.ts
+import Database from "better-sqlite3";
+import crypto2 from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+// src/utils/miracleRules.ts
+var DEFAULT_AVATAR = {
+  gender: "male",
+  bodyType: "athletic",
+  skinTone: "#F5D0B5",
+  hairStyle: "short",
+  hairColor: "#1E293B",
+  facialHair: "none",
+  expression: "radiant",
+  outfit: "executive",
+  outfitColor: "#D97706",
+  accessory: "watch",
+  aura: "dawn"
+};
+var DEFAULT_PREFERENCES = {
+  theme: "auroral-dark",
+  accent: "amber",
+  widgets: [
+    "nma_wake",
+    "savers_progress",
+    "challenge_30d",
+    "motivational_coach",
+    "reading_pace",
+    "weekly_consistency"
+  ],
+  routineMode: "full",
+  wakeUpTarget: "05:30",
+  reminderEnabled: true,
+  reminderTime: "05:35",
+  shareAchievements: true
+};
+var MEDAL_CATALOG = [
+  {
+    id: "medal-first-dawn",
+    code: "FIRST_DAWN",
+    title: "Primeiro Amanhecer",
+    description: "Concluiu 100% dos Salvadores de Vida em um dia.",
+    tier: "bronze",
+    iconName: "Sunrise"
+  },
+  {
+    id: "medal-no-snooze",
+    code: "NO_SNOOZE",
+    title: "\xC0 Prova de Soneca",
+    description: "Alcan\xE7ou NMA N\xEDvel 6 completando os 5 passos ao despertar.",
+    tier: "bronze",
+    iconName: "AlarmClockCheck"
+  },
+  {
+    id: "medal-phase-1",
+    code: "PHASE_1_10D",
+    title: "Insuport\xE1vel Superado",
+    description: "Completou 10 dias consistentes vencendo a Fase 1 do Desafio de 30 Dias.",
+    tier: "prata",
+    iconName: "Flame"
+  },
+  {
+    id: "medal-phase-2",
+    code: "PHASE_2_20D",
+    title: "For\xE7a no Desconforto",
+    description: "Completou 20 dias de consist\xEAncia vencendo a Fase 2.",
+    tier: "ouro",
+    iconName: "ShieldCheck"
+  },
+  {
+    id: "medal-phase-3",
+    code: "UNSTOPPABLE_30D",
+    title: "Irrefre\xE1vel N\xEDvel 10",
+    description: "Completou os 30 dias do Desafio de Transforma\xE7\xE3o de Vida.",
+    tier: "platina",
+    iconName: "Crown"
+  },
+  {
+    id: "medal-reader-100",
+    code: "READER_100P",
+    title: "Mente Expansiva",
+    description: "Acumulou 100+ p\xE1ginas lidas durante as manh\xE3s.",
+    tier: "prata",
+    iconName: "BookOpen"
+  },
+  {
+    id: "medal-scribe-7",
+    code: "SCRIBE_7",
+    title: "Gratid\xE3o 2.0",
+    description: "Registrou 7 ou mais entradas estruturadas no Di\xE1rio Matinal.",
+    tier: "ouro",
+    iconName: "Feather"
+  },
+  {
+    id: "medal-tribe-mentor",
+    code: "TRIBE_MENTOR",
+    title: "Pilar da Comunidade",
+    description: "Compartilhou conquistas e participa ativamente de um grupo de responsabiliza\xE7\xE3o.",
+    tier: "ouro",
+    iconName: "Users"
+  }
+];
+var LEVEL_TITLES = [
+  "Despertando",
+  "Consistente",
+  "Disciplinado",
+  "Alinhado",
+  "Construtor F.I.E.E.",
+  "Catalisador",
+  "Irrefre\xE1vel",
+  "Alta Performance",
+  "Arquiteto do Dia",
+  "Mestre N\xEDvel 10"
+];
+function computeLevelFromXp(xp) {
+  const safeXp = Math.max(0, Math.floor(xp));
+  const xpPerLevel = 250;
+  const level = Math.floor(safeXp / xpPerLevel) + 1;
+  const currentLevelXp = safeXp % xpPerLevel;
+  const nextLevelXp = xpPerLevel;
+  const progressPct = Math.min(100, Math.round(currentLevelXp / nextLevelXp * 100));
+  const title = LEVEL_TITLES[Math.min(level - 1, LEVEL_TITLES.length - 1)];
+  return { level, title, currentLevelXp, nextLevelXp, progressPct };
+}
+function calculateNmaScore(wakeStepsCompleted) {
+  const uniqueValid = new Set(
+    wakeStepsCompleted.filter((n) => Number.isInteger(n) && n >= 1 && n <= 5)
+  );
+  return Math.min(6, 1 + uniqueValid.size);
+}
+function evaluateContextualReminder(params) {
+  const firstName = params.userName.split(" ")[0] || "Praticante";
+  const ratio = params.totalCount > 0 ? params.completedCount / params.totalCount : 0;
+  if (params.totalCount > 0 && params.completedCount >= params.totalCount) {
+    return {
+      headline: `Manh\xE3 N\xEDvel 10 conclu\xEDda, ${firstName}.`,
+      body: `Voc\xEA completou ${params.completedCount} de ${params.totalCount} pr\xE1ticas e sustenta ${params.streak} dia(s) de ofensiva. Seu mundo interior acabou de elevar o seu dia inteiro.`,
+      tone: "victory"
+    };
+  }
+  if (params.completedCount === 0) {
+    return {
+      headline: `Comece pela primeira vit\xF3ria, ${firstName}.`,
+      body: params.nmaScore < 4 ? "Eleve seu NMA com os 5 passos \xE0 prova de soneca (\xE1gua e movimento primeiro) e inicie pelo Sil\xEAncio intencional." : `Seu NMA j\xE1 est\xE1 em ${params.nmaScore}/6. D\xEA o primeiro passo em "${params.nextPendingTitle ?? "Sil\xEAncio"}" \u2014 mesmo a vers\xE3o de 6 minutos transforma o dia.`,
+      tone: "calm"
+    };
+  }
+  const remaining = Math.max(0, params.totalCount - params.completedCount);
+  const pct = Math.round(ratio * 100);
+  return {
+    headline: `${pct}% da rotina conclu\xEDda \xB7 Faltam ${remaining} etapa(s).`,
+    body: `Excelente tra\xE7\xE3o! Pr\xF3xima pr\xE1tica recomendada: "${params.nextPendingTitle ?? "Continuar Salvadores"}". Quem voc\xEA est\xE1 se tornando vale mais do que a velocidade.`,
+    tone: "momentum"
+  };
+}
+function evaluateUnlockedMedals(stats) {
+  const unlocked = [];
+  if (stats.totalCompletedDays >= 1) unlocked.push("FIRST_DAWN");
+  if (stats.maxNmaScore >= 6) unlocked.push("NO_SNOOZE");
+  if (stats.bestStreak >= 10 || stats.totalCompletedDays >= 10) unlocked.push("PHASE_1_10D");
+  if (stats.bestStreak >= 20 || stats.totalCompletedDays >= 20) unlocked.push("PHASE_2_20D");
+  if (stats.bestStreak >= 30 || stats.totalCompletedDays >= 30) unlocked.push("UNSTOPPABLE_30D");
+  if (stats.totalPagesRead >= 100) unlocked.push("READER_100P");
+  if (stats.totalJournalEntries >= 7) unlocked.push("SCRIBE_7");
+  if (stats.hasSharedOrJoinedGroup) unlocked.push("TRIBE_MENTOR");
+  return unlocked;
+}
+function getLocalIsoDate(date = /* @__PURE__ */ new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+var SAVER_SHORT_NAMES = {
+  SILENCE: "Sil\xEAncio",
+  AFFIRMATIONS: "Afirma\xE7\xF5es",
+  VISUALIZATION: "Visualiza\xE7\xE3o",
+  EXERCISE: "Exerc\xEDcios",
+  READING: "Leitura",
+  SCRIBING: "Escrita",
+  CUSTOM: "Pr\xE1tica Personalizada"
+};
+function fnv1a32(input, seedOffset) {
+  let hash = (2166136261 ^ seedOffset) >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash >>> 0;
+}
+function deterministicAchievementUuid(userId, key) {
+  const raw = `${userId}::${key}`;
+  const p1 = fnv1a32(raw, 0).toString(16).padStart(8, "0");
+  const p2 = fnv1a32(raw, 2654435769).toString(16).padStart(8, "0");
+  const p3 = fnv1a32(raw, 2246822507).toString(16).padStart(8, "0");
+  const p4 = fnv1a32(raw, 3266489909).toString(16).padStart(8, "0");
+  const hex = `${p1}${p2}${p3}${p4}`;
+  const variantNibble = (parseInt(hex[16], 16) & 3 | 8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variantNibble}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+function formatDayMonth(isoDate) {
+  const parts = isoDate.slice(0, 10).split("-");
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
+}
+function buildShareableAchievements(params) {
+  const refDate = params.referenceDate ?? getLocalIsoDate();
+  const currentMonth = refDate.slice(0, 7);
+  const lvl = computeLevelFromXp(params.user.xp);
+  const userMonthPosts = params.existingFeedPosts.filter(
+    (p) => p.userId === params.user.id && p.createdAt.slice(0, 7) === currentMonth
+  );
+  const sharedIds = new Set(userMonthPosts.map((p) => p.id));
+  const sharedTitles = new Set(userMonthPosts.map((p) => p.title));
+  const isShared = (key, title) => {
+    const detId = deterministicAchievementUuid(params.user.id, key);
+    return sharedIds.has(detId) || sharedTitles.has(title);
+  };
+  const items = [];
+  for (const m of params.medals) {
+    if (!m.unlockedAt) continue;
+    const achievedDate = m.unlockedAt.slice(0, 10);
+    if (achievedDate.slice(0, 7) !== currentMonth) continue;
+    const key = `medal:${m.code}:${currentMonth}`;
+    const title = `Conquistou a medalha ${m.title}`;
+    items.push({
+      key,
+      source: "profile",
+      postType: "medal_unlocked",
+      title,
+      message: `${m.description} (N\xEDvel ${lvl.level} \xB7 ${params.user.xp} XP)`,
+      badgeLabel: `Medalha \xB7 ${m.tier.toUpperCase()}`,
+      achievedDate,
+      monthKey: currentMonth,
+      alreadyShared: isShared(key, title),
+      medalCode: m.code
+    });
+  }
+  const monthLogs = [...params.logs].filter((l) => l.date.slice(0, 7) === currentMonth).sort((a, b) => b.date.localeCompare(a.date));
+  const completedMonthLogs = monthLogs.filter((l) => l.routineCompleted);
+  if (params.user.streak >= 1 && completedMonthLogs.length > 0) {
+    const latestCompletedDate = completedMonthLogs[0].date;
+    const key = `streak:${params.user.streak}:${currentMonth}`;
+    const title = `Alcan\xE7ou ${params.user.streak} dia(s) de ofensiva neste m\xEAs`;
+    items.push({
+      key,
+      source: "profile",
+      postType: "routine_completed",
+      title,
+      message: `Consist\xEAncia ativa com ${params.user.totalCompletedDays} manh\xE3(s) completas e ${params.user.xp} XP acumulados.`,
+      badgeLabel: `Ofensiva ${params.user.streak}d`,
+      achievedDate: latestCompletedDate,
+      monthKey: currentMonth,
+      alreadyShared: isShared(key, title)
+    });
+  }
+  for (const log of completedMonthLogs.slice(0, 5)) {
+    const dm = formatDayMonth(log.date);
+    const key = `routine:${log.date}`;
+    const title = `Concluiu os Salvadores de Vida (${dm})`;
+    items.push({
+      key,
+      source: "tasks",
+      postType: "routine_completed",
+      title,
+      message: `Rotina matinal 100% realizada com ${log.minutesFocused} min de foco e NMA ${log.nmaScore}/6.`,
+      badgeLabel: `Rotina 100% \xB7 ${dm}`,
+      achievedDate: log.date,
+      monthKey: currentMonth,
+      alreadyShared: isShared(key, title)
+    });
+  }
+  const taskMap = new Map(params.tasks.map((t) => [t.id, t]));
+  const latestTaskDate = /* @__PURE__ */ new Map();
+  for (const log of monthLogs) {
+    for (const tid of log.completedTaskIds) {
+      if (!latestTaskDate.has(tid) && taskMap.has(tid)) {
+        latestTaskDate.set(tid, log.date);
+      }
+    }
+  }
+  for (const [taskId, date] of latestTaskDate.entries()) {
+    const task = taskMap.get(taskId);
+    if (!task) continue;
+    const dm = formatDayMonth(date);
+    const key = `task:${task.id}:${date}`;
+    const title = `Concluiu a pr\xE1tica: ${task.title}`;
+    const saverName = SAVER_SHORT_NAMES[task.saverType] || "Pr\xE1tica";
+    items.push({
+      key,
+      source: "tasks",
+      postType: "custom_win",
+      title,
+      message: `${saverName} (${task.durationMinutes} min \xB7 Meta ${task.targetMetricValue} ${task.targetMetricLabel}) realizada em ${dm}.`,
+      badgeLabel: `Tarefa \xB7 ${dm}`,
+      achievedDate: date,
+      monthKey: currentMonth,
+      alreadyShared: isShared(key, title),
+      taskId: task.id
+    });
+  }
+  for (const goal of params.goals) {
+    if (goal.status !== "achieved") continue;
+    const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
+    if (goalMonth !== currentMonth) continue;
+    const key = `goal:${goal.id}:${currentMonth}`;
+    const title = `Atingiu a Meta N\xEDvel 10: ${goal.title}`;
+    items.push({
+      key,
+      source: "tasks",
+      postType: "goal_achieved",
+      title,
+      message: `Meta de ${goal.lifeArea} conclu\xEDda em 100%${goal.committedAction ? ` (${goal.committedAction})` : ""}.`,
+      badgeLabel: "Meta N\xEDvel 10",
+      achievedDate: goal.targetDate || refDate,
+      monthKey: currentMonth,
+      alreadyShared: isShared(key, title),
+      goalId: goal.id
+    });
+  }
+  return items.sort((a, b) => {
+    if (a.alreadyShared !== b.alreadyShared) return a.alreadyShared ? 1 : -1;
+    return b.achievedDate.localeCompare(a.achievedDate);
+  });
+}
+function shouldFireScheduledReminder(params) {
+  if (!params.reminderEnabled) return false;
+  if (params.routineCompleted) return false;
+  if (params.lastFiredDate === params.todayIso) return false;
+  const targetMatch = /^(\d{2}):(\d{2})$/.exec(params.reminderTime.trim());
+  const nowMatch = /^(\d{2}):(\d{2})$/.exec(params.currentTimeHHMM.trim());
+  if (!targetMatch || !nowMatch) return false;
+  const targetMins = Number(targetMatch[1]) * 60 + Number(targetMatch[2]);
+  const nowMins = Number(nowMatch[1]) * 60 + Number(nowMatch[2]);
+  return nowMins >= targetMins;
+}
+
+// src/server/serverUtils.ts
+var UUID_V1_TO_V5_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function isValidUuid(value) {
+  return typeof value === "string" && UUID_V1_TO_V5_REGEX.test(value.trim());
+}
+function computeRetryDelayMs(attempt, baseMs = 2e3, maxMs = 3e4) {
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  return Math.min(maxMs, baseMs * Math.pow(2, safeAttempt));
+}
+function createRateLimiter(options) {
+  const windowMs = Math.max(1e3, options.windowMs);
+  const maxRequests = Math.max(1, options.maxRequests);
+  const maxEntries = Math.max(100, options.maxEntries ?? 5e3);
+  const buckets = /* @__PURE__ */ new Map();
+  function pruneExpired(now) {
+    if (buckets.size <= maxEntries) return;
+    for (const [k, entry] of buckets.entries()) {
+      if (entry.resetAt <= now) {
+        buckets.delete(k);
+      }
+    }
+    if (buckets.size > maxEntries) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey !== void 0) {
+        buckets.delete(oldestKey);
+      }
+    }
+  }
+  return {
+    check(key, now = Date.now()) {
+      const current = buckets.get(key);
+      if (!current || current.resetAt <= now) {
+        pruneExpired(now);
+        buckets.set(key, { count: 1, resetAt: now + windowMs });
+        return {
+          allowed: true,
+          remaining: Math.max(0, maxRequests - 1),
+          retryAfterSeconds: 0
+        };
+      }
+      if (current.count >= maxRequests) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((current.resetAt - now) / 1e3));
+        return {
+          allowed: false,
+          remaining: 0,
+          retryAfterSeconds
+        };
+      }
+      current.count += 1;
+      return {
+        allowed: true,
+        remaining: Math.max(0, maxRequests - current.count),
+        retryAfterSeconds: 0
+      };
+    },
+    reset(key) {
+      if (key) {
+        buckets.delete(key);
+      } else {
+        buckets.clear();
+      }
+    },
+    size() {
+      return buckets.size;
+    }
+  };
+}
+function buildDailyLogSupabasePayload(params) {
+  return {
+    user_id: params.userId,
+    log_date: params.logDate,
+    completed_task_ids: params.completedTaskIds,
+    wake_steps_completed: params.wakeStepsCompleted,
+    nma_score: Math.min(6, Math.max(1, Math.round(params.nmaScore))),
+    minutes_focused: Math.max(0, Math.round(params.minutesFocused)),
+    pages_read_today: Math.max(0, Math.round(params.pagesReadToday)),
+    routine_completed: Boolean(params.routineCompleted),
+    updated_at: params.updatedAt ?? (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function hasNonUuidKeys(payload, requiredUuidKeys, optionalUuidKeys = []) {
+  for (const key of requiredUuidKeys) {
+    if (key in payload && !isValidUuid(payload[key])) {
+      return true;
+    }
+  }
+  for (const key of optionalUuidKeys) {
+    const val = payload[key];
+    if (val !== void 0 && val !== null && val !== "" && !isValidUuid(val)) {
+      return true;
+    }
+  }
+  return false;
+}
+function computeLocalTimeAtOffset(now, timezoneOffsetMinutes) {
+  const safeOffset = Number.isFinite(timezoneOffsetMinutes) ? Math.max(-840, Math.min(840, Math.round(timezoneOffsetMinutes))) : 180;
+  const localMs = now.getTime() - safeOffset * 6e4;
+  const local = new Date(localMs);
+  const yyyy = local.getUTCFullYear();
+  const mm = String(local.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(local.getUTCDate()).padStart(2, "0");
+  const hh = String(local.getUTCHours()).padStart(2, "0");
+  const min = String(local.getUTCMinutes()).padStart(2, "0");
+  return {
+    hhmm: `${hh}:${min}`,
+    isoDate: `${yyyy}-${mm}-${dd}`
+  };
+}
+
+// src/server/seedDefaults.ts
+function buildDefaultBookTasks(userId, starterGoalId) {
+  return [
+    {
+      userId,
+      goalId: null,
+      title: "Sil\xEAncio Intencional",
+      description: "Medita\xE7\xE3o, respira\xE7\xE3o profunda (inspire 3s, segure 3s, expire 3s), ora\xE7\xE3o e gratid\xE3o fora da cama para acalmar a mente antes do ru\xEDdo do dia.",
+      saverType: "SILENCE",
+      fiee: "ESPIRITUAL",
+      lifeArea: "ESPIRITUALIDADE",
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: "05:35",
+      priority: "essencial",
+      targetMetricLabel: "minutos",
+      targetMetricValue: 5,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [
+        { id: "st-sil-1", label: "Sentar com coluna ereta fora do quarto", done: false },
+        { id: "st-sil-2", label: "3 ciclos de respira\xE7\xE3o 3-3-3 segundos", done: false }
+      ],
+      sortOrder: 1,
+      isDefaultBookTask: true,
+      active: true
+    },
+    {
+      userId,
+      goalId: starterGoalId,
+      title: "Afirma\xE7\xF5es de Identidade",
+      description: "Leia em voz alta com emo\xE7\xE3o aut\xEAntica quem voc\xEA est\xE1 comprometido a ser, o que deseja e as a\xE7\xF5es di\xE1rias que sustentam seu N\xEDvel 10.",
+      saverType: "AFFIRMATIONS",
+      fiee: "EMOCIONAL",
+      lifeArea: "MENTALIDADE",
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: "05:40",
+      priority: "essencial",
+      targetMetricLabel: "afirma\xE7\xF5es",
+      targetMetricValue: 2,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [
+        { id: "st-aff-1", label: "Ler afirma\xE7\xE3o principal em voz alta", done: false },
+        { id: "st-aff-2", label: "Alinhar postura e respira\xE7\xE3o", done: false }
+      ],
+      sortOrder: 2,
+      isDefaultBookTask: true,
+      active: true
+    },
+    {
+      userId,
+      goalId: starterGoalId,
+      title: "Visualiza\xE7\xE3o Criativa",
+      description: "Ensaio mental multissensorial: feche os olhos, veja e sinta a execu\xE7\xE3o fluida das suas metas e do seu dia ideal.",
+      saverType: "VISUALIZATION",
+      fiee: "EMOCIONAL",
+      lifeArea: "CARREIRA",
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: "05:45",
+      priority: "alta",
+      targetMetricLabel: "minutos",
+      targetMetricValue: 5,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [
+        { id: "st-vis-1", label: "Visualizar metas N\xEDvel 10 realizadas", done: false },
+        { id: "st-vis-2", label: "Ensaiar execu\xE7\xE3o da tarefa mais dif\xEDcil do dia", done: false }
+      ],
+      sortOrder: 3,
+      isDefaultBookTask: true,
+      active: true
+    },
+    {
+      userId,
+      goalId: null,
+      title: "Exerc\xEDcios Matinais",
+      description: "Acelere seus batimentos card\xEDacos logo cedo (yoga, polichinelos, corrida ou flex\xF5es) para oxigenar o c\xE9rebro antes que as desculpas apare\xE7am.",
+      saverType: "EXERCISE",
+      fiee: "FISICA",
+      lifeArea: "SAUDE",
+      durationMinutes: 20,
+      sixMinDurationSeconds: 60,
+      scheduledTime: "05:50",
+      priority: "essencial",
+      targetMetricLabel: "minutos",
+      targetMetricValue: 20,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [
+        { id: "st-exe-1", label: "Mobilidade articular ou alongamento", done: false },
+        { id: "st-exe-2", label: "Elevar frequ\xEAncia card\xEDaca (m\xEDn. 10 min)", done: false }
+      ],
+      sortOrder: 4,
+      isDefaultBookTask: true,
+      active: true
+    },
+    {
+      userId,
+      goalId: null,
+      title: "Leitura Estrat\xE9gica",
+      description: "Leia pelo menos 10 p\xE1ginas por dia de um livro de desenvolvimento pessoal ou t\xE9cnico (3.650 p\xE1ginas/ano = ~18 livros).",
+      saverType: "READING",
+      fiee: "INTELECTUAL",
+      lifeArea: "MENTALIDADE",
+      durationMinutes: 20,
+      sixMinDurationSeconds: 60,
+      scheduledTime: "06:10",
+      priority: "alta",
+      targetMetricLabel: "p\xE1ginas",
+      targetMetricValue: 10,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [
+        { id: "st-rea-1", label: "Definir inten\xE7\xE3o antes de abrir o livro", done: false },
+        { id: "st-rea-2", label: "Extrair 1 ideia pr\xE1tica aplic\xE1vel hoje", done: false }
+      ],
+      sortOrder: 5,
+      isDefaultBookTask: true,
+      active: true
+    },
+    {
+      userId,
+      goalId: null,
+      title: "Escrever no Di\xE1rio (Gratid\xE3o & Foco)",
+      description: "Tire pensamentos da cabe\xE7a: registre gratid\xE3o, vit\xF3rias, \xE1reas de melhoria e compromissos claros para evitar o foco negativo na lacuna.",
+      saverType: "SCRIBING",
+      fiee: "INTELECTUAL",
+      lifeArea: "MENTALIDADE",
+      durationMinutes: 5,
+      sixMinDurationSeconds: 60,
+      scheduledTime: "06:30",
+      priority: "essencial",
+      targetMetricLabel: "minutos",
+      targetMetricValue: 5,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      subtasks: [
+        { id: "st-scr-1", label: "Listar 3 gratid\xF5es e 2 realiza\xE7\xF5es", done: false },
+        { id: "st-scr-2", label: "Definir compromisso priorit\xE1rio de hoje", done: false }
+      ],
+      sortOrder: 6,
+      isDefaultBookTask: true,
+      active: true
+    }
+  ];
+}
+function buildDefaultGoal(userId) {
+  const futureDate = /* @__PURE__ */ new Date();
+  futureDate.setDate(futureDate.getDate() + 30);
+  const isoDate = futureDate.toISOString().slice(0, 10);
+  return {
+    userId,
+    title: "Consolidar o Desafio de 30 Dias e Energia N\xEDvel 10",
+    lifeArea: "SAUDE",
+    currentScore: 5,
+    targetScore: 10,
+    deepWhy: "Despertar com clareza e vitalidade antes das 8h para liderar meus projetos com foco e presen\xE7a real.",
+    identityCommitment: "Sou algu\xE9m que cumpre o combinado consigo mesmo, mesmo quando n\xE3o tem vontade.",
+    committedAction: "Completar os 6 Salvadores de Vida diariamente e registrar no di\xE1rio.",
+    frequencyLabel: "Di\xE1rio \xB7 05:30 \xE0s 06:35",
+    targetDate: isoDate,
+    progressPct: 15,
+    status: "active"
+  };
+}
+function buildDefaultAffirmation(userId) {
+  return {
+    userId,
+    lifeArea: "MENTALIDADE",
+    whatIWant: "Construir clareza mental, disciplina inabal\xE1vel e equil\xEDbrio em todas as \xE1reas da vida.",
+    whyIWantIt: "Porque meu mundo exterior sempre reflete quem eu estou me tornando no meu mundo interior.",
+    whoICommitToBe: "Uma pessoa N\xEDvel 10 que escolhe fazer o que \xE9 certo, e n\xE3o apenas o que \xE9 f\xE1cil.",
+    whatICommitToDo: "Levantar ao primeiro toque, hidratar-me e concluir os Salvadores de Vida antes das 8h.",
+    inspiringQuote: "Onde voc\xEA est\xE1 \xE9 resultado de quem voc\xEA era, mas para onde voc\xEA vai depende inteiramente de quem escolhe ser.",
+    active: true
+  };
+}
+
+// src/server/db.ts
+var DATA_DIR = path.resolve(process.cwd(), "data");
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+var DB_PATH = path.join(DATA_DIR, "miracle.db");
+var db = new Database(DB_PATH);
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+function initDatabase() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      bio TEXT NOT NULL DEFAULT '',
+      xp INTEGER NOT NULL DEFAULT 0,
+      streak INTEGER NOT NULL DEFAULT 0,
+      best_streak INTEGER NOT NULL DEFAULT 0,
+      total_completed_days INTEGER NOT NULL DEFAULT 0,
+      total_pages_read INTEGER NOT NULL DEFAULT 0,
+      total_journal_entries INTEGER NOT NULL DEFAULT 0,
+      avatar_json TEXT NOT NULL,
+      preferences_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS goals_level10 (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      life_area TEXT NOT NULL,
+      current_score INTEGER NOT NULL DEFAULT 5,
+      target_score INTEGER NOT NULL DEFAULT 10,
+      deep_why TEXT NOT NULL DEFAULT '',
+      identity_commitment TEXT NOT NULL DEFAULT '',
+      committed_action TEXT NOT NULL DEFAULT '',
+      frequency_label TEXT NOT NULL DEFAULT 'Di\xE1rio',
+      target_date TEXT NOT NULL,
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active'
+    );
+
+    CREATE TABLE IF NOT EXISTS morning_tasks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      goal_id TEXT REFERENCES goals_level10(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      saver_type TEXT NOT NULL,
+      fiee TEXT NOT NULL,
+      life_area TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL DEFAULT 10,
+      six_min_duration_seconds INTEGER NOT NULL DEFAULT 60,
+      scheduled_time TEXT NOT NULL DEFAULT '05:30',
+      priority TEXT NOT NULL DEFAULT 'essencial',
+      target_metric_label TEXT NOT NULL DEFAULT 'minutos',
+      target_metric_value INTEGER NOT NULL DEFAULT 10,
+      days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+      subtasks_json TEXT NOT NULL DEFAULT '[]',
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      is_default_book_task INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS affirmations (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      life_area TEXT NOT NULL,
+      what_i_want TEXT NOT NULL,
+      why_i_want_it TEXT NOT NULL,
+      who_i_commit_to_be TEXT NOT NULL,
+      what_i_commit_to_do TEXT NOT NULL,
+      inspiring_quote TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      log_date TEXT NOT NULL,
+      completed_task_ids_json TEXT NOT NULL DEFAULT '[]',
+      wake_steps_json TEXT NOT NULL DEFAULT '[]',
+      nma_score INTEGER NOT NULL DEFAULT 1,
+      minutes_focused INTEGER NOT NULL DEFAULT 0,
+      pages_read_today INTEGER NOT NULL DEFAULT 0,
+      routine_completed INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(user_id, log_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS journal_entries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      entry_date TEXT NOT NULL,
+      gratitude TEXT NOT NULL DEFAULT '',
+      accomplishments TEXT NOT NULL DEFAULT '',
+      improvements TEXT NOT NULL DEFAULT '',
+      commitments TEXT NOT NULL DEFAULT '',
+      daily_synopsis TEXT NOT NULL DEFAULT '',
+      dominant_feeling TEXT NOT NULL DEFAULT '',
+      what_i_did TEXT NOT NULL DEFAULT '',
+      liked_most TEXT NOT NULL DEFAULT '',
+      disliked_most TEXT NOT NULL DEFAULT '',
+      feelings_notes TEXT NOT NULL DEFAULT '',
+      private_diary_text TEXT NOT NULL DEFAULT '',
+      mood_score INTEGER NOT NULL DEFAULT 8,
+      energy_score INTEGER NOT NULL DEFAULT 8,
+      pages_read INTEGER NOT NULL DEFAULT 0,
+      book_title TEXT NOT NULL DEFAULT '',
+      shared_to_feed INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, entry_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_medals (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      medal_code TEXT NOT NULL,
+      unlocked_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, medal_code)
+    );
+
+    CREATE TABLE IF NOT EXISTS community_posts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      post_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      badge_label TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS post_likes (
+      post_id TEXT NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (post_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS accountability_groups (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      focus_area TEXT NOT NULL,
+      description TEXT NOT NULL,
+      wake_up_window TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS group_members (
+      group_id TEXT NOT NULL REFERENCES accountability_groups(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      joined_at TEXT NOT NULL,
+      PRIMARY KEY (group_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint TEXT UNIQUE NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      timezone_offset_minutes INTEGER NOT NULL DEFAULT 180,
+      last_sent_date TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  seedCommunityIfEmpty();
+  ensureSeedGenderAndUuidConsistency();
+}
+function ensureSeedGenderAndUuidConsistency() {
+  for (const id of ["seed-marina", "seed-camila"]) {
+    const row = db.prepare("SELECT avatar_json FROM users WHERE id = ?").get(id);
+    if (row) {
+      const av = JSON.parse(row.avatar_json || "{}");
+      if (av.gender !== "female") {
+        av.gender = "female";
+        db.prepare("UPDATE users SET avatar_json = ? WHERE id = ?").run(JSON.stringify(av), id);
+      }
+    }
+  }
+  const legacyMap = [
+    ["grp-5am-club", "00000000-0000-4000-a000-000000000001"],
+    ["grp-30d-challenge", "00000000-0000-4000-a000-000000000002"],
+    ["grp-6min-readers", "00000000-0000-4000-a000-000000000003"]
+  ];
+  const migrateGroups = db.transaction(() => {
+    for (const [legacyId, uuidId] of legacyMap) {
+      const legacyRow = db.prepare("SELECT name, focus_area, description, wake_up_window FROM accountability_groups WHERE id = ?").get(legacyId);
+      if (!legacyRow) continue;
+      db.prepare(
+        "INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window) VALUES (?, ?, ?, ?, ?)"
+      ).run(uuidId, legacyRow.name, legacyRow.focus_area, legacyRow.description, legacyRow.wake_up_window);
+      db.prepare("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) SELECT ?, user_id, joined_at FROM group_members WHERE group_id = ?").run(
+        uuidId,
+        legacyId
+      );
+      db.prepare("DELETE FROM group_members WHERE group_id = ?").run(legacyId);
+      db.prepare("DELETE FROM accountability_groups WHERE id = ?").run(legacyId);
+    }
+  });
+  migrateGroups();
+  const journalCols = new Set(
+    db.prepare("PRAGMA table_info(journal_entries)").all().map(
+      (c) => c.name
+    )
+  );
+  const newJournalCols = [
+    "dominant_feeling",
+    "what_i_did",
+    "liked_most",
+    "disliked_most",
+    "feelings_notes",
+    "private_diary_text"
+  ];
+  for (const col of newJournalCols) {
+    if (!journalCols.has(col)) {
+      db.exec(`ALTER TABLE journal_entries ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
+}
+function createUserStarterData(userId) {
+  const goalId = crypto2.randomUUID();
+  const goalBase = buildDefaultGoal(userId);
+  const goal = { id: goalId, ...goalBase };
+  db.prepare(`
+    INSERT INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    goal.id,
+    goal.userId,
+    goal.title,
+    goal.lifeArea,
+    goal.currentScore,
+    goal.targetScore,
+    goal.deepWhy,
+    goal.identityCommitment,
+    goal.committedAction,
+    goal.frequencyLabel,
+    goal.targetDate,
+    goal.progressPct,
+    goal.status
+  );
+  const tasksBase = buildDefaultBookTasks(userId, goalId);
+  const tasks = tasksBase.map((t) => ({ id: crypto2.randomUUID(), ...t }));
+  const insertTask = db.prepare(`
+    INSERT INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const t of tasks) {
+    insertTask.run(
+      t.id,
+      t.userId,
+      t.goalId,
+      t.title,
+      t.description,
+      t.saverType,
+      t.fiee,
+      t.lifeArea,
+      t.durationMinutes,
+      t.sixMinDurationSeconds,
+      t.scheduledTime,
+      t.priority,
+      t.targetMetricLabel,
+      t.targetMetricValue,
+      JSON.stringify(t.daysOfWeek),
+      JSON.stringify(t.subtasks),
+      t.sortOrder,
+      t.isDefaultBookTask ? 1 : 0,
+      t.active ? 1 : 0
+    );
+  }
+  const affBase = buildDefaultAffirmation(userId);
+  const affirmation = { id: crypto2.randomUUID(), ...affBase };
+  db.prepare(`
+    INSERT INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    affirmation.id,
+    affirmation.userId,
+    affirmation.lifeArea,
+    affirmation.whatIWant,
+    affirmation.whyIWantIt,
+    affirmation.whoICommitToBe,
+    affirmation.whatICommitToDo,
+    affirmation.inspiringQuote,
+    affirmation.active ? 1 : 0
+  );
+  return { goal, tasks, affirmation };
+}
+function seedCommunityIfEmpty() {
+  const countRow = db.prepare("SELECT COUNT(*) as c FROM users").get();
+  if (countRow.c > 0) return;
+  const now = /* @__PURE__ */ new Date();
+  const demoPassHash = hashPassword("aurora123");
+  const seedUsers = [
+    {
+      id: "seed-marina",
+      username: "marina.nivel10",
+      email: "marina@auroranivel10.app",
+      fullName: "Marina Vasconcelos",
+      bio: "Arquiteta de produto \xB7 Fase 3 Irrefre\xE1vel no Desafio de 30 Dias. Acordando \xE0s 05:20 com foco em clareza e leitura.",
+      xp: 1680,
+      streak: 24,
+      bestStreak: 24,
+      totalCompletedDays: 24,
+      totalPagesRead: 240,
+      totalJournalEntries: 22,
+      avatar: {
+        gender: "female",
+        bodyType: "slim",
+        skinTone: "#F5D0B5",
+        hairStyle: "bun",
+        hairColor: "#3B2314",
+        facialHair: "none",
+        expression: "radiant",
+        outfit: "executive",
+        outfitColor: "#0F766E",
+        accessory: "glasses",
+        aura: "vital"
+      },
+      medals: ["FIRST_DAWN", "NO_SNOOZE", "PHASE_1_10D", "PHASE_2_20D", "READER_100P", "SCRIBE_7", "TRIBE_MENTOR"]
+    },
+    {
+      id: "seed-rafael",
+      username: "rafael.mendes",
+      email: "rafael@auroranivel10.app",
+      fullName: "Rafael Mendes",
+      bio: "Engenheiro & corredor matinal \xB7 Substitu\xED a soneca por 20min de corrida e di\xE1rio de gratid\xE3o antes das 7h.",
+      xp: 1120,
+      streak: 14,
+      bestStreak: 16,
+      totalCompletedDays: 16,
+      totalPagesRead: 145,
+      totalJournalEntries: 15,
+      avatar: {
+        gender: "male",
+        bodyType: "athletic",
+        skinTone: "#C6865C",
+        hairStyle: "fade",
+        hairColor: "#111827",
+        facialHair: "stubble",
+        expression: "radiant",
+        outfit: "athlete",
+        outfitColor: "#D97706",
+        accessory: "headband",
+        aura: "dawn"
+      },
+      medals: ["FIRST_DAWN", "NO_SNOOZE", "PHASE_1_10D", "READER_100P", "SCRIBE_7", "TRIBE_MENTOR"]
+    },
+    {
+      id: "seed-camila",
+      username: "camila.nogueira",
+      email: "camila@auroranivel10.app",
+      fullName: "Camila Nogueira",
+      bio: "M\xE9dica residente \xB7 Usando o Milagre da Manh\xE3 de 6 Minutos nos dias de plant\xE3o para manter o eixo F.I.E.E.",
+      xp: 2350,
+      streak: 33,
+      bestStreak: 33,
+      totalCompletedDays: 33,
+      totalPagesRead: 310,
+      totalJournalEntries: 30,
+      avatar: {
+        gender: "female",
+        bodyType: "executive",
+        skinTone: "#D9A077",
+        hairStyle: "wavy",
+        hairColor: "#1F1B18",
+        facialHair: "none",
+        expression: "radiant",
+        outfit: "zen",
+        outfitColor: "#2563EB",
+        accessory: "watch",
+        aura: "master"
+      },
+      medals: [
+        "FIRST_DAWN",
+        "NO_SNOOZE",
+        "PHASE_1_10D",
+        "PHASE_2_20D",
+        "UNSTOPPABLE_30D",
+        "READER_100P",
+        "SCRIBE_7",
+        "TRIBE_MENTOR"
+      ]
+    },
+    {
+      id: "seed-demo",
+      username: "alex.despertar",
+      email: "alex@auroranivel10.app",
+      fullName: "Alexandro Costa",
+      bio: "Empreendedor \xB7 Construindo meu h\xE1bito matinal de 30 dias com os 6 Salvadores de Vida antes das 8h.",
+      xp: 480,
+      streak: 5,
+      bestStreak: 7,
+      totalCompletedDays: 7,
+      totalPagesRead: 68,
+      totalJournalEntries: 5,
+      avatar: { ...DEFAULT_AVATAR },
+      medals: ["FIRST_DAWN", "NO_SNOOZE", "TRIBE_MENTOR"]
+    }
+  ];
+  const insertUser = db.prepare(`
+    INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const u of seedUsers) {
+    insertUser.run(
+      u.id,
+      u.username,
+      u.email,
+      demoPassHash,
+      u.fullName,
+      u.bio,
+      u.xp,
+      u.streak,
+      u.bestStreak,
+      u.totalCompletedDays,
+      u.totalPagesRead,
+      u.totalJournalEntries,
+      JSON.stringify(u.avatar),
+      JSON.stringify(DEFAULT_PREFERENCES),
+      now.toISOString()
+    );
+    createUserStarterData(u.id);
+    for (const code of u.medals) {
+      db.prepare("INSERT INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)").run(
+        u.id,
+        code,
+        now.toISOString()
+      );
+    }
+  }
+  const demoTasks = db.prepare("SELECT id FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC").all("seed-demo");
+  const demoTaskIds = demoTasks.map((t) => t.id);
+  for (let offset = 6; offset >= 1; offset--) {
+    const dt = /* @__PURE__ */ new Date();
+    dt.setDate(dt.getDate() - offset);
+    const iso = getLocalIsoDate(dt);
+    const isPartial = offset === 3;
+    const completed = isPartial ? demoTaskIds.slice(0, 4) : demoTaskIds;
+    db.prepare(`
+      INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      crypto2.randomUUID(),
+      "seed-demo",
+      iso,
+      JSON.stringify(completed),
+      JSON.stringify([1, 2, 3, 4, 5]),
+      6,
+      isPartial ? 35 : 60,
+      10,
+      isPartial ? 0 : 1
+    );
+    if (offset !== 3) {
+      db.prepare(`
+        INSERT INTO journal_entries (
+          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+          book_title, shared_to_feed, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        crypto2.randomUUID(),
+        "seed-demo",
+        iso,
+        "Pelo sil\xEAncio antes das 6h e pela clareza para conduzir meus projetos sem pressa.",
+        "Mantive o celular fora do quarto e conclu\xED a leitura de 10 p\xE1ginas sem interrup\xE7\xF5es.",
+        "Iniciar os exerc\xEDcios imediatamente ap\xF3s a visualiza\xE7\xE3o sem checar mensagens.",
+        "Revisar minhas afirma\xE7\xF5es em voz alta com postura ereta e foco total.",
+        `Dia ${7 - offset} do desafio: energia elevada e mente centrada desde o primeiro copo de \xE1gua.`,
+        "Sereno",
+        "Realizei os 6 Salvadores logo cedo, foquei no trabalho profundo pela manh\xE3 e caminhei no fim da tarde.",
+        "Ler 10 p\xE1ginas em sil\xEAncio tomando caf\xE9 sem olhar o celular.",
+        "Me distra\xED por alguns minutos com notifica\xE7\xF5es ap\xF3s o almo\xE7o.",
+        "Senti paz e firmeza nas decis\xF5es importantes do dia.",
+        "Espa\xE7o reservado para minhas reflex\xF5es \xEDntimas: percebo que quando cuido da minha primeira hora, todo o resto do dia flui com leveza.",
+        8,
+        9,
+        10,
+        "O Milagre da Manh\xE3 \u2014 Hal Elrod",
+        0,
+        dt.toISOString()
+      );
+    }
+  }
+  const groups = [
+    {
+      id: "00000000-0000-4000-a000-000000000001",
+      name: "Clube das 5h \xB7 Foco & Carreira",
+      focusArea: "CARREIRA",
+      description: "Parceiros de responsabiliza\xE7\xE3o comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.",
+      wakeUpWindow: "05:00 - 06:30"
+    },
+    {
+      id: "00000000-0000-4000-a000-000000000002",
+      name: "Desafio 30 Dias \xB7 N\xEDvel 10",
+      focusArea: "SAUDE",
+      description: "Apoio m\xFAtuo para atravessar as 3 fases (Insuport\xE1vel, Desconfort\xE1vel e Irrefre\xE1vel) sem pular dois dias seguidos.",
+      wakeUpWindow: "05:30 - 07:30"
+    },
+    {
+      id: "00000000-0000-4000-a000-000000000003",
+      name: "Leitores & Milagre de 6 Minutos",
+      focusArea: "MENTALIDADE",
+      description: "Para profissionais com rotinas intensas que mant\xEAm consist\xEAncia inabal\xE1vel de leitura e di\xE1rio estruturado.",
+      wakeUpWindow: "06:00 - 08:00"
+    }
+  ];
+  for (const g of groups) {
+    db.prepare(
+      "INSERT INTO accountability_groups (id, name, focus_area, description, wake_up_window) VALUES (?, ?, ?, ?, ?)"
+    ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+  }
+  db.prepare("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
+    "00000000-0000-4000-a000-000000000001",
+    "seed-marina",
+    now.toISOString()
+  );
+  db.prepare("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
+    "00000000-0000-4000-a000-000000000001",
+    "seed-demo",
+    now.toISOString()
+  );
+  db.prepare("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
+    "00000000-0000-4000-a000-000000000002",
+    "seed-rafael",
+    now.toISOString()
+  );
+  db.prepare("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
+    "00000000-0000-4000-a000-000000000002",
+    "seed-camila",
+    now.toISOString()
+  );
+  const feedSeeds = [
+    {
+      id: "post-camila-33",
+      userId: "seed-camila",
+      postType: "medal_unlocked",
+      title: "Conquistou a medalha Irrefre\xE1vel N\xEDvel 10",
+      message: "33 dias consecutivos! Mesmo ap\xF3s plant\xF5es longos, a vers\xE3o de 6 minutos salvou minha consist\xEAncia.",
+      badgeLabel: "Platina \xB7 30+ Dias",
+      minutesAgo: 38
+    },
+    {
+      id: "post-marina-24",
+      userId: "seed-marina",
+      postType: "routine_completed",
+      title: "Completou todos os 6 Salvadores antes das 06:30",
+      message: "Fase 3 Irrefre\xE1vel em andamento. 15 p\xE1ginas lidas hoje e NMA 6/6 sem tocar no bot\xE3o soneca.",
+      badgeLabel: "Ofensiva 24d",
+      minutesAgo: 95
+    },
+    {
+      id: "post-rafael-14",
+      userId: "seed-rafael",
+      postType: "custom_win",
+      title: "Superou a Fase 1 (Insuport\xE1vel) e avan\xE7ou na corrida matinal",
+      message: "Deixar o t\xEAnis ao lado da \xE1gua na noite anterior reduziu minha resist\xEAncia ao acordar a zero.",
+      badgeLabel: "NMA 6/6",
+      minutesAgo: 210
+    }
+  ];
+  for (const p of feedSeeds) {
+    const ts = new Date(Date.now() - p.minutesAgo * 6e4).toISOString();
+    db.prepare(
+      "INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).run(p.id, p.userId, p.postType, p.title, p.message, p.badgeLabel, ts);
+  }
+  db.prepare("INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)").run(
+    "post-camila-33",
+    "seed-marina",
+    now.toISOString()
+  );
+  db.prepare("INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)").run(
+    "post-camila-33",
+    "seed-rafael",
+    now.toISOString()
+  );
+  db.prepare("INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)").run(
+    "post-marina-24",
+    "seed-camila",
+    now.toISOString()
+  );
+}
+function mapUserRow(row) {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    email: String(row.email),
+    fullName: String(row.full_name),
+    bio: String(row.bio ?? ""),
+    xp: Number(row.xp ?? 0),
+    streak: Number(row.streak ?? 0),
+    bestStreak: Number(row.best_streak ?? 0),
+    totalCompletedDays: Number(row.total_completed_days ?? 0),
+    totalPagesRead: Number(row.total_pages_read ?? 0),
+    totalJournalEntries: Number(row.total_journal_entries ?? 0),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || "{}")) },
+    preferences: { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || "{}")) },
+    createdAt: String(row.created_at)
+  };
+}
+function getUserMedals(userId) {
+  const rows = db.prepare("SELECT medal_code, unlocked_at FROM user_medals WHERE user_id = ?").all(userId);
+  const map = new Map(rows.map((r) => [r.medal_code, r.unlocked_at]));
+  return MEDAL_CATALOG.map((m) => ({
+    ...m,
+    unlockedAt: map.get(m.code) ?? null
+  }));
+}
+function syncUserMedals(userId) {
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!userRow) return [];
+  const user = mapUserRow(userRow);
+  const maxNmaRow = db.prepare("SELECT COALESCE(MAX(nma_score), 1) as m FROM daily_logs WHERE user_id = ?").get(userId);
+  const groupCountRow = db.prepare("SELECT COUNT(*) as c FROM group_members WHERE user_id = ?").get(userId);
+  const postCountRow = db.prepare("SELECT COUNT(*) as c FROM community_posts WHERE user_id = ?").get(userId);
+  const shouldHave = evaluateUnlockedMedals({
+    totalCompletedDays: user.totalCompletedDays,
+    bestStreak: user.bestStreak,
+    maxNmaScore: maxNmaRow.m,
+    totalPagesRead: user.totalPagesRead,
+    totalJournalEntries: user.totalJournalEntries,
+    hasSharedOrJoinedGroup: groupCountRow.c > 0 || postCountRow.c > 0
+  });
+  const existing = new Set(
+    db.prepare("SELECT medal_code FROM user_medals WHERE user_id = ?").all(userId).map((r) => r.medal_code)
+  );
+  const newlyUnlocked = [];
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  for (const code of shouldHave) {
+    if (!existing.has(code)) {
+      db.prepare("INSERT INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)").run(
+        userId,
+        code,
+        now
+      );
+      newlyUnlocked.push(code);
+    }
+  }
+  return newlyUnlocked;
+}
+function getUserWorkspace(userId) {
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!userRow) return null;
+  const user = mapUserRow(userRow);
+  const taskRows = db.prepare("SELECT * FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC, rowid ASC").all(userId);
+  const tasks = taskRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    goalId: r.goal_id ? String(r.goal_id) : null,
+    title: String(r.title),
+    description: String(r.description),
+    saverType: r.saver_type,
+    fiee: r.fiee,
+    lifeArea: r.life_area,
+    durationMinutes: Number(r.duration_minutes),
+    sixMinDurationSeconds: Number(r.six_min_duration_seconds),
+    scheduledTime: String(r.scheduled_time),
+    priority: r.priority,
+    targetMetricLabel: String(r.target_metric_label),
+    targetMetricValue: Number(r.target_metric_value),
+    daysOfWeek: JSON.parse(String(r.days_of_week_json || "[0,1,2,3,4,5,6]")),
+    subtasks: JSON.parse(String(r.subtasks_json || "[]")),
+    sortOrder: Number(r.sort_order),
+    isDefaultBookTask: Boolean(r.is_default_book_task),
+    active: Boolean(r.active)
+  }));
+  const goalRows = db.prepare("SELECT * FROM goals_level10 WHERE user_id = ? ORDER BY rowid DESC").all(userId);
+  const goals = goalRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    title: String(r.title),
+    lifeArea: r.life_area,
+    currentScore: Number(r.current_score),
+    targetScore: Number(r.target_score),
+    deepWhy: String(r.deep_why),
+    identityCommitment: String(r.identity_commitment),
+    committedAction: String(r.committed_action),
+    frequencyLabel: String(r.frequency_label),
+    targetDate: String(r.target_date),
+    progressPct: Number(r.progress_pct),
+    status: r.status
+  }));
+  const affRows = db.prepare("SELECT * FROM affirmations WHERE user_id = ? ORDER BY rowid DESC").all(userId);
+  const affirmations = affRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    lifeArea: r.life_area,
+    whatIWant: String(r.what_i_want),
+    whyIWantIt: String(r.why_i_want_it),
+    whoICommitToBe: String(r.who_i_commit_to_be),
+    whatICommitToDo: String(r.what_i_commit_to_do),
+    inspiringQuote: String(r.inspiring_quote),
+    active: Boolean(r.active)
+  }));
+  const logRows = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? ORDER BY log_date DESC LIMIT 365").all(userId);
+  const logs = logRows.map((r) => ({
+    date: String(r.log_date),
+    completedTaskIds: JSON.parse(String(r.completed_task_ids_json || "[]")),
+    wakeStepsCompleted: JSON.parse(String(r.wake_steps_json || "[]")),
+    nmaScore: Number(r.nma_score ?? 1),
+    minutesFocused: Number(r.minutes_focused ?? 0),
+    pagesReadToday: Number(r.pages_read_today ?? 0),
+    routineCompleted: Boolean(r.routine_completed)
+  }));
+  const journalRows = db.prepare("SELECT * FROM journal_entries WHERE user_id = ? ORDER BY entry_date DESC LIMIT 365").all(userId);
+  const journals = journalRows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    date: String(r.entry_date),
+    gratitude: String(r.gratitude ?? ""),
+    accomplishments: String(r.accomplishments ?? ""),
+    improvements: String(r.improvements ?? ""),
+    commitments: String(r.commitments ?? ""),
+    dailySynopsis: String(r.daily_synopsis ?? ""),
+    dominantFeeling: String(r.dominant_feeling ?? ""),
+    whatIDid: String(r.what_i_did ?? ""),
+    likedMost: String(r.liked_most ?? ""),
+    dislikedMost: String(r.disliked_most ?? ""),
+    feelingsNotes: String(r.feelings_notes ?? ""),
+    privateDiaryText: String(r.private_diary_text ?? ""),
+    moodScore: Number(r.mood_score),
+    energyScore: Number(r.energy_score),
+    pagesRead: Number(r.pages_read),
+    bookTitle: String(r.book_title),
+    sharedToFeed: Boolean(r.shared_to_feed),
+    updatedAt: String(r.updated_at)
+  }));
+  const medals = getUserMedals(userId);
+  return { user, tasks, goals, affirmations, logs, journals, medals };
+}
+function getUserHistoryRange(userId, startDate, endDate) {
+  const logRows = db.prepare(
+    "SELECT * FROM daily_logs WHERE user_id = ? AND log_date >= ? AND log_date <= ? ORDER BY log_date DESC"
+  ).all(userId, startDate, endDate);
+  const journalRows = db.prepare(
+    "SELECT * FROM journal_entries WHERE user_id = ? AND entry_date >= ? AND entry_date <= ? ORDER BY entry_date DESC"
+  ).all(userId, startDate, endDate);
+  return {
+    logs: logRows.map((r) => ({
+      date: String(r.log_date),
+      completedTaskIds: JSON.parse(String(r.completed_task_ids_json || "[]")),
+      wakeStepsCompleted: JSON.parse(String(r.wake_steps_json || "[]")),
+      nmaScore: Number(r.nma_score ?? 1),
+      minutesFocused: Number(r.minutes_focused ?? 0),
+      pagesReadToday: Number(r.pages_read_today ?? 0),
+      routineCompleted: Boolean(r.routine_completed)
+    })),
+    journals: journalRows.map((r) => ({
+      id: String(r.id),
+      userId: String(r.user_id),
+      date: String(r.entry_date),
+      gratitude: String(r.gratitude ?? ""),
+      accomplishments: String(r.accomplishments ?? ""),
+      improvements: String(r.improvements ?? ""),
+      commitments: String(r.commitments ?? ""),
+      dailySynopsis: String(r.daily_synopsis ?? ""),
+      dominantFeeling: String(r.dominant_feeling ?? ""),
+      whatIDid: String(r.what_i_did ?? ""),
+      likedMost: String(r.liked_most ?? ""),
+      dislikedMost: String(r.disliked_most ?? ""),
+      feelingsNotes: String(r.feelings_notes ?? ""),
+      privateDiaryText: String(r.private_diary_text ?? ""),
+      moodScore: Number(r.mood_score),
+      energyScore: Number(r.energy_score),
+      pagesRead: Number(r.pages_read),
+      bookTitle: String(r.book_title),
+      sharedToFeed: Boolean(r.shared_to_feed),
+      updatedAt: String(r.updated_at)
+    }))
+  };
+}
+function mergeUserHistoryRangeIntoSqlite(userId, logs, journals) {
+  const tx = db.transaction(() => {
+    for (const l of logs) {
+      db.prepare(`
+        INSERT OR REPLACE INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
+        VALUES (
+          COALESCE((SELECT id FROM daily_logs WHERE user_id = ? AND log_date = ?), ?),
+          ?, ?, ?, ?, ?, ?, ?, ?
+        )
+      `).run(
+        userId,
+        l.date,
+        crypto2.randomUUID(),
+        userId,
+        l.date,
+        JSON.stringify(l.completedTaskIds),
+        JSON.stringify(l.wakeStepsCompleted),
+        l.nmaScore,
+        l.minutesFocused,
+        l.pagesReadToday,
+        l.routineCompleted ? 1 : 0
+      );
+    }
+    for (const j of journals) {
+      db.prepare(`
+        INSERT OR REPLACE INTO journal_entries (
+          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+          book_title, shared_to_feed, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        j.id,
+        userId,
+        j.date,
+        j.gratitude,
+        j.accomplishments,
+        j.improvements,
+        j.commitments,
+        j.dailySynopsis,
+        j.dominantFeeling ?? "",
+        j.whatIDid ?? "",
+        j.likedMost ?? "",
+        j.dislikedMost ?? "",
+        j.feelingsNotes ?? "",
+        j.privateDiaryText ?? "",
+        j.moodScore,
+        j.energyScore,
+        j.pagesRead,
+        j.bookTitle,
+        j.sharedToFeed ? 1 : 0,
+        j.updatedAt
+      );
+    }
+  });
+  tx();
+}
+function getCommunityFeed(viewerUserId, limit = 40, before) {
+  const safeLimit = Math.min(60, Math.max(1, limit));
+  const query = before ? `
+      SELECT
+        p.id, p.user_id, p.post_type, p.title, p.message, p.badge_label, p.created_at,
+        u.full_name, u.username, u.avatar_json, u.xp, u.streak,
+        (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
+        (SELECT COUNT(*) FROM post_likes pl2 WHERE pl2.post_id = p.id AND pl2.user_id = ?) as liked_by_me
+      FROM community_posts p
+      JOIN users u ON u.id = p.user_id
+      WHERE p.created_at < ?
+      ORDER BY p.created_at DESC
+      LIMIT ?
+    ` : `
+      SELECT
+        p.id, p.user_id, p.post_type, p.title, p.message, p.badge_label, p.created_at,
+        u.full_name, u.username, u.avatar_json, u.xp, u.streak,
+        (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
+        (SELECT COUNT(*) FROM post_likes pl2 WHERE pl2.post_id = p.id AND pl2.user_id = ?) as liked_by_me
+      FROM community_posts p
+      JOIN users u ON u.id = p.user_id
+      ORDER BY p.created_at DESC
+      LIMIT ?
+    `;
+  const rows = before ? db.prepare(query).all(viewerUserId, before, safeLimit) : db.prepare(query).all(viewerUserId, safeLimit);
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    authorName: String(r.full_name),
+    authorUsername: String(r.username),
+    authorAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || "{}")) },
+    authorLevel: computeLevelFromXp(Number(r.xp ?? 0)).level,
+    authorStreak: Number(r.streak ?? 0),
+    postType: r.post_type,
+    title: String(r.title),
+    message: String(r.message),
+    badgeLabel: String(r.badge_label),
+    likesCount: Number(r.likes_count ?? 0),
+    likedByMe: Number(r.liked_by_me ?? 0) > 0,
+    createdAt: String(r.created_at)
+  }));
+}
+function getLeaderboard(limit = 10) {
+  const rows = db.prepare("SELECT id, full_name, username, xp, streak, total_completed_days, avatar_json FROM users ORDER BY xp DESC LIMIT ?").all(limit);
+  return rows.map((r) => ({
+    id: String(r.id),
+    fullName: String(r.full_name),
+    username: String(r.username),
+    xp: Number(r.xp ?? 0),
+    level: computeLevelFromXp(Number(r.xp ?? 0)).level,
+    streak: Number(r.streak ?? 0),
+    totalCompletedDays: Number(r.total_completed_days ?? 0),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || "{}")) }
+  }));
+}
+function getAccountabilityGroups(viewerUserId) {
+  const groupRows = db.prepare("SELECT * FROM accountability_groups ORDER BY rowid ASC").all();
+  return groupRows.map((g) => {
+    const groupId = String(g.id);
+    const members = db.prepare(`
+        SELECT u.id, u.full_name, u.username, u.streak, u.avatar_json
+        FROM group_members gm
+        JOIN users u ON u.id = gm.user_id
+        WHERE gm.group_id = ?
+        ORDER BY u.streak DESC
+      `).all(groupId);
+    return {
+      id: groupId,
+      name: String(g.name),
+      focusArea: String(g.focus_area),
+      description: String(g.description),
+      wakeUpWindow: String(g.wake_up_window),
+      memberCount: members.length,
+      joinedByMe: members.some((m) => String(m.id) === viewerUserId),
+      membersPreview: members.slice(0, 6).map((m) => ({
+        id: String(m.id),
+        fullName: String(m.full_name),
+        username: String(m.username),
+        streak: Number(m.streak ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(m.avatar_json || "{}")) }
+      }))
+    };
+  });
+}
+function getPublicProfile(targetUserId, viewerUserId) {
+  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(targetUserId);
+  if (!row) return null;
+  const user = mapUserRow(row);
+  const lvl = computeLevelFromXp(user.xp);
+  const medals = getUserMedals(user.id);
+  const recentPosts = getCommunityFeed(viewerUserId).filter((p) => p.userId === user.id).slice(0, 8);
+  return {
+    id: user.id,
+    username: user.username,
+    fullName: user.fullName,
+    bio: user.bio,
+    xp: user.xp,
+    level: lvl.level,
+    levelTitle: lvl.title,
+    streak: user.streak,
+    bestStreak: user.bestStreak,
+    totalCompletedDays: user.totalCompletedDays,
+    totalPagesRead: user.totalPagesRead,
+    avatar: user.avatar,
+    medals,
+    recentPosts
+  };
+}
+var SUPABASE_MANAGED_PASSWORD_SENTINEL = "!supabase-auth-managed!";
+function cleanupConflictingStubUser(id, username, email) {
+  const conflicts = db.prepare(
+    "SELECT id, password_hash FROM users WHERE (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)) AND id != ?"
+  ).all(email, username, id);
+  for (const c of conflicts) {
+    if (c.password_hash === SUPABASE_MANAGED_PASSWORD_SENTINEL || isValidUuid(c.id)) {
+      db.prepare("DELETE FROM users WHERE id = ?").run(c.id);
+    }
+  }
+}
+function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
+  const existingRow = db.prepare("SELECT password_hash FROM users WHERE id = ?").get(hydrated.uid);
+  const passHash = typeof rawPassword === "string" && rawPassword.length > 0 ? hashPassword(rawPassword) : existingRow?.password_hash || SUPABASE_MANAGED_PASSWORD_SENTINEL;
+  const tx = db.transaction(() => {
+    cleanupConflictingStubUser(hydrated.uid, hydrated.username, hydrated.email);
+    db.prepare(`
+      INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        username = excluded.username,
+        email = excluded.email,
+        password_hash = excluded.password_hash,
+        full_name = excluded.full_name,
+        bio = excluded.bio,
+        xp = excluded.xp,
+        streak = excluded.streak,
+        best_streak = excluded.best_streak,
+        total_completed_days = excluded.total_completed_days,
+        total_pages_read = excluded.total_pages_read,
+        total_journal_entries = excluded.total_journal_entries,
+        avatar_json = excluded.avatar_json,
+        preferences_json = excluded.preferences_json
+    `).run(
+      hydrated.uid,
+      hydrated.username,
+      hydrated.email,
+      passHash,
+      hydrated.fullName,
+      hydrated.bio,
+      hydrated.xp,
+      hydrated.streak,
+      hydrated.bestStreak,
+      hydrated.totalCompletedDays,
+      hydrated.totalPagesRead,
+      hydrated.totalJournalEntries,
+      JSON.stringify(hydrated.avatar),
+      JSON.stringify(hydrated.preferences),
+      hydrated.createdAt
+    );
+    const goalIds = new Set(hydrated.goals.map((g) => g.id));
+    const existingGoals = db.prepare("SELECT id FROM goals_level10 WHERE user_id = ?").all(hydrated.uid);
+    for (const eg of existingGoals) {
+      if (!goalIds.has(eg.id)) {
+        db.prepare("DELETE FROM goals_level10 WHERE id = ? AND user_id = ?").run(eg.id, hydrated.uid);
+      }
+    }
+    for (const g of hydrated.goals) {
+      db.prepare(`
+        INSERT OR REPLACE INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        g.id,
+        hydrated.uid,
+        g.title,
+        g.lifeArea,
+        g.currentScore,
+        g.targetScore,
+        g.deepWhy,
+        g.identityCommitment,
+        g.committedAction,
+        g.frequencyLabel,
+        g.targetDate,
+        g.progressPct,
+        g.status
+      );
+    }
+    const taskIds = new Set(hydrated.tasks.map((t) => t.id));
+    const existingTasks = db.prepare("SELECT id FROM morning_tasks WHERE user_id = ?").all(hydrated.uid);
+    for (const et of existingTasks) {
+      if (!taskIds.has(et.id)) {
+        db.prepare("DELETE FROM morning_tasks WHERE id = ? AND user_id = ?").run(et.id, hydrated.uid);
+      }
+    }
+    for (const t of hydrated.tasks) {
+      db.prepare(`
+        INSERT OR REPLACE INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        t.id,
+        hydrated.uid,
+        t.goalId,
+        t.title,
+        t.description,
+        t.saverType,
+        t.fiee,
+        t.lifeArea,
+        t.durationMinutes,
+        t.sixMinDurationSeconds,
+        t.scheduledTime,
+        t.priority,
+        t.targetMetricLabel,
+        t.targetMetricValue,
+        JSON.stringify(t.daysOfWeek),
+        JSON.stringify(t.subtasks),
+        t.sortOrder,
+        t.isDefaultBookTask ? 1 : 0,
+        t.active ? 1 : 0
+      );
+    }
+    const affIds = new Set(hydrated.affirmations.map((a) => a.id));
+    const existingAffs = db.prepare("SELECT id FROM affirmations WHERE user_id = ?").all(hydrated.uid);
+    for (const ea of existingAffs) {
+      if (!affIds.has(ea.id)) {
+        db.prepare("DELETE FROM affirmations WHERE id = ? AND user_id = ?").run(ea.id, hydrated.uid);
+      }
+    }
+    for (const a of hydrated.affirmations) {
+      db.prepare(`
+        INSERT OR REPLACE INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        a.id,
+        hydrated.uid,
+        a.lifeArea,
+        a.whatIWant,
+        a.whyIWantIt,
+        a.whoICommitToBe,
+        a.whatICommitToDo,
+        a.inspiringQuote,
+        a.active ? 1 : 0
+      );
+    }
+    for (const l of hydrated.logs) {
+      db.prepare(`
+        INSERT OR REPLACE INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
+        VALUES (
+          COALESCE((SELECT id FROM daily_logs WHERE user_id = ? AND log_date = ?), ?),
+          ?, ?, ?, ?, ?, ?, ?, ?
+        )
+      `).run(
+        hydrated.uid,
+        l.date,
+        crypto2.randomUUID(),
+        hydrated.uid,
+        l.date,
+        JSON.stringify(l.completedTaskIds),
+        JSON.stringify(l.wakeStepsCompleted),
+        l.nmaScore,
+        l.minutesFocused,
+        l.pagesReadToday,
+        l.routineCompleted ? 1 : 0
+      );
+    }
+    for (const j of hydrated.journals) {
+      db.prepare(`
+        INSERT OR REPLACE INTO journal_entries (
+          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+          book_title, shared_to_feed, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        j.id,
+        hydrated.uid,
+        j.date,
+        j.gratitude,
+        j.accomplishments,
+        j.improvements,
+        j.commitments,
+        j.dailySynopsis,
+        j.dominantFeeling ?? "",
+        j.whatIDid ?? "",
+        j.likedMost ?? "",
+        j.dislikedMost ?? "",
+        j.feelingsNotes ?? "",
+        j.privateDiaryText ?? "",
+        j.moodScore,
+        j.energyScore,
+        j.pagesRead,
+        j.bookTitle,
+        j.sharedToFeed ? 1 : 0,
+        j.updatedAt
+      );
+    }
+    for (const m of hydrated.medalCodes) {
+      db.prepare("INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)").run(
+        hydrated.uid,
+        m.code,
+        m.unlockedAt
+      );
+    }
+    db.prepare("DELETE FROM group_members WHERE user_id = ?").run(hydrated.uid);
+    for (const gid of hydrated.groupIds) {
+      db.prepare("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
+        gid,
+        hydrated.uid,
+        (/* @__PURE__ */ new Date()).toISOString()
+      );
+    }
+  });
+  tx();
+}
+function upsertCommunityProfileRow(p) {
+  cleanupConflictingStubUser(p.id, p.username, p.email);
+  db.prepare(`
+    INSERT INTO users (
+      id, username, email, password_hash, full_name, bio, xp, streak, best_streak,
+      total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      username = excluded.username,
+      email = excluded.email,
+      full_name = excluded.full_name,
+      bio = excluded.bio,
+      xp = excluded.xp,
+      streak = excluded.streak,
+      best_streak = excluded.best_streak,
+      total_completed_days = excluded.total_completed_days,
+      total_pages_read = excluded.total_pages_read,
+      total_journal_entries = excluded.total_journal_entries,
+      avatar_json = excluded.avatar_json,
+      preferences_json = excluded.preferences_json
+  `).run(
+    p.id,
+    p.username,
+    p.email,
+    SUPABASE_MANAGED_PASSWORD_SENTINEL,
+    p.fullName,
+    p.bio,
+    p.xp,
+    p.streak,
+    p.bestStreak,
+    p.totalCompletedDays,
+    p.totalPagesRead,
+    p.totalJournalEntries,
+    JSON.stringify(p.avatar),
+    JSON.stringify(p.preferences),
+    p.createdAt
+  );
+}
+function mergeCommunitySnapshotIntoSqlite(snapshot) {
+  const tx = db.transaction(() => {
+    for (const g of snapshot.groups) {
+      db.prepare(`
+        INSERT OR REPLACE INTO accountability_groups (id, name, focus_area, description, wake_up_window)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+    }
+    const loadedProfileIds = /* @__PURE__ */ new Set();
+    for (const p of snapshot.profiles) {
+      upsertCommunityProfileRow(p);
+      loadedProfileIds.add(p.id);
+    }
+    const existingMembers = db.prepare("SELECT group_id, user_id FROM group_members").all();
+    for (const em of existingMembers) {
+      if (isValidUuid(em.user_id)) {
+        db.prepare("DELETE FROM group_members WHERE group_id = ? AND user_id = ?").run(
+          em.group_id,
+          em.user_id
+        );
+      }
+    }
+    for (const m of snapshot.memberships) {
+      if (loadedProfileIds.has(m.userId)) {
+        db.prepare(
+          "INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)"
+        ).run(m.groupId, m.userId, m.joinedAt);
+      }
+    }
+    for (const m of snapshot.medals) {
+      if (loadedProfileIds.has(m.userId)) {
+        db.prepare(
+          "INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)"
+        ).run(m.userId, m.code, m.unlockedAt);
+      }
+    }
+    const fetchedPostIds = /* @__PURE__ */ new Set();
+    for (const post of snapshot.posts) {
+      if (!loadedProfileIds.has(post.userId)) continue;
+      fetchedPostIds.add(post.id);
+      db.prepare(`
+        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
+    }
+    if (snapshot.fetchedFullPostList) {
+      const localPosts = db.prepare("SELECT id FROM community_posts").all();
+      for (const lp of localPosts) {
+        if (isValidUuid(lp.id) && !fetchedPostIds.has(lp.id)) {
+          db.prepare("DELETE FROM community_posts WHERE id = ?").run(lp.id);
+        }
+      }
+    }
+    for (const postId of fetchedPostIds) {
+      db.prepare("DELETE FROM post_likes WHERE post_id = ?").run(postId);
+    }
+    for (const like of snapshot.likes) {
+      if (fetchedPostIds.has(like.postId) && loadedProfileIds.has(like.userId)) {
+        db.prepare(
+          "INSERT OR IGNORE INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)"
+        ).run(like.postId, like.userId, like.createdAt);
+      }
+    }
+  });
+  tx();
+}
+function mergePublicProfileSnapshotIntoSqlite(snapshot) {
+  const tx = db.transaction(() => {
+    upsertCommunityProfileRow(snapshot.profile);
+    for (const m of snapshot.medals) {
+      db.prepare(
+        "INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)"
+      ).run(snapshot.profile.id, m.code, m.unlockedAt);
+    }
+    for (const post of snapshot.posts) {
+      db.prepare(`
+        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
+    }
+    for (const like of snapshot.likes) {
+      if (isValidUuid(like.userId)) {
+        const authorExists = db.prepare("SELECT id FROM users WHERE id = ?").get(like.userId);
+        if (authorExists) {
+          db.prepare(
+            "INSERT OR IGNORE INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)"
+          ).run(like.postId, like.userId, like.createdAt);
+        }
+      }
+    }
+  });
+  tx();
+}
+function getOrCreateAppSetting(key, generator) {
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key);
+  if (row?.value) return row.value;
+  const generated = generator();
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").run(key, generated);
+  return generated;
+}
+function upsertPushSubscription(params) {
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const existing = db.prepare("SELECT id, created_at, last_sent_date FROM push_subscriptions WHERE endpoint = ?").get(params.endpoint);
+  const id = existing?.id ?? crypto2.randomUUID();
+  const createdAt = existing?.created_at ?? nowIso;
+  const lastSentDate = existing?.last_sent_date ?? null;
+  db.prepare(`
+    INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET
+      user_id = excluded.user_id,
+      p256dh = excluded.p256dh,
+      auth = excluded.auth,
+      timezone_offset_minutes = excluded.timezone_offset_minutes,
+      updated_at = excluded.updated_at
+  `).run(
+    id,
+    params.userId,
+    params.endpoint,
+    params.p256dh,
+    params.auth,
+    params.timezoneOffsetMinutes,
+    lastSentDate,
+    createdAt,
+    nowIso
+  );
+  return {
+    id,
+    userId: params.userId,
+    endpoint: params.endpoint,
+    p256dh: params.p256dh,
+    auth: params.auth,
+    timezoneOffsetMinutes: params.timezoneOffsetMinutes,
+    lastSentDate,
+    createdAt,
+    updatedAt: nowIso
+  };
+}
+function deletePushSubscription(userId, endpoint) {
+  if (endpoint) {
+    db.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").run(userId, endpoint);
+  } else {
+    db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").run(userId);
+  }
+}
+function deletePushSubscriptionByEndpoint(endpoint) {
+  db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").run(endpoint);
+}
+function getUserPushSubscriptions(userId) {
+  const rows = db.prepare("SELECT * FROM push_subscriptions WHERE user_id = ?").all(userId);
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    endpoint: String(r.endpoint),
+    p256dh: String(r.p256dh),
+    auth: String(r.auth),
+    timezoneOffsetMinutes: Number(r.timezone_offset_minutes ?? 180),
+    lastSentDate: r.last_sent_date ? String(r.last_sent_date) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+}
+function getAllPushSubscriptionsForScheduler() {
+  const rows = db.prepare(`
+      SELECT ps.*, u.full_name, u.streak, u.preferences_json
+      FROM push_subscriptions ps
+      JOIN users u ON u.id = ps.user_id
+    `).all();
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    endpoint: String(r.endpoint),
+    p256dh: String(r.p256dh),
+    auth: String(r.auth),
+    timezoneOffsetMinutes: Number(r.timezone_offset_minutes ?? 180),
+    lastSentDate: r.last_sent_date ? String(r.last_sent_date) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    fullName: String(r.full_name),
+    streak: Number(r.streak ?? 0),
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...JSON.parse(String(r.preferences_json || "{}"))
+    }
+  }));
+}
+function markPushSubscriptionSentDate(id, isoDate) {
+  db.prepare("UPDATE push_subscriptions SET last_sent_date = ?, updated_at = ? WHERE id = ?").run(
+    isoDate,
+    (/* @__PURE__ */ new Date()).toISOString(),
+    id
+  );
+}
+function exportUserArchive(userId) {
+  const ws = getUserWorkspace(userId);
+  if (!ws) return null;
+  const allRange = getUserHistoryRange(userId, "1970-01-01", "2999-12-31");
+  return {
+    exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    service: "Aurora N\xEDvel 10 \u2014 O Milagre da Manh\xE3",
+    user: ws.user,
+    tasks: ws.tasks,
+    goals: ws.goals,
+    affirmations: ws.affirmations,
+    medals: ws.medals,
+    logs: allRange.logs,
+    journals: allRange.journals
+  };
+}
+function deleteUserAccountLocal(userId) {
+  db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+}
+
+// src/server/supabaseAdapter.ts
+import { createClient } from "@supabase/supabase-js";
+var supabaseAdmin = null;
+var supabasePublic = null;
+var MAX_SYNC_RETRIES = 3;
+var MAX_RETRY_QUEUE_SIZE = 200;
+var activeRetryQueueCount = 0;
+function normalizeSupabaseUrl(raw) {
+  if (!raw) return null;
+  try {
+    return new URL(raw.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+function isSupabaseConfigured() {
+  return Boolean(normalizeSupabaseUrl(process.env.SUPABASE_URL) && process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+function getSupabaseAdmin() {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  if (!supabaseAdmin) {
+    supabaseAdmin = createClient(url, key, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false
+      }
+    });
+  }
+  return supabaseAdmin;
+}
+function getSupabasePublic() {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !anonKey) return null;
+  if (!supabasePublic) {
+    supabasePublic = createClient(url, anonKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false
+      }
+    });
+  }
+  return supabasePublic;
+}
+function scheduleRetry(label, fn, attempt = 0) {
+  if (attempt >= MAX_SYNC_RETRIES || activeRetryQueueCount >= MAX_RETRY_QUEUE_SIZE) {
+    console.error(`[SupabaseSync] Desistindo ap\xF3s ${attempt} tentativa(s): ${label}`);
+    return;
+  }
+  activeRetryQueueCount += 1;
+  const delayMs = computeRetryDelayMs(attempt, 2e3, 3e4);
+  const timer = setTimeout(async () => {
+    activeRetryQueueCount = Math.max(0, activeRetryQueueCount - 1);
+    try {
+      const ok = await fn();
+      if (!ok) {
+        scheduleRetry(label, fn, attempt + 1);
+      }
+    } catch (err) {
+      console.error(`[SupabaseSync] Falha na retentativa (${label}):`, err);
+      scheduleRetry(label, fn, attempt + 1);
+    }
+  }, delayMs);
+  timer.unref?.();
+}
+async function syncRegisterToSupabase(params) {
+  const client = getSupabaseAdmin();
+  if (!client) return { uid: null };
+  try {
+    const { data, error } = await client.auth.admin.createUser({
+      email: params.email,
+      password: params.password,
+      email_confirm: true,
+      user_metadata: { username: params.username, full_name: params.fullName }
+    });
+    if (error || !data.user) {
+      return { uid: null, error: error?.message };
+    }
+    const uid = data.user.id;
+    const { error: upsertError } = await client.from("profiles").upsert({
+      id: uid,
+      username: params.username,
+      email: params.email,
+      full_name: params.fullName,
+      bio: params.bio,
+      avatar_config: params.avatar,
+      preferences: params.preferences,
+      share_achievements: params.preferences.shareAchievements,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    if (upsertError) {
+      console.error("[SupabaseSync] Erro ao gravar profile p\xF3s-cadastro:", upsertError.message);
+    }
+    return { uid };
+  } catch (err) {
+    return { uid: null, error: err instanceof Error ? err.message : "Supabase registration error" };
+  }
+}
+async function fetchFullUserWorkspaceFromSupabase(uid) {
+  if (!isValidUuid(uid)) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const [
+      { data: profile, error: profileErr },
+      { data: goals },
+      { data: tasks },
+      { data: affirmations },
+      { data: logs },
+      { data: journals },
+      { data: medals },
+      { data: memberships }
+    ] = await Promise.all([
+      admin.from("profiles").select("*").eq("id", uid).maybeSingle(),
+      admin.from("goals_level10").select("*").eq("user_id", uid),
+      admin.from("morning_tasks").select("*").eq("user_id", uid).order("sort_order", { ascending: true }),
+      admin.from("affirmations").select("*").eq("user_id", uid),
+      admin.from("daily_logs").select("*").eq("user_id", uid),
+      admin.from("journal_entries").select("*").eq("user_id", uid),
+      admin.from("user_medals").select("medal_code, unlocked_at").eq("user_id", uid),
+      admin.from("group_members").select("group_id").eq("user_id", uid)
+    ]);
+    if (profileErr) {
+      console.error("[SupabaseSync] Erro ao hidratar perfil:", profileErr.message);
+      return null;
+    }
+    if (!profile) return null;
+    return {
+      uid,
+      email: String(profile.email),
+      username: String(profile.username),
+      fullName: String(profile.full_name),
+      bio: String(profile.bio ?? ""),
+      xp: Number(profile.xp ?? 0),
+      streak: Number(profile.streak ?? 0),
+      bestStreak: Number(profile.best_streak ?? 0),
+      totalCompletedDays: Number(profile.total_completed_days ?? 0),
+      totalPagesRead: Number(profile.total_pages_read ?? 0),
+      totalJournalEntries: Number(profile.total_journal_entries ?? 0),
+      avatar: { ...DEFAULT_AVATAR, ...profile.avatar_config || {} },
+      preferences: {
+        ...DEFAULT_PREFERENCES,
+        ...profile.preferences || {}
+      },
+      createdAt: String(profile.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+      goals: (goals || []).map((g) => ({
+        id: String(g.id),
+        userId: uid,
+        title: String(g.title),
+        lifeArea: g.life_area,
+        currentScore: Number(g.current_score),
+        targetScore: Number(g.target_score),
+        deepWhy: String(g.deep_why ?? ""),
+        identityCommitment: String(g.identity_commitment ?? ""),
+        committedAction: String(g.committed_action ?? ""),
+        frequencyLabel: String(g.frequency_label ?? "Di\xE1rio"),
+        targetDate: String(g.target_date ?? ""),
+        progressPct: Number(g.progress_pct ?? 0),
+        status: g.status ?? "active"
+      })),
+      tasks: (tasks || []).map((t) => ({
+        id: String(t.id),
+        userId: uid,
+        goalId: t.goal_id ? String(t.goal_id) : null,
+        title: String(t.title),
+        description: String(t.description ?? ""),
+        saverType: t.saver_type,
+        fiee: t.fiee,
+        lifeArea: t.life_area,
+        durationMinutes: Number(t.duration_minutes ?? 10),
+        sixMinDurationSeconds: Number(t.six_min_duration_seconds ?? 60),
+        scheduledTime: String(t.scheduled_time ?? "05:30"),
+        priority: t.priority ?? "essencial",
+        targetMetricLabel: String(t.target_metric_label ?? "minutos"),
+        targetMetricValue: Number(t.target_metric_value ?? 10),
+        daysOfWeek: Array.isArray(t.days_of_week) ? t.days_of_week : [0, 1, 2, 3, 4, 5, 6],
+        subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
+        sortOrder: Number(t.sort_order ?? 1),
+        isDefaultBookTask: Boolean(t.is_default_book_task),
+        active: Boolean(t.active)
+      })),
+      affirmations: (affirmations || []).map((a) => ({
+        id: String(a.id),
+        userId: uid,
+        lifeArea: a.life_area,
+        whatIWant: String(a.what_i_want),
+        whyIWantIt: String(a.why_i_want_it),
+        whoICommitToBe: String(a.who_i_commit_to_be),
+        whatICommitToDo: String(a.what_i_commit_to_do),
+        inspiringQuote: String(a.inspiring_quote ?? ""),
+        active: Boolean(a.active)
+      })),
+      logs: (logs || []).map((l) => ({
+        date: String(l.log_date),
+        completedTaskIds: Array.isArray(l.completed_task_ids) ? l.completed_task_ids : [],
+        wakeStepsCompleted: Array.isArray(l.wake_steps_completed) ? l.wake_steps_completed : [],
+        nmaScore: Number(l.nma_score ?? 1),
+        minutesFocused: Number(l.minutes_focused ?? 0),
+        pagesReadToday: Number(l.pages_read_today ?? 0),
+        routineCompleted: Boolean(l.routine_completed)
+      })),
+      journals: (journals || []).map((j) => ({
+        id: String(j.id),
+        userId: uid,
+        date: String(j.entry_date),
+        gratitude: String(j.gratitude ?? ""),
+        accomplishments: String(j.accomplishments ?? ""),
+        improvements: String(j.improvements ?? ""),
+        commitments: String(j.commitments ?? ""),
+        dailySynopsis: String(j.daily_synopsis ?? ""),
+        dominantFeeling: String(j.dominant_feeling ?? ""),
+        whatIDid: String(j.what_i_did ?? ""),
+        likedMost: String(j.liked_most ?? ""),
+        dislikedMost: String(j.disliked_most ?? ""),
+        feelingsNotes: String(j.feelings_notes ?? ""),
+        privateDiaryText: String(j.private_diary_text ?? ""),
+        moodScore: Number(j.mood_score ?? 8),
+        energyScore: Number(j.energy_score ?? 8),
+        pagesRead: Number(j.pages_read ?? 0),
+        bookTitle: String(j.book_title ?? ""),
+        sharedToFeed: Boolean(j.shared_to_feed),
+        updatedAt: String(j.updated_at ?? (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      medalCodes: (medals || []).map((m) => ({
+        code: String(m.medal_code),
+        unlockedAt: String(m.unlocked_at)
+      })),
+      groupIds: (memberships || []).map((g) => String(g.group_id))
+    };
+  } catch (err) {
+    console.error("[SupabaseSync] Exce\xE7\xE3o ao hidratar workspace:", err);
+    return null;
+  }
+}
+async function hydrateUserFromSupabaseLogin(identifier, password) {
+  const admin = getSupabaseAdmin();
+  const pub = getSupabasePublic();
+  if (!admin || !pub) return null;
+  try {
+    let emailToUse = identifier;
+    if (!identifier.includes("@")) {
+      const { data: profLookup } = await admin.from("profiles").select("email").ilike("username", identifier).maybeSingle();
+      if (!profLookup?.email) return null;
+      emailToUse = String(profLookup.email);
+    }
+    const { data: authData, error: authError } = await pub.auth.signInWithPassword({
+      email: emailToUse,
+      password
+    });
+    if (authError || !authData.user) return null;
+    return await fetchFullUserWorkspaceFromSupabase(authData.user.id);
+  } catch (err) {
+    console.error("[SupabaseSync] Erro no login via Supabase:", err);
+    return null;
+  }
+}
+async function hydrateUserFromSupabaseById(uid) {
+  return fetchFullUserWorkspaceFromSupabase(uid);
+}
+async function fetchCommunitySnapshotFromSupabase() {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const [
+      { data: profileRows, error: profErr },
+      { data: groupRows, error: grpErr },
+      { data: memberRows },
+      { data: postRows, error: postErr }
+    ] = await Promise.all([
+      admin.from("profiles").select(
+        "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
+      ).order("xp", { ascending: false }).limit(60),
+      admin.from("accountability_groups").select("id, name, focus_area, description, wake_up_window"),
+      admin.from("group_members").select("group_id, user_id, joined_at"),
+      admin.from("community_posts").select("id, user_id, post_type, title, message, badge_label, created_at").order("created_at", { ascending: false }).limit(50)
+    ]);
+    if (profErr || grpErr || postErr) {
+      console.error(
+        "[SupabaseSync] Erro ao buscar comunidade:",
+        profErr?.message || grpErr?.message || postErr?.message
+      );
+      return null;
+    }
+    const postIds = (postRows || []).map((p) => String(p.id));
+    const profileIds = Array.from(
+      /* @__PURE__ */ new Set([
+        ...(profileRows || []).map((p) => String(p.id)),
+        ...(postRows || []).map((p) => String(p.user_id)),
+        ...(memberRows || []).map((m) => String(m.user_id))
+      ])
+    );
+    const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
+      postIds.length > 0 ? admin.from("post_likes").select("post_id, user_id, created_at").in("post_id", postIds) : Promise.resolve({ data: [] }),
+      profileIds.length > 0 ? admin.from("user_medals").select("user_id, medal_code, unlocked_at").in("user_id", profileIds) : Promise.resolve({ data: [] })
+    ]);
+    const loadedProfileSet = new Set((profileRows || []).map((p) => String(p.id)));
+    const missingProfileIds = profileIds.filter((id) => !loadedProfileSet.has(id) && isValidUuid(id));
+    let extraProfiles = [];
+    if (missingProfileIds.length > 0) {
+      const { data: extraRows } = await admin.from("profiles").select(
+        "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
+      ).in("id", missingProfileIds);
+      extraProfiles = extraRows || [];
+    }
+    const allProfiles = [...profileRows || [], ...extraProfiles];
+    return {
+      profiles: allProfiles.map((p) => ({
+        id: String(p.id),
+        username: String(p.username),
+        email: String(p.email || `${String(p.id)}@supabase.local`),
+        fullName: String(p.full_name),
+        bio: String(p.bio ?? ""),
+        xp: Number(p.xp ?? 0),
+        streak: Number(p.streak ?? 0),
+        bestStreak: Number(p.best_streak ?? 0),
+        totalCompletedDays: Number(p.total_completed_days ?? 0),
+        totalPagesRead: Number(p.total_pages_read ?? 0),
+        totalJournalEntries: Number(p.total_journal_entries ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...p.avatar_config || {} },
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...p.preferences || {}
+        },
+        createdAt: String(p.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      groups: (groupRows || []).map((g) => ({
+        id: String(g.id),
+        name: String(g.name),
+        focusArea: String(g.focus_area),
+        description: String(g.description),
+        wakeUpWindow: String(g.wake_up_window)
+      })),
+      memberships: (memberRows || []).map((m) => ({
+        groupId: String(m.group_id),
+        userId: String(m.user_id),
+        joinedAt: String(m.joined_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      posts: (postRows || []).map((p) => ({
+        id: String(p.id),
+        userId: String(p.user_id),
+        postType: p.post_type,
+        title: String(p.title),
+        message: String(p.message),
+        badgeLabel: String(p.badge_label),
+        createdAt: String(p.created_at)
+      })),
+      likes: (likeRows || []).map((l) => ({
+        postId: String(l.post_id),
+        userId: String(l.user_id),
+        createdAt: String(l.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      medals: (medalRows || []).map((m) => ({
+        userId: String(m.user_id),
+        code: String(m.medal_code),
+        unlockedAt: String(m.unlocked_at)
+      })),
+      fetchedFullPostList: (postRows || []).length < 50
+    };
+  } catch (err) {
+    console.error("[SupabaseSync] Exce\xE7\xE3o ao sincronizar comunidade:", err);
+    return null;
+  }
+}
+async function fetchUserHistoryRangeFromSupabase(uid, startDate, endDate) {
+  if (!isValidUuid(uid)) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const [{ data: logs, error: logErr }, { data: journals, error: jErr }] = await Promise.all([
+      admin.from("daily_logs").select("*").eq("user_id", uid).gte("log_date", startDate).lte("log_date", endDate).order("log_date", { ascending: false }),
+      admin.from("journal_entries").select("*").eq("user_id", uid).gte("entry_date", startDate).lte("entry_date", endDate).order("entry_date", { ascending: false })
+    ]);
+    if (logErr || jErr) {
+      console.error("[SupabaseSync] Erro ao buscar hist\xF3rico estendido:", logErr?.message || jErr?.message);
+      return null;
+    }
+    return {
+      logs: (logs || []).map((l) => ({
+        date: String(l.log_date),
+        completedTaskIds: Array.isArray(l.completed_task_ids) ? l.completed_task_ids : [],
+        wakeStepsCompleted: Array.isArray(l.wake_steps_completed) ? l.wake_steps_completed : [],
+        nmaScore: Number(l.nma_score ?? 1),
+        minutesFocused: Number(l.minutes_focused ?? 0),
+        pagesReadToday: Number(l.pages_read_today ?? 0),
+        routineCompleted: Boolean(l.routine_completed)
+      })),
+      journals: (journals || []).map((j) => ({
+        id: String(j.id),
+        userId: uid,
+        date: String(j.entry_date),
+        gratitude: String(j.gratitude ?? ""),
+        accomplishments: String(j.accomplishments ?? ""),
+        improvements: String(j.improvements ?? ""),
+        commitments: String(j.commitments ?? ""),
+        dailySynopsis: String(j.daily_synopsis ?? ""),
+        dominantFeeling: String(j.dominant_feeling ?? ""),
+        whatIDid: String(j.what_i_did ?? ""),
+        likedMost: String(j.liked_most ?? ""),
+        dislikedMost: String(j.disliked_most ?? ""),
+        feelingsNotes: String(j.feelings_notes ?? ""),
+        privateDiaryText: String(j.private_diary_text ?? ""),
+        moodScore: Number(j.mood_score ?? 8),
+        energyScore: Number(j.energy_score ?? 8),
+        pagesRead: Number(j.pages_read ?? 0),
+        bookTitle: String(j.book_title ?? ""),
+        sharedToFeed: Boolean(j.shared_to_feed),
+        updatedAt: String(j.updated_at ?? (/* @__PURE__ */ new Date()).toISOString())
+      }))
+    };
+  } catch (err) {
+    console.error("[SupabaseSync] Exce\xE7\xE3o ao buscar hist\xF3rico estendido:", err);
+    return null;
+  }
+}
+async function fetchPublicProfileSnapshotFromSupabase(userId) {
+  if (!isValidUuid(userId)) return null;
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const [{ data: profile }, { data: medals }, { data: posts }] = await Promise.all([
+      admin.from("profiles").select(
+        "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
+      ).eq("id", userId).maybeSingle(),
+      admin.from("user_medals").select("medal_code, unlocked_at").eq("user_id", userId),
+      admin.from("community_posts").select("id, user_id, post_type, title, message, badge_label, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(8)
+    ]);
+    if (!profile) return null;
+    const postIds = (posts || []).map((p) => String(p.id));
+    const { data: likes } = postIds.length > 0 ? await admin.from("post_likes").select("post_id, user_id, created_at").in("post_id", postIds) : { data: [] };
+    return {
+      profile: {
+        id: String(profile.id),
+        username: String(profile.username),
+        email: String(profile.email || `${String(profile.id)}@supabase.local`),
+        fullName: String(profile.full_name),
+        bio: String(profile.bio ?? ""),
+        xp: Number(profile.xp ?? 0),
+        streak: Number(profile.streak ?? 0),
+        bestStreak: Number(profile.best_streak ?? 0),
+        totalCompletedDays: Number(profile.total_completed_days ?? 0),
+        totalPagesRead: Number(profile.total_pages_read ?? 0),
+        totalJournalEntries: Number(profile.total_journal_entries ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...profile.avatar_config || {} },
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...profile.preferences || {}
+        },
+        createdAt: String(profile.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      },
+      medals: (medals || []).map((m) => ({
+        code: String(m.medal_code),
+        unlockedAt: String(m.unlocked_at)
+      })),
+      posts: (posts || []).map((p) => ({
+        id: String(p.id),
+        userId: String(p.user_id),
+        postType: p.post_type,
+        title: String(p.title),
+        message: String(p.message),
+        badgeLabel: String(p.badge_label),
+        createdAt: String(p.created_at)
+      })),
+      likes: (likes || []).map((l) => ({
+        postId: String(l.post_id),
+        userId: String(l.user_id),
+        createdAt: String(l.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      }))
+    };
+  } catch (err) {
+    console.error("[SupabaseSync] Erro ao buscar perfil p\xFAblico:", err);
+    return null;
+  }
+}
+async function executeUpsert(client, table, payload, onConflict) {
+  const res = onConflict ? await client.from(table).upsert(payload, { onConflict }) : await client.from(table).upsert(payload);
+  if (res.error && table === "journal_entries") {
+    const {
+      dominant_feeling: _df,
+      what_i_did: _wd,
+      liked_most: _lm,
+      disliked_most: _dm,
+      feelings_notes: _fn,
+      private_diary_text: _pd,
+      ...corePayload
+    } = payload;
+    const fallback = onConflict ? await client.from(table).upsert(corePayload, { onConflict }) : await client.from(table).upsert(corePayload);
+    if (!fallback.error) return { ok: true };
+    return { ok: false, errorMessage: fallback.error.message };
+  }
+  if (res.error) {
+    return { ok: false, errorMessage: res.error.message };
+  }
+  return { ok: true };
+}
+async function syncRecordToSupabase(table, payload, onConflict) {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  if (hasNonUuidKeys(
+    payload,
+    ["id", "user_id", "post_id", "group_id"],
+    ["goal_id"]
+  )) {
+    return;
+  }
+  const runOnce = async () => {
+    const result = await executeUpsert(client, table, payload, onConflict);
+    if (!result.ok) {
+      console.error(`[SupabaseSync] Falha em upsert (${table}):`, result.errorMessage);
+      return false;
+    }
+    return true;
+  };
+  try {
+    const ok = await runOnce();
+    if (!ok) {
+      scheduleRetry(`upsert:${table}`, runOnce, 0);
+    }
+  } catch (err) {
+    console.error(`[SupabaseSync] Exce\xE7\xE3o em upsert (${table}):`, err);
+    scheduleRetry(`upsert:${table}`, runOnce, 0);
+  }
+}
+async function deleteRecordFromSupabase(table, match) {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  if (hasNonUuidKeys(match, ["id", "user_id", "post_id", "group_id"])) {
+    return;
+  }
+  const runOnce = async () => {
+    let query = client.from(table).delete();
+    for (const [k, v] of Object.entries(match)) {
+      query = query.eq(k, v);
+    }
+    const { error } = await query;
+    if (error) {
+      console.error(`[SupabaseSync] Falha em delete (${table}):`, error.message);
+      return false;
+    }
+    return true;
+  };
+  try {
+    const ok = await runOnce();
+    if (!ok) {
+      scheduleRetry(`delete:${table}`, runOnce, 0);
+    }
+  } catch (err) {
+    console.error(`[SupabaseSync] Exce\xE7\xE3o em delete (${table}):`, err);
+    scheduleRetry(`delete:${table}`, runOnce, 0);
+  }
+}
+async function syncStarterDataToSupabase(params) {
+  const client = getSupabaseAdmin();
+  if (!client || !isValidUuid(params.userId)) return;
+  const runOnce = async () => {
+    const { error: goalErr } = await client.from("goals_level10").upsert({
+      id: params.goal.id,
+      user_id: params.userId,
+      title: params.goal.title,
+      life_area: params.goal.lifeArea,
+      current_score: params.goal.currentScore,
+      target_score: params.goal.targetScore,
+      deep_why: params.goal.deepWhy,
+      identity_commitment: params.goal.identityCommitment,
+      committed_action: params.goal.committedAction,
+      frequency_label: params.goal.frequencyLabel,
+      target_date: params.goal.targetDate,
+      progress_pct: params.goal.progressPct,
+      status: params.goal.status
+    });
+    if (goalErr) {
+      console.error("[SupabaseSync] Erro starter goal:", goalErr.message);
+      return false;
+    }
+    if (params.tasks.length > 0) {
+      const { error: tasksErr } = await client.from("morning_tasks").upsert(
+        params.tasks.map((t) => ({
+          id: t.id,
+          user_id: params.userId,
+          goal_id: t.goalId,
+          title: t.title,
+          description: t.description,
+          saver_type: t.saverType,
+          fiee: t.fiee,
+          life_area: t.lifeArea,
+          duration_minutes: t.durationMinutes,
+          six_min_duration_seconds: t.sixMinDurationSeconds,
+          scheduled_time: t.scheduledTime,
+          priority: t.priority,
+          target_metric_label: t.targetMetricLabel,
+          target_metric_value: t.targetMetricValue,
+          days_of_week: t.daysOfWeek,
+          subtasks: t.subtasks,
+          sort_order: t.sortOrder,
+          is_default_book_task: t.isDefaultBookTask,
+          active: t.active
+        }))
+      );
+      if (tasksErr) {
+        console.error("[SupabaseSync] Erro starter tasks:", tasksErr.message);
+        return false;
+      }
+    }
+    const { error: affErr } = await client.from("affirmations").upsert({
+      id: params.affirmation.id,
+      user_id: params.userId,
+      life_area: params.affirmation.lifeArea,
+      what_i_want: params.affirmation.whatIWant,
+      why_i_want_it: params.affirmation.whyIWantIt,
+      who_i_commit_to_be: params.affirmation.whoICommitToBe,
+      what_i_commit_to_do: params.affirmation.whatICommitToDo,
+      inspiring_quote: params.affirmation.inspiringQuote,
+      active: params.affirmation.active
+    });
+    if (affErr) {
+      console.error("[SupabaseSync] Erro starter affirmation:", affErr.message);
+      return false;
+    }
+    return true;
+  };
+  try {
+    const ok = await runOnce();
+    if (!ok) {
+      scheduleRetry(`starter:${params.userId}`, runOnce, 0);
+    }
+  } catch (err) {
+    console.error("[SupabaseSync] Exce\xE7\xE3o starter data:", err);
+    scheduleRetry(`starter:${params.userId}`, runOnce, 0);
+  }
+}
+function subscribeToSupabaseCommunityRealtime(onChange) {
+  const admin = getSupabaseAdmin();
+  if (!admin) return () => {
+  };
+  const tables = [
+    "community_posts",
+    "post_likes",
+    "group_members",
+    "profiles",
+    "user_medals",
+    "daily_logs",
+    "journal_entries",
+    "morning_tasks",
+    "goals_level10",
+    "affirmations"
+  ];
+  const channel = admin.channel("aurora-server-realtime-bridge");
+  for (const table of tables) {
+    channel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table },
+      (payload) => {
+        onChange({
+          table,
+          eventType: payload.eventType,
+          newRow: payload.new || null,
+          oldRow: payload.old || null
+        });
+      }
+    );
+  }
+  channel.subscribe((status, err) => {
+    if (status === "SUBSCRIBED") {
+      console.log("[SupabaseRealtime] Ponte servidor inscrita em tabelas comunit\xE1rias e privadas.");
+    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      console.error("[SupabaseRealtime] Erro/timeout na ponte servidor:", status, err?.message);
+    }
+  });
+  return () => {
+    void admin.removeChannel(channel);
+  };
+}
+async function deleteAuthUserFromSupabase(uid) {
+  if (!isValidUuid(uid)) return false;
+  const admin = getSupabaseAdmin();
+  if (!admin) return false;
+  try {
+    const { error } = await admin.auth.admin.deleteUser(uid);
+    if (error) {
+      console.error("[SupabaseSync] Erro ao excluir usu\xE1rio no Auth:", error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[SupabaseSync] Exce\xE7\xE3o ao excluir usu\xE1rio no Auth:", err);
+    return false;
+  }
+}
+
+// server.ts
+initDatabase();
+function resolveVapidConfig() {
+  const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
+  const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
+  const subject = process.env.VAPID_SUBJECT?.trim() || "mailto:suporte@auroranivel10.app";
+  if (envPublic && envPrivate) {
+    return { publicKey: envPublic, privateKey: envPrivate, subject };
+  }
+  let cachedGenerated = null;
+  const ensureGenerated = () => {
+    if (!cachedGenerated) {
+      cachedGenerated = webpush.generateVAPIDKeys();
+    }
+    return cachedGenerated;
+  };
+  const publicKey = getOrCreateAppSetting("vapid_public_key", () => ensureGenerated().publicKey);
+  const privateKey = getOrCreateAppSetting("vapid_private_key", () => ensureGenerated().privateKey);
+  return { publicKey, privateKey, subject };
+}
+var vapidConfig = resolveVapidConfig();
+try {
+  webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
+} catch (err) {
+  console.error("[WebPush] Falha ao configurar chaves VAPID:", err);
+}
+var app = express();
+app.set("trust proxy", 1);
+app.use(express.json({ limit: "2mb" }));
+var authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1e3,
+  maxRequests: 25
+});
+function rateLimitAuth(req, res, next) {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const result = authRateLimiter.check(`auth:${ip}`);
+  if (!result.allowed) {
+    res.setHeader("Retry-After", String(result.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitas tentativas de acesso. Aguarde ${result.retryAfterSeconds}s e tente novamente.`
+    });
+    return;
+  }
+  next();
+}
+var server = http.createServer(app);
+var wss = new WebSocketServer({ server, path: "/ws" });
+function broadcastWs(payload) {
+  const serialized = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(serialized);
+    }
+  }
+}
+function broadcastToUser(userId, payload) {
+  if (!userId) return;
+  const serialized = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    const hb = client;
+    if (hb.readyState === WebSocket.OPEN && hb.userId === userId) {
+      hb.send(serialized);
+    }
+  }
+}
+wss.on("connection", (socket, req) => {
+  socket.isAlive = true;
+  try {
+    const url = new URL(req.url || "/ws", "http://localhost");
+    const queryToken = url.searchParams.get("token");
+    const token = queryToken || extractTokenFromRequest(req);
+    const payload = verifySessionToken(token);
+    if (payload?.userId) {
+      socket.userId = payload.userId;
+    }
+  } catch {
+  }
+  socket.on("pong", () => {
+    socket.isAlive = true;
+  });
+  broadcastWs({ type: "presence:count", onlineCount: wss.clients.size });
+  socket.on("close", () => {
+    broadcastWs({ type: "presence:count", onlineCount: wss.clients.size });
+  });
+});
+var wsHeartbeatInterval = setInterval(() => {
+  for (const client of wss.clients) {
+    const hbClient = client;
+    if (hbClient.isAlive === false) {
+      hbClient.terminate();
+      continue;
+    }
+    hbClient.isAlive = false;
+    hbClient.ping();
+  }
+}, 25e3);
+wsHeartbeatInterval.unref?.();
+wss.on("close", () => {
+  clearInterval(wsHeartbeatInterval);
+});
+var lastCommunitySyncAt = 0;
+var inflightCommunitySync = null;
+async function syncCommunityFromSupabase(force = false) {
+  if (!isSupabaseConfigured()) return;
+  const now = Date.now();
+  if (!force && now - lastCommunitySyncAt < 5e3) {
+    return;
+  }
+  if (inflightCommunitySync) {
+    return inflightCommunitySync;
+  }
+  inflightCommunitySync = (async () => {
+    try {
+      const snapshot = await fetchCommunitySnapshotFromSupabase();
+      if (snapshot) {
+        mergeCommunitySnapshotIntoSqlite(snapshot);
+        lastCommunitySyncAt = Date.now();
+      }
+    } finally {
+      inflightCommunitySync = null;
+    }
+  })();
+  return inflightCommunitySync;
+}
+function setAuthCookie(res, token) {
+  res.cookie("an10_token", token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 1e3 * 60 * 60 * 24 * 30
+  });
+}
+async function requireAuth(req, res, next) {
+  try {
+    const token = extractTokenFromRequest(req);
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.status(401).json({ error: "Sess\xE3o expirada ou n\xE3o autenticada." });
+      return;
+    }
+    let userExists = db.prepare("SELECT id FROM users WHERE id = ?").get(payload.userId);
+    if (!userExists && isSupabaseConfigured() && isValidUuid(payload.userId)) {
+      const hydrated = await hydrateUserFromSupabaseById(payload.userId);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated);
+        userExists = { id: hydrated.uid };
+      }
+    }
+    if (!userExists) {
+      res.status(401).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+      return;
+    }
+    req.userId = payload.userId;
+    next();
+  } catch (err) {
+    console.error("Auth middleware error:", err);
+    res.status(500).json({ error: "Erro ao validar sess\xE3o." });
+  }
+}
+function recomputeUserConsistencyStats(userId) {
+  const completedRows = db.prepare("SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1 ORDER BY log_date DESC").all(userId);
+  const completedSet = new Set(completedRows.map((r) => r.log_date));
+  const totalCompletedDays = completedSet.size;
+  const today = getLocalIsoDate(/* @__PURE__ */ new Date());
+  const yesterdayDt = /* @__PURE__ */ new Date();
+  yesterdayDt.setDate(yesterdayDt.getDate() - 1);
+  const yesterday = getLocalIsoDate(yesterdayDt);
+  let streak = 0;
+  let cursor = null;
+  if (completedSet.has(today)) {
+    cursor = /* @__PURE__ */ new Date();
+  } else if (completedSet.has(yesterday)) {
+    cursor = yesterdayDt;
+  }
+  while (cursor) {
+    const iso = getLocalIsoDate(cursor);
+    if (completedSet.has(iso)) {
+      streak += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+  const userRow = db.prepare("SELECT best_streak FROM users WHERE id = ?").get(userId);
+  const bestStreak = Math.max(Number(userRow?.best_streak ?? 0), streak, totalCompletedDays > 0 ? 1 : 0);
+  const pagesFromJournals = db.prepare("SELECT COALESCE(SUM(pages_read), 0) as p FROM journal_entries WHERE user_id = ?").get(userId);
+  const pagesFromLogs = db.prepare("SELECT COALESCE(SUM(pages_read_today), 0) as p FROM daily_logs WHERE user_id = ?").get(userId);
+  const journalCountRow = db.prepare("SELECT COUNT(*) as c FROM journal_entries WHERE user_id = ?").get(userId);
+  const totalPagesRead = Math.max(Number(pagesFromJournals.p ?? 0), Number(pagesFromLogs.p ?? 0));
+  db.prepare(`
+    UPDATE users
+    SET streak = ?, best_streak = ?, total_completed_days = ?, total_pages_read = ?, total_journal_entries = ?
+    WHERE id = ?
+  `).run(
+    streak,
+    bestStreak,
+    totalCompletedDays,
+    totalPagesRead,
+    Number(journalCountRow.c ?? 0),
+    userId
+  );
+  const statsRow = db.prepare("SELECT xp FROM users WHERE id = ?").get(userId);
+  void syncRecordToSupabase("profiles", {
+    id: userId,
+    xp: Number(statsRow?.xp ?? 0),
+    streak,
+    best_streak: bestStreak,
+    total_completed_days: totalCompletedDays,
+    total_pages_read: totalPagesRead,
+    total_journal_entries: Number(journalCountRow.c ?? 0),
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+}
+function awardMedalsAndNotify(userId, allowAutoShare) {
+  const newMedals = syncUserMedals(userId);
+  if (newMedals.length > 0) {
+    const unlockedIso = (/* @__PURE__ */ new Date()).toISOString();
+    for (const code of newMedals) {
+      void syncRecordToSupabase(
+        "user_medals",
+        { user_id: userId, medal_code: code, unlocked_at: unlockedIso },
+        "user_id,medal_code"
+      );
+    }
+  }
+  if (newMedals.length > 0 && allowAutoShare) {
+    for (const code of newMedals) {
+      const medalInfo = MEDAL_CATALOG.find((m) => m.code === code);
+      if (!medalInfo) continue;
+      const postId = crypto3.randomUUID();
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const title = `Conquistou a medalha ${medalInfo.title}`;
+      const message = medalInfo.description;
+      const badgeLabel = `Medalha \xB7 ${medalInfo.tier.toUpperCase()}`;
+      db.prepare(
+        "INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ).run(postId, userId, "medal_unlocked", title, message, badgeLabel, nowIso);
+      void syncRecordToSupabase("community_posts", {
+        id: postId,
+        user_id: userId,
+        post_type: "medal_unlocked",
+        title,
+        message,
+        badge_label: badgeLabel,
+        created_at: nowIso
+      });
+      const post = getCommunityFeed(userId).find((p) => p.id === postId);
+      if (post) {
+        broadcastWs({ type: "feed:new", post });
+      }
+    }
+  }
+  return newMedals;
+}
+app.get("/api/health", (_req, res) => {
+  res.json({
+    status: "ok",
+    service: "aurora-nivel-10",
+    onlineClients: wss.clients.size,
+    supabaseConfigured: isSupabaseConfigured()
+  });
+});
+function buildFullWorkspace(userId) {
+  const workspace = getUserWorkspace(userId);
+  if (!workspace) return null;
+  const feedSlice = getCommunityFeed(userId, 21);
+  return {
+    ...workspace,
+    communityFeed: feedSlice.slice(0, 20),
+    communityFeedHasMore: feedSlice.length > 20,
+    leaderboard: getLeaderboard(12),
+    groups: getAccountabilityGroups(userId),
+    onlineCount: wss.clients.size
+  };
+}
+app.get("/api/auth/session", async (req, res) => {
+  try {
+    const token = extractTokenFromRequest(req);
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.json({ authenticated: false });
+      return;
+    }
+    if (isSupabaseConfigured() && isValidUuid(payload.userId)) {
+      const hydrated = await hydrateUserFromSupabaseById(payload.userId);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated);
+      }
+      await syncCommunityFromSupabase();
+    }
+    const workspace = buildFullWorkspace(payload.userId);
+    if (!workspace) {
+      res.json({ authenticated: false });
+      return;
+    }
+    res.json({ authenticated: true, workspace });
+  } catch (err) {
+    console.error("Session restore error:", err);
+    res.json({ authenticated: false });
+  }
+});
+app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
+  try {
+    const { fullName, username, email, password } = req.body;
+    const cleanName = (fullName || "").trim();
+    const cleanEmail = (email || "").trim().toLowerCase();
+    const cleanUsername = (username || cleanEmail.split("@")[0] || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
+    if (cleanName.length < 2) {
+      res.status(400).json({ error: "Informe seu nome completo (m\xEDnimo 2 caracteres)." });
+      return;
+    }
+    if (!cleanEmail.includes("@") || cleanEmail.length < 5) {
+      res.status(400).json({ error: "Informe um e-mail v\xE1lido." });
+      return;
+    }
+    if (!cleanUsername || cleanUsername.length < 3) {
+      res.status(400).json({ error: "Nome de usu\xE1rio precisa ter ao menos 3 caracteres v\xE1lidos." });
+      return;
+    }
+    if (!password || password.length < 6) {
+      res.status(400).json({ error: "A senha deve ter no m\xEDnimo 6 caracteres." });
+      return;
+    }
+    const existing = db.prepare("SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?").get(cleanEmail, cleanUsername);
+    if (existing) {
+      res.status(409).json({ error: "E-mail ou nome de usu\xE1rio j\xE1 est\xE1 em uso." });
+      return;
+    }
+    const defaultBio = "Em jornada no Desafio de 30 Dias \xB7 O Milagre da Manh\xE3.";
+    const sbResult = await syncRegisterToSupabase({
+      email: cleanEmail,
+      password,
+      username: cleanUsername,
+      fullName: cleanName,
+      bio: defaultBio,
+      avatar: DEFAULT_AVATAR,
+      preferences: DEFAULT_PREFERENCES
+    });
+    if (isSupabaseConfigured() && !sbResult.uid && sbResult.error) {
+      res.status(409).json({ error: "N\xE3o foi poss\xEDvel criar usu\xE1rio no Supabase: " + sbResult.error });
+      return;
+    }
+    const userId = sbResult.uid || crypto3.randomUUID();
+    const passHash = hashPassword(password);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    db.prepare(`
+      INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+    `).run(
+      userId,
+      cleanUsername,
+      cleanEmail,
+      passHash,
+      cleanName,
+      defaultBio,
+      JSON.stringify(DEFAULT_AVATAR),
+      JSON.stringify(DEFAULT_PREFERENCES),
+      nowIso
+    );
+    const starter = createUserStarterData(userId);
+    void syncStarterDataToSupabase({
+      userId,
+      goal: starter.goal,
+      tasks: starter.tasks,
+      affirmation: starter.affirmation
+    });
+    const token = signSessionToken(userId, cleanUsername);
+    setAuthCookie(res, token);
+    const workspace = buildFullWorkspace(userId);
+    res.status(201).json({ token, workspace });
+  } catch (err) {
+    console.error("Register error:", err);
+    res.status(500).json({ error: "Erro interno ao criar conta." });
+  }
+});
+app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
+  try {
+    const { identifier, email, password } = req.body;
+    const rawId = (identifier || email || "").trim().toLowerCase();
+    if (!rawId || !password) {
+      res.status(400).json({ error: "Informe seu usu\xE1rio/e-mail e senha." });
+      return;
+    }
+    let row = db.prepare("SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?").get(rawId, rawId);
+    const localPasswordValid = Boolean(row && verifyPassword(password, String(row.password_hash)));
+    if (!localPasswordValid && isSupabaseConfigured()) {
+      const hydrated = await hydrateUserFromSupabaseLogin(rawId, password);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated, password);
+        row = db.prepare("SELECT * FROM users WHERE id = ?").get(hydrated.uid);
+      }
+    } else if (localPasswordValid && row && isSupabaseConfigured() && isValidUuid(String(row.id))) {
+      const hydrated = await hydrateUserFromSupabaseById(String(row.id));
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated, password);
+      }
+    }
+    if (!row || !verifyPassword(password, String(row.password_hash))) {
+      res.status(401).json({ error: "Credenciais inv\xE1lidas. Confira usu\xE1rio e senha." });
+      return;
+    }
+    await syncCommunityFromSupabase();
+    const userId = String(row.id);
+    const username = String(row.username);
+    const token = signSessionToken(userId, username);
+    setAuthCookie(res, token);
+    const workspace = buildFullWorkspace(userId);
+    res.json({ token, workspace });
+  } catch (err) {
+    console.error("Login error:", err);
+    res.status(500).json({ error: "Erro interno ao entrar." });
+  }
+});
+app.post("/api/auth/logout", (_req, res) => {
+  res.clearCookie("an10_token", {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production"
+  });
+  res.json({ ok: true });
+});
+app.get("/api/workspace", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  if (isSupabaseConfigured()) {
+    await syncCommunityFromSupabase();
+  }
+  const workspace = buildFullWorkspace(userId);
+  if (!workspace) {
+    res.status(404).json({ error: "Perfil n\xE3o encontrado." });
+    return;
+  }
+  res.json(workspace);
+});
+app.get("/api/history/range", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const start = String(req.query.start || "").trim();
+  const end = String(req.query.end || "").trim();
+  const isoPattern = /^\d{4}-\d{2}-\d{2}$/;
+  if (!isoPattern.test(start) || !isoPattern.test(end) || start > end) {
+    res.status(400).json({ error: "Informe start e end v\xE1lidos no formato YYYY-MM-DD." });
+    return;
+  }
+  if (isSupabaseConfigured() && isValidUuid(userId)) {
+    const remote = await fetchUserHistoryRangeFromSupabase(userId, start, end);
+    if (remote) {
+      mergeUserHistoryRangeIntoSqlite(userId, remote.logs, remote.journals);
+    }
+  }
+  const rangeData = getUserHistoryRange(userId, start, end);
+  res.json(rangeData);
+});
+app.patch("/api/profile", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!row) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const current = mapUserRow(row);
+  const { fullName, bio, avatar, preferences } = req.body;
+  const nextFullName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim() : current.fullName;
+  const nextBio = typeof bio === "string" ? bio.trim().slice(0, 320) : current.bio;
+  const nextAvatar = avatar ? { ...current.avatar, ...avatar } : current.avatar;
+  const nextPrefs = preferences ? { ...current.preferences, ...preferences } : current.preferences;
+  db.prepare("UPDATE users SET full_name = ?, bio = ?, avatar_json = ?, preferences_json = ? WHERE id = ?").run(
+    nextFullName,
+    nextBio,
+    JSON.stringify(nextAvatar),
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  void syncRecordToSupabase("profiles", {
+    id: userId,
+    full_name: nextFullName,
+    bio: nextBio,
+    avatar_config: nextAvatar,
+    preferences: nextPrefs,
+    share_achievements: nextPrefs.shareAchievements
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = mapUserRow(updatedRow);
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.json({ user: updatedUser });
+});
+app.post("/api/tasks", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const body = req.body;
+  const title = String(body.title || "").trim();
+  if (!title) {
+    res.status(400).json({ error: "Informe o t\xEDtulo da tarefa matinal." });
+    return;
+  }
+  const maxSort = db.prepare("SELECT COALESCE(MAX(sort_order), 0) as m FROM morning_tasks WHERE user_id = ?").get(userId);
+  const id = crypto3.randomUUID();
+  const daysOfWeek = Array.isArray(body.daysOfWeek) ? body.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+  const subtasks = Array.isArray(body.subtasks) ? body.subtasks : [];
+  db.prepare(`
+    INSERT INTO morning_tasks (
+      id, user_id, goal_id, title, description, saver_type, fiee, life_area,
+      duration_minutes, six_min_duration_seconds, scheduled_time, priority,
+      target_metric_label, target_metric_value, days_of_week_json, subtasks_json,
+      sort_order, is_default_book_task, active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+  `).run(
+    id,
+    userId,
+    body.goalId ? String(body.goalId) : null,
+    title,
+    String(body.description || ""),
+    String(body.saverType || "CUSTOM"),
+    String(body.fiee || "INTELECTUAL"),
+    String(body.lifeArea || "MENTALIDADE"),
+    Math.max(1, Number(body.durationMinutes ?? 10)),
+    Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
+    String(body.scheduledTime || "06:35"),
+    String(body.priority || "alta"),
+    String(body.targetMetricLabel || "minutos"),
+    Math.max(1, Number(body.targetMetricValue ?? 10)),
+    JSON.stringify(daysOfWeek),
+    JSON.stringify(subtasks),
+    Number(maxSort.m) + 1
+  );
+  void syncRecordToSupabase("morning_tasks", {
+    id,
+    user_id: userId,
+    goal_id: body.goalId ? String(body.goalId) : null,
+    title,
+    description: String(body.description || ""),
+    saver_type: String(body.saverType || "CUSTOM"),
+    fiee: String(body.fiee || "INTELECTUAL"),
+    life_area: String(body.lifeArea || "MENTALIDADE"),
+    duration_minutes: Math.max(1, Number(body.durationMinutes ?? 10)),
+    six_min_duration_seconds: Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
+    scheduled_time: String(body.scheduledTime || "06:35"),
+    priority: String(body.priority || "alta"),
+    target_metric_label: String(body.targetMetricLabel || "minutos"),
+    target_metric_value: Math.max(1, Number(body.targetMetricValue ?? 10)),
+    days_of_week: daysOfWeek,
+    subtasks,
+    sort_order: Number(maxSort.m) + 1,
+    is_default_book_task: false,
+    active: true
+  });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
+  res.status(201).json({ tasks: workspace?.tasks ?? [] });
+});
+app.patch("/api/tasks/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const taskId = req.params.id;
+  const existing = db.prepare("SELECT * FROM morning_tasks WHERE id = ? AND user_id = ?").get(taskId, userId);
+  if (!existing) {
+    res.status(404).json({ error: "Tarefa n\xE3o encontrada." });
+    return;
+  }
+  const b = req.body;
+  const updatedGoalId = b.goalId !== void 0 ? b.goalId ? String(b.goalId) : null : existing.goal_id;
+  const updatedTitle = b.title !== void 0 ? String(b.title).trim() : String(existing.title);
+  const updatedDesc = b.description !== void 0 ? String(b.description) : String(existing.description);
+  const updatedSaver = b.saverType !== void 0 ? String(b.saverType) : String(existing.saver_type);
+  const updatedFiee = b.fiee !== void 0 ? String(b.fiee) : String(existing.fiee);
+  const updatedArea = b.lifeArea !== void 0 ? String(b.lifeArea) : String(existing.life_area);
+  const updatedDur = b.durationMinutes !== void 0 ? Math.max(1, Number(b.durationMinutes)) : Number(existing.duration_minutes);
+  const updated6Min = b.sixMinDurationSeconds !== void 0 ? Math.max(15, Number(b.sixMinDurationSeconds)) : Number(existing.six_min_duration_seconds);
+  const updatedTime = b.scheduledTime !== void 0 ? String(b.scheduledTime) : String(existing.scheduled_time);
+  const updatedPrio = b.priority !== void 0 ? String(b.priority) : String(existing.priority);
+  const updatedMetricLbl = b.targetMetricLabel !== void 0 ? String(b.targetMetricLabel) : String(existing.target_metric_label);
+  const updatedMetricVal = b.targetMetricValue !== void 0 ? Math.max(1, Number(b.targetMetricValue)) : Number(existing.target_metric_value);
+  const updatedDays = b.daysOfWeek !== void 0 ? b.daysOfWeek : JSON.parse(String(existing.days_of_week_json || "[0,1,2,3,4,5,6]"));
+  const updatedSubs = b.subtasks !== void 0 ? b.subtasks : JSON.parse(String(existing.subtasks_json || "[]"));
+  const updatedOrder = b.sortOrder !== void 0 ? Number(b.sortOrder) : Number(existing.sort_order);
+  const updatedActive = b.active !== void 0 ? Boolean(b.active) : Boolean(existing.active);
+  db.prepare(`
+    UPDATE morning_tasks SET
+      goal_id = ?, title = ?, description = ?, saver_type = ?, fiee = ?, life_area = ?,
+      duration_minutes = ?, six_min_duration_seconds = ?, scheduled_time = ?, priority = ?,
+      target_metric_label = ?, target_metric_value = ?, days_of_week_json = ?, subtasks_json = ?,
+      sort_order = ?, active = ?
+    WHERE id = ? AND user_id = ?
+  `).run(
+    updatedGoalId,
+    updatedTitle,
+    updatedDesc,
+    updatedSaver,
+    updatedFiee,
+    updatedArea,
+    updatedDur,
+    updated6Min,
+    updatedTime,
+    updatedPrio,
+    updatedMetricLbl,
+    updatedMetricVal,
+    JSON.stringify(updatedDays),
+    JSON.stringify(updatedSubs),
+    updatedOrder,
+    updatedActive ? 1 : 0,
+    taskId,
+    userId
+  );
+  void syncRecordToSupabase("morning_tasks", {
+    id: taskId,
+    user_id: userId,
+    goal_id: updatedGoalId,
+    title: updatedTitle,
+    description: updatedDesc,
+    saver_type: updatedSaver,
+    fiee: updatedFiee,
+    life_area: updatedArea,
+    duration_minutes: updatedDur,
+    six_min_duration_seconds: updated6Min,
+    scheduled_time: updatedTime,
+    priority: updatedPrio,
+    target_metric_label: updatedMetricLbl,
+    target_metric_value: updatedMetricVal,
+    days_of_week: updatedDays,
+    subtasks: updatedSubs,
+    sort_order: updatedOrder,
+    active: updatedActive
+  });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
+  res.json({ tasks: workspace?.tasks ?? [] });
+});
+app.delete("/api/tasks/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  db.prepare("DELETE FROM morning_tasks WHERE id = ? AND user_id = ?").run(req.params.id, userId);
+  void deleteRecordFromSupabase("morning_tasks", { id: req.params.id, user_id: userId });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
+  res.json({ tasks: workspace?.tasks ?? [] });
+});
+app.post("/api/goals", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const b = req.body;
+  const title = String(b.title || "").trim();
+  if (!title) {
+    res.status(400).json({ error: "Informe o t\xEDtulo da Meta N\xEDvel 10." });
+    return;
+  }
+  const id = crypto3.randomUUID();
+  const currentScore = Math.min(10, Math.max(1, Number(b.currentScore ?? 5)));
+  const targetScore = Math.min(10, Math.max(1, Number(b.targetScore ?? 10)));
+  const progressPct = Math.min(100, Math.max(0, Number(b.progressPct ?? Math.round(currentScore / targetScore * 100))));
+  const status = progressPct >= 100 ? "achieved" : "active";
+  const targetDate = String(b.targetDate || getLocalIsoDate());
+  db.prepare(`
+    INSERT INTO goals_level10 (
+      id, user_id, title, life_area, current_score, target_score, deep_why,
+      identity_commitment, committed_action, frequency_label, target_date, progress_pct, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    userId,
+    title,
+    String(b.lifeArea || "CARREIRA"),
+    currentScore,
+    targetScore,
+    String(b.deepWhy || ""),
+    String(b.identityCommitment || ""),
+    String(b.committedAction || ""),
+    String(b.frequencyLabel || "Di\xE1rio"),
+    targetDate,
+    progressPct,
+    status
+  );
+  void syncRecordToSupabase("goals_level10", {
+    id,
+    user_id: userId,
+    title,
+    life_area: String(b.lifeArea || "CARREIRA"),
+    current_score: currentScore,
+    target_score: targetScore,
+    deep_why: String(b.deepWhy || ""),
+    identity_commitment: String(b.identityCommitment || ""),
+    committed_action: String(b.committedAction || ""),
+    frequency_label: String(b.frequencyLabel || "Di\xE1rio"),
+    target_date: targetDate,
+    progress_pct: progressPct,
+    status
+  });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "goals_level10" });
+  res.status(201).json({ goals: workspace?.goals ?? [] });
+});
+app.patch("/api/goals/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const existing = db.prepare("SELECT * FROM goals_level10 WHERE id = ? AND user_id = ?").get(req.params.id, userId);
+  if (!existing) {
+    res.status(404).json({ error: "Meta n\xE3o encontrada." });
+    return;
+  }
+  const b = req.body;
+  const nextTitle = b.title !== void 0 ? String(b.title).trim() : String(existing.title);
+  const nextArea = b.lifeArea !== void 0 ? String(b.lifeArea) : String(existing.life_area);
+  const nextCurrent = b.currentScore !== void 0 ? Number(b.currentScore) : Number(existing.current_score);
+  const nextTarget = b.targetScore !== void 0 ? Number(b.targetScore) : Number(existing.target_score);
+  const nextWhy = b.deepWhy !== void 0 ? String(b.deepWhy) : String(existing.deep_why);
+  const nextIdentity = b.identityCommitment !== void 0 ? String(b.identityCommitment) : String(existing.identity_commitment);
+  const nextAction = b.committedAction !== void 0 ? String(b.committedAction) : String(existing.committed_action);
+  const nextFreq = b.frequencyLabel !== void 0 ? String(b.frequencyLabel) : String(existing.frequency_label);
+  const nextDate = b.targetDate !== void 0 ? String(b.targetDate) : String(existing.target_date);
+  const nextProgress = b.progressPct !== void 0 ? Math.min(100, Math.max(0, Number(b.progressPct))) : Number(existing.progress_pct);
+  const nextStatus = b.status !== void 0 ? String(b.status) : nextProgress >= 100 ? "achieved" : String(existing.status);
+  db.prepare(`
+    UPDATE goals_level10 SET
+      title = ?, life_area = ?, current_score = ?, target_score = ?, deep_why = ?,
+      identity_commitment = ?, committed_action = ?, frequency_label = ?, target_date = ?,
+      progress_pct = ?, status = ?
+    WHERE id = ? AND user_id = ?
+  `).run(
+    nextTitle,
+    nextArea,
+    nextCurrent,
+    nextTarget,
+    nextWhy,
+    nextIdentity,
+    nextAction,
+    nextFreq,
+    nextDate,
+    nextProgress,
+    nextStatus,
+    req.params.id,
+    userId
+  );
+  void syncRecordToSupabase("goals_level10", {
+    id: req.params.id,
+    user_id: userId,
+    title: nextTitle,
+    life_area: nextArea,
+    current_score: nextCurrent,
+    target_score: nextTarget,
+    deep_why: nextWhy,
+    identity_commitment: nextIdentity,
+    committed_action: nextAction,
+    frequency_label: nextFreq,
+    target_date: nextDate,
+    progress_pct: nextProgress,
+    status: nextStatus
+  });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "goals_level10" });
+  res.json({ goals: workspace?.goals ?? [] });
+});
+app.delete("/api/goals/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  db.prepare("DELETE FROM goals_level10 WHERE id = ? AND user_id = ?").run(req.params.id, userId);
+  void deleteRecordFromSupabase("goals_level10", { id: req.params.id, user_id: userId });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "goals_level10" });
+  res.json({ goals: workspace?.goals ?? [] });
+});
+app.post("/api/affirmations", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const b = req.body;
+  const whatIWant = String(b.whatIWant || "").trim();
+  if (!whatIWant) {
+    res.status(400).json({ error: "Preencha o Passo 1 (O que voc\xEA realmente quer)." });
+    return;
+  }
+  const id = crypto3.randomUUID();
+  db.prepare(`
+    INSERT INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `).run(
+    id,
+    userId,
+    String(b.lifeArea || "MENTALIDADE"),
+    whatIWant,
+    String(b.whyIWantIt || ""),
+    String(b.whoICommitToBe || ""),
+    String(b.whatICommitToDo || ""),
+    String(b.inspiringQuote || "")
+  );
+  void syncRecordToSupabase("affirmations", {
+    id,
+    user_id: userId,
+    life_area: String(b.lifeArea || "MENTALIDADE"),
+    what_i_want: whatIWant,
+    why_i_want_it: String(b.whyIWantIt || ""),
+    who_i_commit_to_be: String(b.whoICommitToBe || ""),
+    what_i_commit_to_do: String(b.whatICommitToDo || ""),
+    inspiring_quote: String(b.inspiringQuote || ""),
+    active: true
+  });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "affirmations" });
+  res.status(201).json({ affirmations: workspace?.affirmations ?? [] });
+});
+app.patch("/api/affirmations/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const existing = db.prepare("SELECT * FROM affirmations WHERE id = ? AND user_id = ?").get(req.params.id, userId);
+  if (!existing) {
+    res.status(404).json({ error: "Afirma\xE7\xE3o n\xE3o encontrada." });
+    return;
+  }
+  const b = req.body;
+  const nextArea = b.lifeArea !== void 0 ? String(b.lifeArea) : String(existing.life_area);
+  const nextWant = b.whatIWant !== void 0 ? String(b.whatIWant) : String(existing.what_i_want);
+  const nextWhy = b.whyIWantIt !== void 0 ? String(b.whyIWantIt) : String(existing.why_i_want_it);
+  const nextBe = b.whoICommitToBe !== void 0 ? String(b.whoICommitToBe) : String(existing.who_i_commit_to_be);
+  const nextDo = b.whatICommitToDo !== void 0 ? String(b.whatICommitToDo) : String(existing.what_i_commit_to_do);
+  const nextQuote = b.inspiringQuote !== void 0 ? String(b.inspiringQuote) : String(existing.inspiring_quote);
+  const nextActive = b.active !== void 0 ? Boolean(b.active) : Boolean(existing.active);
+  db.prepare(`
+    UPDATE affirmations SET
+      life_area = ?, what_i_want = ?, why_i_want_it = ?, who_i_commit_to_be = ?,
+      what_i_commit_to_do = ?, inspiring_quote = ?, active = ?
+    WHERE id = ? AND user_id = ?
+  `).run(nextArea, nextWant, nextWhy, nextBe, nextDo, nextQuote, nextActive ? 1 : 0, req.params.id, userId);
+  void syncRecordToSupabase("affirmations", {
+    id: req.params.id,
+    user_id: userId,
+    life_area: nextArea,
+    what_i_want: nextWant,
+    why_i_want_it: nextWhy,
+    who_i_commit_to_be: nextBe,
+    what_i_commit_to_do: nextDo,
+    inspiring_quote: nextQuote,
+    active: nextActive
+  });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "affirmations" });
+  res.json({ affirmations: workspace?.affirmations ?? [] });
+});
+app.delete("/api/affirmations/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  db.prepare("DELETE FROM affirmations WHERE id = ? AND user_id = ?").run(req.params.id, userId);
+  void deleteRecordFromSupabase("affirmations", { id: req.params.id, user_id: userId });
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "affirmations" });
+  res.json({ affirmations: workspace?.affirmations ?? [] });
+});
+app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const { taskId, date, completed, addedMinutes } = req.body;
+  if (!taskId) {
+    res.status(400).json({ error: "taskId obrigat\xF3rio." });
+    return;
+  }
+  const targetDate = date || getLocalIsoDate();
+  const taskRow = db.prepare("SELECT id, duration_minutes, saver_type, target_metric_label, target_metric_value FROM morning_tasks WHERE id = ? AND user_id = ?").get(taskId, userId);
+  if (!taskRow) {
+    res.status(404).json({ error: "Tarefa n\xE3o pertence ao usu\xE1rio." });
+    return;
+  }
+  let logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
+  if (!logRow) {
+    const newId = crypto3.randomUUID();
+    db.prepare(
+      "INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed) VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0)"
+    ).run(newId, userId, targetDate, "[]", "[]");
+    logRow = db.prepare("SELECT * FROM daily_logs WHERE id = ?").get(newId);
+  }
+  const prevIds = new Set(JSON.parse(String(logRow.completed_task_ids_json || "[]")));
+  const wasCompleted = prevIds.has(taskId);
+  const shouldComplete = typeof completed === "boolean" ? completed : !wasCompleted;
+  if (shouldComplete) {
+    prevIds.add(taskId);
+  } else {
+    prevIds.delete(taskId);
+  }
+  const activeTasks = db.prepare("SELECT id FROM morning_tasks WHERE user_id = ? AND active = 1").all(userId);
+  const activeSet = new Set(activeTasks.map((t) => t.id));
+  const completedActiveCount = Array.from(prevIds).filter((id) => activeSet.has(id)).length;
+  const wasRoutineDone = Boolean(logRow.routine_completed);
+  const isRoutineDoneNow = activeSet.size > 0 && completedActiveCount >= activeSet.size;
+  let xpDelta = 0;
+  if (!wasCompleted && shouldComplete) xpDelta += 20;
+  if (wasCompleted && !shouldComplete) xpDelta -= 20;
+  if (!wasRoutineDone && isRoutineDoneNow) xpDelta += 60;
+  if (wasRoutineDone && !isRoutineDoneNow) xpDelta -= 60;
+  const nextMinutes = Math.max(
+    0,
+    Number(logRow.minutes_focused ?? 0) + (typeof addedMinutes === "number" ? addedMinutes : !wasCompleted && shouldComplete ? taskRow.duration_minutes : 0)
+  );
+  let nextPages = Number(logRow.pages_read_today ?? 0);
+  if (taskRow.saver_type === "READING" && !wasCompleted && shouldComplete && nextPages === 0) {
+    nextPages = Number(taskRow.target_metric_value || 10);
+  }
+  db.prepare(`
+    UPDATE daily_logs
+    SET completed_task_ids_json = ?, minutes_focused = ?, pages_read_today = ?, routine_completed = ?
+    WHERE user_id = ? AND log_date = ?
+  `).run(
+    JSON.stringify(Array.from(prevIds)),
+    nextMinutes,
+    nextPages,
+    isRoutineDoneNow ? 1 : 0,
+    userId,
+    targetDate
+  );
+  db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
+  recomputeUserConsistencyStats(userId);
+  const newMedals = awardMedalsAndNotify(userId, false);
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  const wakeSteps = JSON.parse(String(logRow.wake_steps_json || "[]"));
+  const currentNma = Number(logRow.nma_score ?? 1);
+  void syncRecordToSupabase(
+    "daily_logs",
+    buildDailyLogSupabasePayload({
+      userId,
+      logDate: targetDate,
+      completedTaskIds: Array.from(prevIds),
+      wakeStepsCompleted: wakeSteps,
+      nmaScore: currentNma,
+      minutesFocused: nextMinutes,
+      pagesReadToday: nextPages,
+      routineCompleted: isRoutineDoneNow
+    }),
+    "user_id,log_date"
+  );
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "daily_logs" });
+  res.json({
+    ...workspace,
+    newlyUnlockedMedals: newMedals,
+    communityFeed: getCommunityFeed(userId),
+    leaderboard: getLeaderboard(12)
+  });
+});
+app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const { step, date } = req.body;
+  if (!step || step < 1 || step > 5) {
+    res.status(400).json({ error: "Passo NMA inv\xE1lido (1 a 5)." });
+    return;
+  }
+  const targetDate = date || getLocalIsoDate();
+  let logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
+  if (!logRow) {
+    const newId = crypto3.randomUUID();
+    db.prepare(
+      "INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed) VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0)"
+    ).run(newId, userId, targetDate, "[]", "[]");
+    logRow = db.prepare("SELECT * FROM daily_logs WHERE id = ?").get(newId);
+  }
+  const steps = new Set(JSON.parse(String(logRow.wake_steps_json || "[]")));
+  const had = steps.has(step);
+  if (had) {
+    steps.delete(step);
+  } else {
+    steps.add(step);
+  }
+  const sortedSteps = Array.from(steps).sort((a, b) => a - b);
+  const nmaScore = calculateNmaScore(sortedSteps);
+  db.prepare("UPDATE daily_logs SET wake_steps_json = ?, nma_score = ? WHERE user_id = ? AND log_date = ?").run(
+    JSON.stringify(sortedSteps),
+    nmaScore,
+    userId,
+    targetDate
+  );
+  if (!had) {
+    db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+  } else {
+    db.prepare("UPDATE users SET xp = MAX(0, xp - 10) WHERE id = ?").run(userId);
+  }
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const user = mapUserRow(userRow);
+  const newMedals = awardMedalsAndNotify(userId, false);
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  const completedTaskIds = JSON.parse(String(logRow.completed_task_ids_json || "[]"));
+  void syncRecordToSupabase(
+    "daily_logs",
+    buildDailyLogSupabasePayload({
+      userId,
+      logDate: targetDate,
+      completedTaskIds,
+      wakeStepsCompleted: sortedSteps,
+      nmaScore,
+      minutesFocused: Number(logRow.minutes_focused ?? 0),
+      pagesReadToday: Number(logRow.pages_read_today ?? 0),
+      routineCompleted: Boolean(logRow.routine_completed)
+    }),
+    "user_id,log_date"
+  );
+  void syncRecordToSupabase("profiles", { id: userId, xp: user.xp, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+  const workspace = buildFullWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "daily_logs" });
+  res.json({ ...workspace, newlyUnlockedMedals: newMedals });
+});
+app.post("/api/journal", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const b = req.body;
+  const targetDate = b.date || getLocalIsoDate();
+  const existing = db.prepare("SELECT * FROM journal_entries WHERE user_id = ? AND entry_date = ?").get(userId, targetDate);
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const pagesRead = Math.max(0, Number(b.pagesRead ?? 0));
+  const moodScore = Math.min(10, Math.max(1, Number(b.moodScore ?? 8)));
+  const energyScore = Math.min(10, Math.max(1, Number(b.energyScore ?? 8)));
+  const sharedToFeed = Boolean(b.sharedToFeed);
+  const dominantFeeling = String(b.dominantFeeling ?? "");
+  const whatIDid = String(b.whatIDid ?? "");
+  const likedMost = String(b.likedMost ?? "");
+  const dislikedMost = String(b.dislikedMost ?? "");
+  const feelingsNotes = String(b.feelingsNotes ?? "");
+  const privateDiaryText = String(b.privateDiaryText ?? "");
+  if (existing) {
+    db.prepare(`
+      UPDATE journal_entries SET
+        gratitude = ?, accomplishments = ?, improvements = ?, commitments = ?,
+        daily_synopsis = ?, dominant_feeling = ?, what_i_did = ?, liked_most = ?,
+        disliked_most = ?, feelings_notes = ?, private_diary_text = ?,
+        mood_score = ?, energy_score = ?, pages_read = ?,
+        book_title = ?, shared_to_feed = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      String(b.gratitude ?? ""),
+      String(b.accomplishments ?? ""),
+      String(b.improvements ?? ""),
+      String(b.commitments ?? ""),
+      String(b.dailySynopsis ?? ""),
+      dominantFeeling,
+      whatIDid,
+      likedMost,
+      dislikedMost,
+      feelingsNotes,
+      privateDiaryText,
+      moodScore,
+      energyScore,
+      pagesRead,
+      String(b.bookTitle ?? ""),
+      sharedToFeed ? 1 : 0,
+      nowIso,
+      String(existing.id)
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO journal_entries (
+        id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
+        daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
+        feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
+        book_title, shared_to_feed, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      crypto3.randomUUID(),
+      userId,
+      targetDate,
+      String(b.gratitude ?? ""),
+      String(b.accomplishments ?? ""),
+      String(b.improvements ?? ""),
+      String(b.commitments ?? ""),
+      String(b.dailySynopsis ?? ""),
+      dominantFeeling,
+      whatIDid,
+      likedMost,
+      dislikedMost,
+      feelingsNotes,
+      privateDiaryText,
+      moodScore,
+      energyScore,
+      pagesRead,
+      String(b.bookTitle ?? ""),
+      sharedToFeed ? 1 : 0,
+      nowIso
+    );
+    db.prepare("UPDATE users SET xp = xp + 25 WHERE id = ?").run(userId);
+  }
+  const logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
+  if (logRow) {
+    const nextLogPages = Math.max(Number(logRow.pages_read_today ?? 0), pagesRead);
+    db.prepare("UPDATE daily_logs SET pages_read_today = ? WHERE id = ?").run(
+      nextLogPages,
+      String(logRow.id)
+    );
+    void syncRecordToSupabase(
+      "daily_logs",
+      buildDailyLogSupabasePayload({
+        userId,
+        logDate: targetDate,
+        completedTaskIds: JSON.parse(String(logRow.completed_task_ids_json || "[]")),
+        wakeStepsCompleted: JSON.parse(String(logRow.wake_steps_json || "[]")),
+        nmaScore: Number(logRow.nma_score ?? 1),
+        minutesFocused: Number(logRow.minutes_focused ?? 0),
+        pagesReadToday: nextLogPages,
+        routineCompleted: Boolean(logRow.routine_completed),
+        updatedAt: nowIso
+      }),
+      "user_id,log_date"
+    );
+  }
+  recomputeUserConsistencyStats(userId);
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const user = mapUserRow(userRow);
+  if (sharedToFeed && user.preferences.shareAchievements) {
+    const postId = crypto3.randomUUID();
+    const snippet = (b.dailySynopsis || b.gratitude || "Mais uma manh\xE3 registrada com foco e gratid\xE3o.").slice(0, 180);
+    const jTitle = `Reflex\xE3o do Di\xE1rio \xB7 ${targetDate.split("-").reverse().join("/")}`;
+    const jBadge = pagesRead > 0 ? `${pagesRead} p\xE1gs lidas` : `Energia ${energyScore}/10`;
+    db.prepare(
+      "INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).run(postId, userId, "journal_milestone", jTitle, snippet, jBadge, nowIso);
+    void syncRecordToSupabase("community_posts", {
+      id: postId,
+      user_id: userId,
+      post_type: "journal_milestone",
+      title: jTitle,
+      message: snippet,
+      badge_label: jBadge,
+      created_at: nowIso
+    });
+    const post = getCommunityFeed(userId).find((p) => p.id === postId);
+    if (post) broadcastWs({ type: "feed:new", post });
+  }
+  const newMedals = awardMedalsAndNotify(userId, false);
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  void syncRecordToSupabase(
+    "journal_entries",
+    {
+      user_id: userId,
+      entry_date: targetDate,
+      gratitude: String(b.gratitude ?? ""),
+      accomplishments: String(b.accomplishments ?? ""),
+      improvements: String(b.improvements ?? ""),
+      commitments: String(b.commitments ?? ""),
+      daily_synopsis: String(b.dailySynopsis ?? ""),
+      dominant_feeling: dominantFeeling,
+      what_i_did: whatIDid,
+      liked_most: likedMost,
+      disliked_most: dislikedMost,
+      feelings_notes: feelingsNotes,
+      private_diary_text: privateDiaryText,
+      mood_score: moodScore,
+      energy_score: energyScore,
+      pages_read: pagesRead,
+      book_title: String(b.bookTitle ?? ""),
+      shared_to_feed: sharedToFeed,
+      updated_at: nowIso
+    },
+    "user_id,entry_date"
+  );
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "journal_entries" });
+  res.json({
+    ...workspace,
+    newlyUnlockedMedals: newMedals,
+    communityFeed: getCommunityFeed(userId),
+    leaderboard: getLeaderboard(12)
+  });
+});
+app.post("/api/community/posts", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const user = mapUserRow(userRow);
+  if (!user.preferences.shareAchievements) {
+    res.status(403).json({ error: "Ative o compartilhamento de vit\xF3rias no seu Perfil para publicar no Hub." });
+    return;
+  }
+  const { achievementKey } = req.body;
+  const cleanKey = typeof achievementKey === "string" ? achievementKey.trim() : "";
+  if (!cleanKey) {
+    res.status(400).json({ error: "Selecione uma conquista realizada do seu perfil ou tarefas para compartilhar." });
+    return;
+  }
+  const workspace = getUserWorkspace(userId);
+  if (!workspace) {
+    res.status(404).json({ error: "Workspace n\xE3o encontrado." });
+    return;
+  }
+  const todayIso = getLocalIsoDate();
+  const currentMonth = todayIso.slice(0, 7);
+  const existingFeed = getCommunityFeed(userId);
+  const shareables = buildShareableAchievements({
+    user: workspace.user,
+    medals: workspace.medals,
+    tasks: workspace.tasks,
+    goals: workspace.goals,
+    logs: workspace.logs,
+    existingFeedPosts: existingFeed,
+    referenceDate: todayIso
+  });
+  const achievement = shareables.find((item) => item.key === cleanKey);
+  if (!achievement || achievement.monthKey !== currentMonth) {
+    res.status(400).json({ error: "Esta conquista n\xE3o est\xE1 dispon\xEDvel ou n\xE3o pertence ao m\xEAs atual." });
+    return;
+  }
+  if (achievement.alreadyShared) {
+    res.status(409).json({ error: "Voc\xEA j\xE1 compartilhou esta conquista no Hub neste m\xEAs." });
+    return;
+  }
+  const postId = deterministicAchievementUuid(userId, achievement.key);
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    "INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run(
+    postId,
+    userId,
+    achievement.postType,
+    achievement.title,
+    achievement.message,
+    achievement.badgeLabel,
+    nowIso
+  );
+  void syncRecordToSupabase("community_posts", {
+    id: postId,
+    user_id: userId,
+    post_type: achievement.postType,
+    title: achievement.title,
+    message: achievement.message,
+    badge_label: achievement.badgeLabel,
+    created_at: nowIso
+  });
+  const newMedals = awardMedalsAndNotify(userId, false);
+  const updatedFeed = getCommunityFeed(userId);
+  const post = updatedFeed.find((p) => p.id === postId);
+  if (post) broadcastWs({ type: "feed:new", post });
+  res.status(201).json({
+    post,
+    communityFeed: updatedFeed,
+    medals: getUserWorkspace(userId)?.medals ?? workspace.medals,
+    newlyUnlockedMedals: newMedals
+  });
+});
+app.post("/api/community/posts/:id/like", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const postId = req.params.id;
+  const postExists = db.prepare("SELECT id FROM community_posts WHERE id = ?").get(postId);
+  if (!postExists) {
+    res.status(404).json({ error: "Publica\xE7\xE3o n\xE3o encontrada." });
+    return;
+  }
+  const existingLike = db.prepare("SELECT post_id FROM post_likes WHERE post_id = ? AND user_id = ?").get(postId, userId);
+  if (existingLike) {
+    db.prepare("DELETE FROM post_likes WHERE post_id = ? AND user_id = ?").run(postId, userId);
+    void deleteRecordFromSupabase("post_likes", { post_id: postId, user_id: userId });
+  } else {
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    db.prepare("INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)").run(
+      postId,
+      userId,
+      nowIso
+    );
+    void syncRecordToSupabase(
+      "post_likes",
+      { post_id: postId, user_id: userId, created_at: nowIso },
+      "post_id,user_id"
+    );
+  }
+  const countRow = db.prepare("SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?").get(postId);
+  const likesCount = Number(countRow.c ?? 0);
+  broadcastWs({ type: "feed:liked", postId, likesCount });
+  res.json({ postId, likesCount, likedByMe: !existingLike });
+});
+app.post("/api/community/groups/:id/join", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const groupId = req.params.id;
+  const groupExists = db.prepare("SELECT id FROM accountability_groups WHERE id = ?").get(groupId);
+  if (!groupExists) {
+    res.status(404).json({ error: "Grupo n\xE3o encontrado." });
+    return;
+  }
+  const existing = db.prepare("SELECT group_id FROM group_members WHERE group_id = ? AND user_id = ?").get(groupId, userId);
+  if (existing) {
+    db.prepare("DELETE FROM group_members WHERE group_id = ? AND user_id = ?").run(groupId, userId);
+    void deleteRecordFromSupabase("group_members", { group_id: groupId, user_id: userId });
+  } else {
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    db.prepare("INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
+      groupId,
+      userId,
+      nowIso
+    );
+    void syncRecordToSupabase(
+      "group_members",
+      { group_id: groupId, user_id: userId, joined_at: nowIso },
+      "group_id,user_id"
+    );
+  }
+  const newMedals = awardMedalsAndNotify(userId, false);
+  const groups = getAccountabilityGroups(userId);
+  broadcastWs({ type: "group:updated", groupId });
+  res.json({ groups, newlyUnlockedMedals: newMedals, medals: getUserWorkspace(userId)?.medals ?? [] });
+});
+app.get("/api/users/:id/public", requireAuth, async (req, res) => {
+  const targetId = String(req.params.id);
+  if (isSupabaseConfigured() && isValidUuid(targetId)) {
+    const remoteSnapshot = await fetchPublicProfileSnapshotFromSupabase(targetId);
+    if (remoteSnapshot) {
+      mergePublicProfileSnapshotIntoSqlite(remoteSnapshot);
+    }
+  }
+  const profile = getPublicProfile(targetId, req.userId);
+  if (!profile) {
+    res.status(404).json({ error: "Perfil n\xE3o encontrado." });
+    return;
+  }
+  res.json({ profile });
+});
+app.get("/api/community/feed", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const before = typeof req.query.before === "string" ? req.query.before.trim() : "";
+  const rawLimit = Number(req.query.limit ?? 20);
+  const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 20;
+  if (isSupabaseConfigured() && !before) {
+    await syncCommunityFromSupabase();
+  }
+  const rows = getCommunityFeed(userId, limit + 1, before || void 0);
+  res.json({
+    posts: rows.slice(0, limit),
+    hasMore: rows.length > limit
+  });
+});
+app.get("/api/push/vapid-public-key", (_req, res) => {
+  res.json({
+    publicKey: vapidConfig.publicKey,
+    enabled: Boolean(vapidConfig.publicKey && vapidConfig.privateKey)
+  });
+});
+app.post("/api/push/subscribe", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const body = req.body;
+  const endpoint = String(body.endpoint || "").trim();
+  const p256dh = String(body.keys?.p256dh || "").trim();
+  const authKey = String(body.keys?.auth || "").trim();
+  const tzOffsetRaw = Number(body.timezoneOffsetMinutes);
+  const timezoneOffsetMinutes = Number.isFinite(tzOffsetRaw) ? Math.max(-840, Math.min(840, Math.round(tzOffsetRaw))) : 180;
+  if (!endpoint || !p256dh || !authKey) {
+    res.status(400).json({ error: "Inscri\xE7\xE3o Web Push inv\xE1lida ou incompleta." });
+    return;
+  }
+  const saved = upsertPushSubscription({
+    userId,
+    endpoint,
+    p256dh,
+    auth: authKey,
+    timezoneOffsetMinutes
+  });
+  void syncRecordToSupabase(
+    "push_subscriptions",
+    {
+      id: saved.id,
+      user_id: userId,
+      endpoint: saved.endpoint,
+      p256dh: saved.p256dh,
+      auth: saved.auth,
+      timezone_offset_minutes: saved.timezoneOffsetMinutes,
+      last_sent_date: saved.lastSentDate,
+      created_at: saved.createdAt,
+      updated_at: saved.updatedAt
+    },
+    "endpoint"
+  );
+  res.status(201).json({ ok: true, id: saved.id });
+});
+app.delete("/api/push/subscribe", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const body = req.body || {};
+  const endpoint = typeof body.endpoint === "string" ? body.endpoint.trim() : void 0;
+  deletePushSubscription(userId, endpoint);
+  void deleteRecordFromSupabase(
+    "push_subscriptions",
+    endpoint ? { endpoint, user_id: userId } : { user_id: userId }
+  );
+  res.json({ ok: true });
+});
+app.post("/api/push/test", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const subs = getUserPushSubscriptions(userId);
+  if (subs.length === 0) {
+    res.json({
+      sent: 0,
+      failed: 0,
+      message: "Nenhum dispositivo inscrito ainda neste navegador. Ative o Push primeiro."
+    });
+    return;
+  }
+  const userRow = db.prepare("SELECT full_name FROM users WHERE id = ?").get(userId);
+  const firstName = (userRow?.full_name || "Praticante").split(" ")[0];
+  let sent = 0;
+  let failed = 0;
+  const payload = JSON.stringify({
+    title: `Aurora N\xEDvel 10 \xB7 Tudo pronto, ${firstName}!`,
+    body: "Notifica\xE7\xF5es em segundo plano ativas. Seu lembrete matinal funcionar\xE1 mesmo com o app fechado.",
+    url: "/",
+    tag: "aurora-push-test"
+  });
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth }
+        },
+        payload
+      );
+      sent += 1;
+    } catch (err) {
+      failed += 1;
+      const statusCode = err?.statusCode;
+      if (statusCode === 404 || statusCode === 410) {
+        deletePushSubscriptionByEndpoint(sub.endpoint);
+        void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+      }
+    }
+  }
+  res.json({
+    sent,
+    failed,
+    message: sent > 0 ? `Push enviado para ${sent} dispositivo(s). Confira sua central de notifica\xE7\xF5es.` : "N\xE3o foi poss\xEDvel entregar o push para a inscri\xE7\xE3o atual. Reative as notifica\xE7\xF5es."
+  });
+});
+app.get("/api/account/export", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const archive = exportUserArchive(userId);
+  if (!archive) {
+    res.status(404).json({ error: "Conta n\xE3o encontrada para exporta\xE7\xE3o." });
+    return;
+  }
+  res.setHeader("Content-Disposition", `attachment; filename="aurora-nivel10-dados-${getLocalIsoDate()}.json"`);
+  res.json(archive);
+});
+app.delete("/api/account", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  deleteUserAccountLocal(userId);
+  if (isSupabaseConfigured() && isValidUuid(userId)) {
+    await deleteAuthUserFromSupabase(userId);
+  }
+  res.clearCookie("an10_token", {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production"
+  });
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  res.json({ ok: true });
+});
+function startPushReminderScheduler() {
+  const runTick = async () => {
+    const subs = getAllPushSubscriptionsForScheduler();
+    if (subs.length === 0) return;
+    const now = /* @__PURE__ */ new Date();
+    for (const sub of subs) {
+      const { hhmm, isoDate } = computeLocalTimeAtOffset(now, sub.timezoneOffsetMinutes);
+      const logRow = db.prepare("SELECT completed_task_ids_json, nma_score, routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?").get(sub.userId, isoDate);
+      const routineCompleted = Boolean(logRow?.routine_completed);
+      if (!shouldFireScheduledReminder({
+        reminderEnabled: sub.preferences.reminderEnabled,
+        reminderTime: sub.preferences.reminderTime || "05:35",
+        currentTimeHHMM: hhmm,
+        todayIso: isoDate,
+        lastFiredDate: sub.lastSentDate,
+        routineCompleted
+      })) {
+        continue;
+      }
+      const activeTasks = db.prepare("SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(sub.userId);
+      const completedIds = new Set(
+        logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
+      );
+      const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
+      const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
+      const msg = evaluateContextualReminder({
+        userName: sub.fullName,
+        completedCount,
+        totalCount: activeTasks.length,
+        nmaScore: Number(logRow?.nma_score ?? 1),
+        streak: sub.streak,
+        nextPendingTitle: nextPending?.title
+      });
+      markPushSubscriptionSentDate(sub.id, isoDate);
+      void syncRecordToSupabase(
+        "push_subscriptions",
+        {
+          id: sub.id,
+          user_id: sub.userId,
+          endpoint: sub.endpoint,
+          p256dh: sub.p256dh,
+          auth: sub.auth,
+          timezone_offset_minutes: sub.timezoneOffsetMinutes,
+          last_sent_date: isoDate,
+          created_at: sub.createdAt,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        },
+        "endpoint"
+      );
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth }
+          },
+          JSON.stringify({
+            title: msg.headline,
+            body: msg.body,
+            url: "/",
+            tag: `aurora-daily-${isoDate}`
+          })
+        );
+      } catch (err) {
+        const statusCode = err?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          deletePushSubscriptionByEndpoint(sub.endpoint);
+          void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+        }
+      }
+    }
+  };
+  const timer = setInterval(() => {
+    void runTick();
+  }, 6e4);
+  timer.unref?.();
+}
+async function startServer() {
+  const isProd = process.env.NODE_ENV === "production";
+  startPushReminderScheduler();
+  if (isSupabaseConfigured()) {
+    void syncCommunityFromSupabase(true);
+    const privateTables = /* @__PURE__ */ new Set([
+      "daily_logs",
+      "journal_entries",
+      "morning_tasks",
+      "goals_level10",
+      "affirmations"
+    ]);
+    subscribeToSupabaseCommunityRealtime((change) => {
+      void (async () => {
+        if (privateTables.has(change.table)) {
+          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
+          if (isValidUuid(targetUserId)) {
+            const hydrated = await hydrateUserFromSupabaseById(targetUserId);
+            if (hydrated) {
+              upsertHydratedUserFromSupabase(hydrated);
+            }
+            broadcastToUser(targetUserId, { type: "workspace:sync", table: change.table });
+          }
+          return;
+        }
+        await syncCommunityFromSupabase(true);
+        if (change.table === "community_posts") {
+          if (change.eventType === "INSERT" && change.newRow?.id) {
+            const postId = String(change.newRow.id);
+            const authorId = String(change.newRow.user_id || "");
+            const post = getCommunityFeed(authorId).find((p) => p.id === postId);
+            if (post) {
+              broadcastWs({ type: "feed:new", post });
+              return;
+            }
+          }
+          broadcastWs({ type: "group:updated" });
+        } else if (change.table === "post_likes") {
+          const postId = String(change.newRow?.post_id || change.oldRow?.post_id || "");
+          if (postId) {
+            const countRow = db.prepare("SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?").get(postId);
+            broadcastWs({ type: "feed:liked", postId, likesCount: Number(countRow.c ?? 0) });
+          } else {
+            broadcastWs({ type: "group:updated" });
+          }
+        } else if (change.table === "profiles") {
+          const targetUserId = String(change.newRow?.id || change.oldRow?.id || "");
+          if (isValidUuid(targetUserId)) {
+            broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
+          }
+          broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+        } else {
+          broadcastWs({ type: "group:updated" });
+        }
+      })();
+    });
+  }
+  if (!isProd) {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "custom"
+    });
+    app.use(vite.middlewares);
+    app.use(async (req, res, next) => {
+      if (req.originalUrl.startsWith("/api") || req.originalUrl.startsWith("/ws")) {
+        next();
+        return;
+      }
+      try {
+        const fs2 = await import("node:fs");
+        const indexHtmlPath = path2.resolve(process.cwd(), "index.html");
+        let template = fs2.readFileSync(indexHtmlPath, "utf-8");
+        template = await vite.transformIndexHtml(req.originalUrl, template);
+        res.status(200).set({ "Content-Type": "text/html" }).end(template);
+      } catch (e) {
+        next(e);
+      }
+    });
+  } else {
+    const distDir = path2.resolve(process.cwd(), "dist");
+    app.use(express.static(distDir));
+    app.get("*", (req, res, next) => {
+      if (req.originalUrl.startsWith("/api") || req.originalUrl.startsWith("/ws")) {
+        next();
+        return;
+      }
+      res.sendFile(path2.join(distDir, "index.html"));
+    });
+  }
+  const port = Number(process.env.PORT) || 3e3;
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`Aurora N\xEDvel 10 server running on http://0.0.0.0:${port}`);
+  });
+}
+void startServer();
