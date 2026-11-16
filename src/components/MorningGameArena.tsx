@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlarmClock,
@@ -45,7 +45,7 @@ import {
 } from '../utils/miracleRules';
 import { SAVER_LABELS } from '../utils/themes';
 import { showNativeNotification, subscribeToWebPush } from '../lib/pushClient';
-import { Avatar2D3D } from './Avatar2D3D';
+import { Avatar2D3D, getAvatarCollarRatio } from './Avatar2D3D';
 
 type HorizonMode = 'day' | 'week' | 'month';
 type GamePanelId =
@@ -55,6 +55,36 @@ type GamePanelId =
   | 'weekly_consistency'
   | 'challenge_30d'
   | 'reading_pace';
+
+type AvatarPlayState =
+  | { mode: 'resting' }
+  | {
+      mode: 'grabbed';
+      pinchX: number;
+      pinchY: number;
+      swingDeg: number;
+      hoverIndex: number;
+    }
+  | {
+      mode: 'landing_hop';
+      nodeIndex: number;
+      offsetY: number;
+    }
+  | {
+      mode: 'step_hops';
+      currentX: number;
+      currentY: number;
+      targetIndex: number;
+      stepNum: number;
+      totalSteps: number;
+    }
+  | {
+      mode: 'elevator';
+      stage: 'arrive' | 'riding' | 'exit';
+      currentX: number;
+      currentY: number;
+      targetIndex: number;
+    };
 
 interface MorningGameArenaProps {
   user: UserProfile;
@@ -109,6 +139,7 @@ export function MorningGameArena({
 }: MorningGameArenaProps) {
   const today = getLocalIsoDate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
@@ -133,6 +164,34 @@ export function MorningGameArena({
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
   const [isAvatarMoving, setIsAvatarMoving] = useState(false);
+  const [playState, setPlayState] = useState<AvatarPlayState>({ mode: 'resting' });
+
+  const sequenceTokenRef = useRef(0);
+  const grabPhysicsRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    clientX: number;
+    clientY: number;
+    lastPinchX: number;
+    pinchX: number;
+    pinchY: number;
+    angle: number;
+    angularVel: number;
+    hoverIndex: number;
+    rafId: number;
+  }>({
+    active: false,
+    pointerId: null,
+    clientX: 0,
+    clientY: 0,
+    lastPinchX: 0,
+    pinchX: 0,
+    pinchY: 0,
+    angle: 0,
+    angularVel: 0,
+    hoverIndex: 0,
+    rafId: 0,
+  });
 
   const activeTasks = useMemo(
     () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -295,7 +354,9 @@ export function MorningGameArena({
     setSelectedIndex(avatarNodeIndex);
   }, [avatarNodeIndex, horizon, onlyPending]);
 
-  const [containerWidth, setContainerWidth] = useState(960);
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof window !== 'undefined' ? Math.max(320, Math.min(1152, window.innerWidth - 32)) : 960
+  );
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -363,13 +424,15 @@ export function MorningGameArena({
     };
   }, [isDragging]);
 
-  const minStepSpacing = horizon === 'month' ? 66 : 114;
+  const isMobileViewport = containerWidth < 640;
+  const minStepSpacing = horizon === 'month' ? (isMobileViewport ? 62 : 66) : isMobileViewport ? 106 : 114;
   const stageWidth = Math.max(containerWidth, nodes.length * minStepSpacing);
-  const stageHeight = 348;
+  const stageHeight = isMobileViewport ? 358 : 374;
+  const footOffset = horizon === 'month' ? 18 : 25;
 
   const points = useMemo(
     () => computeAscendingTimelinePoints(nodes.length, stageWidth, stageHeight),
-    [nodes.length, stageWidth]
+    [nodes.length, stageHeight, stageWidth]
   );
 
   const prevHorizonRef = useRef<HorizonMode>(horizon);
@@ -383,6 +446,355 @@ export function MorningGameArena({
       return () => window.clearTimeout(t);
     }
   }, [avatarNodeIndex]);
+
+  const cancelAvatarSequences = useCallback(() => {
+    sequenceTokenRef.current += 1;
+    if (grabPhysicsRef.current.rafId) {
+      window.cancelAnimationFrame(grabPhysicsRef.current.rafId);
+      grabPhysicsRef.current.rafId = 0;
+    }
+    grabPhysicsRef.current.active = false;
+    grabPhysicsRef.current.pointerId = null;
+  }, []);
+
+  useEffect(() => {
+    cancelAvatarSequences();
+    setPlayState({ mode: 'resting' });
+  }, [avatarNodeIndex, cancelAvatarSequences, horizon, onlyPending]);
+
+  useEffect(() => {
+    return () => {
+      cancelAvatarSequences();
+    };
+  }, [cancelAvatarSequences]);
+
+  const findNearestNodeIndex = useCallback(
+    (stageX: number, stageY: number) => {
+      if (points.length === 0) return 0;
+      let bestIdx = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < points.length; i++) {
+        const dx = points[i].x - stageX;
+        const dy = points[i].y - stageY;
+        const dist = dx * dx + dy * dy;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    },
+    [points]
+  );
+
+  const followScrollToX = useCallback((stageX: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const viewLeft = el.scrollLeft;
+    const viewRight = viewLeft + el.clientWidth;
+    const margin = Math.min(96, el.clientWidth * 0.22);
+    if (stageX < viewLeft + margin) {
+      el.scrollLeft = Math.max(0, stageX - margin);
+    } else if (stageX > viewRight - margin) {
+      el.scrollLeft = Math.max(0, stageX - el.clientWidth + margin);
+    }
+  }, []);
+
+  const runAvatarReturnSequence = useCallback(
+    async (dropIdx: number, startPinchX: number, startPinchY: number) => {
+      const destIdx = avatarNodeIndex;
+      const dropPt = points[dropIdx];
+      const destPt = points[destIdx];
+      if (!dropPt || !destPt) {
+        setPlayState({ mode: 'resting' });
+        return;
+      }
+
+      const token = ++sequenceTokenRef.current;
+      const isCancelled = () => sequenceTokenRef.current !== token;
+
+      const animateSegment = (
+        durationMs: number,
+        onFrame: (t: number) => void
+      ): Promise<boolean> =>
+        new Promise((resolve) => {
+          if (prefersReducedMotion || durationMs <= 0) {
+            onFrame(1);
+            resolve(!isCancelled());
+            return;
+          }
+          const startTs = performance.now();
+          const tick = (now: number) => {
+            if (isCancelled()) {
+              resolve(false);
+              return;
+            }
+            const t = Math.min(1, (now - startTs) / durationMs);
+            onFrame(t);
+            if (t < 1) {
+              window.requestAnimationFrame(tick);
+            } else {
+              resolve(true);
+            }
+          };
+          window.requestAnimationFrame(tick);
+        });
+
+      const waitMs = (ms: number): Promise<boolean> =>
+        new Promise((resolve) => {
+          window.setTimeout(() => resolve(!isCancelled()), prefersReducedMotion ? 20 : ms);
+        });
+
+      const collarRatio = getAvatarCollarRatio(user.avatar.avatarScale);
+      const startFootY = startPinchY + Math.round((1 - collarRatio.yRatio) * 64);
+      const dropFootX = dropPt.x;
+      const dropFootY = dropPt.y - footOffset;
+
+      // 1. Pouso no degrau escolhido + pulo comemorativo ao chegar lá
+      const okDrop = await animateSegment(160, (t) => {
+        const ease = 1 - Math.pow(1 - t, 3);
+        const cx = startPinchX + (dropFootX - startPinchX) * ease;
+        const cy = startFootY + (dropFootY - startFootY) * ease;
+        setPlayState({
+          mode: 'step_hops',
+          currentX: cx,
+          currentY: cy,
+          targetIndex: destIdx,
+          stepNum: 0,
+          totalSteps: Math.abs(destIdx - dropIdx),
+        });
+      });
+      if (!okDrop) return;
+
+      // Pulo alegre ao pousar no degrau escolhido
+      const okLandHop = await animateSegment(280, (t) => {
+        const arc = Math.sin(t * Math.PI) * 34;
+        setPlayState({
+          mode: 'landing_hop',
+          nodeIndex: dropIdx,
+          offsetY: -arc,
+        });
+      });
+      if (!okLandHop) return;
+
+      const distance = Math.abs(destIdx - dropIdx);
+      if (distance === 0) {
+        setPlayState({ mode: 'resting' });
+        return;
+      }
+
+      // 2A. Até 3 degraus de distância: volta pulando de parte em parte (degrau por degrau)
+      if (distance <= 3) {
+        const dir = destIdx > dropIdx ? 1 : -1;
+        let currentIdx = dropIdx;
+        for (let step = 1; step <= distance; step++) {
+          const nextIdx = currentIdx + dir;
+          const pA = points[currentIdx];
+          const pB = points[nextIdx];
+          if (!pA || !pB) break;
+
+          const yA = pA.y - footOffset;
+          const yB = pB.y - footOffset;
+          const okStep = await animateSegment(330, (t) => {
+            const easeX = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            const cx = pA.x + (pB.x - pA.x) * easeX;
+            const cy = yA + (yB - yA) * t - Math.sin(t * Math.PI) * 44;
+            followScrollToX(cx);
+            setPlayState({
+              mode: 'step_hops',
+              currentX: cx,
+              currentY: cy,
+              targetIndex: destIdx,
+              stepNum: step,
+              totalSteps: distance,
+            });
+          });
+          if (!okStep) return;
+
+          currentIdx = nextIdx;
+          if (step < distance) {
+            const okPause = await waitMs(65);
+            if (!okPause) return;
+          }
+        }
+        setPlayState({ mode: 'resting' });
+        return;
+      }
+
+      // 2B. Mais de 3 degraus: aparece um Elevador Express que embarca e leva o avatar de volta
+      const fromY = dropPt.y - footOffset;
+      const destY = destPt.y - footOffset;
+
+      setPlayState({
+        mode: 'elevator',
+        stage: 'arrive',
+        currentX: dropPt.x,
+        currentY: fromY,
+        targetIndex: destIdx,
+      });
+      if (!(await waitMs(380))) return;
+
+      const rideDuration = Math.min(1450, 820 + distance * 42);
+      const okRide = await animateSegment(rideDuration, (t) => {
+        const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const cx = dropPt.x + (destPt.x - dropPt.x) * ease;
+        // Sobe levemente em arco suave acima da rota dos nós durante o trajeto de elevador
+        const lift = Math.sin(t * Math.PI) * 28;
+        const cy = fromY + (destY - fromY) * ease - lift;
+        followScrollToX(cx);
+        setPlayState({
+          mode: 'elevator',
+          stage: 'riding',
+          currentX: cx,
+          currentY: cy,
+          targetIndex: destIdx,
+        });
+      });
+      if (!okRide) return;
+
+      setPlayState({
+        mode: 'elevator',
+        stage: 'exit',
+        currentX: destPt.x,
+        currentY: destY,
+        targetIndex: destIdx,
+      });
+      if (!(await waitMs(320))) return;
+
+      setPlayState({ mode: 'resting' });
+    },
+    [avatarNodeIndex, followScrollToX, footOffset, points, prefersReducedMotion, user.avatar.avatarScale]
+  );
+
+  function handleAvatarPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const stageEl = stageRef.current;
+    if (!stageEl || points.length === 0) return;
+
+    e.stopPropagation();
+    e.preventDefault();
+    cancelAvatarSequences();
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Some synthetic environments ignore pointer capture
+    }
+
+    const rect = stageEl.getBoundingClientRect();
+    const pinchX = Math.max(28, Math.min(stageWidth - 28, e.clientX - rect.left));
+    const pinchY = Math.max(36, Math.min(stageHeight - 28, e.clientY - rect.top));
+    const collarRatio = getAvatarCollarRatio(user.avatar.avatarScale);
+    const estFootY = pinchY + Math.round((1 - collarRatio.yRatio) * 64);
+    const hoverIndex = findNearestNodeIndex(pinchX, estFootY);
+
+    grabPhysicsRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      lastPinchX: pinchX,
+      pinchX,
+      pinchY,
+      angle: 0,
+      angularVel: 0,
+      hoverIndex,
+      rafId: 0,
+    };
+
+    setPlayState({
+      mode: 'grabbed',
+      pinchX,
+      pinchY,
+      swingDeg: 0,
+      hoverIndex,
+    });
+
+    const stepPhysics = () => {
+      const phys = grabPhysicsRef.current;
+      const curStage = stageRef.current;
+      if (!phys.active || !curStage) return;
+
+      // Auto-pan suave quando arrasta o avatar próximo às bordas horizontalmente (mobile e desktop)
+      const scrollEl = scrollRef.current;
+      if (scrollEl) {
+        const sRect = scrollEl.getBoundingClientRect();
+        const edgeThreshold = Math.min(54, sRect.width * 0.14);
+        if (phys.clientX < sRect.left + edgeThreshold && scrollEl.scrollLeft > 0) {
+          scrollEl.scrollLeft = Math.max(0, scrollEl.scrollLeft - 7);
+        } else if (
+          phys.clientX > sRect.right - edgeThreshold &&
+          scrollEl.scrollLeft < scrollEl.scrollWidth - scrollEl.clientWidth
+        ) {
+          scrollEl.scrollLeft = Math.min(
+            scrollEl.scrollWidth - scrollEl.clientWidth,
+            scrollEl.scrollLeft + 7
+          );
+        }
+      }
+
+      const stRect = curStage.getBoundingClientRect();
+      const targetX = Math.max(28, Math.min(stageWidth - 28, phys.clientX - stRect.left));
+      const targetY = Math.max(36, Math.min(stageHeight - 28, phys.clientY - stRect.top));
+
+      const vx = targetX - phys.lastPinchX;
+      phys.lastPinchX = targetX;
+      phys.pinchX = targetX;
+      phys.pinchY = targetY;
+
+      // Pêndulo real pivotado na ponta da camisa: puxa pra trás proporcionalmente à velocidade horizontal
+      const clampedVx = Math.max(-42, Math.min(42, vx));
+      const accel = -0.15 * phys.angle - 0.18 * phys.angularVel - clampedVx * 0.24;
+      phys.angularVel += accel;
+      phys.angle = Math.max(-36, Math.min(36, phys.angle + phys.angularVel));
+
+      const footEstimateY = targetY + Math.round((1 - collarRatio.yRatio) * 64);
+      const nextHover = findNearestNodeIndex(targetX, footEstimateY);
+      phys.hoverIndex = nextHover;
+
+      setPlayState({
+        mode: 'grabbed',
+        pinchX: targetX,
+        pinchY: targetY,
+        swingDeg: phys.angle,
+        hoverIndex: nextHover,
+      });
+
+      phys.rafId = window.requestAnimationFrame(stepPhysics);
+    };
+
+    grabPhysicsRef.current.rafId = window.requestAnimationFrame(stepPhysics);
+
+    const onWindowMove = (ev: PointerEvent) => {
+      if (!grabPhysicsRef.current.active) return;
+      if (grabPhysicsRef.current.pointerId !== null && ev.pointerId !== grabPhysicsRef.current.pointerId) {
+        return;
+      }
+      grabPhysicsRef.current.clientX = ev.clientX;
+      grabPhysicsRef.current.clientY = ev.clientY;
+    };
+
+    const finishGrab = (ev: PointerEvent) => {
+      if (!grabPhysicsRef.current.active) return;
+      if (grabPhysicsRef.current.pointerId !== null && ev.pointerId !== grabPhysicsRef.current.pointerId) {
+        return;
+      }
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', finishGrab);
+      window.removeEventListener('pointercancel', finishGrab);
+
+      const finalHover = grabPhysicsRef.current.hoverIndex;
+      const finalPinchX = grabPhysicsRef.current.pinchX;
+      const finalPinchY = grabPhysicsRef.current.pinchY;
+
+      cancelAvatarSequences();
+      void runAvatarReturnSequence(finalHover, finalPinchX, finalPinchY);
+    };
+
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', finishGrab);
+    window.addEventListener('pointercancel', finishGrab);
+  }
 
   function centerTimelineOnAvatar(instant = false) {
     const el = scrollRef.current;
@@ -712,10 +1124,10 @@ export function MorningGameArena({
         <div className="relative mb-1 flex items-center justify-between px-2 sm:justify-center">
           <p className="font-mono-tabular pr-2 text-left text-[11px] opacity-75 sm:px-28 sm:text-center">
             {horizon === 'day'
-              ? `Hoje · ${completedCount}/${activeTasks.length} práticas concluídas`
+              ? `Hoje · ${completedCount}/${activeTasks.length} concluídas · segure o avatar pela camisa para mover`
               : horizon === 'week'
-                ? 'Semana atual · toque em um dia ou arraste o mapa'
-                : `${currentMonthLabel} · mês atual`}
+                ? 'Semana atual · arraste o mapa ou segure o avatar'
+                : `${currentMonthLabel} · mês atual · segure o avatar`}
           </p>
 
           {/* Compact Corner Filter Trigger + Popover */}
@@ -893,6 +1305,7 @@ export function MorningGameArena({
           }`}
         >
           <div
+            ref={stageRef}
             className="relative mx-auto select-none"
             style={{ width: `${stageWidth}px`, height: `${stageHeight}px` }}
           >
@@ -972,6 +1385,7 @@ export function MorningGameArena({
               const pt = points[idx];
               if (!pt) return null;
               const isAvatarHere = idx === avatarNodeIndex;
+              const isDropHover = playState.mode === 'grabbed' && playState.hoverIndex === idx;
               const isSelected = idx === selectedIndex;
               const isMonthCompact = horizon === 'month';
               const showCaption =
@@ -1009,7 +1423,7 @@ export function MorningGameArena({
                             : node.isFuture
                               ? 'border-dashed bg-[var(--bg-elevated)] opacity-55 hover:opacity-85'
                               : 'bg-[var(--bg-elevated)] opacity-90 hover:opacity-100'
-                    } ${isSelected ? 'scale-110 ring-4 ring-[var(--accent-soft)]' : 'hover:scale-105'}`}
+                    } ${isDropHover ? 'scale-125 border-[var(--accent)] ring-4 ring-[var(--accent)]/40 shadow-2xl' : isSelected ? 'scale-110 ring-4 ring-[var(--accent-soft)]' : 'hover:scale-105'}`}
                     style={
                       !node.completed && !node.partial && !isAvatarHere
                         ? { borderColor: 'var(--border-strong)' }
@@ -1065,55 +1479,213 @@ export function MorningGameArena({
               );
             })}
 
-            {/* User Avatar Standing Directly on the Active Climbing Node with Fluid Spring Flight */}
-            {avatarPoint && (
-              <motion.div
-                key={`avatar-${horizon}`}
-                initial={
-                  prefersReducedMotion
-                    ? false
-                    : {
-                        left: avatarPoint.x,
-                        top: avatarPoint.y - (horizon === 'month' ? 18 : 24),
-                        scale: 0.86,
-                        opacity: 0,
-                      }
-                }
-                animate={{
-                  left: avatarPoint.x,
-                  top: avatarPoint.y - (horizon === 'month' ? 18 : 24),
-                  scale: isAvatarMoving ? 1.08 : 1,
-                  opacity: 1,
-                }}
-                transition={
-                  prefersReducedMotion
-                    ? { duration: 0.05 }
-                    : { type: 'spring', stiffness: 170, damping: 18, mass: 0.9 }
-                }
-                className="pointer-events-none absolute z-20"
+            {/* Target Drop Preview Guide While Grabbing Avatar by Shirt */}
+            {playState.mode === 'grabbed' && points[playState.hoverIndex] && (
+              <div
+                className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full"
                 style={{
-                  transform: 'translate(-50%, -100%)',
+                  left: `${points[playState.hoverIndex].x}px`,
+                  top: `${Math.max(28, points[playState.hoverIndex].y - footOffset - 6)}px`,
                 }}
               >
-                <div className="relative flex flex-col items-center">
-                  <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
-                    {horizon === 'day' && allTasksDone ? '🏆 Topo Nível 10' : firstName}
-                  </span>
-                  <Avatar2D3D
-                    config={user.avatar}
-                    size="sm"
-                    pose="victory"
-                    motionMode={
-                      isAvatarMoving
-                        ? 'climb'
-                        : horizon === 'day' && allTasksDone
-                          ? 'celebrate'
-                          : 'float'
-                    }
-                  />
-                </div>
-              </motion.div>
+                <span className="surface-elevated border-accent-glow inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold whitespace-nowrap text-accent shadow-lg">
+                  {Math.abs(avatarNodeIndex - playState.hoverIndex) === 0
+                    ? 'Soltar aqui'
+                    : Math.abs(avatarNodeIndex - playState.hoverIndex) <= 3
+                      ? `Soltar · volta pulando (${Math.abs(avatarNodeIndex - playState.hoverIndex)} degraus)`
+                      : `Soltar · pega elevador (${Math.abs(avatarNodeIndex - playState.hoverIndex)} degraus)`}
+                </span>
+              </div>
             )}
+
+            {/* User Avatar (Fixed Position Anchor + Grab-by-Shirt Pendulum + Step Hops + Express Elevator) */}
+            {avatarPoint &&
+              (() => {
+                const restX = avatarPoint.x;
+                const restY = avatarPoint.y - footOffset;
+                const collarRatio = getAvatarCollarRatio(user.avatar.avatarScale);
+
+                if (playState.mode === 'grabbed') {
+                  return (
+                    <div
+                      key={`avatar-grabbed-${horizon}`}
+                      onPointerDown={handleAvatarPointerDown}
+                      className="pointer-events-auto absolute z-30 h-0 w-0 cursor-grabbing select-none"
+                      style={{
+                        left: `${playState.pinchX}px`,
+                        top: `${playState.pinchY}px`,
+                        touchAction: 'none',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '50px',
+                          height: '64px',
+                          transform: `translate(${-collarRatio.xRatio * 100}%, ${-collarRatio.yRatio * 100}%) rotate(${playState.swingDeg.toFixed(2)}deg)`,
+                          transformOrigin: `${collarRatio.xRatio * 100}% ${collarRatio.yRatio * 100}%`,
+                        }}
+                      >
+                        <Avatar2D3D
+                          config={user.avatar}
+                          size="sm"
+                          pose="hanging"
+                          motionMode="hang"
+                          lowerBodySwingDeg={playState.swingDeg * 0.48}
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (playState.mode === 'elevator') {
+                  const elevX = playState.currentX;
+                  const elevY = playState.currentY;
+                  const isArriving = playState.stage === 'arrive';
+                  const isExiting = playState.stage === 'exit';
+                  return (
+                    <div
+                      key={`avatar-elevator-${horizon}`}
+                      className="pointer-events-none absolute z-30 h-0 w-0 select-none"
+                      style={{
+                        left: `${elevX}px`,
+                        top: `${elevY}px`,
+                      }}
+                    >
+                      {/* Cabo superior do elevador até o topo da arena */}
+                      <svg
+                        width="32"
+                        height={Math.max(40, Math.round(elevY))}
+                        viewBox={`0 0 32 ${Math.max(40, Math.round(elevY))}`}
+                        className="absolute bottom-0 left-0 -translate-x-1/2 overflow-visible"
+                        aria-hidden="true"
+                      >
+                        <line
+                          x1="10"
+                          y1="0"
+                          x2="10"
+                          y2={Math.max(40, Math.round(elevY))}
+                          stroke="var(--accent)"
+                          strokeOpacity="0.55"
+                          strokeWidth="2"
+                          strokeDasharray="6 6"
+                          className="elevator-cable-anim"
+                        />
+                        <line
+                          x1="22"
+                          y1="0"
+                          x2="22"
+                          y2={Math.max(40, Math.round(elevY))}
+                          stroke="var(--accent)"
+                          strokeOpacity="0.55"
+                          strokeWidth="2"
+                          strokeDasharray="6 6"
+                          className="elevator-cable-anim"
+                        />
+                      </svg>
+
+                      {/* Cabine Panorâmica do Elevador Nível 10 com o Avatar dentro */}
+                      <div className="relative z-10 w-max -translate-x-1/2 -translate-y-full">
+                        <motion.div
+                          initial={isArriving ? { opacity: 0, scale: 0.72, y: -22 } : false}
+                          animate={
+                            isExiting
+                              ? { opacity: 0, scale: 0.85, y: -14 }
+                              : { opacity: 1, scale: 1, y: 0 }
+                          }
+                          transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+                          className="surface-elevated border-accent-glow relative flex flex-col items-center rounded-2xl border-2 px-2.5 pt-2.5 pb-1 shadow-2xl backdrop-blur-md"
+                        >
+                          <span className="mb-0.5 rounded-full bg-[var(--accent)] px-2 py-0.5 font-mono-tabular text-[8px] font-extrabold tracking-wider text-[var(--accent-contrast)] uppercase">
+                            Elevador N10
+                          </span>
+                          <div className="relative flex items-end justify-center rounded-xl border border-white/15 bg-black/25 px-1.5 pt-1">
+                            <Avatar2D3D
+                              config={user.avatar}
+                              size="sm"
+                              pose={isExiting ? 'victory' : 'idle'}
+                              motionMode={isExiting ? 'celebrate' : 'none'}
+                            />
+                          </div>
+                        </motion.div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Modo step_hops, landing_hop ou resting normal (ancorado exatamente pelos pés em left/top sem conflito de transform!)
+                const activeX =
+                  playState.mode === 'step_hops'
+                    ? playState.currentX
+                    : playState.mode === 'landing_hop'
+                      ? (points[playState.nodeIndex]?.x ?? restX)
+                      : restX;
+                const activeY =
+                  playState.mode === 'step_hops'
+                    ? playState.currentY
+                    : playState.mode === 'landing_hop'
+                      ? (points[playState.nodeIndex]?.y ?? avatarPoint.y) - footOffset + playState.offsetY
+                      : restY;
+
+                const isCustomMotion = playState.mode === 'step_hops' || playState.mode === 'landing_hop';
+
+                return (
+                  <motion.div
+                    key={`avatar-${horizon}`}
+                    initial={false}
+                    animate={{
+                      left: activeX,
+                      top: activeY,
+                      opacity: 1,
+                    }}
+                    transition={
+                      isCustomMotion || !isAvatarMoving || prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 190, damping: 20, mass: 0.85 }
+                    }
+                    className="pointer-events-none absolute z-20 h-0 w-0"
+                  >
+                    <div
+                      onPointerDown={handleAvatarPointerDown}
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Segurar avatar pela camisa para mover pela escalada"
+                      className="pointer-events-auto relative flex w-max -translate-x-1/2 -translate-y-full cursor-grab flex-col items-center select-none active:cursor-grabbing"
+                      style={{ touchAction: 'none' }}
+                    >
+                      <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
+                        {horizon === 'day' && allTasksDone ? '🏆 Topo Nível 10' : firstName}
+                      </span>
+                      <motion.div
+                        animate={{
+                          scale:
+                            playState.mode === 'landing_hop'
+                              ? 1.07
+                              : isAvatarMoving || playState.mode === 'step_hops'
+                                ? 1.06
+                                : 1,
+                        }}
+                        transition={{ duration: 0.16 }}
+                        style={{ transformOrigin: 'center bottom' }}
+                      >
+                        <Avatar2D3D
+                          config={user.avatar}
+                          size="sm"
+                          pose="victory"
+                          motionMode={
+                            isAvatarMoving ||
+                            playState.mode === 'step_hops' ||
+                            playState.mode === 'landing_hop'
+                              ? 'climb'
+                              : horizon === 'day' && allTasksDone
+                                ? 'celebrate'
+                                : 'float'
+                          }
+                        />
+                      </motion.div>
+                    </div>
+                  </motion.div>
+                );
+              })()}
           </div>
         </div>
 

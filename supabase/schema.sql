@@ -759,8 +759,9 @@ create policy "Feedbacks: owner insert" on public.user_feedbacks
   with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Releases: readable by all" on public.app_releases;
-create policy "Releases: readable by all" on public.app_releases
-  for select to anon, authenticated
+drop policy if exists "Releases: readable by authenticated" on public.app_releases;
+create policy "Releases: readable by authenticated" on public.app_releases
+  for select to authenticated
   using (true);
 
 drop policy if exists "System logs: service role only" on public.system_logs;

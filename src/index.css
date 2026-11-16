@@ -231,6 +231,24 @@ textarea {
   }
 }
 
+@keyframes avatarHangSway {
+  0%, 100% {
+    transform: rotate(-3.5deg) translate3d(0, 1px, 0);
+  }
+  50% {
+    transform: rotate(3.5deg) translate3d(0, 3px, 0);
+  }
+}
+
+@keyframes elevatorCableScroll {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
 @keyframes shadowBreathe {
   0%, 100% {
     transform: scale(1);
@@ -317,6 +335,16 @@ textarea {
   animation: avatarClimbHop 0.42s ease-in-out infinite;
 }
 
+.avatar-anim-hang {
+  transform-box: fill-box;
+  transform-origin: center top;
+  animation: avatarHangSway 1.15s ease-in-out infinite;
+}
+
+.elevator-cable-anim {
+  animation: elevatorCableScroll 0.8s linear infinite;
+}
+
 .avatar-shadow-breathe {
   transform-box: fill-box;
   transform-origin: center center;
@@ -363,6 +391,8 @@ textarea {
   .avatar-anim-float,
   .avatar-anim-celebrate,
   .avatar-anim-climb,
+  .avatar-anim-hang,
+  .elevator-cable-anim,
   .avatar-shadow-breathe,
   .avatar-aura-pulse,
   .node-pulse-ring,

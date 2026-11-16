@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { AvatarAccessory, AvatarConfig } from '../types/miracle';
-import { normalizeAvatarConfig } from '../utils/avatarCatalog';
+import { clampAvatarScale, normalizeAvatarConfig } from '../utils/avatarCatalog';
 
 export type AvatarFocusPart =
   | 'full'
@@ -20,13 +20,25 @@ export type AvatarFocusPart =
   | 'accessory2'
   | 'aura';
 
-export type AvatarMotionMode = 'auto' | 'none' | 'float' | 'climb' | 'celebrate';
+export type AvatarMotionMode = 'auto' | 'none' | 'float' | 'climb' | 'celebrate' | 'hang';
+
+export function getAvatarCollarRatio(avatarScale?: number): { xRatio: number; yRatio: number } {
+  const raw = clampAvatarScale(avatarScale);
+  const svgScale = 0.8 + ((raw - 0.82) / 0.36) * 0.3;
+  // Ponta superior beliscada da camisa está em y = 118 antes do svgScale ancorado em (110, 263)
+  const collarY = 263 - (263 - 118) * svgScale;
+  return {
+    xRatio: 0.5,
+    yRatio: collarY / 280,
+  };
+}
 
 interface Avatar2D3DProps {
   config: AvatarConfig;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'tile';
-  pose?: 'idle' | 'victory';
+  pose?: 'idle' | 'victory' | 'hanging';
   motionMode?: AvatarMotionMode;
+  lowerBodySwingDeg?: number;
   focusPart?: AvatarFocusPart;
   className?: string;
 }
@@ -115,6 +127,7 @@ export function Avatar2D3D({
   size = 'lg',
   pose = 'idle',
   motionMode = 'auto',
+  lowerBodySwingDeg = 0,
   focusPart = 'full',
   className = '',
 }: Avatar2D3DProps) {
@@ -123,25 +136,32 @@ export function Avatar2D3D({
   const dims = SIZE_PX[size];
   const isTile = focusPart !== 'full';
   const isFemale = config.gender === 'female';
+  const isHanging = pose === 'hanging' && !isTile;
   const isVictory = pose === 'victory' && !isTile;
 
   const resolvedMotion =
     isTile || motionMode === 'none'
       ? 'none'
-      : motionMode === 'auto'
-        ? isVictory || size === 'md' || size === 'lg' || size === 'xl'
-          ? 'float'
-          : 'none'
-        : motionMode;
+      : isHanging
+        ? motionMode === 'auto'
+          ? 'hang'
+          : motionMode
+        : motionMode === 'auto'
+          ? isVictory || size === 'md' || size === 'lg' || size === 'xl'
+            ? 'float'
+            : 'none'
+          : motionMode;
 
   const bodyMotionClass =
     resolvedMotion === 'celebrate'
       ? 'avatar-anim-celebrate'
       : resolvedMotion === 'climb'
         ? 'avatar-anim-climb'
-        : resolvedMotion === 'float'
-          ? 'avatar-anim-float'
-          : undefined;
+        : resolvedMotion === 'hang'
+          ? 'avatar-anim-hang'
+          : resolvedMotion === 'float'
+            ? 'avatar-anim-float'
+            : undefined;
 
   // Map user avatarScale (0.82..1.18) smoothly into SVG height range (0.80..1.10) anchored at feet (110, 263)
   const rawScale = config.avatarScale ?? 1;
@@ -378,7 +398,19 @@ export function Avatar2D3D({
           </g>
         );
       case 'watch':
-        return isVictory ? (
+        return isHanging ? (
+          <rect
+            x={shoulderL - 16}
+            y="186"
+            width="12"
+            height="6.2"
+            rx="2.5"
+            fill={color}
+            stroke="#0f172a"
+            strokeWidth="1"
+            transform={`rotate(12 ${shoulderL - 10} 189)`}
+          />
+        ) : isVictory ? (
           <rect
             x={shoulderL - 15}
             y="167"
@@ -481,8 +513,8 @@ export function Avatar2D3D({
         </g>
       )}
 
-      {/* Ground Cast Shadow (scaled softly with avatarScale) */}
-      {!isTile && (
+      {/* Ground Cast Shadow (hidden when grabbed/hanging mid-air) */}
+      {!isTile && !isHanging && (
         <ellipse
           cx={cx}
           cy="264"
@@ -563,6 +595,13 @@ export function Avatar2D3D({
           </g>
         )}
 
+        <g
+          transform={
+            isHanging && lowerBodySwingDeg !== 0
+              ? `rotate(${lowerBodySwingDeg.toFixed(2)}, ${cx}, 118)`
+              : undefined
+          }
+        >
         {/* LEGS (Skin for dress/sandals/barefoot, pants otherwise) */}
         {config.outfit === 'dress' ? (
           <g>
@@ -657,7 +696,19 @@ export function Avatar2D3D({
         )}
 
         {/* LEFT ARM */}
-        {isVictory ? (
+        {isHanging ? (
+          <g>
+            <path
+              d={`M ${shoulderL + 2} 131 C ${shoulderL - 18} 152, ${shoulderL - 20} 178, ${shoulderL - 12} 197 L ${shoulderL - 1} 194 C ${shoulderL - 7} 176, ${shoulderL - 5} 156, ${shoulderL + 9} 141 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderL + 3} 127 C ${shoulderL - 15} 135, ${shoulderL - 18} 154, ${shoulderL - 14} 164 L ${shoulderL - 2} 161 L ${shoulderL + 8} 139 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx={shoulderL - 7} cy="197" r="7.4" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isVictory ? (
           <g>
             <path
               d={`M ${shoulderL + 2} 131 C ${shoulderL - 18} 145, ${shoulderL - 22} 166, ${shoulderL - 12} 178 L ${shoulderL - 1} 173 C ${shoulderL - 8} 162, ${shoulderL - 6} 148, ${shoulderL + 9} 139 Z`}
@@ -684,7 +735,19 @@ export function Avatar2D3D({
         )}
 
         {/* RIGHT ARM */}
-        {isVictory ? (
+        {isHanging ? (
+          <g>
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 18} 152, ${shoulderR + 20} 178, ${shoulderR + 12} 197 L ${shoulderR + 1} 194 C ${shoulderR + 7} 176, ${shoulderR + 5} 156, ${shoulderR - 9} 141 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 127 C ${shoulderR + 15} 135, ${shoulderR + 18} 154, ${shoulderR + 14} 164 L ${shoulderR + 2} 161 L ${shoulderR - 8} 139 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx={shoulderR + 7} cy="197" r="7.4" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isVictory ? (
           <g>
             <path
               d={`M ${shoulderR - 2} 132 C ${shoulderR + 22} 118, ${shoulderR + 30} 84, ${shoulderR + 25} 52 L ${shoulderR + 13} 54 C ${shoulderR + 16} 82, ${shoulderR + 10} 108, ${shoulderR - 8} 122 Z`}
@@ -824,6 +887,27 @@ export function Avatar2D3D({
           strokeWidth="2.2"
           strokeLinecap="round"
         />
+
+        {/* Pinched Shirt Peak (exact anchor point where finger/cursor grabs the shirt) */}
+        {isHanging && (
+          <g>
+            <path
+              d="M 101 128 Q 107 122 110 116 Q 113 122 119 128 Q 110 132 101 128 Z"
+              fill={outfitLight}
+              stroke={outfitDark}
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M 106 127 L 110 118 L 114 127"
+              fill="none"
+              stroke="rgba(255,255,255,0.45)"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </g>
+        )}
+        </g>
 
         {/* NECK */}
         <rect x="101" y="106" width="18" height="18" rx="8" fill={`url(#skin-${uid})`} />
@@ -1126,8 +1210,20 @@ export function Avatar2D3D({
           )}
         </g>
 
-        {/* MOUTH (8 cute styles) */}
+        {/* MOUTH (8 cute styles + playful surprised 'O' when hanging by shirt) */}
         <g>
+          {isHanging ? (
+            <ellipse
+              cx="110"
+              cy="96.5"
+              rx="3.6"
+              ry="4.5"
+              fill="#9f1239"
+              stroke="#7c2d12"
+              strokeWidth="1.2"
+            />
+          ) : (
+            <>
           {config.mouthStyle === 'big_grin' && (
             <g>
               <path d="M 99 94 Q 110 107 121 94 Z" fill="#9f1239" stroke="#7c2d12" strokeWidth="1.2" strokeLinejoin="round" />
@@ -1161,6 +1257,8 @@ export function Avatar2D3D({
           )}
           {(!config.mouthStyle || config.mouthStyle === 'smile') && (
             <path d="M 101 94.5 Q 110 102 119 94.5" fill="none" stroke="#6b2b1e" strokeWidth="2.3" strokeLinecap="round" />
+          )}
+            </>
           )}
         </g>
 
