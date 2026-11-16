@@ -71,6 +71,7 @@ import {
   getLocalIsoDate,
   shouldFireScheduledReminder,
 } from './src/utils/miracleRules';
+import { normalizeAvatarConfig } from './src/utils/avatarCatalog';
 
 interface AuthedRequest extends Request {
   userId?: string;
@@ -393,6 +394,47 @@ function awardMedalsAndNotify(userId: string, allowAutoShare: boolean): string[]
   return newMedals;
 }
 
+function autoAdvanceUserChallenges(
+  userId: string,
+  challengeTypes: string[],
+  delta: number
+): void {
+  if (delta <= 0 || challengeTypes.length === 0) return;
+  const nowIso = new Date().toISOString();
+  const placeholders = challengeTypes.map(() => '?').join(', ');
+  const rows = db
+    .prepare(`
+      SELECT cp.challenge_id, cp.contribution_value, cp.joined_at
+      FROM challenge_participants cp
+      JOIN community_challenges cc ON cc.id = cp.challenge_id
+      WHERE cp.user_id = ? AND cc.challenge_type IN (${placeholders})
+    `)
+    .all(userId, ...challengeTypes) as Array<{
+    challenge_id: string;
+    contribution_value: number;
+    joined_at: string;
+  }>;
+
+  for (const r of rows) {
+    const nextVal = Math.max(0, Number(r.contribution_value ?? 0) + delta);
+    db.prepare(
+      'UPDATE challenge_participants SET contribution_value = ?, updated_at = ? WHERE challenge_id = ? AND user_id = ?'
+    ).run(nextVal, nowIso, r.challenge_id, userId);
+
+    void syncRecordToSupabase(
+      'challenge_participants',
+      {
+        challenge_id: r.challenge_id,
+        user_id: userId,
+        contribution_value: nextVal,
+        joined_at: r.joined_at || nowIso,
+        updated_at: nowIso,
+      },
+      'challenge_id,user_id'
+    );
+  }
+}
+
 // Health check & Cron-Job Keep-Alive endpoints (prevents Render free/MVP spin-down)
 function handleKeepAlive(_req: Request, res: Response): void {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -686,7 +728,7 @@ app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
 
   const nextFullName = typeof fullName === 'string' && fullName.trim().length >= 2 ? fullName.trim() : current.fullName;
   const nextBio = typeof bio === 'string' ? bio.trim().slice(0, 320) : current.bio;
-  const nextAvatar = avatar ? { ...current.avatar, ...avatar } : current.avatar;
+  const nextAvatar = avatar ? normalizeAvatarConfig({ ...current.avatar, ...avatar }) : current.avatar;
   const nextPrefs = preferences ? { ...current.preferences, ...preferences } : current.preferences;
 
   db.prepare('UPDATE users SET full_name = ?, bio = ?, avatar_json = ?, preferences_json = ? WHERE id = ?').run(
@@ -1195,6 +1237,13 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
   db.prepare('UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?').run(xpDelta, userId);
   recomputeUserConsistencyStats(userId, targetDate);
 
+  if (!wasRoutineDone && isRoutineDoneNow) {
+    autoAdvanceUserChallenges(userId, ['streak_squad', 'savers_30d'], 1);
+  }
+  if (taskRow.saver_type === 'READING' && !wasCompleted && shouldComplete) {
+    autoAdvanceUserChallenges(userId, ['reading_sprint'], Number(taskRow.target_metric_value || 10));
+  }
+
   const newMedals = awardMedalsAndNotify(userId, false);
   broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
 
@@ -1215,13 +1264,11 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
     'user_id,log_date'
   );
 
-  const workspace = getUserWorkspace(userId);
+  const workspace = buildFullWorkspace(userId);
   broadcastToUser(userId, { type: 'workspace:sync', table: 'daily_logs' });
   res.json({
     ...workspace,
     newlyUnlockedMedals: newMedals,
-    communityFeed: getCommunityFeed(userId),
-    leaderboard: getLeaderboard(12),
   });
 });
 
@@ -1266,6 +1313,9 @@ app.post('/api/daily-logs/wake-step', requireAuth, (req: AuthedRequest, res) => 
 
   if (!had) {
     db.prepare('UPDATE users SET xp = xp + 10 WHERE id = ?').run(userId);
+    if (nmaScore === 6) {
+      autoAdvanceUserChallenges(userId, ['shared_goal'], 1);
+    }
   } else {
     db.prepare('UPDATE users SET xp = MAX(0, xp - 10) WHERE id = ?').run(userId);
   }
@@ -1429,6 +1479,11 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     );
   }
 
+  const prevJournalPages = existing ? Number(existing.pages_read ?? 0) : 0;
+  if (pagesRead > prevJournalPages) {
+    autoAdvanceUserChallenges(userId, ['reading_sprint'], pagesRead - prevJournalPages);
+  }
+
   recomputeUserConsistencyStats(userId, targetDate);
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
   const user = mapUserRow(userRow);
@@ -1484,13 +1539,11 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     'user_id,entry_date'
   );
 
-  const workspace = getUserWorkspace(userId);
+  const workspace = buildFullWorkspace(userId);
   broadcastToUser(userId, { type: 'workspace:sync', table: 'journal_entries' });
   res.json({
     ...workspace,
     newlyUnlockedMedals: newMedals,
-    communityFeed: getCommunityFeed(userId),
-    leaderboard: getLeaderboard(12),
   });
 });
 

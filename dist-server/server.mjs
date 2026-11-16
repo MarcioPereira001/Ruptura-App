@@ -2113,6 +2113,30 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
         (/* @__PURE__ */ new Date()).toISOString()
       );
     }
+    if (Array.isArray(hydrated.followingIds)) {
+      db.prepare("DELETE FROM user_follows WHERE follower_id = ?").run(hydrated.uid);
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      for (const targetId of hydrated.followingIds) {
+        const targetExists = db.prepare("SELECT id FROM users WHERE id = ?").get(targetId);
+        if (targetExists && targetId !== hydrated.uid) {
+          db.prepare(
+            "INSERT OR IGNORE INTO user_follows (follower_id, following_id, created_at) VALUES (?, ?, ?)"
+          ).run(hydrated.uid, targetId, nowIso);
+        }
+      }
+    }
+    if (Array.isArray(hydrated.challengeParticipations)) {
+      db.prepare("DELETE FROM challenge_participants WHERE user_id = ?").run(hydrated.uid);
+      for (const cp of hydrated.challengeParticipations) {
+        const chExists = db.prepare("SELECT id FROM community_challenges WHERE id = ?").get(cp.challengeId);
+        if (chExists) {
+          db.prepare(`
+            INSERT OR REPLACE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+          `).run(cp.challengeId, hydrated.uid, cp.contributionValue, cp.joinedAt, cp.updatedAt);
+        }
+      }
+    }
     if (Array.isArray(hydrated.pushSubscriptions)) {
       const subEndpoints = new Set(hydrated.pushSubscriptions.map((ps) => ps.endpoint));
       const existingSubs = db.prepare("SELECT endpoint FROM push_subscriptions WHERE user_id = ?").all(hydrated.uid);
@@ -2601,7 +2625,9 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       { data: journals },
       { data: medals },
       { data: memberships },
-      { data: pushSubs }
+      { data: pushSubs },
+      { data: follows },
+      { data: challengeParts }
     ] = await Promise.all([
       admin.from("profiles").select("*").eq("id", uid).maybeSingle(),
       admin.from("goals_level10").select("*").eq("user_id", uid),
@@ -2611,7 +2637,9 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       admin.from("journal_entries").select("*").eq("user_id", uid),
       admin.from("user_medals").select("medal_code, unlocked_at").eq("user_id", uid),
       admin.from("group_members").select("group_id").eq("user_id", uid),
-      admin.from("push_subscriptions").select("*").eq("user_id", uid)
+      admin.from("push_subscriptions").select("*").eq("user_id", uid),
+      admin.from("user_follows").select("following_id").eq("follower_id", uid),
+      admin.from("challenge_participants").select("challenge_id, contribution_value, joined_at, updated_at").eq("user_id", uid)
     ]);
     if (profileErr) {
       console.error("[SupabaseSync] Erro ao hidratar perfil:", profileErr.message);
@@ -2719,6 +2747,13 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
         unlockedAt: String(m.unlocked_at)
       })),
       groupIds: (memberships || []).map((g) => String(g.group_id)),
+      followingIds: (follows || []).map((f) => String(f.following_id)),
+      challengeParticipations: (challengeParts || []).map((cp) => ({
+        challengeId: String(cp.challenge_id),
+        contributionValue: Number(cp.contribution_value ?? 0),
+        joinedAt: String(cp.joined_at || (/* @__PURE__ */ new Date()).toISOString()),
+        updatedAt: String(cp.updated_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
       pushSubscriptions: (pushSubs || []).map((ps) => ({
         id: String(ps.id),
         userId: uid,
@@ -3257,6 +3292,40 @@ async function deleteAuthUserFromSupabase(uid) {
   }
 }
 
+// src/utils/avatarCatalog.ts
+function clampAvatarScale(scale) {
+  if (typeof scale !== "number" || Number.isNaN(scale)) return 1;
+  return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
+}
+function mapExpressionToMouth(expr) {
+  if (expr === "radiant") return "big_grin";
+  if (expr === "determined") return "smirk";
+  if (expr === "focused") return "gentle";
+  return "smile";
+}
+function normalizeAvatarConfig(raw) {
+  const merged = { ...DEFAULT_AVATAR, ...raw || {} };
+  return {
+    ...merged,
+    gender: merged.gender === "female" ? "female" : "male",
+    avatarScale: clampAvatarScale(merged.avatarScale),
+    faceShape: merged.faceShape || "round",
+    eyeStyle: merged.eyeStyle || "sparkle",
+    eyeColor: merged.eyeColor || "#1E293B",
+    eyebrowStyle: merged.eyebrowStyle || "soft",
+    noseStyle: merged.noseStyle || "button",
+    earStyle: merged.earStyle || "round",
+    mouthStyle: raw?.mouthStyle || mapExpressionToMouth(raw?.expression ?? merged.expression),
+    expressionLines: merged.expressionLines || "blush",
+    pantsColor: merged.pantsColor || "#1E293B",
+    shoeStyle: merged.shoeStyle || "sneakers",
+    shoeColor: raw?.shoeColor || raw?.outfitColor || merged.shoeColor || "#D97706",
+    accessoryColor: merged.accessoryColor || "#F59E0B",
+    accessory2: merged.accessory2 || "none",
+    accessory2Color: merged.accessory2Color || "#EC4899"
+  };
+}
+
 // server.ts
 initDatabase();
 function resolveVapidConfig() {
@@ -3515,6 +3584,34 @@ function awardMedalsAndNotify(userId, allowAutoShare) {
   }
   return newMedals;
 }
+function autoAdvanceUserChallenges(userId, challengeTypes, delta) {
+  if (delta <= 0 || challengeTypes.length === 0) return;
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const placeholders = challengeTypes.map(() => "?").join(", ");
+  const rows = db.prepare(`
+      SELECT cp.challenge_id, cp.contribution_value, cp.joined_at
+      FROM challenge_participants cp
+      JOIN community_challenges cc ON cc.id = cp.challenge_id
+      WHERE cp.user_id = ? AND cc.challenge_type IN (${placeholders})
+    `).all(userId, ...challengeTypes);
+  for (const r of rows) {
+    const nextVal = Math.max(0, Number(r.contribution_value ?? 0) + delta);
+    db.prepare(
+      "UPDATE challenge_participants SET contribution_value = ?, updated_at = ? WHERE challenge_id = ? AND user_id = ?"
+    ).run(nextVal, nowIso, r.challenge_id, userId);
+    void syncRecordToSupabase(
+      "challenge_participants",
+      {
+        challenge_id: r.challenge_id,
+        user_id: userId,
+        contribution_value: nextVal,
+        joined_at: r.joined_at || nowIso,
+        updated_at: nowIso
+      },
+      "challenge_id,user_id"
+    );
+  }
+}
 function handleKeepAlive(_req, res) {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.setHeader("Pragma", "no-cache");
@@ -3747,7 +3844,7 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
   const { fullName, bio, avatar, preferences } = req.body;
   const nextFullName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim() : current.fullName;
   const nextBio = typeof bio === "string" ? bio.trim().slice(0, 320) : current.bio;
-  const nextAvatar = avatar ? { ...current.avatar, ...avatar } : current.avatar;
+  const nextAvatar = avatar ? normalizeAvatarConfig({ ...current.avatar, ...avatar }) : current.avatar;
   const nextPrefs = preferences ? { ...current.preferences, ...preferences } : current.preferences;
   db.prepare("UPDATE users SET full_name = ?, bio = ?, avatar_json = ?, preferences_json = ? WHERE id = ?").run(
     nextFullName,
@@ -4182,6 +4279,12 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   );
   db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
   recomputeUserConsistencyStats(userId, targetDate);
+  if (!wasRoutineDone && isRoutineDoneNow) {
+    autoAdvanceUserChallenges(userId, ["streak_squad", "savers_30d"], 1);
+  }
+  if (taskRow.saver_type === "READING" && !wasCompleted && shouldComplete) {
+    autoAdvanceUserChallenges(userId, ["reading_sprint"], Number(taskRow.target_metric_value || 10));
+  }
   const newMedals = awardMedalsAndNotify(userId, false);
   broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
   const wakeSteps = JSON.parse(String(logRow.wake_steps_json || "[]"));
@@ -4200,13 +4303,11 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     }),
     "user_id,log_date"
   );
-  const workspace = getUserWorkspace(userId);
+  const workspace = buildFullWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "daily_logs" });
   res.json({
     ...workspace,
-    newlyUnlockedMedals: newMedals,
-    communityFeed: getCommunityFeed(userId),
-    leaderboard: getLeaderboard(12)
+    newlyUnlockedMedals: newMedals
   });
 });
 app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
@@ -4242,6 +4343,9 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
   );
   if (!had) {
     db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+    if (nmaScore === 6) {
+      autoAdvanceUserChallenges(userId, ["shared_goal"], 1);
+    }
   } else {
     db.prepare("UPDATE users SET xp = MAX(0, xp - 10) WHERE id = ?").run(userId);
   }
@@ -4370,6 +4474,10 @@ app.post("/api/journal", requireAuth, (req, res) => {
       "user_id,log_date"
     );
   }
+  const prevJournalPages = existing ? Number(existing.pages_read ?? 0) : 0;
+  if (pagesRead > prevJournalPages) {
+    autoAdvanceUserChallenges(userId, ["reading_sprint"], pagesRead - prevJournalPages);
+  }
   recomputeUserConsistencyStats(userId, targetDate);
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const user = mapUserRow(userRow);
@@ -4421,13 +4529,11 @@ app.post("/api/journal", requireAuth, (req, res) => {
     },
     "user_id,entry_date"
   );
-  const workspace = getUserWorkspace(userId);
+  const workspace = buildFullWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "journal_entries" });
   res.json({
     ...workspace,
-    newlyUnlockedMedals: newMedals,
-    communityFeed: getCommunityFeed(userId),
-    leaderboard: getLeaderboard(12)
+    newlyUnlockedMedals: newMedals
   });
 });
 app.post("/api/community/posts", requireAuth, (req, res) => {

@@ -1667,6 +1667,34 @@ export function upsertHydratedUserFromSupabase(
       );
     }
 
+    if (Array.isArray(hydrated.followingIds)) {
+      db.prepare('DELETE FROM user_follows WHERE follower_id = ?').run(hydrated.uid);
+      const nowIso = new Date().toISOString();
+      for (const targetId of hydrated.followingIds) {
+        const targetExists = db.prepare('SELECT id FROM users WHERE id = ?').get(targetId);
+        if (targetExists && targetId !== hydrated.uid) {
+          db.prepare(
+            'INSERT OR IGNORE INTO user_follows (follower_id, following_id, created_at) VALUES (?, ?, ?)'
+          ).run(hydrated.uid, targetId, nowIso);
+        }
+      }
+    }
+
+    if (Array.isArray(hydrated.challengeParticipations)) {
+      db.prepare('DELETE FROM challenge_participants WHERE user_id = ?').run(hydrated.uid);
+      for (const cp of hydrated.challengeParticipations) {
+        const chExists = db
+          .prepare('SELECT id FROM community_challenges WHERE id = ?')
+          .get(cp.challengeId);
+        if (chExists) {
+          db.prepare(`
+            INSERT OR REPLACE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+          `).run(cp.challengeId, hydrated.uid, cp.contributionValue, cp.joinedAt, cp.updatedAt);
+        }
+      }
+    }
+
     if (Array.isArray(hydrated.pushSubscriptions)) {
       const subEndpoints = new Set(hydrated.pushSubscriptions.map((ps) => ps.endpoint));
       const existingSubs = db

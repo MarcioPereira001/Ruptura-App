@@ -44,6 +44,7 @@ import {
   getRecentDates,
 } from '../utils/miracleRules';
 import { SAVER_LABELS } from '../utils/themes';
+import { showNativeNotification, subscribeToWebPush } from '../lib/pushClient';
 import { Avatar2D3D } from './Avatar2D3D';
 
 type HorizonMode = 'day' | 'week' | 'month';
@@ -575,18 +576,23 @@ export function MorningGameArena({
       return;
     }
     if (Notification.permission === 'granted') {
-      new Notification(`Aurora Nível 10 · ${reminder.headline}`, {
-        body: reminder.body,
-      });
-      setNotifFeedback('Lembrete motivacional enviado para suas notificações!');
+      await subscribeToWebPush().catch(() => {});
+      await showNativeNotification(
+        `Aurora Nível 10 · ${reminder.headline}`,
+        reminder.body,
+        'aurora-arena-reminder'
+      );
+      setNotifFeedback('Lembrete motivacional enviado e Push em segundo plano sincronizado!');
       return;
     }
-    const perm = await Notification.requestPermission();
-    if (perm === 'granted') {
-      new Notification(`Aurora Nível 10 · ${reminder.headline}`, {
-        body: reminder.body,
-      });
-      setNotifFeedback('Notificações autorizadas e lembrete disparado.');
+    const pushRes = await subscribeToWebPush();
+    if (pushRes.permission === 'granted') {
+      await showNativeNotification(
+        `Aurora Nível 10 · ${reminder.headline}`,
+        reminder.body,
+        'aurora-arena-reminder'
+      );
+      setNotifFeedback('Notificações em segundo plano autorizadas e lembrete disparado!');
     } else {
       setNotifFeedback('Permissão de navegador recusada — lembretes continuam visíveis aqui.');
     }

@@ -54,6 +54,12 @@ export interface HydratedSupabaseUser {
   medalCodes: Array<{ code: string; unlockedAt: string }>;
   groupIds: string[];
   followingIds?: string[];
+  challengeParticipations?: Array<{
+    challengeId: string;
+    contributionValue: number;
+    joinedAt: string;
+    updatedAt: string;
+  }>;
   pushSubscriptions: HydratedPushSubscription[];
 }
 
@@ -291,6 +297,8 @@ export async function fetchFullUserWorkspaceFromSupabase(
       { data: medals },
       { data: memberships },
       { data: pushSubs },
+      { data: follows },
+      { data: challengeParts },
     ] = await Promise.all([
       admin.from('profiles').select('*').eq('id', uid).maybeSingle(),
       admin.from('goals_level10').select('*').eq('user_id', uid),
@@ -301,6 +309,8 @@ export async function fetchFullUserWorkspaceFromSupabase(
       admin.from('user_medals').select('medal_code, unlocked_at').eq('user_id', uid),
       admin.from('group_members').select('group_id').eq('user_id', uid),
       admin.from('push_subscriptions').select('*').eq('user_id', uid),
+      admin.from('user_follows').select('following_id').eq('follower_id', uid),
+      admin.from('challenge_participants').select('challenge_id, contribution_value, joined_at, updated_at').eq('user_id', uid),
     ]);
 
     if (profileErr) {
@@ -412,6 +422,13 @@ export async function fetchFullUserWorkspaceFromSupabase(
         unlockedAt: String(m.unlocked_at),
       })),
       groupIds: (memberships || []).map((g) => String(g.group_id)),
+      followingIds: (follows || []).map((f) => String(f.following_id)),
+      challengeParticipations: (challengeParts || []).map((cp) => ({
+        challengeId: String(cp.challenge_id),
+        contributionValue: Number(cp.contribution_value ?? 0),
+        joinedAt: String(cp.joined_at || new Date().toISOString()),
+        updatedAt: String(cp.updated_at || new Date().toISOString()),
+      })),
       pushSubscriptions: (pushSubs || []).map((ps) => ({
         id: String(ps.id),
         userId: uid,

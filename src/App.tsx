@@ -19,6 +19,7 @@ import type {
 } from './types/miracle';
 import type { WorkspacePayload } from './lib/api';
 import { apiFetch, fetchHistoryRange, fetchMoreCommunityFeed, setStoredToken } from './lib/api';
+import { ensurePushSubscriptionSynced, showNativeNotification } from './lib/pushClient';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import {
   buildMilestoneMotivationalAlert,
@@ -64,18 +65,15 @@ export default function App() {
   useEffect(() => {
     if (workspace?.user) {
       setOnboardingAvatar(normalizeAvatarConfig(workspace.user.avatar));
+      if (workspace.user.preferences.reminderEnabled) {
+        void ensurePushSubscriptionSynced();
+      }
     }
-  }, [workspace?.user.id]);
+  }, [workspace?.user.id, workspace?.user.preferences.reminderEnabled]);
 
   const fireMotivationalAlert = useCallback((title: string, body: string) => {
     setMotivationalAlert({ title, body });
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        new Notification(title, { body });
-      } catch {
-        // Ignore restricted notification contexts (e.g. embedded iframes)
-      }
-    }
+    void showNativeNotification(title, body, 'aurora-motivational-alert');
   }, []);
 
   function openJournalForDate(date?: string) {
