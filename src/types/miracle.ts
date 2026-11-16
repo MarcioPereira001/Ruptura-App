@@ -302,6 +302,10 @@ export interface FeedPost {
   createdAt: string;
 }
 
+export type GroupVisibility = 'open' | 'private';
+
+export type GroupMessageType = 'checkin' | 'encouragement' | 'goal_update' | 'milestone';
+
 export interface AccountabilityGroup {
   id: string;
   creatorId?: string | null;
@@ -309,6 +313,8 @@ export interface AccountabilityGroup {
   focusArea: string;
   description: string;
   wakeUpWindow: string;
+  visibility: GroupVisibility;
+  inviteCode?: string | null;
   memberCount: number;
   collectiveStreak: number;
   joinedByMe: boolean;
@@ -319,6 +325,38 @@ export interface AccountabilityGroup {
     streak: number;
     avatar: AvatarConfig;
   }>;
+}
+
+export interface GroupMessage {
+  id: string;
+  groupId: string;
+  userId: string;
+  fullName: string;
+  username: string;
+  streak: number;
+  avatar: AvatarConfig;
+  messageType: GroupMessageType;
+  content: string;
+  createdAt: string;
+}
+
+export interface GroupBoardData {
+  group: AccountabilityGroup;
+  members: Array<{
+    userId: string;
+    fullName: string;
+    username: string;
+    bio: string;
+    xp: number;
+    level: number;
+    streak: number;
+    bestStreak: number;
+    totalCompletedDays: number;
+    joinedAt: string;
+    avatar: AvatarConfig;
+  }>;
+  messages: GroupMessage[];
+  challenges: CommunityChallenge[];
 }
 
 export interface SocialConnection {
@@ -368,6 +406,8 @@ export interface CommunityChallengeParticipant {
 export interface CommunityChallenge {
   id: string;
   creatorId: string | null;
+  groupId?: string | null;
+  groupName?: string | null;
   title: string;
   description: string;
   challengeType: ChallengeType;

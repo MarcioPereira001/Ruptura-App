@@ -754,8 +754,12 @@ export default function App() {
     focusArea: string;
     description: string;
     wakeUpWindow: string;
+    visibility?: 'open' | 'private';
   }) {
     const res = await apiFetch<{
+      groupId?: string;
+      visibility?: 'open' | 'private';
+      inviteCode?: string | null;
       groups: WorkspacePayload['groups'];
       medals: WorkspacePayload['medals'];
       newlyUnlockedMedals?: string[];
@@ -767,12 +771,15 @@ export default function App() {
       prev ? { ...prev, groups: res.groups, medals: res.medals } : prev
     );
     notifyNewMedals(res.newlyUnlockedMedals);
-    const createdGroup = res.groups[res.groups.length - 1];
+    const createdGroup = res.groups.find((g) => g.id === res.groupId) ?? res.groups[res.groups.length - 1];
     triggerCelebration({
       kind: 'group_achievement',
-      title: `Novo Grupo Criado: "${payload.name}"!`,
-      subtitle: 'Convide parceiros para somarem ofensivas e avatares na mesma tribo.',
-      badgeText: 'Nova Tribo Ativa',
+      title: `Novo Grupo ${res.visibility === 'private' ? 'Privado' : 'Aberto'} Criado: "${payload.name}"!`,
+      subtitle:
+        res.visibility === 'private' && res.inviteCode
+          ? `Código de convite gerado: ${res.inviteCode}. Compartilhe apenas com quem você convidar!`
+          : 'Convide parceiros para somarem ofensivas, metas e registros no quadro da tribo.',
+      badgeText: res.visibility === 'private' ? 'Tribo Privada Ativa' : 'Tribo Aberta Ativa',
       confetti: true,
       avatars: createdGroup?.membersPreview.slice(0, 4).map((m) => ({
         name: m.fullName.split(' ')[0],
@@ -780,6 +787,40 @@ export default function App() {
         streak: m.streak,
       })),
     });
+  }
+
+  async function handleJoinGroupByCode(inviteCode: string) {
+    const res = await apiFetch<{
+      status: 'already_member' | 'joined';
+      groupId: string;
+      groups: WorkspacePayload['groups'];
+      medals: WorkspacePayload['medals'];
+      newlyUnlockedMedals?: string[];
+    }>('/api/community/groups/join-by-code', {
+      method: 'POST',
+      body: JSON.stringify({ inviteCode }),
+    });
+    setWorkspace((prev) =>
+      prev ? { ...prev, groups: res.groups, medals: res.medals } : prev
+    );
+    notifyNewMedals(res.newlyUnlockedMedals);
+
+    const targetGroup = res.groups.find((g) => g.id === res.groupId);
+    if (res.status === 'joined' && targetGroup) {
+      triggerCelebration({
+        kind: 'group_achievement',
+        title: `Acesso Liberado: "${targetGroup.name}"!`,
+        subtitle: `Você entrou via convite (${targetGroup.memberCount} integrante(s) ativo(s)).`,
+        badgeText: 'Grupo Privado Desbloqueado',
+        confetti: true,
+        avatars: targetGroup.membersPreview.slice(0, 4).map((m) => ({
+          name: m.fullName.split(' ')[0],
+          avatar: m.avatar,
+          streak: m.streak,
+        })),
+      });
+    }
+    return res;
   }
 
   async function handleToggleFollow(targetUserId: string) {
@@ -822,6 +863,7 @@ export default function App() {
     targetValue: number;
     metricLabel: string;
     targetDate: string;
+    groupId?: string | null;
   }) {
     const res = await apiFetch<{
       challenges: WorkspacePayload['challenges'];
@@ -1327,6 +1369,7 @@ export default function App() {
                 onShareAchievement={handleShareAchievement}
                 onToggleGroupJoin={handleToggleGroupJoin}
                 onCreateGroup={handleCreateGroup}
+                onJoinGroupByCode={handleJoinGroupByCode}
                 onToggleFollow={handleToggleFollow}
                 onCreateChallenge={handleCreateChallenge}
                 onToggleChallengeJoin={handleToggleChallengeJoin}

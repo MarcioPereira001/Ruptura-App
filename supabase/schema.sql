@@ -181,11 +181,33 @@ create table if not exists public.accountability_groups (
   focus_area text not null,
   description text not null,
   wake_up_window text not null default '05:00 - 06:30',
+  visibility text not null default 'open' check (visibility in ('open', 'private')),
+  invite_code text,
   created_at timestamptz not null default now()
 );
 
 alter table public.accountability_groups
   add column if not exists creator_id uuid references public.profiles(id) on delete set null;
+
+alter table public.accountability_groups
+  add column if not exists visibility text not null default 'open';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'accountability_groups_visibility_check'
+  ) then
+    alter table public.accountability_groups
+      add constraint accountability_groups_visibility_check check (visibility in ('open', 'private'));
+  end if;
+end $$;
+
+alter table public.accountability_groups
+  add column if not exists invite_code text;
+
+create unique index if not exists idx_accountability_groups_invite_code
+  on public.accountability_groups (upper(invite_code))
+  where invite_code is not null;
 
 create table if not exists public.group_members (
   group_id uuid not null references public.accountability_groups(id) on delete cascade,
@@ -207,6 +229,7 @@ create table if not exists public.user_follows (
 create table if not exists public.community_challenges (
   id uuid primary key default gen_random_uuid(),
   creator_id uuid references public.profiles(id) on delete set null,
+  group_id uuid references public.accountability_groups(id) on delete cascade,
   title text not null,
   description text not null default '',
   challenge_type text not null default 'shared_goal' check (challenge_type in ('streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d')),
@@ -216,6 +239,28 @@ create table if not exists public.community_challenges (
   target_date date,
   created_at timestamptz not null default now()
 );
+
+alter table public.community_challenges
+  add column if not exists group_id uuid references public.accountability_groups(id) on delete cascade;
+
+create index if not exists idx_community_challenges_group_id
+  on public.community_challenges(group_id)
+  where group_id is not null;
+
+create table if not exists public.group_messages (
+  id uuid primary key default gen_random_uuid(),
+  group_id uuid not null references public.accountability_groups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  message_type text not null default 'checkin' check (message_type in ('checkin', 'encouragement', 'goal_update', 'milestone')),
+  content text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_group_messages_group_created
+  on public.group_messages(group_id, created_at desc);
+
+create index if not exists idx_group_messages_user
+  on public.group_messages(user_id);
 
 create table if not exists public.challenge_participants (
   challenge_id uuid not null references public.community_challenges(id) on delete cascade,
@@ -550,7 +595,14 @@ create policy "Likes: delete own" on public.post_likes
 drop policy if exists "Groups: readable" on public.accountability_groups;
 create policy "Groups: readable" on public.accountability_groups
   for select to authenticated
-  using (true);
+  using (
+    visibility = 'open'
+    or creator_id = (select auth.uid())
+    or exists (
+      select 1 from public.group_members gm
+      where gm.group_id = id and gm.user_id = (select auth.uid())
+    )
+  );
 
 drop policy if exists "Groups: authenticated insert" on public.accountability_groups;
 create policy "Groups: authenticated insert" on public.accountability_groups
@@ -594,7 +646,21 @@ create policy "Follows: delete own" on public.user_follows
 drop policy if exists "Challenges: readable" on public.community_challenges;
 create policy "Challenges: readable" on public.community_challenges
   for select to authenticated
-  using (true);
+  using (
+    group_id is null
+    or exists (
+      select 1 from public.accountability_groups g
+      where g.id = group_id
+        and (
+          g.visibility = 'open'
+          or g.creator_id = (select auth.uid())
+          or exists (
+            select 1 from public.group_members gm
+            where gm.group_id = g.id and gm.user_id = (select auth.uid())
+          )
+        )
+    )
+  );
 
 drop policy if exists "Challenges: authenticated insert" on public.community_challenges;
 create policy "Challenges: authenticated insert" on public.community_challenges
@@ -622,6 +688,49 @@ create policy "Challenge participants: delete own" on public.challenge_participa
   for delete to authenticated
   using ((select auth.uid()) = user_id);
 
+alter table public.group_messages enable row level security;
+
+drop policy if exists "Group messages: readable by group visibility or member" on public.group_messages;
+create policy "Group messages: readable by group visibility or member" on public.group_messages
+  for select to authenticated
+  using (
+    exists (
+      select 1 from public.accountability_groups g
+      where g.id = group_id
+        and (
+          g.visibility = 'open'
+          or g.creator_id = (select auth.uid())
+          or exists (
+            select 1 from public.group_members gm
+            where gm.group_id = g.id and gm.user_id = (select auth.uid())
+          )
+        )
+    )
+  );
+
+drop policy if exists "Group messages: member insert" on public.group_messages;
+create policy "Group messages: member insert" on public.group_messages
+  for insert to authenticated
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.accountability_groups g
+      where g.id = group_id
+        and (
+          g.creator_id = (select auth.uid())
+          or exists (
+            select 1 from public.group_members gm
+            where gm.group_id = g.id and gm.user_id = (select auth.uid())
+          )
+        )
+    )
+  );
+
+drop policy if exists "Group messages: owner delete" on public.group_messages;
+create policy "Group messages: owner delete" on public.group_messages
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
 -- ============================================================================
 -- REALTIME PUBLICATION + REPLICA IDENTITY FULL (Comunidade + Multi-Dispositivo)
 -- ============================================================================
@@ -630,6 +739,7 @@ alter table public.post_likes replica identity full;
 alter table public.profiles replica identity full;
 alter table public.accountability_groups replica identity full;
 alter table public.group_members replica identity full;
+alter table public.group_messages replica identity full;
 alter table public.user_follows replica identity full;
 alter table public.community_challenges replica identity full;
 alter table public.challenge_participants replica identity full;
@@ -650,6 +760,7 @@ begin
     'profiles',
     'accountability_groups',
     'group_members',
+    'group_messages',
     'user_follows',
     'community_challenges',
     'challenge_participants',

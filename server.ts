@@ -18,6 +18,7 @@ import {
 } from './src/server/auth';
 import {
   buildSocialConnectionItem,
+  canAccessAccountabilityGroup,
   createUserFeedback,
   createUserStarterData,
   db,
@@ -26,6 +27,7 @@ import {
   deleteUserAccountLocal,
   exportUserArchive,
   findUsersByEmails,
+  generateGroupInviteCode,
   getAccountabilityGroups,
   getActiveValidatedRelease,
   getAdminUserFullDetail,
@@ -34,6 +36,7 @@ import {
   getAllPushSubscriptionsForScheduler,
   getCommunityChallenges,
   getCommunityFeed,
+  getGroupBoard,
   getLeaderboard,
   getOrCreateAppSetting,
   getPublicProfile,
@@ -45,7 +48,9 @@ import {
   getUserWorkspace,
   getViewerFollowSnapshot,
   initDatabase,
+  insertGroupMessage,
   insertSystemLog,
+  joinAccountabilityGroupByCode,
   mapUserRow,
   markPushSubscriptionSentDate,
   mergeCommunitySnapshotIntoSqlite,
@@ -662,7 +667,7 @@ function buildFullWorkspace(userId: string) {
     ...workspace,
     communityFeed: feedSlice.slice(0, 20),
     communityFeedHasMore: feedSlice.length > 20,
-    leaderboard: getLeaderboard(12),
+    leaderboard: getLeaderboard(12, userId),
     groups: getAccountabilityGroups(userId),
     socialConnections: getSocialConnections(userId),
     challenges: getCommunityChallenges(userId),
@@ -1903,20 +1908,23 @@ app.post('/api/community/posts/:id/like', requireAuth, (req: AuthedRequest, res)
   res.json({ postId, likesCount, likedByMe: !existingLike });
 });
 
-// Community Hub: Join / Leave Accountability Group
+// Community Hub: Join / Leave Accountability Group (enforces invite code on private groups)
 app.post('/api/community/groups/:id/join', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
-  const groupId = req.params.id;
-  const groupExists = db.prepare('SELECT id FROM accountability_groups WHERE id = ?').get(groupId) as { id: string } | undefined;
-  if (!groupExists) {
+  const groupId = String(req.params.id || '').trim();
+  const access = canAccessAccountabilityGroup(groupId, userId);
+  if (!access.exists) {
     res.status(404).json({ error: 'Grupo não encontrado.' });
     return;
   }
-  const existing = db
-    .prepare('SELECT group_id FROM group_members WHERE group_id = ? AND user_id = ?')
-    .get(groupId, userId) as { group_id: string } | undefined;
+  if (access.visibility === 'private' && !access.canView) {
+    res.status(403).json({
+      error: 'Este grupo é privado. Entre utilizando o código de convite compartilhado pelo grupo.',
+    });
+    return;
+  }
 
-  if (existing) {
+  if (access.isMember) {
     db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').run(groupId, userId);
     void deleteRecordFromSupabase('group_members', { group_id: groupId, user_id: userId });
   } else {
@@ -1931,17 +1939,14 @@ app.post('/api/community/groups/:id/join', requireAuth, (req: AuthedRequest, res
       { group_id: groupId, user_id: userId, joined_at: nowIso },
       'group_id,user_id'
     );
-    const groupRow = db
-      .prepare('SELECT name, creator_id FROM accountability_groups WHERE id = ?')
-      .get(groupId) as { name: string; creator_id: string | null } | undefined;
     const actorRow = db.prepare('SELECT full_name FROM users WHERE id = ?').get(userId) as
       | { full_name: string }
       | undefined;
     const actorFirst = (actorRow?.full_name || 'Novo praticante').split(' ')[0];
-    if (groupRow?.creator_id && groupRow.creator_id !== userId) {
+    if (access.creatorId && access.creatorId !== userId) {
       void notifyUserInAppAndPush({
-        targetUserId: groupRow.creator_id,
-        title: `👥 ${actorFirst} entrou no grupo "${groupRow.name}"!`,
+        targetUserId: access.creatorId,
+        title: `👥 ${actorFirst} entrou no grupo "${access.name}"!`,
         body: 'Seu grupo de responsabilização matinal acaba de ficar ainda mais forte.',
         category: 'social',
       });
@@ -1954,7 +1959,133 @@ app.post('/api/community/groups/:id/join', requireAuth, (req: AuthedRequest, res
   res.json({ groups, newlyUnlockedMedals: newMedals, medals: getUserWorkspace(userId)?.medals ?? [] });
 });
 
-// Community Hub: Create a new Accountability Group with multi-user avatars & collective streak
+// Community Hub: Join Private or Open Group using its real Invite Code
+app.post('/api/community/groups/join-by-code', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const b = req.body as { inviteCode?: string };
+  const rawCode = String(b.inviteCode || '').trim();
+  if (rawCode.length < 4) {
+    res.status(400).json({ error: 'Informe um código de convite válido para entrar no grupo.' });
+    return;
+  }
+
+  const result = joinAccountabilityGroupByCode(userId, rawCode);
+  if (result.status === 'not_found' || !result.groupId) {
+    res.status(404).json({ error: 'Nenhum grupo encontrado com esse código de convite.' });
+    return;
+  }
+
+  if (result.status === 'joined' && result.joinedAt) {
+    void syncRecordToSupabase(
+      'group_members',
+      { group_id: result.groupId, user_id: userId, joined_at: result.joinedAt },
+      'group_id,user_id'
+    );
+    const actorRow = db.prepare('SELECT full_name FROM users WHERE id = ?').get(userId) as
+      | { full_name: string }
+      | undefined;
+    const actorFirst = (actorRow?.full_name || 'Novo praticante').split(' ')[0];
+    if (result.creatorId && result.creatorId !== userId) {
+      void notifyUserInAppAndPush({
+        targetUserId: result.creatorId,
+        title: `🔐 ${actorFirst} entrou no grupo "${result.groupName}" via convite!`,
+        body: 'Um novo parceiro acabou de desbloquear o acesso ao quadro do grupo.',
+        category: 'social',
+      });
+    }
+  }
+
+  const newMedals = awardMedalsAndNotify(userId, false);
+  const groups = getAccountabilityGroups(userId);
+  broadcastWs({ type: 'group:updated', groupId: result.groupId });
+  res.json({
+    status: result.status,
+    groupId: result.groupId,
+    groups,
+    newlyUnlockedMedals: newMedals,
+    medals: getUserWorkspace(userId)?.medals ?? [],
+  });
+});
+
+// Community Hub: Open Group Board (members, real message wall, group-linked goals/challenges)
+app.get('/api/community/groups/:id/board', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const groupId = String(req.params.id || '').trim();
+  const access = canAccessAccountabilityGroup(groupId, userId);
+  if (!access.exists) {
+    res.status(404).json({ error: 'Grupo não encontrado.' });
+    return;
+  }
+  if (!access.canView) {
+    res.status(403).json({ error: 'Acesso restrito aos membros deste grupo privado.' });
+    return;
+  }
+
+  const board = getGroupBoard(groupId, userId);
+  if (!board) {
+    res.status(404).json({ error: 'Quadro do grupo indisponível.' });
+    return;
+  }
+  res.json({ board });
+});
+
+// Community Hub: Post a real check-in, encouragement, or goal update inside a Group Board
+app.post('/api/community/groups/:id/messages', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const groupId = String(req.params.id || '').trim();
+  const access = canAccessAccountabilityGroup(groupId, userId);
+  if (!access.exists) {
+    res.status(404).json({ error: 'Grupo não encontrado.' });
+    return;
+  }
+  if (!access.isMember && access.creatorId !== userId) {
+    res.status(403).json({ error: 'Entre no grupo para registrar atualizações no quadro.' });
+    return;
+  }
+
+  const b = req.body as { content?: string; messageType?: string };
+  const content = String(b.content || '').trim().slice(0, 400);
+  if (content.length < 2) {
+    res.status(400).json({ error: 'Escreva uma mensagem com pelo menos 2 caracteres.' });
+    return;
+  }
+
+  const allowedMessageTypes = new Set(['checkin', 'encouragement', 'goal_update', 'milestone']);
+  const messageType = (
+    allowedMessageTypes.has(String(b.messageType)) ? String(b.messageType) : 'checkin'
+  ) as 'checkin' | 'encouragement' | 'goal_update' | 'milestone';
+
+  const messageId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const message = insertGroupMessage({
+    id: messageId,
+    groupId,
+    userId,
+    messageType,
+    content,
+    createdAt,
+  });
+
+  if (!message) {
+    res.status(404).json({ error: 'Usuário não encontrado ao registrar mensagem.' });
+    return;
+  }
+
+  void syncRecordToSupabase('group_messages', {
+    id: messageId,
+    group_id: groupId,
+    user_id: userId,
+    message_type: messageType,
+    content,
+    created_at: createdAt,
+  });
+
+  broadcastWs({ type: 'group:updated', groupId });
+  const board = getGroupBoard(groupId, userId);
+  res.status(201).json({ message, board });
+});
+
+// Community Hub: Create a new Open or Private Accountability Group
 app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const b = req.body as {
@@ -1962,6 +2093,7 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
     focusArea?: string;
     description?: string;
     wakeUpWindow?: string;
+    visibility?: string;
   };
   const name = String(b.name || '').trim().slice(0, 80);
   if (name.length < 3) {
@@ -1973,13 +2105,15 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
     String(b.description || '').trim().slice(0, 280) ||
     'Tribo matinal comprometida com consistência diária e evolução Nível 10.';
   const wakeUpWindow = String(b.wakeUpWindow || '05:30 - 07:00').trim().slice(0, 40);
+  const visibility = b.visibility === 'private' ? 'private' : 'open';
+  const inviteCode = visibility === 'private' ? generateGroupInviteCode() : null;
 
   const groupId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
 
   db.prepare(
-    'INSERT INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(groupId, userId, name, focusArea, description, wakeUpWindow);
+    'INSERT INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(groupId, userId, name, focusArea, description, wakeUpWindow, visibility, inviteCode);
 
   db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
     groupId,
@@ -1994,6 +2128,8 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
     focus_area: focusArea,
     description,
     wake_up_window: wakeUpWindow,
+    visibility,
+    invite_code: inviteCode,
     created_at: nowIso,
   });
 
@@ -2007,6 +2143,9 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
   const groups = getAccountabilityGroups(userId);
   broadcastWs({ type: 'group:updated', groupId });
   res.status(201).json({
+    groupId,
+    visibility,
+    inviteCode,
     groups,
     newlyUnlockedMedals: newMedals,
     medals: getUserWorkspace(userId)?.medals ?? [],
@@ -2170,7 +2309,7 @@ app.post('/api/social/contacts/match', requireAuth, async (req: AuthedRequest, r
   });
 });
 
-// Community Hub: Create a Shared Challenge / Collective Goal
+// Community Hub: Create a Shared Challenge / Collective Goal (optionally scoped to an Open/Private Group)
 app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const b = req.body as {
@@ -2181,12 +2320,28 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
     targetValue?: number;
     metricLabel?: string;
     targetDate?: string;
+    groupId?: string | null;
   };
 
   const title = String(b.title || '').trim().slice(0, 90);
   if (title.length < 3) {
     res.status(400).json({ error: 'Informe um título para o desafio ou meta coletiva.' });
     return;
+  }
+
+  const groupId = typeof b.groupId === 'string' && b.groupId.trim() ? b.groupId.trim() : null;
+  if (groupId) {
+    const access = canAccessAccountabilityGroup(groupId, userId);
+    if (!access.exists) {
+      res.status(404).json({ error: 'Grupo vinculado não encontrado.' });
+      return;
+    }
+    if (!access.isMember && access.creatorId !== userId) {
+      res.status(403).json({
+        error: 'Entre no grupo antes de criar uma meta ou desafio vinculado a ele.',
+      });
+      return;
+    }
   }
 
   const allowedTypes = new Set(['streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d']);
@@ -2219,11 +2374,12 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
   const nowIso = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     challengeId,
     userId,
+    groupId,
     title,
     description,
     challengeType,
@@ -2242,6 +2398,7 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
   void syncRecordToSupabase('community_challenges', {
     id: challengeId,
     creator_id: isValidUuid(userId) ? userId : null,
+    group_id: groupId,
     title,
     description,
     challenge_type: challengeType,
@@ -2265,7 +2422,7 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
   );
 
   const challenges = getCommunityChallenges(userId);
-  broadcastWs({ type: 'group:updated' });
+  broadcastWs({ type: 'group:updated', groupId: groupId ?? undefined });
   res.status(201).json({ challenges });
 });
 
@@ -2274,11 +2431,20 @@ app.post('/api/community/challenges/:id/join', requireAuth, (req: AuthedRequest,
   const userId = req.userId as string;
   const challengeId = String(req.params.id || '').trim();
   const exists = db
-    .prepare('SELECT id FROM community_challenges WHERE id = ?')
-    .get(challengeId) as { id: string } | undefined;
+    .prepare('SELECT id, group_id FROM community_challenges WHERE id = ?')
+    .get(challengeId) as { id: string; group_id: string | null } | undefined;
   if (!exists) {
     res.status(404).json({ error: 'Desafio ou meta coletiva não encontrado.' });
     return;
+  }
+  if (exists.group_id) {
+    const access = canAccessAccountabilityGroup(exists.group_id, userId);
+    if (!access.canView) {
+      res.status(403).json({
+        error: 'Este desafio pertence a um grupo privado. Entre no grupo antes de participar.',
+      });
+      return;
+    }
   }
 
   const part = db
@@ -2341,11 +2507,20 @@ app.post('/api/community/challenges/:id/progress', requireAuth, (req: AuthedRequ
   const delta = Math.min(500, Math.max(1, Math.round(Number(b.delta ?? 1))));
 
   const exists = db
-    .prepare('SELECT id FROM community_challenges WHERE id = ?')
-    .get(challengeId) as { id: string } | undefined;
+    .prepare('SELECT id, group_id FROM community_challenges WHERE id = ?')
+    .get(challengeId) as { id: string; group_id: string | null } | undefined;
   if (!exists) {
     res.status(404).json({ error: 'Desafio ou meta coletiva não encontrado.' });
     return;
+  }
+  if (exists.group_id) {
+    const access = canAccessAccountabilityGroup(exists.group_id, userId);
+    if (!access.canView) {
+      res.status(403).json({
+        error: 'Este desafio pertence a um grupo privado. Entre no grupo antes de registrar progresso.',
+      });
+      return;
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -3205,6 +3380,9 @@ async function startServer(): Promise<void> {
           if (activeRelease) {
             broadcastWs({ type: 'app:update-available', release: activeRelease });
           }
+        } else if (change.table === 'group_messages') {
+          const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || '');
+          broadcastWs({ type: 'group:updated', groupId: groupId || undefined });
         } else {
           broadcastWs({ type: 'group:updated' });
         }

@@ -10,6 +10,9 @@ import type {
   FeedbackCategory,
   FeedPost,
   GoalLevel10,
+  GroupBoardData,
+  GroupMessage,
+  GroupMessageType,
   JournalEntry,
   MorningTask,
   PublicProfileData,
@@ -145,6 +148,34 @@ export async function fetchMoreCommunityFeed(
 ): Promise<{ posts: FeedPost[]; hasMore: boolean }> {
   const params = new URLSearchParams({ before, limit: String(limit) });
   return apiFetch<{ posts: FeedPost[]; hasMore: boolean }>(`/api/community/feed?${params.toString()}`);
+}
+
+export async function joinGroupByInviteCode(inviteCode: string): Promise<{
+  status: 'already_member' | 'joined';
+  groupId: string;
+  groups: AccountabilityGroup[];
+  medals: AchievementMedal[];
+  newlyUnlockedMedals?: string[];
+}> {
+  return apiFetch('/api/community/groups/join-by-code', {
+    method: 'POST',
+    body: JSON.stringify({ inviteCode }),
+  });
+}
+
+export async function fetchGroupBoard(groupId: string): Promise<GroupBoardData> {
+  const res = await apiFetch<{ board: GroupBoardData }>(`/api/community/groups/${groupId}/board`);
+  return res.board;
+}
+
+export async function postGroupMessage(
+  groupId: string,
+  payload: { content: string; messageType: GroupMessageType }
+): Promise<{ message: GroupMessage; board: GroupBoardData | null }> {
+  return apiFetch(`/api/community/groups/${groupId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function exportAccountData(): Promise<Record<string, unknown>> {

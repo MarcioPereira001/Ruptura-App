@@ -87,11 +87,21 @@ export interface CommunitySupabaseSnapshot {
     focusArea: string;
     description: string;
     wakeUpWindow: string;
+    visibility: 'open' | 'private';
+    inviteCode: string | null;
   }>;
   memberships: Array<{
     groupId: string;
     userId: string;
     joinedAt: string;
+  }>;
+  groupMessages?: Array<{
+    id: string;
+    groupId: string;
+    userId: string;
+    messageType: 'checkin' | 'encouragement' | 'goal_update' | 'milestone';
+    content: string;
+    createdAt: string;
   }>;
   follows?: Array<{
     followerId: string;
@@ -101,6 +111,7 @@ export interface CommunitySupabaseSnapshot {
   challenges?: Array<{
     id: string;
     creatorId: string | null;
+    groupId: string | null;
     title: string;
     description: string;
     challengeType: string;
@@ -182,6 +193,7 @@ export interface SupabaseRealtimeChange {
     | 'community_posts'
     | 'post_likes'
     | 'group_members'
+    | 'group_messages'
     | 'accountability_groups'
     | 'user_follows'
     | 'community_challenges'
@@ -530,6 +542,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: profileRows, error: profErr },
       { data: groupRows, error: grpErr },
       { data: memberRows },
+      { data: groupMessageRows },
       { data: postRows, error: postErr },
       { data: pushSubRows },
       { data: followRows },
@@ -546,8 +559,15 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         )
         .order('xp', { ascending: false })
         .limit(60),
-      admin.from('accountability_groups').select('id, creator_id, name, focus_area, description, wake_up_window'),
+      admin
+        .from('accountability_groups')
+        .select('id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code'),
       admin.from('group_members').select('group_id, user_id, joined_at'),
+      admin
+        .from('group_messages')
+        .select('id, group_id, user_id, message_type, content, created_at')
+        .order('created_at', { ascending: false })
+        .limit(300),
       admin
         .from('community_posts')
         .select('id, user_id, post_type, title, message, badge_label, created_at')
@@ -582,6 +602,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         ...(profileRows || []).map((p) => String(p.id)),
         ...(postRows || []).map((p) => String(p.user_id)),
         ...(memberRows || []).map((m) => String(m.user_id)),
+        ...(groupMessageRows || []).map((gm) => String(gm.user_id)),
         ...(pushSubRows || []).map((ps) => String(ps.user_id)),
         ...(followRows || []).flatMap((f) => [String(f.follower_id), String(f.following_id)]),
         ...(challengePartRows || []).map((cp) => String(cp.user_id)),
@@ -644,11 +665,21 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         focusArea: String(g.focus_area),
         description: String(g.description),
         wakeUpWindow: String(g.wake_up_window),
+        visibility: String(g.visibility || 'open') === 'private' ? 'private' : 'open',
+        inviteCode: g.invite_code ? String(g.invite_code) : null,
       })),
       memberships: (memberRows || []).map((m) => ({
         groupId: String(m.group_id),
         userId: String(m.user_id),
         joinedAt: String(m.joined_at || new Date().toISOString()),
+      })),
+      groupMessages: (groupMessageRows || []).map((gm) => ({
+        id: String(gm.id),
+        groupId: String(gm.group_id),
+        userId: String(gm.user_id),
+        messageType: (String(gm.message_type || 'checkin') as 'checkin' | 'encouragement' | 'goal_update' | 'milestone'),
+        content: String(gm.content),
+        createdAt: String(gm.created_at || new Date().toISOString()),
       })),
       follows: (followRows || []).map((f) => ({
         followerId: String(f.follower_id),
@@ -658,6 +689,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       challenges: (challengeRows || []).map((c) => ({
         id: String(c.id),
         creatorId: c.creator_id ? String(c.creator_id) : null,
+        groupId: c.group_id ? String(c.group_id) : null,
         title: String(c.title),
         description: String(c.description ?? ''),
         challengeType: String(c.challenge_type || 'shared_goal'),
@@ -1124,6 +1156,7 @@ export function subscribeToSupabaseCommunityRealtime(
     'community_posts',
     'post_likes',
     'group_members',
+    'group_messages',
     'accountability_groups',
     'user_follows',
     'community_challenges',

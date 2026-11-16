@@ -16,6 +16,10 @@ import type {
   FeedbackStatus,
   FeedPost,
   GoalLevel10,
+  GroupBoardData,
+  GroupMessage,
+  GroupMessageType,
+  GroupVisibility,
   JournalEntry,
   LifeArea,
   MorningTask,
@@ -204,10 +208,13 @@ export function initDatabase(): void {
 
     CREATE TABLE IF NOT EXISTS accountability_groups (
       id TEXT PRIMARY KEY,
+      creator_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       name TEXT NOT NULL,
       focus_area TEXT NOT NULL,
       description TEXT NOT NULL,
-      wake_up_window TEXT NOT NULL
+      wake_up_window TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'open',
+      invite_code TEXT
     );
 
     CREATE TABLE IF NOT EXISTS group_members (
@@ -216,6 +223,18 @@ export function initDatabase(): void {
       joined_at TEXT NOT NULL,
       PRIMARY KEY (group_id, user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS group_messages (
+      id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL REFERENCES accountability_groups(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      message_type TEXT NOT NULL DEFAULT 'checkin',
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_group_messages_group_created
+      ON group_messages(group_id, created_at DESC);
 
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
@@ -244,6 +263,7 @@ export function initDatabase(): void {
     CREATE TABLE IF NOT EXISTS community_challenges (
       id TEXT PRIMARY KEY,
       creator_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      group_id TEXT REFERENCES accountability_groups(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       challenge_type TEXT NOT NULL DEFAULT 'shared_goal',
@@ -253,6 +273,9 @@ export function initDatabase(): void {
       target_date TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id
+      ON community_challenges(group_id);
 
     CREATE TABLE IF NOT EXISTS challenge_participants (
       challenge_id TEXT NOT NULL REFERENCES community_challenges(id) ON DELETE CASCADE,
@@ -304,19 +327,24 @@ export function initDatabase(): void {
 }
 
 function ensureSeedGenderAndUuidConsistency(): void {
-  // Safe idempotent migration for pre-existing local SQLite databases
-  for (const id of ['seed-marina', 'seed-camila']) {
-    const row = db.prepare('SELECT avatar_json FROM users WHERE id = ?').get(id) as
-      | { avatar_json: string }
-      | undefined;
-    if (row) {
-      const av = JSON.parse(row.avatar_json || '{}') as Record<string, unknown>;
-      if (av.gender !== 'female') {
-        av.gender = 'female';
-        db.prepare('UPDATE users SET avatar_json = ? WHERE id = ?').run(JSON.stringify(av), id);
-      }
+  // Purge legacy fictional NPC/bot profiles and posts from pre-existing local SQLite databases
+  const legacyFictionalUserIds = ['seed-marina', 'seed-rafael', 'seed-camila'];
+  const purgeLegacyFictional = db.transaction(() => {
+    for (const botId of legacyFictionalUserIds) {
+      db.prepare('DELETE FROM post_likes WHERE user_id = ?').run(botId);
+      db.prepare('DELETE FROM community_posts WHERE user_id = ?').run(botId);
+      db.prepare('DELETE FROM group_members WHERE user_id = ?').run(botId);
+      db.prepare('DELETE FROM challenge_participants WHERE user_id = ?').run(botId);
+      db.prepare('DELETE FROM user_follows WHERE follower_id = ? OR following_id = ?').run(botId, botId);
+      db.prepare('DELETE FROM user_medals WHERE user_id = ?').run(botId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(botId);
     }
-  }
+    for (const postId of ['post-camila-33', 'post-marina-24', 'post-rafael-14']) {
+      db.prepare('DELETE FROM post_likes WHERE post_id = ?').run(postId);
+      db.prepare('DELETE FROM community_posts WHERE id = ?').run(postId);
+    }
+  });
+  purgeLegacyFictional();
 
   // Migrate legacy non-UUID accountability group IDs if a pre-existing SQLite DB has them
   const legacyMap: Array<[string, string]> = [
@@ -375,6 +403,60 @@ function ensureSeedGenderAndUuidConsistency(): void {
   if (!groupCols.has('creator_id')) {
     db.exec('ALTER TABLE accountability_groups ADD COLUMN creator_id TEXT REFERENCES users(id) ON DELETE SET NULL');
   }
+  if (!groupCols.has('visibility')) {
+    db.exec("ALTER TABLE accountability_groups ADD COLUMN visibility TEXT NOT NULL DEFAULT 'open'");
+  }
+  if (!groupCols.has('invite_code')) {
+    db.exec('ALTER TABLE accountability_groups ADD COLUMN invite_code TEXT');
+  }
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_accountability_groups_invite_code ON accountability_groups(UPPER(invite_code)) WHERE invite_code IS NOT NULL'
+  );
+
+  const challengeCols = new Set(
+    (db.prepare('PRAGMA table_info(community_challenges)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  if (!challengeCols.has('group_id')) {
+    db.exec(
+      'ALTER TABLE community_challenges ADD COLUMN group_id TEXT REFERENCES accountability_groups(id) ON DELETE CASCADE'
+    );
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id ON community_challenges(group_id)');
+
+  // Ensure open starter groups exist even on migrated databases without touching user-created groups
+  const openStarterGroups = [
+    {
+      id: '00000000-0000-4000-a000-000000000001',
+      name: 'Clube das 5h · Foco & Carreira',
+      focusArea: 'CARREIRA',
+      description:
+        'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.',
+      wakeUpWindow: '05:00 - 06:30',
+    },
+    {
+      id: '00000000-0000-4000-a000-000000000002',
+      name: 'Desafio 30 Dias · Nível 10',
+      focusArea: 'SAUDE',
+      description:
+        'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.',
+      wakeUpWindow: '05:30 - 07:30',
+    },
+    {
+      id: '00000000-0000-4000-a000-000000000003',
+      name: 'Leitores & Milagre de 6 Minutos',
+      focusArea: 'MENTALIDADE',
+      description:
+        'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.',
+      wakeUpWindow: '06:00 - 08:00',
+    },
+  ];
+  for (const g of openStarterGroups) {
+    db.prepare(
+      "INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window, visibility) VALUES (?, ?, ?, ?, ?, 'open')"
+    ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+  }
 }
 
 function seedSocialChallengesIfEmpty(): void {
@@ -422,47 +504,9 @@ function seedSocialChallengesIfEmpty(): void {
   const tx = db.transaction(() => {
     for (const ch of initialChallenges) {
       db.prepare(`
-        INSERT OR IGNORE INTO community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
-        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR IGNORE INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
+        VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(ch.id, ch.title, ch.description, ch.challengeType, ch.lifeArea, ch.targetValue, ch.metricLabel, ch.targetDate, nowIso);
-    }
-
-    const seedParticipants: Array<[string, string, number]> = [
-      ['00000000-0000-4000-b000-000000000001', 'seed-marina', 12],
-      ['00000000-0000-4000-b000-000000000001', 'seed-camila', 11],
-      ['00000000-0000-4000-b000-000000000001', 'seed-demo', 5],
-      ['00000000-0000-4000-b000-000000000002', 'seed-rafael', 140],
-      ['00000000-0000-4000-b000-000000000002', 'seed-marina', 180],
-      ['00000000-0000-4000-b000-000000000003', 'seed-camila', 22],
-      ['00000000-0000-4000-b000-000000000003', 'seed-rafael', 14],
-    ];
-    for (const [cid, uid, val] of seedParticipants) {
-      const userExists = db.prepare('SELECT id FROM users WHERE id = ?').get(uid);
-      if (userExists) {
-        db.prepare(`
-          INSERT OR IGNORE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
-          VALUES (?, ?, ?, ?, ?)
-        `).run(cid, uid, val, nowIso, nowIso);
-      }
-    }
-
-    const seedFollows: Array<[string, string]> = [
-      ['seed-demo', 'seed-marina'],
-      ['seed-marina', 'seed-demo'],
-      ['seed-demo', 'seed-camila'],
-      ['seed-camila', 'seed-marina'],
-      ['seed-rafael', 'seed-demo'],
-    ];
-    for (const [f1, f2] of seedFollows) {
-      const u1 = db.prepare('SELECT id FROM users WHERE id = ?').get(f1);
-      const u2 = db.prepare('SELECT id FROM users WHERE id = ?').get(f2);
-      if (u1 && u2) {
-        db.prepare('INSERT OR IGNORE INTO user_follows (follower_id, following_id, created_at) VALUES (?, ?, ?)').run(
-          f1,
-          f2,
-          nowIso
-        );
-      }
     }
   });
   tx();
@@ -552,6 +596,7 @@ function seedCommunityIfEmpty(): void {
   const now = new Date();
   const demoPassHash = hashPassword('aurora123');
 
+  // Keep only the isolated local demo sandbox account; zero fictional community characters or posts.
   const seedUsers: Array<{
     id: string;
     username: string;
@@ -567,96 +612,6 @@ function seedCommunityIfEmpty(): void {
     avatar: AvatarConfig;
     medals: string[];
   }> = [
-    {
-      id: 'seed-marina',
-      username: 'marina.nivel10',
-      email: 'marina@auroranivel10.app',
-      fullName: 'Marina Vasconcelos',
-      bio: 'Arquiteta de produto · Fase 3 Irrefreável no Desafio de 30 Dias. Acordando às 05:20 com foco em clareza e leitura.',
-      xp: 1680,
-      streak: 24,
-      bestStreak: 24,
-      totalCompletedDays: 24,
-      totalPagesRead: 240,
-      totalJournalEntries: 22,
-      avatar: {
-        gender: 'female',
-        bodyType: 'slim',
-        skinTone: '#F5D0B5',
-        hairStyle: 'bun',
-        hairColor: '#3B2314',
-        facialHair: 'none',
-        expression: 'radiant',
-        outfit: 'executive',
-        outfitColor: '#0F766E',
-        accessory: 'glasses',
-        aura: 'vital',
-      },
-      medals: ['FIRST_DAWN', 'NO_SNOOZE', 'PHASE_1_10D', 'PHASE_2_20D', 'READER_100P', 'SCRIBE_7', 'TRIBE_MENTOR'],
-    },
-    {
-      id: 'seed-rafael',
-      username: 'rafael.mendes',
-      email: 'rafael@auroranivel10.app',
-      fullName: 'Rafael Mendes',
-      bio: 'Engenheiro & corredor matinal · Substituí a soneca por 20min de corrida e diário de gratidão antes das 7h.',
-      xp: 1120,
-      streak: 14,
-      bestStreak: 16,
-      totalCompletedDays: 16,
-      totalPagesRead: 145,
-      totalJournalEntries: 15,
-      avatar: {
-        gender: 'male',
-        bodyType: 'athletic',
-        skinTone: '#C6865C',
-        hairStyle: 'fade',
-        hairColor: '#111827',
-        facialHair: 'stubble',
-        expression: 'radiant',
-        outfit: 'athlete',
-        outfitColor: '#D97706',
-        accessory: 'headband',
-        aura: 'dawn',
-      },
-      medals: ['FIRST_DAWN', 'NO_SNOOZE', 'PHASE_1_10D', 'READER_100P', 'SCRIBE_7', 'TRIBE_MENTOR'],
-    },
-    {
-      id: 'seed-camila',
-      username: 'camila.nogueira',
-      email: 'camila@auroranivel10.app',
-      fullName: 'Camila Nogueira',
-      bio: 'Médica residente · Usando o Milagre da Manhã de 6 Minutos nos dias de plantão para manter o eixo F.I.E.E.',
-      xp: 2350,
-      streak: 33,
-      bestStreak: 33,
-      totalCompletedDays: 33,
-      totalPagesRead: 310,
-      totalJournalEntries: 30,
-      avatar: {
-        gender: 'female',
-        bodyType: 'executive',
-        skinTone: '#D9A077',
-        hairStyle: 'wavy',
-        hairColor: '#1F1B18',
-        facialHair: 'none',
-        expression: 'radiant',
-        outfit: 'zen',
-        outfitColor: '#2563EB',
-        accessory: 'watch',
-        aura: 'master',
-      },
-      medals: [
-        'FIRST_DAWN',
-        'NO_SNOOZE',
-        'PHASE_1_10D',
-        'PHASE_2_20D',
-        'UNSTOPPABLE_30D',
-        'READER_100P',
-        'SCRIBE_7',
-        'TRIBE_MENTOR',
-      ],
-    },
     {
       id: 'seed-demo',
       username: 'alex.despertar',
@@ -797,85 +752,9 @@ function seedCommunityIfEmpty(): void {
   ];
   for (const g of groups) {
     db.prepare(
-      'INSERT INTO accountability_groups (id, name, focus_area, description, wake_up_window) VALUES (?, ?, ?, ?, ?)'
+      "INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window, visibility) VALUES (?, ?, ?, ?, ?, 'open')"
     ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
   }
-
-  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
-    '00000000-0000-4000-a000-000000000001',
-    'seed-marina',
-    now.toISOString()
-  );
-  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
-    '00000000-0000-4000-a000-000000000001',
-    'seed-demo',
-    now.toISOString()
-  );
-  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
-    '00000000-0000-4000-a000-000000000002',
-    'seed-rafael',
-    now.toISOString()
-  );
-  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
-    '00000000-0000-4000-a000-000000000002',
-    'seed-camila',
-    now.toISOString()
-  );
-
-  // Seed Community Feed Posts
-  const feedSeeds = [
-    {
-      id: 'post-camila-33',
-      userId: 'seed-camila',
-      postType: 'medal_unlocked',
-      title: 'Conquistou a medalha Irrefreável Nível 10',
-      message:
-        '33 dias consecutivos! Mesmo após plantões longos, a versão de 6 minutos salvou minha consistência.',
-      badgeLabel: 'Platina · 30+ Dias',
-      minutesAgo: 38,
-    },
-    {
-      id: 'post-marina-24',
-      userId: 'seed-marina',
-      postType: 'routine_completed',
-      title: 'Completou todos os 6 Salvadores antes das 06:30',
-      message:
-        'Fase 3 Irrefreável em andamento. 15 páginas lidas hoje e NMA 6/6 sem tocar no botão soneca.',
-      badgeLabel: 'Ofensiva 24d',
-      minutesAgo: 95,
-    },
-    {
-      id: 'post-rafael-14',
-      userId: 'seed-rafael',
-      postType: 'custom_win',
-      title: 'Superou a Fase 1 (Insuportável) e avançou na corrida matinal',
-      message:
-        'Deixar o tênis ao lado da água na noite anterior reduziu minha resistência ao acordar a zero.',
-      badgeLabel: 'NMA 6/6',
-      minutesAgo: 210,
-    },
-  ];
-  for (const p of feedSeeds) {
-    const ts = new Date(Date.now() - p.minutesAgo * 60000).toISOString();
-    db.prepare(
-      'INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(p.id, p.userId, p.postType, p.title, p.message, p.badgeLabel, ts);
-  }
-  db.prepare('INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)').run(
-    'post-camila-33',
-    'seed-marina',
-    now.toISOString()
-  );
-  db.prepare('INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)').run(
-    'post-camila-33',
-    'seed-rafael',
-    now.toISOString()
-  );
-  db.prepare('INSERT INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)').run(
-    'post-marina-24',
-    'seed-camila',
-    now.toISOString()
-  );
 }
 
 export function mapUserRow(row: Record<string, unknown>): UserProfile {
@@ -1189,8 +1068,30 @@ export function mergeUserHistoryRangeIntoSqlite(
   tx();
 }
 
+function userVisibilityClause(viewerUserId?: string, alias = 'u'): string {
+  return viewerUserId === 'seed-demo'
+    ? `(${alias}.id NOT LIKE 'seed-%' OR ${alias}.id = 'seed-demo')`
+    : `${alias}.id NOT LIKE 'seed-%'`;
+}
+
+export function generateGroupInviteCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    let code = '';
+    for (let i = 0; i < 8; i += 1) {
+      code += alphabet[crypto.randomInt(0, alphabet.length)];
+    }
+    const existing = db
+      .prepare('SELECT id FROM accountability_groups WHERE UPPER(invite_code) = UPPER(?)')
+      .get(code) as { id: string } | undefined;
+    if (!existing) return code;
+  }
+  return crypto.randomUUID().slice(0, 8).toUpperCase();
+}
+
 export function getCommunityFeed(viewerUserId: string, limit = 40, before?: string): FeedPost[] {
   const safeLimit = Math.min(60, Math.max(1, limit));
+  const visClause = userVisibilityClause(viewerUserId, 'u');
   const query = before
     ? `
       SELECT
@@ -1200,7 +1101,7 @@ export function getCommunityFeed(viewerUserId: string, limit = 40, before?: stri
         (SELECT COUNT(*) FROM post_likes pl2 WHERE pl2.post_id = p.id AND pl2.user_id = ?) as liked_by_me
       FROM community_posts p
       JOIN users u ON u.id = p.user_id
-      WHERE p.created_at < ?
+      WHERE ${visClause} AND p.created_at < ?
       ORDER BY p.created_at DESC
       LIMIT ?
     `
@@ -1212,6 +1113,7 @@ export function getCommunityFeed(viewerUserId: string, limit = 40, before?: stri
         (SELECT COUNT(*) FROM post_likes pl2 WHERE pl2.post_id = p.id AND pl2.user_id = ?) as liked_by_me
       FROM community_posts p
       JOIN users u ON u.id = p.user_id
+      WHERE ${visClause}
       ORDER BY p.created_at DESC
       LIMIT ?
     `;
@@ -1240,7 +1142,10 @@ export function getCommunityFeed(viewerUserId: string, limit = 40, before?: stri
   }));
 }
 
-export function getLeaderboard(limit = 10): Array<{
+export function getLeaderboard(
+  limit = 10,
+  viewerUserId?: string
+): Array<{
   id: string;
   fullName: string;
   username: string;
@@ -1250,8 +1155,15 @@ export function getLeaderboard(limit = 10): Array<{
   totalCompletedDays: number;
   avatar: AvatarConfig;
 }> {
+  const visClause = userVisibilityClause(viewerUserId, 'u');
   const rows = db
-    .prepare('SELECT id, full_name, username, xp, streak, total_completed_days, avatar_json FROM users ORDER BY xp DESC LIMIT ?')
+    .prepare(
+      `SELECT u.id, u.full_name, u.username, u.xp, u.streak, u.total_completed_days, u.avatar_json
+       FROM users u
+       WHERE ${visClause}
+       ORDER BY u.xp DESC
+       LIMIT ?`
+    )
     .all(limit) as Array<Record<string, unknown>>;
   return rows.map((r) => ({
     id: String(r.id),
@@ -1265,35 +1177,51 @@ export function getLeaderboard(limit = 10): Array<{
   }));
 }
 
-export function getAccountabilityGroups(viewerUserId: string): AccountabilityGroup[] {
-  const groupRows = db
-    .prepare('SELECT * FROM accountability_groups ORDER BY rowid ASC')
-    .all() as Array<Record<string, unknown>>;
+function getGroupMembersDetailed(groupId: string, viewerUserId: string) {
+  const visClause = userVisibilityClause(viewerUserId, 'u');
+  return db
+    .prepare(`
+      SELECT
+        u.id, u.full_name, u.username, u.bio, u.xp, u.streak, u.best_streak,
+        u.total_completed_days, u.avatar_json, gm.joined_at
+      FROM group_members gm
+      JOIN users u ON u.id = gm.user_id
+      WHERE gm.group_id = ? AND ${visClause}
+      ORDER BY u.streak DESC, u.xp DESC
+    `)
+    .all(groupId) as Array<Record<string, unknown>>;
+}
 
-  return groupRows.map((g) => {
-    const groupId = String(g.id);
-    const members = db
-      .prepare(`
-        SELECT u.id, u.full_name, u.username, u.streak, u.avatar_json
-        FROM group_members gm
-        JOIN users u ON u.id = gm.user_id
-        WHERE gm.group_id = ?
-        ORDER BY u.streak DESC
-      `)
-      .all(groupId) as Array<Record<string, unknown>>;
+function buildAccountabilityGroupItem(
+  g: Record<string, unknown>,
+  viewerUserId: string
+): { group: AccountabilityGroup; canView: boolean } {
+  const groupId = String(g.id);
+  const creatorId = g.creator_id ? String(g.creator_id) : null;
+  const visibility: GroupVisibility =
+    String(g.visibility || 'open') === 'private' ? 'private' : 'open';
+  const members = getGroupMembersDetailed(groupId, viewerUserId);
+  const joinedByMe = members.some((m) => String(m.id) === viewerUserId);
+  const canView = visibility === 'open' || creatorId === viewerUserId || joinedByMe;
+  const collectiveStreak = members.reduce((sum, m) => sum + Number(m.streak ?? 0), 0);
 
-    const collectiveStreak = members.reduce((sum, m) => sum + Number(m.streak ?? 0), 0);
-
-    return {
+  return {
+    canView,
+    group: {
       id: groupId,
-      creatorId: g.creator_id ? String(g.creator_id) : null,
+      creatorId,
       name: String(g.name),
       focusArea: String(g.focus_area),
       description: String(g.description),
       wakeUpWindow: String(g.wake_up_window),
+      visibility,
+      inviteCode:
+        visibility === 'private' && (joinedByMe || creatorId === viewerUserId) && g.invite_code
+          ? String(g.invite_code)
+          : null,
       memberCount: members.length,
       collectiveStreak,
-      joinedByMe: members.some((m) => String(m.id) === viewerUserId),
+      joinedByMe,
       membersPreview: members.slice(0, 12).map((m) => ({
         id: String(m.id),
         fullName: String(m.full_name),
@@ -1301,8 +1229,207 @@ export function getAccountabilityGroups(viewerUserId: string): AccountabilityGro
         streak: Number(m.streak ?? 0),
         avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(m.avatar_json || '{}')) },
       })),
+    },
+  };
+}
+
+export function getAccountabilityGroups(viewerUserId: string): AccountabilityGroup[] {
+  const groupRows = db
+    .prepare('SELECT * FROM accountability_groups ORDER BY rowid ASC')
+    .all() as Array<Record<string, unknown>>;
+
+  const visibleGroups: AccountabilityGroup[] = [];
+  for (const g of groupRows) {
+    const mapped = buildAccountabilityGroupItem(g, viewerUserId);
+    if (mapped.canView) {
+      visibleGroups.push(mapped.group);
+    }
+  }
+  return visibleGroups;
+}
+
+export function canAccessAccountabilityGroup(
+  groupId: string,
+  viewerUserId: string
+): {
+  exists: boolean;
+  visibility: GroupVisibility;
+  creatorId: string | null;
+  isMember: boolean;
+  canView: boolean;
+  inviteCode: string | null;
+  name: string;
+} {
+  const row = db
+    .prepare('SELECT id, creator_id, visibility, invite_code, name FROM accountability_groups WHERE id = ?')
+    .get(groupId) as
+    | { id: string; creator_id: string | null; visibility: string | null; invite_code: string | null; name: string }
+    | undefined;
+  if (!row) {
+    return {
+      exists: false,
+      visibility: 'open',
+      creatorId: null,
+      isMember: false,
+      canView: false,
+      inviteCode: null,
+      name: '',
     };
-  });
+  }
+  const membership = db
+    .prepare('SELECT 1 as ok FROM group_members WHERE group_id = ? AND user_id = ?')
+    .get(groupId, viewerUserId) as { ok: number } | undefined;
+  const isMember = Boolean(membership);
+  const visibility: GroupVisibility = row.visibility === 'private' ? 'private' : 'open';
+  const creatorId = row.creator_id ?? null;
+  return {
+    exists: true,
+    visibility,
+    creatorId,
+    isMember,
+    canView: visibility === 'open' || creatorId === viewerUserId || isMember,
+    inviteCode: row.invite_code ?? null,
+    name: row.name,
+  };
+}
+
+export function getGroupMessages(groupId: string, viewerUserId: string, limit = 60): GroupMessage[] {
+  const safeLimit = Math.min(100, Math.max(1, limit));
+  const visClause = userVisibilityClause(viewerUserId, 'u');
+  const rows = db
+    .prepare(`
+      SELECT
+        gm.id, gm.group_id, gm.user_id, gm.message_type, gm.content, gm.created_at,
+        u.full_name, u.username, u.streak, u.avatar_json
+      FROM group_messages gm
+      JOIN users u ON u.id = gm.user_id
+      WHERE gm.group_id = ? AND ${visClause}
+      ORDER BY gm.created_at DESC
+      LIMIT ?
+    `)
+    .all(groupId, safeLimit) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    groupId: String(r.group_id),
+    userId: String(r.user_id),
+    fullName: String(r.full_name),
+    username: String(r.username),
+    streak: Number(r.streak ?? 0),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+    messageType: (String(r.message_type || 'checkin') as GroupMessageType),
+    content: String(r.content),
+    createdAt: String(r.created_at),
+  }));
+}
+
+export function getGroupBoard(groupId: string, viewerUserId: string): GroupBoardData | null {
+  const row = db
+    .prepare('SELECT * FROM accountability_groups WHERE id = ?')
+    .get(groupId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+
+  const built = buildAccountabilityGroupItem(row, viewerUserId);
+  if (!built.canView) return null;
+
+  const detailedMembers = getGroupMembersDetailed(groupId, viewerUserId).map((m) => ({
+    userId: String(m.id),
+    fullName: String(m.full_name),
+    username: String(m.username),
+    bio: String(m.bio ?? ''),
+    xp: Number(m.xp ?? 0),
+    level: computeLevelFromXp(Number(m.xp ?? 0)).level,
+    streak: Number(m.streak ?? 0),
+    bestStreak: Number(m.best_streak ?? 0),
+    totalCompletedDays: Number(m.total_completed_days ?? 0),
+    joinedAt: String(m.joined_at || new Date().toISOString()),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(m.avatar_json || '{}')) },
+  }));
+
+  return {
+    group: built.group,
+    members: detailedMembers,
+    messages: getGroupMessages(groupId, viewerUserId, 60),
+    challenges: getCommunityChallenges(viewerUserId, groupId),
+  };
+}
+
+export function joinAccountabilityGroupByCode(
+  userId: string,
+  inviteCode: string
+): {
+  status: 'not_found' | 'already_member' | 'joined';
+  groupId?: string;
+  groupName?: string;
+  creatorId?: string | null;
+  joinedAt?: string;
+} {
+  const normalized = inviteCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (!normalized) return { status: 'not_found' };
+
+  const groupRow = db
+    .prepare('SELECT id, name, creator_id FROM accountability_groups WHERE UPPER(invite_code) = ?')
+    .get(normalized) as { id: string; name: string; creator_id: string | null } | undefined;
+  if (!groupRow) return { status: 'not_found' };
+
+  const existing = db
+    .prepare('SELECT 1 as ok FROM group_members WHERE group_id = ? AND user_id = ?')
+    .get(groupRow.id, userId) as { ok: number } | undefined;
+  if (existing) {
+    return {
+      status: 'already_member',
+      groupId: groupRow.id,
+      groupName: groupRow.name,
+      creatorId: groupRow.creator_id,
+    };
+  }
+
+  const joinedAt = new Date().toISOString();
+  db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
+    groupRow.id,
+    userId,
+    joinedAt
+  );
+  return {
+    status: 'joined',
+    groupId: groupRow.id,
+    groupName: groupRow.name,
+    creatorId: groupRow.creator_id,
+    joinedAt,
+  };
+}
+
+export function insertGroupMessage(params: {
+  id: string;
+  groupId: string;
+  userId: string;
+  messageType: GroupMessageType;
+  content: string;
+  createdAt: string;
+}): GroupMessage | null {
+  db.prepare(
+    'INSERT INTO group_messages (id, group_id, user_id, message_type, content, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(params.id, params.groupId, params.userId, params.messageType, params.content, params.createdAt);
+
+  const userRow = db
+    .prepare('SELECT full_name, username, streak, avatar_json FROM users WHERE id = ?')
+    .get(params.userId) as
+    | { full_name: string; username: string; streak: number; avatar_json: string }
+    | undefined;
+  if (!userRow) return null;
+
+  return {
+    id: params.id,
+    groupId: params.groupId,
+    userId: params.userId,
+    fullName: String(userRow.full_name),
+    username: String(userRow.username),
+    streak: Number(userRow.streak ?? 0),
+    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(userRow.avatar_json || '{}')) },
+    messageType: params.messageType,
+    content: params.content,
+    createdAt: params.createdAt,
+  };
 }
 
 function getViewerFollowContext(viewerUserId: string): {
@@ -1368,10 +1495,15 @@ export function buildSocialConnectionItem(params: {
 
 export function getSocialConnections(viewerUserId: string): SocialConnection[] {
   const viewerContext = getViewerFollowContext(viewerUserId);
+  const visClause = userVisibilityClause(viewerUserId, 'u');
 
   const rows = db
     .prepare(
-      'SELECT id, full_name, username, bio, xp, streak, total_completed_days, avatar_json FROM users WHERE id != ? ORDER BY xp DESC LIMIT 40'
+      `SELECT u.id, u.full_name, u.username, u.bio, u.xp, u.streak, u.total_completed_days, u.avatar_json
+       FROM users u
+       WHERE u.id != ? AND ${visClause}
+       ORDER BY u.xp DESC
+       LIMIT 40`
     )
     .all(viewerUserId) as Array<Record<string, unknown>>;
 
@@ -1407,13 +1539,14 @@ export function findUsersByEmails(
   if (cleanEmails.length === 0) return [];
 
   const viewerContext = getViewerFollowContext(viewerUserId);
+  const visClause = userVisibilityClause(viewerUserId, 'u');
   const placeholders = cleanEmails.map(() => '?').join(',');
   const rows = db
     .prepare(
-      `SELECT id, email, full_name, username, bio, xp, streak, total_completed_days, avatar_json
-       FROM users
-       WHERE id != ? AND LOWER(email) IN (${placeholders})
-       ORDER BY xp DESC`
+      `SELECT u.id, u.email, u.full_name, u.username, u.bio, u.xp, u.streak, u.total_completed_days, u.avatar_json
+       FROM users u
+       WHERE u.id != ? AND ${visClause} AND LOWER(u.email) IN (${placeholders})
+       ORDER BY u.xp DESC`
     )
     .all(viewerUserId, ...cleanEmails) as Array<Record<string, unknown>>;
 
@@ -1437,69 +1570,112 @@ export function getViewerFollowSnapshot(viewerUserId: string) {
   return getViewerFollowContext(viewerUserId);
 }
 
-export function getCommunityChallenges(viewerUserId: string): CommunityChallenge[] {
-  const challengeRows = db
-    .prepare('SELECT * FROM community_challenges ORDER BY created_at DESC, rowid ASC')
-    .all() as Array<Record<string, unknown>>;
+export function getCommunityChallenges(
+  viewerUserId: string,
+  groupIdFilter?: string
+): CommunityChallenge[] {
+  const visClause = userVisibilityClause(viewerUserId, 'u');
+  const myGroupIds = new Set(
+    (
+      db
+        .prepare('SELECT group_id FROM group_members WHERE user_id = ?')
+        .all(viewerUserId) as Array<{ group_id: string }>
+    ).map((r) => String(r.group_id))
+  );
 
-  return challengeRows.map((ch) => {
-    const challengeId = String(ch.id);
-    const challengeType = (ch.challenge_type as ChallengeType) || 'shared_goal';
-    const targetValue = Math.max(1, Number(ch.target_value ?? 30));
+  const challengeRows = (
+    groupIdFilter
+      ? db
+          .prepare(`
+            SELECT ch.*, ag.name as group_name, ag.visibility as group_visibility, ag.creator_id as group_creator_id
+            FROM community_challenges ch
+            LEFT JOIN accountability_groups ag ON ag.id = ch.group_id
+            WHERE ch.group_id = ?
+            ORDER BY ch.created_at DESC, ch.rowid ASC
+          `)
+          .all(groupIdFilter)
+      : db
+          .prepare(`
+            SELECT ch.*, ag.name as group_name, ag.visibility as group_visibility, ag.creator_id as group_creator_id
+            FROM community_challenges ch
+            LEFT JOIN accountability_groups ag ON ag.id = ch.group_id
+            ORDER BY ch.created_at DESC, ch.rowid ASC
+          `)
+          .all()
+  ) as Array<Record<string, unknown>>;
 
-    const partRows = db
-      .prepare(`
-        SELECT cp.user_id, cp.contribution_value, u.full_name, u.username, u.streak, u.avatar_json
-        FROM challenge_participants cp
-        JOIN users u ON u.id = cp.user_id
-        WHERE cp.challenge_id = ?
-        ORDER BY cp.contribution_value DESC, u.streak DESC
-      `)
-      .all(challengeId) as Array<Record<string, unknown>>;
+  return challengeRows
+    .filter((ch) => {
+      const gid = ch.group_id ? String(ch.group_id) : null;
+      if (!gid) return true;
+      const groupVisibility = String(ch.group_visibility || 'open');
+      if (groupVisibility !== 'private') return true;
+      const groupCreatorId = ch.group_creator_id ? String(ch.group_creator_id) : null;
+      return groupCreatorId === viewerUserId || myGroupIds.has(gid);
+    })
+    .map((ch) => {
+      const challengeId = String(ch.id);
+      const challengeType = (ch.challenge_type as ChallengeType) || 'shared_goal';
+      const targetValue = Math.max(1, Number(ch.target_value ?? 30));
 
-    const participants = partRows.map((p) => {
-      const userStreak = Number(p.streak ?? 0);
-      const rawContribution = Number(p.contribution_value ?? 0);
-      const effectiveContribution =
-        challengeType === 'streak_squad' ? Math.max(rawContribution, userStreak) : rawContribution;
+      const partRows = db
+        .prepare(`
+          SELECT cp.user_id, cp.contribution_value, u.full_name, u.username, u.streak, u.avatar_json
+          FROM challenge_participants cp
+          JOIN users u ON u.id = cp.user_id
+          WHERE cp.challenge_id = ? AND ${visClause}
+          ORDER BY cp.contribution_value DESC, u.streak DESC
+        `)
+        .all(challengeId) as Array<Record<string, unknown>>;
+
+      const participants = partRows.map((p) => {
+        const userStreak = Number(p.streak ?? 0);
+        const rawContribution = Number(p.contribution_value ?? 0);
+        const effectiveContribution =
+          challengeType === 'streak_squad' ? Math.max(rawContribution, userStreak) : rawContribution;
+        return {
+          userId: String(p.user_id),
+          fullName: String(p.full_name),
+          username: String(p.username),
+          streak: userStreak,
+          contributionValue: effectiveContribution,
+          avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(p.avatar_json || '{}')) },
+        };
+      });
+
+      const collectiveStreak = participants.reduce((sum, p) => sum + p.streak, 0);
+      const totalProgress = participants.reduce((sum, p) => sum + p.contributionValue, 0);
+      const progressPct = Math.min(100, Math.round((totalProgress / targetValue) * 100));
+      const me = participants.find((p) => p.userId === viewerUserId);
+
       return {
-        userId: String(p.user_id),
-        fullName: String(p.full_name),
-        username: String(p.username),
-        streak: userStreak,
-        contributionValue: effectiveContribution,
-        avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(p.avatar_json || '{}')) },
+        id: challengeId,
+        creatorId: ch.creator_id ? String(ch.creator_id) : null,
+        groupId: ch.group_id ? String(ch.group_id) : null,
+        groupName: ch.group_name ? String(ch.group_name) : null,
+        title: String(ch.title),
+        description: String(ch.description ?? ''),
+        challengeType,
+        lifeArea: (ch.life_area as LifeArea) || 'MENTALIDADE',
+        targetValue,
+        metricLabel: String(ch.metric_label || 'dias'),
+        targetDate: String(ch.target_date || ''),
+        createdAt: String(ch.created_at || new Date().toISOString()),
+        joinedByMe: Boolean(me),
+        myContribution: me?.contributionValue ?? 0,
+        totalProgress,
+        progressPct,
+        collectiveStreak,
+        participantCount: participants.length,
+        participants,
       };
     });
-
-    const collectiveStreak = participants.reduce((sum, p) => sum + p.streak, 0);
-    const totalProgress = participants.reduce((sum, p) => sum + p.contributionValue, 0);
-    const progressPct = Math.min(100, Math.round((totalProgress / targetValue) * 100));
-    const me = participants.find((p) => p.userId === viewerUserId);
-
-    return {
-      id: challengeId,
-      creatorId: ch.creator_id ? String(ch.creator_id) : null,
-      title: String(ch.title),
-      description: String(ch.description ?? ''),
-      challengeType,
-      lifeArea: (ch.life_area as LifeArea) || 'MENTALIDADE',
-      targetValue,
-      metricLabel: String(ch.metric_label || 'dias'),
-      targetDate: String(ch.target_date || ''),
-      createdAt: String(ch.created_at || new Date().toISOString()),
-      joinedByMe: Boolean(me),
-      myContribution: me?.contributionValue ?? 0,
-      totalProgress,
-      progressPct,
-      collectiveStreak,
-      participantCount: participants.length,
-      participants,
-    };
-  });
 }
 
 export function getPublicProfile(targetUserId: string, viewerUserId: string): PublicProfileData | null {
+  if (targetUserId.startsWith('seed-') && viewerUserId !== targetUserId) {
+    return null;
+  }
   const row = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) as
     | Record<string, unknown>
     | undefined;
@@ -1895,9 +2071,18 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
   const tx = db.transaction(() => {
     for (const g of snapshot.groups) {
       db.prepare(`
-        INSERT OR REPLACE INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(g.id, g.creatorId ?? null, g.name, g.focusArea, g.description, g.wakeUpWindow);
+        INSERT OR REPLACE INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        g.id,
+        g.creatorId ?? null,
+        g.name,
+        g.focusArea,
+        g.description,
+        g.wakeUpWindow,
+        g.visibility ?? 'open',
+        g.inviteCode ?? null
+      );
     }
 
     const loadedProfileIds = new Set<string>();
@@ -1953,11 +2138,12 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       for (const ch of snapshot.challenges) {
         const validCreator = ch.creatorId && loadedProfileIds.has(ch.creatorId) ? ch.creatorId : null;
         db.prepare(`
-          INSERT OR REPLACE INTO community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT OR REPLACE INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           ch.id,
           validCreator,
+          ch.groupId ?? null,
           ch.title,
           ch.description,
           ch.challengeType,
@@ -1967,6 +2153,17 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
           ch.targetDate,
           ch.createdAt
         );
+      }
+    }
+
+    if (Array.isArray(snapshot.groupMessages)) {
+      for (const gm of snapshot.groupMessages) {
+        if (loadedProfileIds.has(gm.userId)) {
+          db.prepare(`
+            INSERT OR REPLACE INTO group_messages (id, group_id, user_id, message_type, content, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `).run(gm.id, gm.groupId, gm.userId, gm.messageType, gm.content, gm.createdAt);
+        }
       }
     }
 

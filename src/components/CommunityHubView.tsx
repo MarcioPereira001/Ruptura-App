@@ -1,13 +1,19 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Award,
   Check,
   Contact,
+  Copy,
   Flame,
+  Globe,
   Heart,
+  KeyRound,
+  Lock,
   Mail,
+  MessageSquare,
   Plus,
   Search,
+  Send,
   Share2,
   Target,
   Trophy,
@@ -23,6 +29,9 @@ import type {
   ContactInputItem,
   ContactMatchResponse,
   FeedPost,
+  GroupBoardData,
+  GroupMessageType,
+  GroupVisibility,
   LifeArea,
   PublicProfileData,
   ShareableAchievement,
@@ -30,7 +39,12 @@ import type {
   UserProfile,
 } from '../types/miracle';
 import type { LeaderboardEntry } from '../lib/api';
-import { fetchPublicProfile, matchContactsByEmail } from '../lib/api';
+import {
+  fetchGroupBoard,
+  fetchPublicProfile,
+  matchContactsByEmail,
+  postGroupMessage,
+} from '../lib/api';
 import { LIFE_AREA_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
 import { extractContactsFromText, parseContactImportFile } from '../utils/contactParser';
@@ -57,7 +71,13 @@ interface CommunityHubViewProps {
     focusArea: string;
     description: string;
     wakeUpWindow: string;
+    visibility?: GroupVisibility;
   }) => Promise<void>;
+  onJoinGroupByCode?: (inviteCode: string) => Promise<{
+    status: 'already_member' | 'joined';
+    groupId: string;
+    groups: AccountabilityGroup[];
+  }>;
   onToggleFollow?: (targetUserId: string) => Promise<void>;
   onCreateChallenge?: (payload: {
     title: string;
@@ -67,6 +87,7 @@ interface CommunityHubViewProps {
     targetValue: number;
     metricLabel: string;
     targetDate: string;
+    groupId?: string | null;
   }) => Promise<void>;
   onToggleChallengeJoin?: (challengeId: string) => Promise<void>;
   onContributeChallenge?: (challengeId: string, delta?: number) => Promise<void>;
@@ -77,6 +98,13 @@ const CHALLENGE_TYPE_LABELS: Record<string, string> = {
   shared_goal: 'Meta Nível 10 Conjunta',
   reading_sprint: 'Maratona de Leitura',
   savers_30d: 'Desafio 6 Salvadores',
+};
+
+const GROUP_MESSAGE_TYPE_LABELS: Record<GroupMessageType, string> = {
+  checkin: 'Check-in Diário',
+  goal_update: 'Avanço de Meta',
+  encouragement: 'Apoio à Tribo',
+  milestone: 'Marco / Vitória',
 };
 
 export function CommunityHubView({
@@ -94,6 +122,7 @@ export function CommunityHubView({
   onShareAchievement,
   onToggleGroupJoin,
   onCreateGroup,
+  onJoinGroupByCode,
   onToggleFollow,
   onCreateChallenge,
   onToggleChallengeJoin,
@@ -133,13 +162,29 @@ export function CommunityHubView({
   const [grpArea, setGrpArea] = useState<LifeArea>('CARREIRA');
   const [grpWindow, setGrpWindow] = useState('05:30 - 07:00');
   const [grpDesc, setGrpDesc] = useState('');
+  const [grpVisibility, setGrpVisibility] = useState<GroupVisibility>('open');
   const [savingGroup, setSavingGroup] = useState(false);
+
+  // Join Private Group by Invite Code + Group Board Drawer State
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [joiningByCode, setJoiningByCode] = useState(false);
+  const [inviteJoinError, setInviteJoinError] = useState<string | null>(null);
+  const [inviteJoinNotice, setInviteJoinNotice] = useState<string | null>(null);
+  const [copiedCodeGroupId, setCopiedCodeGroupId] = useState<string | null>(null);
+  const [selectedGroupBoardId, setSelectedGroupBoardId] = useState<string | null>(null);
+  const [groupBoard, setGroupBoard] = useState<GroupBoardData | null>(null);
+  const [loadingGroupBoard, setLoadingGroupBoard] = useState(false);
+  const [groupBoardError, setGroupBoardError] = useState<string | null>(null);
+  const [boardMessageType, setBoardMessageType] = useState<GroupMessageType>('checkin');
+  const [boardMessageText, setBoardMessageText] = useState('');
+  const [postingBoardMessage, setPostingBoardMessage] = useState(false);
 
   // Create Challenge / Shared Goal Modal State
   const [createChallengeOpen, setCreateChallengeOpen] = useState(false);
   const [chTitle, setChTitle] = useState('');
   const [chType, setChType] = useState('shared_goal');
   const [chArea, setChArea] = useState<LifeArea>('MENTALIDADE');
+  const [chGroupId, setChGroupId] = useState<string>('');
   const [chTarget, setChTarget] = useState(30);
   const [chMetric, setChMetric] = useState('dias');
   const [chDate, setChDate] = useState(() => {
@@ -149,6 +194,30 @@ export function CommunityHubView({
   });
   const [chDesc, setChDesc] = useState('');
   const [savingChallenge, setSavingChallenge] = useState(false);
+
+  const myJoinedGroups = useMemo(() => groups.filter((g) => g.joinedByMe), [groups]);
+
+  useEffect(() => {
+    if (!selectedGroupBoardId) return;
+    let active = true;
+    setLoadingGroupBoard(true);
+    setGroupBoardError(null);
+    void fetchGroupBoard(selectedGroupBoardId)
+      .then((board) => {
+        if (active) setGroupBoard(board);
+      })
+      .catch((err) => {
+        if (active) {
+          setGroupBoardError(err instanceof Error ? err.message : 'Erro ao carregar quadro do grupo.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingGroupBoard(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedGroupBoardId, groups, challenges]);
 
   const unsharedAchievements = useMemo(
     () => shareableAchievements.filter((a) => !a.alreadyShared),
@@ -356,12 +425,73 @@ export function CommunityHubView({
         focusArea: grpArea,
         description: grpDesc.trim(),
         wakeUpWindow: grpWindow.trim() || '05:30 - 07:00',
+        visibility: grpVisibility,
       });
       setGrpName('');
       setGrpDesc('');
+      setGrpVisibility('open');
       setCreateGroupOpen(false);
     } finally {
       setSavingGroup(false);
+    }
+  }
+
+  async function handleJoinByCodeSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!onJoinGroupByCode || !inviteCodeInput.trim()) return;
+    setJoiningByCode(true);
+    setInviteJoinError(null);
+    setInviteJoinNotice(null);
+    try {
+      const res = await onJoinGroupByCode(inviteCodeInput.trim());
+      setInviteCodeInput('');
+      setInviteJoinNotice(
+        res.status === 'already_member'
+          ? 'Você já participa deste grupo! Quadro liberado abaixo.'
+          : 'Entrada confirmada via código de convite! Abrindo o quadro do grupo...'
+      );
+      setSelectedGroupBoardId(res.groupId);
+    } catch (err) {
+      setInviteJoinError(err instanceof Error ? err.message : 'Código inválido.');
+    } finally {
+      setJoiningByCode(false);
+    }
+  }
+
+  async function handleCopyInviteCode(groupId: string, code: string) {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeGroupId(groupId);
+      setTimeout(() => {
+        setCopiedCodeGroupId((prev) => (prev === groupId ? null : prev));
+      }, 2500);
+    } catch {
+      // Ignore clipboard failures on restricted contexts
+    }
+  }
+
+  async function handlePostGroupBoardMessage(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedGroupBoardId || !boardMessageText.trim()) return;
+    setPostingBoardMessage(true);
+    setGroupBoardError(null);
+    try {
+      const res = await postGroupMessage(selectedGroupBoardId, {
+        content: boardMessageText.trim(),
+        messageType: boardMessageType,
+      });
+      setBoardMessageText('');
+      if (res.board) {
+        setGroupBoard(res.board);
+      } else {
+        const refreshed = await fetchGroupBoard(selectedGroupBoardId);
+        setGroupBoard(refreshed);
+      }
+    } catch (err) {
+      setGroupBoardError(err instanceof Error ? err.message : 'Não foi possível registrar no quadro.');
+    } finally {
+      setPostingBoardMessage(false);
     }
   }
 
@@ -378,9 +508,11 @@ export function CommunityHubView({
         targetValue: Math.max(1, Number(chTarget) || 30),
         metricLabel: chMetric.trim() || 'dias',
         targetDate: chDate,
+        groupId: chGroupId || null,
       });
       setChTitle('');
       setChDesc('');
+      setChGroupId('');
       setCreateChallengeOpen(false);
     } finally {
       setSavingChallenge(false);
@@ -472,6 +604,15 @@ export function CommunityHubView({
         <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
           {/* Feed Column */}
           <div className="space-y-4 sm:space-y-5 lg:col-span-7">
+            {feed.length === 0 && (
+              <div className="surface-card rounded-3xl p-6 text-center space-y-2">
+                <p className="text-sm font-semibold">Mural 100% Real da Comunidade</p>
+                <p className="text-xs leading-relaxed opacity-75">
+                  Nenhuma conquista fictícia é exibida aqui. Conclua seus Salvadores ou compartilhe sua primeira vitória real para inaugurar o mural!
+                </p>
+              </div>
+            )}
+
             {feed.map((post) => {
               const connection = socialConnections.find((c) => c.userId === post.userId);
               const isMe = post.userId === currentUser.id;
@@ -616,6 +757,11 @@ export function CommunityHubView({
               </div>
 
               <div className="mt-4 space-y-2.5">
+                {leaderboard.length === 0 && (
+                  <p className="rounded-2xl border p-4 text-center text-xs opacity-75" style={{ borderColor: 'var(--border-subtle)' }}>
+                    Nenhum praticante no ranking ainda. Complete rotinas para registrar XP real!
+                  </p>
+                )}
                 {leaderboard.map((entry, idx) => (
                   <button
                     key={entry.id}
@@ -972,6 +1118,16 @@ export function CommunityHubView({
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredConnections.length === 0 && (
+                <div
+                  className="col-span-full rounded-2xl border p-5 text-center text-xs opacity-75"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  {friendQuery.trim()
+                    ? 'Nenhum praticante encontrado com esse nome ou @usuário.'
+                    : 'Ainda não há outros praticantes cadastrados visíveis aqui. Convide amigos pelos seus contatos ou e-mail acima!'}
+                </div>
+              )}
               {filteredConnections.map((person) => (
                 <div
                   key={person.userId}
@@ -1038,6 +1194,11 @@ export function CommunityHubView({
           </div>
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {challenges.length === 0 && (
+              <div className="surface-card rounded-3xl p-6 text-center text-xs opacity-75 lg:col-span-2">
+                Nenhum desafio ou meta coletiva ativa no momento. Clique em <strong>Criar Meta Coletiva / Desafio</strong> para iniciar!
+              </div>
+            )}
             {challenges.map((ch) => (
               <div
                 key={ch.id}
@@ -1046,10 +1207,18 @@ export function CommunityHubView({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
-                        {CHALLENGE_TYPE_LABELS[ch.challengeType] || 'Meta Coletiva'} ·{' '}
-                        {LIFE_AREA_LABELS[ch.lifeArea] || ch.lifeArea}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                          {CHALLENGE_TYPE_LABELS[ch.challengeType] || 'Meta Coletiva'} ·{' '}
+                          {LIFE_AREA_LABELS[ch.lifeArea] || ch.lifeArea}
+                        </span>
+                        {ch.groupName && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold">
+                            <Users className="h-3 w-3 text-accent" />
+                            {ch.groupName}
+                          </span>
+                        )}
+                      </div>
                       <h3 className="font-display mt-0.5 text-base font-semibold sm:text-lg">
                         {ch.title}
                       </h3>
@@ -1164,16 +1333,16 @@ export function CommunityHubView({
         </div>
       )}
 
-      {/* SECTION 4: GRUPOS MATINAIS MULTI-USUÁRIO COM AVATARES E OFENSIVA COLETIVA */}
+      {/* SECTION 4: GRUPOS MATINAIS ABERTOS E PRIVADOS COM QUADROS E REGISTROS REAIS */}
       {section === 'groups' && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-semibold sm:text-xl">
-                Grupos de Responsabilização Matinal
+                Grupos Abertos & Privados de Evolução
               </h2>
               <p className="text-xs opacity-75 sm:text-sm">
-                Crie seu próprio grupo ou junte-se a uma tribo. Todos os integrantes aparecem com seu avatar personalizado e somam ofensiva!
+                Participe dos grupos abertos do jogo ou crie o seu próprio grupo aberto/privado para cumprir metas, desafios e registrar check-ins reais no quadro da tribo!
               </p>
             </div>
             <button
@@ -1186,88 +1355,204 @@ export function CommunityHubView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {groups.map((grp) => (
-              <div
-                key={grp.id}
-                className="surface-card flex flex-col justify-between space-y-4 rounded-3xl p-5 sm:p-6"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
-                        Foco: {LIFE_AREA_LABELS[grp.focusArea as LifeArea] || grp.focusArea} · Janela{' '}
-                        {grp.wakeUpWindow}
-                      </span>
-                      <h3 className="font-display mt-0.5 text-base font-semibold sm:text-lg">
-                        {grp.name}
-                      </h3>
-                    </div>
-
-                    <span className="font-mono-tabular shrink-0 rounded-xl bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent">
-                      <Flame className="mr-1 inline h-3.5 w-3.5" />
-                      {grp.collectiveStreak ?? 0}d tribo
-                    </span>
-                  </div>
-
-                  <p className="text-xs leading-relaxed opacity-80 sm:text-sm">{grp.description}</p>
-
-                  {/* Group Members Avatars Showcase */}
-                  <div className="space-y-2 pt-1">
-                    <p className="font-mono-tabular text-[11px] font-semibold uppercase opacity-70">
-                      Integrantes da Tribo ({grp.memberCount})
-                    </p>
-                    {grp.membersPreview.length === 0 ? (
-                      <p className="text-xs opacity-60">
-                        Seja o primeiro a entrar neste grupo e exibir seu avatar!
-                      </p>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {grp.membersPreview.map((member) => (
-                          <button
-                            key={member.id}
-                            type="button"
-                            onClick={() => openProfile(member.id)}
-                            className="flex items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left transition hover:border-[var(--accent)] hover:bg-white/5"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            <Avatar2D3D config={member.avatar} size="xs" />
-                            <div>
-                              <p className="max-w-[105px] truncate text-xs font-semibold">
-                                {member.fullName.split(' ')[0]}
-                              </p>
-                              <p className="font-mono-tabular text-[10px] text-accent">
-                                <Flame className="mr-0.5 inline h-2.5 w-2.5" />
-                                {member.streak}d
-                              </p>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  className="flex items-center justify-between border-t pt-3.5"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
-                  <span className="font-mono-tabular text-xs opacity-70">
-                    {grp.memberCount} praticante(s) ativo(s)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onToggleGroupJoin(grp.id)}
-                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                      grp.joinedByMe ? 'border hover:bg-white/5' : 'accent-glow-btn'
-                    }`}
-                    style={grp.joinedByMe ? { borderColor: 'var(--border-strong)' } : undefined}
-                  >
-                    {grp.joinedByMe ? 'Participando ✓ (Sair)' : 'Entrar no Grupo'}
-                  </button>
+          {/* Join Private Group by Invite Code */}
+          {onJoinGroupByCode && (
+            <form
+              onSubmit={handleJoinByCodeSubmit}
+              className="surface-card flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+            >
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                  <KeyRound className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold">Entrar em Grupo Privado por Convite</h3>
+                  <p className="text-xs opacity-75">
+                    Recebeu um código de acesso? Cole abaixo para desbloquear o grupo privado e o quadro completo da equipe.
+                  </p>
                 </div>
               </div>
-            ))}
+
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
+                  placeholder="Código (ex.: K7M9P2WX)"
+                  maxLength={16}
+                  className="font-mono-tabular w-full rounded-xl border bg-transparent px-3.5 py-2 text-xs uppercase outline-none focus:border-[var(--accent)] sm:w-48"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+                <button
+                  type="submit"
+                  disabled={joiningByCode || inviteCodeInput.trim().length < 4}
+                  className="accent-glow-btn shrink-0 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  {joiningByCode ? 'Validando...' : 'Desbloquear Grupo'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {inviteJoinError && (
+            <p className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+              {inviteJoinError}
+            </p>
+          )}
+          {inviteJoinNotice && (
+            <p className="rounded-2xl border border-accent-glow bg-accent-soft px-4 py-2.5 text-xs font-medium text-accent">
+              {inviteJoinNotice}
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {groups.length === 0 && (
+              <div className="surface-card rounded-3xl p-6 text-center text-xs opacity-75 lg:col-span-2">
+                Nenhum grupo visível no momento. Crie um grupo aberto ou privado para começar!
+              </div>
+            )}
+            {groups.map((grp) => {
+              const isPrivate = grp.visibility === 'private';
+              return (
+                <div
+                  key={grp.id}
+                  className="surface-card flex flex-col justify-between space-y-4 rounded-3xl p-5 sm:p-6"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                              isPrivate
+                                ? 'border border-amber-400/40 bg-amber-500/15 text-amber-300'
+                                : 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {isPrivate ? (
+                              <>
+                                <Lock className="h-3 w-3" />
+                                Privado · Convite
+                              </>
+                            ) : (
+                              <>
+                                <Globe className="h-3 w-3" />
+                                Aberto no Jogo
+                              </>
+                            )}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                            Foco: {LIFE_AREA_LABELS[grp.focusArea as LifeArea] || grp.focusArea} · Janela{' '}
+                            {grp.wakeUpWindow}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-base font-semibold sm:text-lg">
+                          {grp.name}
+                        </h3>
+                      </div>
+
+                      <span className="font-mono-tabular shrink-0 rounded-xl bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent">
+                        <Flame className="mr-1 inline h-3.5 w-3.5" />
+                        {grp.collectiveStreak ?? 0}d tribo
+                      </span>
+                    </div>
+
+                    <p className="text-xs leading-relaxed opacity-80 sm:text-sm">{grp.description}</p>
+
+                    {isPrivate && grp.inviteCode && (
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-xs"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <span className="opacity-80">
+                          Código de convite:{' '}
+                          <strong className="font-mono-tabular text-accent">{grp.inviteCode}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyInviteCode(grp.id, grp.inviteCode!)}
+                          className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition hover:bg-white/5"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        >
+                          {copiedCodeGroupId === grp.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-accent" />
+                              Copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copiar código
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Group Members Avatars Showcase */}
+                    <div className="space-y-2 pt-1">
+                      <p className="font-mono-tabular text-[11px] font-semibold uppercase opacity-70">
+                        Integrantes Reais ({grp.memberCount})
+                      </p>
+                      {grp.membersPreview.length === 0 ? (
+                        <p className="text-xs opacity-60">
+                          Nenhum integrante ainda — seja o primeiro a entrar e registrar seu progresso no quadro!
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {grp.membersPreview.map((member) => (
+                            <button
+                              key={member.id}
+                              type="button"
+                              onClick={() => openProfile(member.id)}
+                              className="flex items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left transition hover:border-[var(--accent)] hover:bg-white/5"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              <Avatar2D3D config={member.avatar} size="xs" />
+                              <div>
+                                <p className="max-w-[105px] truncate text-xs font-semibold">
+                                  {member.fullName.split(' ')[0]}
+                                </p>
+                                <p className="font-mono-tabular text-[10px] text-accent">
+                                  <Flame className="mr-0.5 inline h-2.5 w-2.5" />
+                                  {member.streak}d
+                                </p>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 border-t pt-3.5"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupBoardId(grp.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 text-accent" />
+                      Abrir Sala & Quadro
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onToggleGroupJoin(grp.id)}
+                      className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                        grp.joinedByMe ? 'border hover:bg-white/5' : 'accent-glow-btn'
+                      }`}
+                      style={grp.joinedByMe ? { borderColor: 'var(--border-strong)' } : undefined}
+                    >
+                      {grp.joinedByMe ? 'Participando ✓ (Sair)' : 'Entrar no Grupo'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1347,6 +1632,45 @@ export function CommunityHubView({
                     className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none"
                     style={{ borderColor: 'var(--border-strong)' }}
                   />
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-xs font-medium opacity-80">Visibilidade do Grupo</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setGrpVisibility('open')}
+                    className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+                      grpVisibility === 'open' ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/5'
+                    }`}
+                    style={grpVisibility !== 'open' ? { borderColor: 'var(--border-subtle)' } : undefined}
+                  >
+                    <Globe className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                    <div>
+                      <p className="text-xs font-semibold">Grupo Aberto</p>
+                      <p className="text-[11px] opacity-75">
+                        Visível para toda a comunidade entrar e colaborar.
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setGrpVisibility('private')}
+                    className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+                      grpVisibility === 'private' ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/5'
+                    }`}
+                    style={grpVisibility !== 'private' ? { borderColor: 'var(--border-subtle)' } : undefined}
+                  >
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                    <div>
+                      <p className="text-xs font-semibold">Grupo Privado</p>
+                      <p className="text-[11px] opacity-75">
+                        Gera código exclusivo; só quem tiver o convite acessa.
+                      </p>
+                    </div>
+                  </button>
                 </div>
               </div>
 
@@ -1520,6 +1844,29 @@ export function CommunityHubView({
                 />
               </div>
 
+              {myJoinedGroups.length > 0 && (
+                <div>
+                  <label htmlFor="ch-group" className="mb-1 block text-xs font-medium opacity-80">
+                    Vincular a um Grupo (Opcional)
+                  </label>
+                  <select
+                    id="ch-group"
+                    value={chGroupId}
+                    onChange={(e) => setChGroupId(e.target.value)}
+                    className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2.5 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <option value="">Desafio Aberto para Toda a Comunidade</option>
+                    {myJoinedGroups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.visibility === 'private' ? '🔒 Privado: ' : '🌐 Aberto: '}
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={savingChallenge}
@@ -1529,6 +1876,374 @@ export function CommunityHubView({
                 {savingChallenge ? 'Criando desafio...' : 'Lançar Desafio Coletivo'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: GROUP REAL BOARD (MEMBERS, CHECK-INS WALL & GROUP CHALLENGES) */}
+      {selectedGroupBoardId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quadro Real do Grupo"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
+        >
+          <div className="surface-elevated mobile-sheet-pad relative max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-7">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedGroupBoardId(null);
+                setGroupBoard(null);
+                setGroupBoardError(null);
+              }}
+              aria-label="Fechar quadro do grupo"
+              className="absolute top-5 right-5 rounded-xl border p-2 opacity-75 hover:opacity-100"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            {loadingGroupBoard && !groupBoard ? (
+              <div className="py-12 text-center text-sm opacity-75">
+                Carregando quadro e registros reais do grupo...
+              </div>
+            ) : !groupBoard ? (
+              <div className="py-10 text-center text-sm text-red-300">
+                {groupBoardError || 'Não foi possível carregar este grupo.'}
+              </div>
+            ) : (
+              <div className="space-y-6 pr-2">
+                {/* Group Header */}
+                <div className="space-y-2 pr-8">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                        groupBoard.group.visibility === 'private'
+                          ? 'border border-amber-400/40 bg-amber-500/15 text-amber-300'
+                          : 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                      }`}
+                    >
+                      {groupBoard.group.visibility === 'private' ? (
+                        <>
+                          <Lock className="h-3 w-3" />
+                          Grupo Privado
+                        </>
+                      ) : (
+                        <>
+                          <Globe className="h-3 w-3" />
+                          Grupo Aberto
+                        </>
+                      )}
+                    </span>
+                    <span className="font-mono-tabular text-xs font-semibold text-accent">
+                      {LIFE_AREA_LABELS[groupBoard.group.focusArea as LifeArea] || groupBoard.group.focusArea} ·{' '}
+                      {groupBoard.group.wakeUpWindow}
+                    </span>
+                    <span className="font-mono-tabular rounded-lg bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-accent">
+                      <Flame className="mr-0.5 inline h-3 w-3" />
+                      {groupBoard.group.collectiveStreak}d ofensiva da tribo
+                    </span>
+                  </div>
+
+                  <h2 className="font-display text-xl font-semibold sm:text-2xl">
+                    {groupBoard.group.name}
+                  </h2>
+                  <p className="text-xs leading-relaxed opacity-80 sm:text-sm">
+                    {groupBoard.group.description}
+                  </p>
+
+                  {groupBoard.group.visibility === 'private' && groupBoard.group.inviteCode && (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-xs"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      <span>
+                        Convite exclusivo do grupo:{' '}
+                        <strong className="font-mono-tabular text-accent">
+                          {groupBoard.group.inviteCode}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyInviteCode(groupBoard.group.id, groupBoard.group.inviteCode!)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        {copiedCodeGroupId === groupBoard.group.id ? (
+                          <>
+                            <Check className="h-3 w-3 text-accent" />
+                            Copiado
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            Copiar código
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Members Board */}
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-sm font-semibold uppercase tracking-wide opacity-80">
+                      Quadro Real de Membros ({groupBoard.members.length})
+                    </h3>
+                    {!groupBoard.group.joinedByMe && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleGroupJoin(groupBoard.group.id)}
+                        className="accent-glow-btn rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        Entrar neste Grupo
+                      </button>
+                    )}
+                  </div>
+
+                  {groupBoard.members.length === 0 ? (
+                    <p
+                      className="rounded-2xl border p-4 text-xs opacity-75"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      Nenhum integrante entrou ainda. Entre no grupo para inaugurar o quadro!
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {groupBoard.members.map((m) => (
+                        <button
+                          key={m.userId}
+                          type="button"
+                          onClick={() => openProfile(m.userId)}
+                          className="flex items-center justify-between gap-3 rounded-2xl border p-3 text-left transition hover:border-[var(--accent)] hover:bg-white/5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <Avatar2D3D config={m.avatar} size="xs" />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold">{m.fullName}</p>
+                              <p className="font-mono-tabular truncate text-[11px] opacity-65">
+                                @{m.username} · Nível {m.level} · {m.totalCompletedDays}d totais
+                              </p>
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="font-mono-tabular text-xs font-bold text-accent">
+                              <Flame className="mr-0.5 inline h-3 w-3" />
+                              {m.streak}d
+                            </p>
+                            <p className="font-mono-tabular text-[11px] opacity-70">{m.xp} XP</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Group Goals & Challenges */}
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-display text-sm font-semibold uppercase tracking-wide opacity-80">
+                      Metas & Desafios do Grupo ({groupBoard.challenges.length})
+                    </h3>
+                    {groupBoard.group.joinedByMe && onCreateChallenge && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChGroupId(groupBoard.group.id);
+                          setCreateChallengeOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-strong)' }}
+                      >
+                        <Plus className="h-3.5 w-3.5 text-accent" />
+                        Nova Meta neste Grupo
+                      </button>
+                    )}
+                  </div>
+
+                  {groupBoard.challenges.length === 0 ? (
+                    <p
+                      className="rounded-2xl border p-4 text-xs opacity-75"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      Nenhuma meta vinculada a este grupo ainda. Crie uma meta para os integrantes acumularem progresso juntos!
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {groupBoard.challenges.map((ch) => (
+                        <div
+                          key={ch.id}
+                          className="rounded-2xl border p-4 space-y-2.5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                                {CHALLENGE_TYPE_LABELS[ch.challengeType] || 'Meta Coletiva'} ·{' '}
+                                {LIFE_AREA_LABELS[ch.lifeArea] || ch.lifeArea}
+                              </p>
+                              <h4 className="text-sm font-semibold">{ch.title}</h4>
+                            </div>
+                            <span className="font-mono-tabular text-xs font-semibold text-accent">
+                              {ch.totalProgress} / {ch.targetValue} {ch.metricLabel} ({ch.progressPct}%)
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{ width: `${ch.progressPct}%`, backgroundColor: 'var(--accent)' }}
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="font-mono-tabular text-[11px] opacity-70">
+                              {ch.participantCount} participante(s) · Sua marca: {ch.myContribution}{' '}
+                              {ch.metricLabel}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {onToggleChallengeJoin && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleChallengeJoin(ch.id)}
+                                  className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:bg-white/5"
+                                  style={{ borderColor: 'var(--border-strong)' }}
+                                >
+                                  {ch.joinedByMe ? 'Sair' : 'Participar'}
+                                </button>
+                              )}
+                              {ch.joinedByMe && onContributeChallenge && (
+                                <button
+                                  type="button"
+                                  onClick={() => onContributeChallenge(ch.id, 1)}
+                                  className="rounded-lg border border-accent-glow bg-accent-soft px-2.5 py-1 font-mono-tabular text-[11px] font-semibold text-accent"
+                                >
+                                  +1 {ch.metricLabel.split(' ')[0]}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Group Real Mural / Messages Wall */}
+                <section className="space-y-3">
+                  <h3 className="font-display text-sm font-semibold uppercase tracking-wide opacity-80">
+                    Mural Real do Grupo · Registros & Apoio ({groupBoard.messages.length})
+                  </h3>
+
+                  {groupBoard.group.joinedByMe ? (
+                    <form
+                      onSubmit={handlePostGroupBoardMessage}
+                      className="rounded-2xl border p-3.5 space-y-2.5"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(Object.entries(GROUP_MESSAGE_TYPE_LABELS) as Array<[GroupMessageType, string]>).map(
+                          ([msgType, label]) => (
+                            <button
+                              key={msgType}
+                              type="button"
+                              onClick={() => setBoardMessageType(msgType)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                boardMessageType === msgType
+                                  ? 'accent-glow-btn'
+                                  : 'border opacity-75 hover:opacity-100'
+                              }`}
+                              style={
+                                boardMessageType !== msgType
+                                  ? { borderColor: 'var(--border-subtle)' }
+                                  : undefined
+                              }
+                            >
+                              {label}
+                            </button>
+                          )
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={boardMessageText}
+                          onChange={(e) => setBoardMessageText(e.target.value)}
+                          placeholder="Compartilhe seu check-in real, progresso na meta ou incentivo ao grupo..."
+                          maxLength={400}
+                          className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        />
+                        <button
+                          type="submit"
+                          disabled={postingBoardMessage || boardMessageText.trim().length < 2}
+                          className="accent-glow-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {postingBoardMessage ? 'Enviando...' : 'Registrar'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <p
+                      className="rounded-2xl border p-3.5 text-xs opacity-75"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      Entre neste grupo para publicar check-ins e apoiar os integrantes no mural.
+                    </p>
+                  )}
+
+                  {groupBoardError && <p className="text-xs text-red-400">{groupBoardError}</p>}
+
+                  {groupBoard.messages.length === 0 ? (
+                    <p
+                      className="rounded-2xl border p-4 text-center text-xs opacity-75"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      Nenhum registro publicado ainda neste mural. Seja o primeiro do grupo a registrar!
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {groupBoard.messages.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className="rounded-2xl border p-3.5 space-y-1.5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openProfile(msg.userId)}
+                              className="flex items-center gap-2 text-left hover:opacity-85"
+                            >
+                              <Avatar2D3D config={msg.avatar} size="xs" />
+                              <div>
+                                <p className="text-xs font-semibold">{msg.fullName}</p>
+                                <p className="font-mono-tabular text-[10px] text-accent">
+                                  @{msg.username} · {msg.streak}d ·{' '}
+                                  {GROUP_MESSAGE_TYPE_LABELS[msg.messageType] || msg.messageType}
+                                </p>
+                              </div>
+                            </button>
+                            <span className="font-mono-tabular text-[10px] opacity-60">
+                              {new Date(msg.createdAt).toLocaleString('pt-BR', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <p className="text-xs leading-relaxed opacity-90 sm:text-sm">{msg.content}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
           </div>
         </div>
       )}
