@@ -3861,7 +3861,7 @@ var COMMON_WEAK_PASSWORDS = /* @__PURE__ */ new Set([
   "milagre10",
   "test1234"
 ]);
-function isCommonOrWeakPassword(password, context) {
+function isCommonOrWeakPassword(password) {
   const cleaned = password.trim().toLowerCase();
   if (!cleaned) return true;
   const alphaNum = cleaned.replace(/[^a-z0-9]/g, "");
@@ -3871,24 +3871,16 @@ function isCommonOrWeakPassword(password, context) {
   if (cleaned.length >= 6 && (new Set(cleaned).size <= 2 || /(.)\1{4,}/.test(cleaned))) {
     return true;
   }
-  const emailLocal = context?.email?.split("@")[0]?.trim().toLowerCase();
-  if (emailLocal && emailLocal.length >= 4 && cleaned.includes(emailLocal)) {
-    return true;
-  }
-  const cleanUsername = context?.username?.trim().toLowerCase();
-  if (cleanUsername && cleanUsername.length >= 4 && cleaned.includes(cleanUsername)) {
-    return true;
-  }
   return false;
 }
-function evaluatePasswordPolicy(password, context) {
+function evaluatePasswordPolicy(password, _context) {
   const value = typeof password === "string" ? password : "";
   const minLength = value.length >= 8;
   const hasUppercase = /\p{Lu}/u.test(value);
   const hasLowercase = /\p{Ll}/u.test(value);
   const hasNumber = /\d/.test(value);
   const hasSpecial = /[^A-Za-z0-9\p{L}\s]/u.test(value);
-  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value, context);
+  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value);
   const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
   const score = checks.filter(Boolean).length;
   const isValid = minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
@@ -3904,7 +3896,7 @@ function evaluatePasswordPolicy(password, context) {
   } else if (!hasSpecial) {
     firstError = "Inclua pelo menos 1 caractere especial (ex.: !@#$%&*).";
   } else if (!notCommonWeak) {
-    firstError = "Esta senha \xE9 muito comum ou usa seu e-mail/usu\xE1rio. Escolha outra combina\xE7\xE3o.";
+    firstError = "Esta senha \xE9 muito comum. Escolha outra combina\xE7\xE3o.";
   }
   return {
     minLength,

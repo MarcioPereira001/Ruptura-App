@@ -51,10 +51,7 @@ export interface PasswordPolicyResult {
   firstError: string | null;
 }
 
-export function isCommonOrWeakPassword(
-  password: string,
-  context?: { email?: string; username?: string; fullName?: string }
-): boolean {
+export function isCommonOrWeakPassword(password: string): boolean {
   const cleaned = password.trim().toLowerCase();
   if (!cleaned) return true;
 
@@ -68,22 +65,12 @@ export function isCommonOrWeakPassword(
     return true;
   }
 
-  const emailLocal = context?.email?.split('@')[0]?.trim().toLowerCase();
-  if (emailLocal && emailLocal.length >= 4 && cleaned.includes(emailLocal)) {
-    return true;
-  }
-
-  const cleanUsername = context?.username?.trim().toLowerCase();
-  if (cleanUsername && cleanUsername.length >= 4 && cleaned.includes(cleanUsername)) {
-    return true;
-  }
-
   return false;
 }
 
 export function evaluatePasswordPolicy(
   password: string,
-  context?: { email?: string; username?: string; fullName?: string }
+  _context?: { email?: string; username?: string; fullName?: string }
 ): PasswordPolicyResult {
   const value = typeof password === 'string' ? password : '';
   const minLength = value.length >= 8;
@@ -91,7 +78,7 @@ export function evaluatePasswordPolicy(
   const hasLowercase = /\p{Ll}/u.test(value);
   const hasNumber = /\d/.test(value);
   const hasSpecial = /[^A-Za-z0-9\p{L}\s]/u.test(value);
-  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value, context);
+  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value);
 
   const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
   const score = checks.filter(Boolean).length;
@@ -109,7 +96,7 @@ export function evaluatePasswordPolicy(
   } else if (!hasSpecial) {
     firstError = 'Inclua pelo menos 1 caractere especial (ex.: !@#$%&*).';
   } else if (!notCommonWeak) {
-    firstError = 'Esta senha é muito comum ou usa seu e-mail/usuário. Escolha outra combinação.';
+    firstError = 'Esta senha é muito comum. Escolha outra combinação.';
   }
 
   return {
