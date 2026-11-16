@@ -16,7 +16,12 @@ export function usePWAInstall() {
     isInstallable: snapshot.isInstallable,
     isInstalled: snapshot.isInstalled,
     isIOS: snapshot.isIOS,
+    isApple: snapshot.isApple,
+    isMacDesktop: snapshot.isMacDesktop,
+    isAndroid: snapshot.isAndroid,
+    isDesktop: snapshot.isDesktop,
     platform: snapshot.platform,
+    osLabel: snapshot.osLabel,
     install: triggerPWAInstallPrompt,
   };
 }

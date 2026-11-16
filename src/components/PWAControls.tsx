@@ -1,49 +1,42 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, Download, Laptop, Share, Smartphone, WifiOff, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import {
+  CheckCircle2,
+  Download,
+  Laptop,
+  Share,
+  Smartphone,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { PwaPlatform } from '../lib/pwaInstallStore';
 
-const PWA_BANNER_DISMISS_KEY = 'an10_pwa_banner_dismissed_until';
-
-function isBannerDismissed(): boolean {
-  try {
-    const until = Number(window.localStorage.getItem(PWA_BANNER_DISMISS_KEY) || 0);
-    return Number.isFinite(until) && until > Date.now();
-  } catch {
-    return false;
-  }
-}
-
-function dismissBannerForDays(days = 3): void {
-  try {
-    window.localStorage.setItem(
-      PWA_BANNER_DISMISS_KEY,
-      String(Date.now() + days * 24 * 60 * 60 * 1000)
-    );
-  } catch {
-    // Ignore storage error
-  }
-}
+const TOP_BANNER_DURATION_MS = 7000;
+let topPromptCollapsedThisLoad = false;
 
 function PWAInstallGuideModal({
   platform,
+  osLabel,
   isInstallable,
   onTryNativeInstall,
   onClose,
 }: {
   platform: PwaPlatform;
+  osLabel: string;
   isInstallable: boolean;
   onTryNativeInstall: () => void;
   onClose: () => void;
 }) {
   const isIOS = platform === 'ios-safari' || platform === 'ios-chrome' || platform === 'ios-other';
   const isAndroid = platform === 'android';
+  const isMacSafari = platform === 'mac-safari';
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Como instalar o aplicativo Aurora Nível 10"
@@ -51,7 +44,10 @@ function PWAInstallGuideModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="surface-elevated mobile-sheet-pad w-full max-w-md rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl sm:p-6" style={{ borderColor: 'var(--border-strong)' }}>
+      <div
+        className="surface-elevated mobile-sheet-pad w-full max-w-md rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+        style={{ borderColor: 'var(--border-strong)' }}
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
@@ -62,16 +58,18 @@ function PWAInstallGuideModal({
               )}
             </span>
             <div>
+              <span className="font-mono-tabular text-[10px] font-bold text-accent uppercase">
+                Dispositivo detectado: {osLabel}
+              </span>
               <h3 className="font-display text-lg font-semibold leading-tight">
                 {isIOS
-                  ? 'Instalar no iPhone / iPad'
+                  ? 'Instalar no iPhone / iPad (iOS)'
                   : isAndroid
                     ? 'Instalar no Android'
-                    : 'Instalar no Computador (PC)'}
+                    : isMacSafari
+                      ? 'Instalar no Mac (Safari)'
+                      : 'Instalar no Computador (PC)'}
               </h3>
-              <p className="text-[11px] opacity-75">
-                Use em tela cheia como aplicativo com acesso offline e notificações.
-              </p>
             </div>
           </div>
           <button
@@ -84,13 +82,16 @@ function PWAInstallGuideModal({
           </button>
         </div>
 
-        <div className="mt-4 space-y-2.5 rounded-2xl border p-3.5 text-xs leading-relaxed" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+        <div
+          className="mt-4 space-y-2.5 rounded-2xl border p-3.5 text-xs leading-relaxed"
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+        >
           {platform === 'ios-safari' && (
             <>
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">1.</span>
                 <span>
-                  Toque no ícone <strong>Compartilhar</strong> (<Share className="mx-0.5 inline h-3.5 w-3.5 text-accent" />) na barra do Safari.
+                  Toque no botão <strong>Compartilhar</strong> (<Share className="mx-0.5 inline h-3.5 w-3.5 text-accent" />) na barra do Safari.
                 </span>
               </p>
               <p className="flex items-start gap-2">
@@ -102,7 +103,7 @@ function PWAInstallGuideModal({
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">3.</span>
                 <span>
-                  Toque em <strong>Adicionar</strong> e abra o <strong>Aurora 10</strong> direto da sua tela inicial (libera inclusive notificações Push no iOS 16.4+).
+                  Confirme e abra o <strong>Aurora 10</strong> direto pelo ícone na Tela Inicial (também libera notificações em 2º plano no iOS 16.4+).
                 </span>
               </p>
             </>
@@ -113,13 +114,13 @@ function PWAInstallGuideModal({
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">1.</span>
                 <span>
-                  No menu do navegador (ou botão <strong>Compartilhar</strong> <Share className="mx-0.5 inline h-3.5 w-3.5 text-accent" /> na barra de endereço), selecione <strong>Adicionar à Tela de Início</strong>.
+                  Toque em <strong>Compartilhar</strong> (<Share className="mx-0.5 inline h-3.5 w-3.5 text-accent" />) na barra de endereço e escolha <strong>Adicionar à Tela de Início</strong>.
                 </span>
               </p>
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">2.</span>
                 <span>
-                  Se a opção não aparecer neste navegador, abra este endereço no <strong>Safari</strong> para instalar com suporte completo a notificações em segundo plano.
+                  Se preferir notificações Push completas no iOS, abra este link no <strong>Safari</strong> antes de adicionar à Tela de Início.
                 </span>
               </p>
             </>
@@ -130,19 +131,36 @@ function PWAInstallGuideModal({
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">1.</span>
                 <span>
-                  Toque no menu <strong>⋮</strong> (três pontinhos) no canto superior direito do Chrome ou navegador Android.
+                  Toque no menu <strong>⋮</strong> (três pontinhos) no canto superior direito do Chrome / navegador Android.
                 </span>
               </p>
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">2.</span>
                 <span>
-                  Toque em <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.
+                  Selecione <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.
                 </span>
               </p>
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">3.</span>
                 <span>
-                  Confirme e use o <strong>Aurora 10</strong> direto como app instalado com notificações em segundo plano.
+                  Confirme para ter o app na tela inicial com acesso offline e notificações em segundo plano.
+                </span>
+              </p>
+            </>
+          )}
+
+          {isMacSafari && (
+            <>
+              <p className="flex items-start gap-2">
+                <span className="font-mono-tabular font-bold text-accent">1.</span>
+                <span>
+                  No Safari do Mac, clique em <strong>Arquivo → Adicionar ao Dock</strong> (ou no botão <strong>Compartilhar → Adicionar ao Dock</strong>).
+                </span>
+              </p>
+              <p className="flex items-start gap-2">
+                <span className="font-mono-tabular font-bold text-accent">2.</span>
+                <span>
+                  O <strong>Aurora 10</strong> abrirá como aplicativo independente direto no Dock do macOS.
                 </span>
               </p>
             </>
@@ -209,7 +227,7 @@ export function PWAInstallButton({
   label,
   className = '',
 }: PWAInstallButtonProps) {
-  const { isInstallable, isInstalled, isIOS, platform, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, platform, osLabel, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) {
@@ -219,8 +237,7 @@ export function PWAInstallButton({
   async function handleClick() {
     if (isInstallable) {
       const accepted = await install();
-      if (!accepted) return;
-      return;
+      if (accepted) return;
     }
     setShowGuide(true);
   }
@@ -251,6 +268,7 @@ export function PWAInstallButton({
       {showGuide && (
         <PWAInstallGuideModal
           platform={platform}
+          osLabel={osLabel}
           isInstallable={isInstallable}
           onTryNativeInstall={() => void install()}
           onClose={() => setShowGuide(false)}
@@ -260,18 +278,41 @@ export function PWAInstallButton({
   );
 }
 
-export function PWAInstallBanner({ variant = 'app' }: { variant?: 'auth' | 'app' }) {
-  const { isInstallable, isInstalled, isIOS, platform, install } = usePWAInstall();
-  const [dismissed, setDismissed] = useState<boolean>(() =>
-    variant === 'app' ? isBannerDismissed() : false
+/**
+ * Notificação no topo durante 7 segundos validando Apple iOS, Android ou PC,
+ * que após 7 segundos se redimensiona suavemente para um botão compacto de download no canto direito.
+ */
+export function PWAFloatingInstallPrompt({
+  isAuthenticated,
+}: {
+  isAuthenticated: boolean;
+}) {
+  const prefersReducedMotion = useReducedMotion();
+  const { isInstallable, isInstalled, isIOS, isAndroid, platform, osLabel, install } =
+    usePWAInstall();
+  const [collapsedToCorner, setCollapsedToCorner] = useState<boolean>(
+    () => topPromptCollapsedThisLoad
   );
   const [showGuide, setShowGuide] = useState(false);
 
-  if (isInstalled || (variant === 'app' && dismissed)) {
+  const collapseNow = () => {
+    topPromptCollapsedThisLoad = true;
+    setCollapsedToCorner(true);
+  };
+
+  useEffect(() => {
+    if (isInstalled || collapsedToCorner) return;
+    const timer = window.setTimeout(() => {
+      collapseNow();
+    }, TOP_BANNER_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [collapsedToCorner, isInstalled]);
+
+  if (isInstalled) {
     return null;
   }
 
-  async function handleInstallAction() {
+  async function handleAction() {
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
@@ -279,66 +320,125 @@ export function PWAInstallBanner({ variant = 'app' }: { variant?: 'auth' | 'app'
     setShowGuide(true);
   }
 
-  const platformBadge = isIOS
-    ? 'iPhone / iPad'
-    : platform === 'android'
-      ? 'Android App'
-      : 'App Desktop / Mobile';
+  const headline = isIOS
+    ? 'Instalar App no iPhone / iPad (iOS)'
+    : isAndroid
+      ? 'Baixar App Aurora 10 no Android'
+      : platform === 'mac-safari'
+        ? 'Adicionar Aurora 10 ao Dock do Mac'
+        : 'Baixar App Aurora 10 no Computador';
 
-  return (
+  const subtitle = isIOS
+    ? 'Validado para Apple iOS · abra pela Tela Inicial com notificações em 2º plano.'
+    : isAndroid
+      ? 'Validado para Android · instale em 1 toque e receba lembretes mesmo fechado.'
+      : `Validado para ${osLabel} · use como aplicativo independente em janela própria.`;
+
+  const buttonText = isIOS
+    ? 'App iOS'
+    : isInstallable
+      ? 'Instalar App'
+      : 'Baixar App';
+
+  const topOffsetClass = isAuthenticated
+    ? 'top-[calc(env(safe-area-inset-top,0px)+3.85rem)] sm:top-[4.35rem]'
+    : 'top-[calc(env(safe-area-inset-top,0px)+0.75rem)] sm:top-4';
+
+  const content = (
     <>
-      <div
-        className={`surface-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 sm:px-4 ${
-          variant === 'app' ? 'mb-4' : ''
-        }`}
-        style={{ borderColor: 'var(--border-strong)' }}
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-            {isIOS || platform === 'android' ? (
-              <Smartphone className="h-4.5 w-4.5" />
-            ) : (
-              <Download className="h-4.5 w-4.5" />
-            )}
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold sm:text-sm">
-              Use o Aurora Nível 10 como Aplicativo
-            </p>
-            <p className="truncate text-[11px] opacity-75">
-              {platformBadge} · tela cheia, ícone na tela inicial e notificações em 2º plano.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleInstallAction()}
-            className="accent-glow-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition"
+      <AnimatePresence mode="wait">
+        {!collapsedToCorner ? (
+          <motion.div
+            key="pwa-top-banner"
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, x: 96, y: -6, scale: 0.72 }
+            }
+            transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+            role="region"
+            aria-label="Instalar aplicativo Aurora Nível 10"
+            className={`pointer-events-none fixed inset-x-3 z-[65] mx-auto max-w-xl ${topOffsetClass}`}
           >
-            <Download className="h-3.5 w-3.5" />
-            {isInstallable ? 'Instalar Agora' : 'Baixar / Instalar'}
-          </button>
-          {variant === 'app' && (
+            <div
+              className="pointer-events-auto surface-elevated border-accent-glow relative overflow-hidden rounded-2xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-2xl sm:px-4 sm:py-3"
+            >
+              <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    {isIOS || isAndroid ? (
+                      <Smartphone className="h-4.5 w-4.5" />
+                    ) : (
+                      <Laptop className="h-4.5 w-4.5" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold sm:text-sm">{headline}</p>
+                    <p className="truncate text-[11px] opacity-80">{subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleAction()}
+                    className="accent-glow-btn inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {isInstallable ? 'Instalar' : 'Baixar'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Minimizar para botão no canto direito"
+                    onClick={collapseNow}
+                    className="rounded-lg p-1.5 opacity-65 transition hover:bg-white/10 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className="toast-progress-bar absolute right-0 bottom-0 left-0 h-0.5 bg-[var(--accent)] opacity-85"
+                style={{
+                  ['--toast-duration' as string]: `${TOP_BANNER_DURATION_MS}ms`,
+                }}
+              />
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="pwa-corner-pill"
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, scale: 0.72, y: -12, x: 18 }
+            }
+            animate={{ opacity: 1, scale: 1, y: 0, x: 0 }}
+            exit={{ opacity: 0, scale: 0.85 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+            className={`fixed right-3 z-[65] sm:right-6 ${topOffsetClass}`}
+          >
             <button
               type="button"
-              aria-label="Dispensar banner de instalação"
-              onClick={() => {
-                dismissBannerForDays(3);
-                setDismissed(true);
-              }}
-              className="rounded-xl p-1.5 opacity-65 transition hover:bg-white/5 hover:opacity-100"
+              onClick={() => void handleAction()}
+              aria-label={`Baixar aplicativo Aurora 10 para ${osLabel}`}
+              title={`Baixar app para ${osLabel}`}
+              className="surface-elevated border-accent-glow inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold text-accent shadow-xl backdrop-blur-xl transition hover:scale-[1.03] active:scale-[0.98]"
             >
-              <X className="h-4 w-4" />
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span>{buttonText}</span>
             </button>
-          )}
-        </div>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {showGuide && (
         <PWAInstallGuideModal
           platform={platform}
+          osLabel={osLabel}
           isInstallable={isInstallable}
           onTryNativeInstall={() => void install()}
           onClose={() => setShowGuide(false)}
@@ -346,10 +446,12 @@ export function PWAInstallBanner({ variant = 'app' }: { variant?: 'auth' | 'app'
       )}
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }
 
 export function PWAInstallStatusCard() {
-  const { isInstalled } = usePWAInstall();
+  const { isInstalled, osLabel } = usePWAInstall();
 
   return (
     <div
@@ -357,7 +459,7 @@ export function PWAInstallStatusCard() {
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <div>
-        <p className="text-xs font-semibold">Aplicativo Aurora 10 (Android · iOS · PC)</p>
+        <p className="text-xs font-semibold">Aplicativo Aurora 10 ({osLabel})</p>
         <p className="text-[11px] opacity-75">
           {isInstalled
             ? 'Você já está utilizando pelo aplicativo instalado em modo nativo.'

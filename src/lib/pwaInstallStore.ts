@@ -1,15 +1,121 @@
-export type PwaPlatform = 'ios-safari' | 'ios-chrome' | 'ios-other' | 'android' | 'desktop';
+export type PwaPlatform =
+  | 'ios-safari'
+  | 'ios-chrome'
+  | 'ios-other'
+  | 'android'
+  | 'mac-safari'
+  | 'desktop';
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-export interface PwaInstallSnapshot {
+export interface DevicePlatformDetails {
+  isIOS: boolean;
+  isApple: boolean;
+  isMacDesktop: boolean;
+  isAndroid: boolean;
+  isDesktop: boolean;
+  platform: PwaPlatform;
+  osLabel: string;
+}
+
+export interface PwaInstallSnapshot extends DevicePlatformDetails {
   isInstallable: boolean;
   isInstalled: boolean;
-  isIOS: boolean;
-  platform: PwaPlatform;
+}
+
+export function classifyDevicePlatform(
+  userAgent: string,
+  navPlatform = '',
+  maxTouchPoints = 0
+): DevicePlatformDetails {
+  const ua = (userAgent || '').toLowerCase();
+  const isIpadOS = navPlatform === 'MacIntel' && maxTouchPoints > 1;
+  const isIOS = /iphone|ipad|ipod/.test(ua) || isIpadOS;
+
+  if (isIOS) {
+    const isIpad = /ipad/.test(ua) || isIpadOS;
+    const osLabel = isIpad ? 'Apple iPadOS' : 'Apple iOS (iPhone)';
+    if (/crios/.test(ua)) {
+      return {
+        isIOS: true,
+        isApple: true,
+        isMacDesktop: false,
+        isAndroid: false,
+        isDesktop: false,
+        platform: 'ios-chrome',
+        osLabel,
+      };
+    }
+    if (/fxios|edgios|opios/.test(ua)) {
+      return {
+        isIOS: true,
+        isApple: true,
+        isMacDesktop: false,
+        isAndroid: false,
+        isDesktop: false,
+        platform: 'ios-other',
+        osLabel,
+      };
+    }
+    return {
+      isIOS: true,
+      isApple: true,
+      isMacDesktop: false,
+      isAndroid: false,
+      isDesktop: false,
+      platform: 'ios-safari',
+      osLabel,
+    };
+  }
+
+  if (/android/.test(ua)) {
+    return {
+      isIOS: false,
+      isApple: false,
+      isMacDesktop: false,
+      isAndroid: true,
+      isDesktop: false,
+      platform: 'android',
+      osLabel: 'Android',
+    };
+  }
+
+  const isMacDesktop = /macintosh|mac os x/.test(ua);
+  const isSafariOnly =
+    isMacDesktop &&
+    /safari/.test(ua) &&
+    !/chrome|chromium|crios|edg|opr|firefox|fxios/.test(ua);
+
+  if (isMacDesktop) {
+    return {
+      isIOS: false,
+      isApple: true,
+      isMacDesktop: true,
+      isAndroid: false,
+      isDesktop: true,
+      platform: isSafariOnly ? 'mac-safari' : 'desktop',
+      osLabel: 'Apple macOS',
+    };
+  }
+
+  const osLabel = /windows/.test(ua)
+    ? 'Windows (PC)'
+    : /linux/.test(ua)
+      ? 'Linux (PC)'
+      : 'Computador (PC)';
+
+  return {
+    isIOS: false,
+    isApple: false,
+    isMacDesktop: false,
+    isAndroid: false,
+    isDesktop: true,
+    platform: 'desktop',
+    osLabel,
+  };
 }
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
@@ -25,35 +131,25 @@ function detectStandalone(): boolean {
   );
 }
 
-export function detectPwaPlatform(): { isIOS: boolean; platform: PwaPlatform } {
+export function detectPwaPlatform(): DevicePlatformDetails {
   if (typeof window === 'undefined') {
-    return { isIOS: false, platform: 'desktop' };
+    return classifyDevicePlatform('');
   }
-  const ua = window.navigator.userAgent.toLowerCase();
-  const isIpadOS =
-    window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
-  const isIOS = /iphone|ipad|ipod/.test(ua) || isIpadOS;
-
-  if (isIOS) {
-    if (/crios/.test(ua)) return { isIOS: true, platform: 'ios-chrome' };
-    if (/fxios|edgios|opios/.test(ua)) return { isIOS: true, platform: 'ios-other' };
-    return { isIOS: true, platform: 'ios-safari' };
-  }
-  if (/android/.test(ua)) {
-    return { isIOS: false, platform: 'android' };
-  }
-  return { isIOS: false, platform: 'desktop' };
+  return classifyDevicePlatform(
+    window.navigator.userAgent,
+    window.navigator.platform,
+    window.navigator.maxTouchPoints
+  );
 }
 
 let cachedSnapshot: PwaInstallSnapshot | null = null;
 
 function buildSnapshot(): PwaInstallSnapshot {
-  const { isIOS, platform } = detectPwaPlatform();
+  const details = detectPwaPlatform();
   return {
+    ...details,
     isInstallable: Boolean(deferredPrompt),
     isInstalled: detectStandalone(),
-    isIOS,
-    platform,
   };
 }
 

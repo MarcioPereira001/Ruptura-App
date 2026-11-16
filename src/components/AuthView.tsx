@@ -15,7 +15,6 @@ import {
 import type { WorkspacePayload } from '../lib/api';
 import { apiFetch, setStoredToken } from '../lib/api';
 import { Avatar2D3D } from './Avatar2D3D';
-import { PWAInstallBanner } from './PWAControls';
 import { DEFAULT_AVATAR } from '../utils/miracleRules';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
@@ -532,10 +531,6 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 Explorar Conta Demonstração (Alexandro · alex@auroranivel10.app)
               </button>
             </div>
-          </div>
-
-          <div className="mt-4">
-            <PWAInstallBanner variant="auth" />
           </div>
         </section>
 

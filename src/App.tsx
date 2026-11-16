@@ -25,6 +25,7 @@ import type {
 import type { WorkspacePayload } from './lib/api';
 import { apiFetch, fetchHistoryRange, fetchMoreCommunityFeed, setStoredToken } from './lib/api';
 import { ensurePushSubscriptionSynced, showNativeNotification } from './lib/pushClient';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import {
   buildMilestoneMotivationalAlert,
@@ -47,7 +48,7 @@ import { JournalCalendarView } from './components/JournalCalendarView';
 import { CommunityHubView } from './components/CommunityHubView';
 import { ProfileCustomizerView } from './components/ProfileCustomizerView';
 import { AdminPortalView } from './components/AdminPortalView';
-import { OfflineIndicator, PWAInstallBanner, PWAInstallButton } from './components/PWAControls';
+import { OfflineIndicator, PWAFloatingInstallPrompt } from './components/PWAControls';
 import { computeLevelFromXp } from './utils/miracleRules';
 import { normalizeAvatarConfig } from './utils/avatarCatalog';
 
@@ -57,6 +58,7 @@ const INSTALLED_RELEASE_KEY = 'an10_installed_release';
 
 export default function App() {
   const prefersReducedMotion = useReducedMotion();
+  const { isInstalled: isPwaInstalled } = usePWAInstall();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
     (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/'))
@@ -945,6 +947,7 @@ export default function App() {
     return (
       <div className="relative min-h-screen overflow-x-hidden">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
+        <PWAFloatingInstallPrompt isAuthenticated={false} />
         <AuthView onAuthenticated={(ws) => setWorkspace(ws)} />
       </div>
     );
@@ -959,6 +962,7 @@ export default function App() {
     return (
       <div className="relative min-h-screen pb-10">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
+        <PWAFloatingInstallPrompt isAuthenticated />
 
         <header
           className="sticky top-0 z-30 border-b backdrop-blur-xl"
@@ -1083,7 +1087,6 @@ export default function App() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            <PWAInstallButton compact />
             <button
               type="button"
               onClick={() => {
@@ -1112,10 +1115,16 @@ export default function App() {
         </div>
       </header>
 
+      <PWAFloatingInstallPrompt isAuthenticated />
+
       {/* Floating Corner Notifications Stack (Non-intrusive Overlay - Zero Layout Shift) */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed top-16 right-3 z-50 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col gap-2.5 sm:top-20 sm:right-6"
+        className={`pointer-events-none fixed right-3 z-50 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col gap-2.5 sm:right-6 ${
+          isPwaInstalled
+            ? 'top-16 sm:top-20'
+            : 'top-[calc(env(safe-area-inset-top,0px)+6.85rem)] sm:top-[7.4rem]'
+        }`}
       >
         <AnimatePresence mode="popLayout">
           {pendingRelease && (
@@ -1236,7 +1245,6 @@ export default function App() {
 
       {/* Main Content Workspace with Smooth Animated Tab Transitions */}
       <main className="relative mx-auto max-w-7xl px-3.5 py-4 sm:px-6 sm:py-8">
-        <PWAInstallBanner variant="app" />
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
