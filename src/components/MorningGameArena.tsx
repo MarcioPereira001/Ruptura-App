@@ -132,6 +132,7 @@ export function MorningGameArena({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+  const [isAvatarMoving, setIsAvatarMoving] = useState(false);
 
   const activeTasks = useMemo(
     () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -372,6 +373,16 @@ export function MorningGameArena({
   );
 
   const prevHorizonRef = useRef<HorizonMode>(horizon);
+  const prevAvatarIdxRef = useRef<number>(avatarNodeIndex);
+
+  useEffect(() => {
+    if (prevAvatarIdxRef.current !== avatarNodeIndex) {
+      prevAvatarIdxRef.current = avatarNodeIndex;
+      setIsAvatarMoving(true);
+      const t = window.setTimeout(() => setIsAvatarMoving(false), 820);
+      return () => window.clearTimeout(t);
+    }
+  }, [avatarNodeIndex]);
 
   function centerTimelineOnAvatar(instant = false) {
     const el = scrollRef.current;
@@ -1005,6 +1016,12 @@ export function MorningGameArena({
                         : undefined
                     }
                   >
+                    {isAvatarHere && (
+                      <span
+                        aria-hidden="true"
+                        className="node-pulse-ring pointer-events-none absolute inset-0 rounded-inherit border-2 border-[var(--accent)]"
+                      />
+                    )}
                     {node.completed ? (
                       <Check className={isMonthCompact ? 'h-4 w-4 stroke-[2.5]' : 'h-5 w-5 stroke-[2.5]'} />
                     ) : node.kind === 'wake' ? (
@@ -1048,24 +1065,54 @@ export function MorningGameArena({
               );
             })}
 
-            {/* User Avatar Standing Directly on the Active Climbing Node */}
+            {/* User Avatar Standing Directly on the Active Climbing Node with Fluid Spring Flight */}
             {avatarPoint && (
-              <div
+              <motion.div
                 key={`avatar-${horizon}`}
-                className="pointer-events-none absolute z-20 transition-[left,top] duration-300 ease-out"
+                initial={
+                  prefersReducedMotion
+                    ? false
+                    : {
+                        left: avatarPoint.x,
+                        top: avatarPoint.y - (horizon === 'month' ? 18 : 24),
+                        scale: 0.86,
+                        opacity: 0,
+                      }
+                }
+                animate={{
+                  left: avatarPoint.x,
+                  top: avatarPoint.y - (horizon === 'month' ? 18 : 24),
+                  scale: isAvatarMoving ? 1.08 : 1,
+                  opacity: 1,
+                }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0.05 }
+                    : { type: 'spring', stiffness: 170, damping: 18, mass: 0.9 }
+                }
+                className="pointer-events-none absolute z-20"
                 style={{
-                  left: `${avatarPoint.x}px`,
-                  top: `${avatarPoint.y - (horizon === 'month' ? 18 : 24)}px`,
                   transform: 'translate(-50%, -100%)',
                 }}
               >
                 <div className="relative flex flex-col items-center">
                   <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
-                    {horizon === 'day' && allTasksDone ? 'Topo Nível 10' : firstName}
+                    {horizon === 'day' && allTasksDone ? '🏆 Topo Nível 10' : firstName}
                   </span>
-                  <Avatar2D3D config={user.avatar} size="sm" pose="victory" />
+                  <Avatar2D3D
+                    config={user.avatar}
+                    size="sm"
+                    pose="victory"
+                    motionMode={
+                      isAvatarMoving
+                        ? 'climb'
+                        : horizon === 'day' && allTasksDone
+                          ? 'celebrate'
+                          : 'float'
+                    }
+                  />
                 </div>
-              </div>
+              </motion.div>
             )}
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, BookOpenCheck, CheckCircle2, Flame, Shield, Sparkles } from 'lucide-react';
 import type { WorkspacePayload } from '../lib/api';
 import { apiFetch, setStoredToken } from '../lib/api';
@@ -10,6 +11,7 @@ interface AuthViewProps {
 }
 
 export function AuthView({ onAuthenticated }: AuthViewProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
   const [fullName, setFullName] = useState('');
@@ -81,7 +83,12 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
             </p>
           </div>
 
-          <div className="flex justify-center lg:block">
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 22 }}
+            className="flex justify-center lg:block"
+          >
             <div className="surface-card inline-flex flex-col items-center justify-center rounded-2xl px-6 py-3 lg:grid lg:w-full lg:grid-cols-[auto_1fr] lg:items-center lg:gap-5 lg:p-5">
               <div className="flex flex-col items-center justify-center lg:rounded-2xl lg:px-4 lg:py-3">
                 <div className="flex items-end justify-center gap-2">
@@ -101,6 +108,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     }}
                     size="md"
                     pose="victory"
+                    motionMode="float"
                   />
                   <Avatar2D3D
                     config={{
@@ -119,6 +127,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     }}
                     size="md"
                     pose="victory"
+                    motionMode="float"
                   />
                 </div>
                 <span className="mt-1 font-mono-tabular text-[11px] font-semibold text-accent">
@@ -146,7 +155,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 </div>
               </div>
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* Auth Form Card (Elevated immediately on mobile) */}

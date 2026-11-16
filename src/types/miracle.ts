@@ -504,3 +504,32 @@ export interface InAppNotificationToast {
   versionTag?: string;
 }
 
+export type CelebrationKind =
+  | 'task_done'
+  | 'wake_step'
+  | 'victory_day'
+  | 'medal'
+  | 'goal_achieved'
+  | 'streak_milestone'
+  | 'duo_achievement'
+  | 'group_achievement';
+
+export interface CelebrationAvatarBadge {
+  name: string;
+  avatar: AvatarConfig;
+  streak?: number;
+}
+
+export interface CelebrationEvent {
+  id: string;
+  kind: CelebrationKind;
+  title: string;
+  subtitle: string;
+  badgeText?: string;
+  xpReward?: number;
+  confetti?: boolean;
+  avatars?: CelebrationAvatarBadge[];
+  medalTier?: AchievementMedal['tier'];
+  durationMs?: number;
+}
+

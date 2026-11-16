@@ -20,10 +20,13 @@ export type AvatarFocusPart =
   | 'accessory2'
   | 'aura';
 
+export type AvatarMotionMode = 'auto' | 'none' | 'float' | 'climb' | 'celebrate';
+
 interface Avatar2D3DProps {
   config: AvatarConfig;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'tile';
   pose?: 'idle' | 'victory';
+  motionMode?: AvatarMotionMode;
   focusPart?: AvatarFocusPart;
   className?: string;
 }
@@ -111,6 +114,7 @@ export function Avatar2D3D({
   config: rawConfig,
   size = 'lg',
   pose = 'idle',
+  motionMode = 'auto',
   focusPart = 'full',
   className = '',
 }: Avatar2D3DProps) {
@@ -120,6 +124,24 @@ export function Avatar2D3D({
   const isTile = focusPart !== 'full';
   const isFemale = config.gender === 'female';
   const isVictory = pose === 'victory' && !isTile;
+
+  const resolvedMotion =
+    isTile || motionMode === 'none'
+      ? 'none'
+      : motionMode === 'auto'
+        ? isVictory || size === 'md' || size === 'lg' || size === 'xl'
+          ? 'float'
+          : 'none'
+        : motionMode;
+
+  const bodyMotionClass =
+    resolvedMotion === 'celebrate'
+      ? 'avatar-anim-celebrate'
+      : resolvedMotion === 'climb'
+        ? 'avatar-anim-climb'
+        : resolvedMotion === 'float'
+          ? 'avatar-anim-float'
+          : undefined;
 
   // Map user avatarScale (0.82..1.18) smoothly into SVG height range (0.80..1.10) anchored at feet (110, 263)
   const rawScale = config.avatarScale ?? 1;
@@ -446,7 +468,7 @@ export function Avatar2D3D({
 
       {/* Level Aura Glow + Sparkles */}
       {auraPalette && (
-        <g>
+        <g className={resolvedMotion !== 'none' ? 'avatar-aura-pulse' : undefined}>
           <ellipse cx={cx} cy="144" rx="92" ry="120" fill={`url(#aura-${uid})`} />
           {(config.aura === 'sakura' || config.aura === 'cosmos' || config.aura === 'master') && (
             <g fill={auraPalette} opacity="0.75">
@@ -467,6 +489,7 @@ export function Avatar2D3D({
           rx={Math.round(46 * svgScale)}
           ry={Math.round(9.5 * svgScale)}
           fill={`url(#floor-${uid})`}
+          className={resolvedMotion !== 'none' ? 'avatar-shadow-breathe' : undefined}
         />
       )}
 
@@ -474,6 +497,7 @@ export function Avatar2D3D({
         transform={`translate(${cx}, 263) scale(${svgScale}) translate(${-cx}, -263)`}
         filter={!isTile ? `url(#drop3d-${uid})` : undefined}
       >
+        <g className={bodyMotionClass}>
         {/* BACK HAIR VOLUMES */}
         {(config.hairStyle === 'long' || (isFemale && config.hairStyle === 'wavy')) && (
           <path
@@ -1231,6 +1255,7 @@ export function Avatar2D3D({
           config.accessory2 !== 'none' &&
           config.accessory2 !== config.accessory &&
           renderAccessoryLayer(config.accessory2, acc2Color, acc2Dark)}
+        </g>
       </g>
     </svg>
   );

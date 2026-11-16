@@ -192,12 +192,183 @@ textarea {
   }
 }
 
+@keyframes avatarFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+@keyframes avatarCelebrate {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  30% {
+    transform: translate3d(0, -10px, 0) scale(1.05, 0.96);
+  }
+  55% {
+    transform: translate3d(0, -14px, 0) scale(0.98, 1.05);
+  }
+  80% {
+    transform: translate3d(0, -3px, 0) scale(1.02, 0.99);
+  }
+}
+
+@keyframes avatarClimbHop {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(0, -9px, 0) rotate(-4deg);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(0deg);
+  }
+  75% {
+    transform: translate3d(0, -9px, 0) rotate(4deg);
+  }
+}
+
+@keyframes shadowBreathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(0.88);
+    opacity: 0.65;
+  }
+}
+
+@keyframes auraPulse {
+  0%, 100% {
+    opacity: 0.82;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes nodePulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes medalShineSweep {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  65%, 100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+@keyframes flameFlicker {
+  0%, 100% {
+    transform: scale(1) rotate(-2deg);
+  }
+  50% {
+    transform: scale(1.12) rotate(3deg);
+  }
+}
+
+@keyframes toastProgressShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
 .ambient-drift {
   animation: subtleDrift 18s ease-in-out infinite;
 }
 
+.avatar-anim-float {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: avatarFloat 3.4s ease-in-out infinite;
+}
+
+.avatar-anim-celebrate {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: avatarCelebrate 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+.avatar-anim-climb {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: avatarClimbHop 0.42s ease-in-out infinite;
+}
+
+.avatar-shadow-breathe {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: shadowBreathe 3.4s ease-in-out infinite;
+}
+
+.avatar-aura-pulse {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: auraPulse 3.6s ease-in-out infinite;
+}
+
+.node-pulse-ring {
+  animation: nodePulseRing 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.medal-shine-container {
+  position: relative;
+  overflow: hidden;
+}
+
+.medal-shine-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  animation: medalShineSweep 3.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.flame-flicker {
+  display: inline-block;
+  animation: flameFlicker 1.8s ease-in-out infinite;
+}
+
+.toast-progress-bar {
+  transform-origin: left center;
+  animation: toastProgressShrink var(--toast-duration, 7000ms) linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ambient-drift {
-    animation: none;
+  .ambient-drift,
+  .avatar-anim-float,
+  .avatar-anim-celebrate,
+  .avatar-anim-climb,
+  .avatar-shadow-breathe,
+  .avatar-aura-pulse,
+  .node-pulse-ring,
+  .medal-shine-container::after,
+  .flame-flicker,
+  .toast-progress-bar {
+    animation: none !important;
   }
 }

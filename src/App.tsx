@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  Award,
   Bell,
   CalendarDays,
   CheckSquare,
@@ -15,6 +15,7 @@ import {
 import type {
   AffirmationItem,
   AvatarConfig,
+  CelebrationEvent,
   GoalLevel10,
   InAppNotificationToast,
   MorningTask,
@@ -38,6 +39,7 @@ import { AtmosphereBackground } from './components/AtmosphereBackground';
 import { Avatar2D3D } from './components/Avatar2D3D';
 import { AvatarBuilderStudio } from './components/AvatarBuilderStudio';
 import { AuthView } from './components/AuthView';
+import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { MorningGameArena } from './components/MorningGameArena';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
 import { TasksGoalsManager } from './components/TasksGoalsManager';
@@ -54,6 +56,7 @@ type AppTab = 'today' | 'tasks' | 'journal' | 'community' | 'profile';
 const INSTALLED_RELEASE_KEY = 'an10_installed_release';
 
 export default function App() {
+  const prefersReducedMotion = useReducedMotion();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
     (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/'))
@@ -64,16 +67,29 @@ export default function App() {
   const [journalTargetDate, setJournalTargetDate] = useState<string | undefined>(undefined);
   const [runnerOpen, setRunnerOpen] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
-  const [medalBanner, setMedalBanner] = useState<string | null>(null);
   const [motivationalAlert, setMotivationalAlert] = useState<{ title: string; body: string } | null>(
     null
   );
   const [toastQueue, setToastQueue] = useState<InAppNotificationToast[]>([]);
+  const [celebrations, setCelebrations] = useState<CelebrationEvent[]>([]);
   const [pendingRelease, setPendingRelease] = useState<ValidatedReleaseInfo | null>(null);
   const [onboardingAvatar, setOnboardingAvatar] = useState<AvatarConfig>(() =>
     normalizeAvatarConfig(undefined)
   );
   const [onboardingSaving, setOnboardingSaving] = useState(false);
+
+  const dismissCelebration = useCallback((id: string) => {
+    setCelebrations((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const triggerCelebration = useCallback((event: Omit<CelebrationEvent, 'id'>) => {
+    const id = `cel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const durationMs = event.durationMs ?? (event.confetti ? 7200 : 5000);
+    setCelebrations((prev) => [{ ...event, id, durationMs }, ...prev].slice(0, 5));
+    window.setTimeout(() => {
+      setCelebrations((prev) => prev.filter((item) => item.id !== id));
+    }, durationMs);
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
@@ -358,14 +374,29 @@ export default function App() {
     });
   }, [workspace?.communityFeed]);
 
-  function notifyNewMedals(codes?: string[]) {
+  function notifyNewMedals(codes?: string[], userSnapshot?: WorkspacePayload['user']) {
     if (!codes || codes.length === 0) return;
-    const titles = codes
-      .map((c) => MEDAL_CATALOG.find((m) => m.code === c)?.title)
-      .filter(Boolean)
-      .join(', ');
-    if (titles) {
-      setMedalBanner(`Nova medalha desbloqueada: ${titles}`);
+    const activeUser = userSnapshot || workspace?.user;
+    for (const code of codes) {
+      const medal = MEDAL_CATALOG.find((m) => m.code === code);
+      if (!medal) continue;
+      triggerCelebration({
+        kind: 'medal',
+        title: `Medalha: ${medal.title}`,
+        subtitle: medal.description,
+        badgeText: `Nível ${medal.tier.toUpperCase()}`,
+        medalTier: medal.tier,
+        confetti: true,
+        avatars: activeUser
+          ? [
+              {
+                name: activeUser.fullName.split(' ')[0],
+                avatar: activeUser.avatar,
+                streak: activeUser.streak,
+              },
+            ]
+          : undefined,
+      });
     }
   }
 
@@ -377,20 +408,62 @@ export default function App() {
   }
 
   async function handleToggleTask(taskId: string, date: string, addedMinutes?: number) {
-    const activeIds = new Set((workspace?.tasks ?? []).filter((t) => t.active).map((t) => t.id));
+    const activeTasks = (workspace?.tasks ?? []).filter((t) => t.active);
+    const activeIds = new Set(activeTasks.map((t) => t.id));
     const prevLog = workspace?.logs.find((l) => l.date === date);
-    const prevCompletedCount = (prevLog?.completedTaskIds ?? []).filter((id) => activeIds.has(id)).length;
+    const prevCompletedIds = new Set(prevLog?.completedTaskIds ?? []);
+    const prevCompletedCount = Array.from(prevCompletedIds).filter((id) => activeIds.has(id)).length;
+    const taskObj = activeTasks.find((t) => t.id === taskId) || workspace?.tasks.find((t) => t.id === taskId);
 
     const updated = await apiFetch<WorkspacePayload>('/api/daily-logs/toggle-task', {
       method: 'POST',
       body: JSON.stringify({ taskId, date, addedMinutes }),
     });
     setWorkspace((prev) => (prev ? { ...prev, ...updated } : updated));
-    notifyNewMedals(updated.newlyUnlockedMedals);
+    notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
+
+    const nextLog = updated.logs.find((l) => l.date === date);
+    const nextCompletedCount = (nextLog?.completedTaskIds ?? []).filter((id) => activeIds.has(id)).length;
+    const justCompletedThisTask = nextCompletedCount > prevCompletedCount;
+    const completedAllNow = activeIds.size > 0 && nextCompletedCount >= activeIds.size && prevCompletedCount < activeIds.size;
+
+    if (completedAllNow) {
+      triggerCelebration({
+        kind: 'victory_day',
+        title: 'Dia de Vitória Nível 10! 🏆',
+        subtitle: `Todos os ${activeIds.size} Salvadores concluídos! Ofensiva atual: ${updated.user.streak} dia(s).`,
+        badgeText: 'Rotina 100% Vencida',
+        xpReward: 80,
+        confetti: true,
+        avatars: [
+          {
+            name: updated.user.fullName.split(' ')[0],
+            avatar: updated.user.avatar,
+            streak: updated.user.streak,
+          },
+        ],
+      });
+
+      const prevStreak = workspace?.user.streak ?? 0;
+      if (updated.user.streak > prevStreak && [3, 7, 10, 14, 20, 21, 30, 60, 100].includes(updated.user.streak)) {
+        triggerCelebration({
+          kind: 'streak_milestone',
+          title: `Ofensiva de ${updated.user.streak} Dias! 🔥`,
+          subtitle: 'Consistência inabalável — sua chama matinal está subindo de patamar!',
+          badgeText: 'Marco de Ofensiva',
+          confetti: true,
+        });
+      }
+    } else if (justCompletedThisTask && taskObj) {
+      triggerCelebration({
+        kind: 'task_done',
+        title: `Etapa Concluída: ${taskObj.title}`,
+        subtitle: `${nextCompletedCount}/${activeIds.size} práticas matinais finalizadas (${Math.round((nextCompletedCount / Math.max(1, activeIds.size)) * 100)}%).`,
+        xpReward: 20,
+      });
+    }
 
     if (workspace && date === getLocalIsoDate()) {
-      const nextLog = updated.logs.find((l) => l.date === date);
-      const nextCompletedCount = (nextLog?.completedTaskIds ?? []).filter((id) => activeIds.has(id)).length;
       const milestone = buildMilestoneMotivationalAlert({
         userName: updated.user.fullName,
         prevCompletedCount,
@@ -405,12 +478,28 @@ export default function App() {
   }
 
   async function handleToggleWakeStep(step: number, date: string) {
+    const prevLog = workspace?.logs.find((l) => l.date === date);
+    const hadStep = (prevLog?.wakeStepsCompleted ?? []).includes(step);
     const updated = await apiFetch<WorkspacePayload>('/api/daily-logs/wake-step', {
       method: 'POST',
       body: JSON.stringify({ step, date }),
     });
     setWorkspace((prev) => (prev ? { ...prev, ...updated } : updated));
-    notifyNewMedals(updated.newlyUnlockedMedals);
+    notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
+
+    const nextLog = updated.logs.find((l) => l.date === date);
+    if (!hadStep) {
+      const isNmaMax = (nextLog?.nmaScore ?? 1) >= 6;
+      triggerCelebration({
+        kind: isNmaMax ? 'streak_milestone' : 'wake_step',
+        title: isNmaMax ? 'Zero Soneca · NMA 6/6! ⚡' : `Passo Anti-Soneca #${step}`,
+        subtitle: isNmaMax
+          ? 'Todos os 5 passos do despertar executados com disciplina máxima!'
+          : `Nível de Motivação ao Acordar subiu para ${nextLog?.nmaScore ?? 1}/6.`,
+        xpReward: 10,
+        confetti: isNmaMax,
+      });
+    }
   }
 
   async function handleSaveProfile(payload: {
@@ -432,6 +521,11 @@ export default function App() {
       body: JSON.stringify(payload),
     });
     setWorkspace((prev) => (prev ? { ...prev, tasks: res.tasks } : prev));
+    triggerCelebration({
+      kind: 'task_done',
+      title: 'Nova Tarefa Matinal Criada',
+      subtitle: payload.title ? `"${payload.title}" adicionada à sua escalada.` : 'Prática adicionada.',
+    });
   }
 
   async function handleUpdateTask(id: string, payload: Partial<MorningTask>) {
@@ -455,6 +549,11 @@ export default function App() {
       body: JSON.stringify(payload),
     });
     setWorkspace((prev) => (prev ? { ...prev, goals: res.goals } : prev));
+    triggerCelebration({
+      kind: 'task_done',
+      title: 'Meta Nível 10 Registrada! 🎯',
+      subtitle: payload.title ? `"${payload.title}" sincronizada com suas manhãs.` : 'Nova meta criada.',
+    });
   }
 
   async function handleUpdateGoal(id: string, payload: Partial<GoalLevel10>) {
@@ -472,6 +571,21 @@ export default function App() {
       existingGoal.status !== 'achieved' &&
       updatedGoal?.status === 'achieved'
     ) {
+      triggerCelebration({
+        kind: 'goal_achieved',
+        title: 'Meta Nível 10 Cumprida! 🚀',
+        subtitle: `Você atingiu 100% em "${updatedGoal.title}". Evolução real consolidada!`,
+        badgeText: 'Meta Alcançada',
+        confetti: true,
+        avatars: [
+          {
+            name: workspace.user.fullName.split(' ')[0],
+            avatar: workspace.user.avatar,
+            streak: workspace.user.streak,
+          },
+        ],
+      });
+
       const milestone = buildMilestoneMotivationalAlert({
         userName: workspace.user.fullName,
         prevCompletedCount: 0,
@@ -535,12 +649,19 @@ export default function App() {
     bookTitle: string;
     sharedToFeed: boolean;
   }) {
+    const isFirstForDate = !(workspace?.journals ?? []).some((j) => j.date === payload.date);
     const updated = await apiFetch<WorkspacePayload>('/api/journal', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
     setWorkspace((prev) => (prev ? { ...prev, ...updated } : prev));
-    notifyNewMedals(updated.newlyUnlockedMedals);
+    notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
+    triggerCelebration({
+      kind: 'task_done',
+      title: 'Diário Pessoal Sincronizado ✍️',
+      subtitle: `Registro de ${payload.date.split('-').reverse().join('/')} salvo com criptografia e privacidade.`,
+      xpReward: isFirstForDate ? 25 : undefined,
+    });
   }
 
   async function handleToggleLike(postId: string) {
@@ -578,9 +699,27 @@ export default function App() {
         : prev
     );
     notifyNewMedals(res.newlyUnlockedMedals);
+    triggerCelebration({
+      kind: 'victory_day',
+      title: 'Vitória Publicada no Hub! 🌟',
+      subtitle: 'Seus seguidores e parceiros de ofensiva já podem comemorar com você!',
+      badgeText: 'Conquista Compartilhada',
+      xpReward: 15,
+      confetti: true,
+      avatars: workspace?.user
+        ? [
+            {
+              name: workspace.user.fullName.split(' ')[0],
+              avatar: workspace.user.avatar,
+              streak: workspace.user.streak,
+            },
+          ]
+        : undefined,
+    });
   }
 
   async function handleToggleGroupJoin(groupId: string) {
+    const wasJoined = Boolean(workspace?.groups.find((g) => g.id === groupId)?.joinedByMe);
     const res = await apiFetch<{
       groups: WorkspacePayload['groups'];
       medals: WorkspacePayload['medals'];
@@ -590,6 +729,22 @@ export default function App() {
       prev ? { ...prev, groups: res.groups, medals: res.medals } : prev
     );
     notifyNewMedals(res.newlyUnlockedMedals);
+
+    const targetGroup = res.groups.find((g) => g.id === groupId);
+    if (!wasJoined && targetGroup) {
+      triggerCelebration({
+        kind: 'group_achievement',
+        title: `Bem-vindo ao Grupo "${targetGroup.name}"!`,
+        subtitle: `Ofensiva coletiva da tribo: ${targetGroup.collectiveStreak} dias juntos com ${targetGroup.memberCount} integrante(s).`,
+        badgeText: 'Conquista em Grupo',
+        confetti: true,
+        avatars: targetGroup.membersPreview.slice(0, 4).map((m) => ({
+          name: m.fullName.split(' ')[0],
+          avatar: m.avatar,
+          streak: m.streak,
+        })),
+      });
+    }
   }
 
   async function handleCreateGroup(payload: {
@@ -610,6 +765,19 @@ export default function App() {
       prev ? { ...prev, groups: res.groups, medals: res.medals } : prev
     );
     notifyNewMedals(res.newlyUnlockedMedals);
+    const createdGroup = res.groups[res.groups.length - 1];
+    triggerCelebration({
+      kind: 'group_achievement',
+      title: `Novo Grupo Criado: "${payload.name}"!`,
+      subtitle: 'Convide parceiros para somarem ofensivas e avatares na mesma tribo.',
+      badgeText: 'Nova Tribo Ativa',
+      confetti: true,
+      avatars: createdGroup?.membersPreview.slice(0, 4).map((m) => ({
+        name: m.fullName.split(' ')[0],
+        avatar: m.avatar,
+        streak: m.streak,
+      })),
+    });
   }
 
   async function handleToggleFollow(targetUserId: string) {
@@ -620,6 +788,28 @@ export default function App() {
     setWorkspace((prev) =>
       prev ? { ...prev, socialConnections: res.socialConnections } : prev
     );
+    const partner = res.socialConnections?.find((c) => c.userId === targetUserId);
+    if (res.following && partner && workspace?.user) {
+      triggerCelebration({
+        kind: 'duo_achievement',
+        title: `Ofensiva em Dupla com ${partner.fullName.split(' ')[0]}! 🤝`,
+        subtitle: `Chama combinada de ${partner.combinedStreak} dias (${partner.isMutualFriend ? 'Amizade Mútua' : 'Seguindo'}).`,
+        badgeText: 'Parceria em Dupla',
+        confetti: true,
+        avatars: [
+          {
+            name: workspace.user.fullName.split(' ')[0],
+            avatar: workspace.user.avatar,
+            streak: workspace.user.streak,
+          },
+          {
+            name: partner.fullName.split(' ')[0],
+            avatar: partner.avatar,
+            streak: partner.streak,
+          },
+        ],
+      });
+    }
   }
 
   async function handleCreateChallenge(payload: {
@@ -640,18 +830,51 @@ export default function App() {
     setWorkspace((prev) =>
       prev ? { ...prev, challenges: res.challenges } : prev
     );
+    triggerCelebration({
+      kind: 'group_achievement',
+      title: `Meta Coletiva Lançada: ${payload.title}`,
+      subtitle: `Alvo de ${payload.targetValue} ${payload.metricLabel} em equipe!`,
+      badgeText: 'Novo Desafio em Equipe',
+      confetti: true,
+      avatars: workspace?.user
+        ? [
+            {
+              name: workspace.user.fullName.split(' ')[0],
+              avatar: workspace.user.avatar,
+              streak: workspace.user.streak,
+            },
+          ]
+        : undefined,
+    });
   }
 
   async function handleToggleChallengeJoin(challengeId: string) {
+    const wasJoined = Boolean(workspace?.challenges?.find((c) => c.id === challengeId)?.joinedByMe);
     const res = await apiFetch<{
       challenges: WorkspacePayload['challenges'];
     }>(`/api/community/challenges/${challengeId}/join`, { method: 'POST' });
     setWorkspace((prev) =>
       prev ? { ...prev, challenges: res.challenges } : prev
     );
+    const ch = res.challenges?.find((c) => c.id === challengeId);
+    if (!wasJoined && ch) {
+      triggerCelebration({
+        kind: 'group_achievement',
+        title: `Você entrou em "${ch.title}"! 🎯`,
+        subtitle: `Progresso da equipe: ${ch.totalProgress}/${ch.targetValue} ${ch.metricLabel} (${ch.progressPct}%).`,
+        badgeText: 'Esquadrão Unido',
+        confetti: true,
+        avatars: ch.participants.slice(0, 4).map((p) => ({
+          name: p.fullName.split(' ')[0],
+          avatar: p.avatar,
+          streak: p.streak,
+        })),
+      });
+    }
   }
 
   async function handleContributeChallenge(challengeId: string, delta = 1) {
+    const prevCh = workspace?.challenges?.find((c) => c.id === challengeId);
     const res = await apiFetch<{
       challenges: WorkspacePayload['challenges'];
       user: WorkspacePayload['user'];
@@ -670,6 +893,25 @@ export default function App() {
           }
         : prev
     );
+    const updatedCh = res.challenges?.find((c) => c.id === challengeId);
+    if (updatedCh) {
+      const completedChallengeNow = (prevCh?.progressPct ?? 0) < 100 && updatedCh.progressPct >= 100;
+      triggerCelebration({
+        kind: 'group_achievement',
+        title: completedChallengeNow
+          ? `Meta Coletiva Vencida: ${updatedCh.title}! 🏆`
+          : `+${delta} ${updatedCh.metricLabel} em Equipe!`,
+        subtitle: `${updatedCh.totalProgress}/${updatedCh.targetValue} ${updatedCh.metricLabel} (${updatedCh.progressPct}%) com ${updatedCh.participantCount} integrante(s).`,
+        badgeText: completedChallengeNow ? 'Vitória Coletiva 100%' : 'Avanço em Grupo',
+        xpReward: 10,
+        confetti: completedChallengeNow,
+        avatars: updatedCh.participants.slice(0, 4).map((p) => ({
+          name: p.fullName.split(' ')[0],
+          avatar: p.avatar,
+          streak: p.streak,
+        })),
+      });
+    }
   }
 
   const shareableAchievements = useMemo(() => {
@@ -875,224 +1117,234 @@ export default function App() {
         aria-live="polite"
         className="pointer-events-none fixed top-16 right-3 z-50 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col gap-2.5 sm:top-20 sm:right-6"
       >
-        {pendingRelease && (
-          <div
-            role="alert"
-            className="pointer-events-auto surface-elevated border-accent-glow rounded-2xl border p-3.5 shadow-2xl backdrop-blur-2xl"
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2.5">
-                <Rocket className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                <div>
-                  <p className="text-xs font-bold text-accent">
-                    Nova Versão Validada ({pendingRelease.versionTag})
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
-                    {pendingRelease.notes}
-                  </p>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleApplyValidatedUpdate}
-                      className="accent-glow-btn rounded-xl px-3 py-1.5 text-[11px] font-bold"
-                    >
-                      Baixar &amp; Atualizar Agora
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPendingRelease(null)}
-                      className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold opacity-75 hover:opacity-100"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      Depois
-                    </button>
+        <AnimatePresence mode="popLayout">
+          {pendingRelease && (
+            <motion.div
+              key="pending-release-toast"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+              role="alert"
+              className="pointer-events-auto surface-elevated border-accent-glow rounded-2xl border p-3.5 shadow-2xl backdrop-blur-2xl"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5">
+                  <Rocket className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <div>
+                    <p className="text-xs font-bold text-accent">
+                      Nova Versão Validada ({pendingRelease.versionTag})
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
+                      {pendingRelease.notes}
+                    </p>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApplyValidatedUpdate}
+                        className="accent-glow-btn rounded-xl px-3 py-1.5 text-[11px] font-bold"
+                      >
+                        Baixar &amp; Atualizar Agora
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingRelease(null)}
+                        className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold opacity-75 hover:opacity-100"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        Depois
+                      </button>
+                    </div>
                   </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Fechar aviso de atualização"
+                  onClick={() => setPendingRelease(null)}
+                  className="rounded-lg p-1 opacity-70 transition hover:bg-white/5 hover:opacity-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {motivationalAlert && (
+            <motion.div
+              key="motivational-toast"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+              role="status"
+              className="pointer-events-auto surface-elevated border-accent-glow flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-xs shadow-2xl backdrop-blur-2xl"
+            >
+              <div className="flex items-start gap-2.5">
+                <Bell className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div>
+                  <p className="font-bold text-accent">{motivationalAlert.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
+                    {motivationalAlert.body}
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="Fechar aviso de atualização"
-                onClick={() => setPendingRelease(null)}
+                aria-label="Fechar lembrete motivacional"
+                onClick={() => setMotivationalAlert(null)}
                 className="rounded-lg p-1 opacity-70 transition hover:bg-white/5 hover:opacity-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
-            </div>
-          </div>
-        )}
+            </motion.div>
+          )}
 
-        {medalBanner && (
-          <div
-            role="status"
-            className="pointer-events-auto surface-elevated border-accent-glow flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-2xl"
-          >
-            <span className="flex items-center gap-2">
-              <Award className="h-4 w-4 shrink-0 text-accent" />
-              <span>{medalBanner}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setMedalBanner(null)}
-              className="shrink-0 text-[11px] font-bold text-accent hover:underline"
+          {toastQueue.map((toast) => (
+            <motion.div
+              key={toast.id}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+              role="status"
+              className="pointer-events-auto surface-elevated border-accent-glow flex items-start justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-2xl"
             >
-              Dispensar
-            </button>
-          </div>
-        )}
-
-        {motivationalAlert && (
-          <div
-            role="status"
-            className="pointer-events-auto surface-elevated border-accent-glow flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-xs shadow-2xl backdrop-blur-2xl"
-          >
-            <div className="flex items-start gap-2.5">
-              <Bell className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-              <div>
-                <p className="font-bold text-accent">{motivationalAlert.title}</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
-                  {motivationalAlert.body}
-                </p>
+              <div className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div>
+                  <p className="font-bold text-accent">{toast.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">{toast.body}</p>
+                </div>
               </div>
-            </div>
-            <button
-              type="button"
-              aria-label="Fechar lembrete motivacional"
-              onClick={() => setMotivationalAlert(null)}
-              className="rounded-lg p-1 opacity-70 transition hover:bg-white/5 hover:opacity-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        {toastQueue.map((toast) => (
-          <div
-            key={toast.id}
-            role="status"
-            className="pointer-events-auto surface-elevated border-accent-glow flex items-start justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-2xl"
-          >
-            <div className="flex items-start gap-2">
-              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-              <div>
-                <p className="font-bold text-accent">{toast.title}</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">{toast.body}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              aria-label="Fechar notificação"
-              onClick={() =>
-                setToastQueue((prev) => prev.filter((item) => item.id !== toast.id))
-              }
-              className="rounded-lg p-1 opacity-70 transition hover:bg-white/5 hover:opacity-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ))}
+              <button
+                type="button"
+                aria-label="Fechar notificação"
+                onClick={() =>
+                  setToastQueue((prev) => prev.filter((item) => item.id !== toast.id))
+                }
+                className="rounded-lg p-1 opacity-70 transition hover:bg-white/5 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
 
-      {/* Main Content Workspace */}
+      {/* Epic Celebrations, Confetti Canvas, Victory & Duo/Group Animated Pop-ups */}
+      <CelebrationOverlay events={celebrations} onDismiss={dismissCelebration} />
+
+      {/* Main Content Workspace with Smooth Animated Tab Transitions */}
       <main className="relative mx-auto max-w-7xl px-3.5 py-4 sm:px-6 sm:py-8">
-        {activeTab === 'today' && (
-          <MorningGameArena
-            user={user}
-            tasks={tasks}
-            goals={goals}
-            affirmations={affirmations}
-            logs={logs}
-            journals={journals}
-            todayLog={todayLog}
-            shareableAchievements={shareableAchievements}
-            onToggleTask={handleToggleTask}
-            onToggleWakeStep={handleToggleWakeStep}
-            onChangeRoutineMode={(mode) =>
-              handleSaveProfile({ preferences: { ...user.preferences, routineMode: mode } })
-            }
-            onStartRunner={() => setRunnerOpen(true)}
-            onOpenJournal={openJournalForDate}
-            onOpenTasksTab={() => {
-              setActiveTab('tasks');
-              window.scrollTo({ top: 0, behavior: 'auto' });
-            }}
-            onShareAchievement={handleShareAchievement}
-            onUpdateTask={handleUpdateTask}
-          />
-        )}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+          >
+            {activeTab === 'today' && (
+              <MorningGameArena
+                user={user}
+                tasks={tasks}
+                goals={goals}
+                affirmations={affirmations}
+                logs={logs}
+                journals={journals}
+                todayLog={todayLog}
+                shareableAchievements={shareableAchievements}
+                onToggleTask={handleToggleTask}
+                onToggleWakeStep={handleToggleWakeStep}
+                onChangeRoutineMode={(mode) =>
+                  handleSaveProfile({ preferences: { ...user.preferences, routineMode: mode } })
+                }
+                onStartRunner={() => setRunnerOpen(true)}
+                onOpenJournal={openJournalForDate}
+                onOpenTasksTab={() => {
+                  setActiveTab('tasks');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                onShareAchievement={handleShareAchievement}
+                onUpdateTask={handleUpdateTask}
+              />
+            )}
 
-        {activeTab === 'tasks' && (
-          <TasksGoalsManager
-            tasks={tasks}
-            goals={goals}
-            affirmations={affirmations}
-            shareableAchievements={shareableAchievements}
-            shareEnabled={user.preferences.shareAchievements}
-            onShareAchievement={handleShareAchievement}
-            onCreateTask={handleCreateTask}
-            onUpdateTask={handleUpdateTask}
-            onDeleteTask={handleDeleteTask}
-            onCreateGoal={handleCreateGoal}
-            onUpdateGoal={handleUpdateGoal}
-            onDeleteGoal={handleDeleteGoal}
-            onCreateAffirmation={handleCreateAffirmation}
-            onUpdateAffirmation={handleUpdateAffirmation}
-            onDeleteAffirmation={handleDeleteAffirmation}
-          />
-        )}
+            {activeTab === 'tasks' && (
+              <TasksGoalsManager
+                tasks={tasks}
+                goals={goals}
+                affirmations={affirmations}
+                shareableAchievements={shareableAchievements}
+                shareEnabled={user.preferences.shareAchievements}
+                onShareAchievement={handleShareAchievement}
+                onCreateTask={handleCreateTask}
+                onUpdateTask={handleUpdateTask}
+                onDeleteTask={handleDeleteTask}
+                onCreateGoal={handleCreateGoal}
+                onUpdateGoal={handleUpdateGoal}
+                onDeleteGoal={handleDeleteGoal}
+                onCreateAffirmation={handleCreateAffirmation}
+                onUpdateAffirmation={handleUpdateAffirmation}
+                onDeleteAffirmation={handleDeleteAffirmation}
+              />
+            )}
 
-        {activeTab === 'journal' && (
-          <JournalCalendarView
-            logs={logs}
-            tasks={tasks}
-            journals={journals}
-            shareEnabled={user.preferences.shareAchievements}
-            initialDate={journalTargetDate}
-            onRequestHistoryRange={handleRequestHistoryRange}
-            onSaveJournal={handleSaveJournal}
-          />
-        )}
+            {activeTab === 'journal' && (
+              <JournalCalendarView
+                logs={logs}
+                tasks={tasks}
+                journals={journals}
+                shareEnabled={user.preferences.shareAchievements}
+                initialDate={journalTargetDate}
+                onRequestHistoryRange={handleRequestHistoryRange}
+                onSaveJournal={handleSaveJournal}
+              />
+            )}
 
-        {activeTab === 'community' && (
-          <CommunityHubView
-            currentUser={user}
-            feed={communityFeed}
-            leaderboard={leaderboard}
-            groups={groups}
-            socialConnections={workspace.socialConnections ?? []}
-            challenges={workspace.challenges ?? []}
-            shareableAchievements={shareableAchievements}
-            onlineCount={onlineCount}
-            hasMoreFeed={Boolean(workspace.communityFeedHasMore)}
-            onLoadMoreFeed={handleLoadMoreFeed}
-            onToggleLike={handleToggleLike}
-            onShareAchievement={handleShareAchievement}
-            onToggleGroupJoin={handleToggleGroupJoin}
-            onCreateGroup={handleCreateGroup}
-            onToggleFollow={handleToggleFollow}
-            onCreateChallenge={handleCreateChallenge}
-            onToggleChallengeJoin={handleToggleChallengeJoin}
-            onContributeChallenge={handleContributeChallenge}
-          />
-        )}
+            {activeTab === 'community' && (
+              <CommunityHubView
+                currentUser={user}
+                feed={communityFeed}
+                leaderboard={leaderboard}
+                groups={groups}
+                socialConnections={workspace.socialConnections ?? []}
+                challenges={workspace.challenges ?? []}
+                shareableAchievements={shareableAchievements}
+                onlineCount={onlineCount}
+                hasMoreFeed={Boolean(workspace.communityFeedHasMore)}
+                onLoadMoreFeed={handleLoadMoreFeed}
+                onToggleLike={handleToggleLike}
+                onShareAchievement={handleShareAchievement}
+                onToggleGroupJoin={handleToggleGroupJoin}
+                onCreateGroup={handleCreateGroup}
+                onToggleFollow={handleToggleFollow}
+                onCreateChallenge={handleCreateChallenge}
+                onToggleChallengeJoin={handleToggleChallengeJoin}
+                onContributeChallenge={handleContributeChallenge}
+              />
+            )}
 
-        {activeTab === 'profile' && (
-          <ProfileCustomizerView
-            user={user}
-            medals={medals}
-            shareableAchievements={shareableAchievements}
-            myFeedbacks={workspace.myFeedbacks ?? []}
-            onFeedbacksUpdated={(feedbacks) =>
-              setWorkspace((prev) => (prev ? { ...prev, myFeedbacks: feedbacks } : prev))
-            }
-            onShareAchievement={handleShareAchievement}
-            onSaveProfile={handleSaveProfile}
-            onAccountDeleted={() => {
-              setStoredToken(null);
-              setWorkspace(null);
-              setActiveTab('today');
-            }}
-          />
-        )}
+            {activeTab === 'profile' && (
+              <ProfileCustomizerView
+                user={user}
+                medals={medals}
+                shareableAchievements={shareableAchievements}
+                myFeedbacks={workspace.myFeedbacks ?? []}
+                onFeedbacksUpdated={(feedbacks) =>
+                  setWorkspace((prev) => (prev ? { ...prev, myFeedbacks: feedbacks } : prev))
+                }
+                onShareAchievement={handleShareAchievement}
+                onSaveProfile={handleSaveProfile}
+                onAccountDeleted={() => {
+                  setStoredToken(null);
+                  setWorkspace(null);
+                  setActiveTab('today');
+                }}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       <OfflineIndicator />

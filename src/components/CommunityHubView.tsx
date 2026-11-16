@@ -416,12 +416,16 @@ export function CommunityHubView({
                     <button
                       type="button"
                       onClick={() => onToggleLike(post.id)}
-                      className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-transform active:scale-95 ${
                         post.likedByMe ? 'border-accent-glow bg-accent-soft text-accent' : 'hover:bg-white/5'
                       }`}
                       style={!post.likedByMe ? { borderColor: 'var(--border-subtle)' } : undefined}
                     >
-                      <Heart className={`h-3.5 w-3.5 ${post.likedByMe ? 'fill-current' : ''}`} />
+                      <Heart
+                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                          post.likedByMe ? 'scale-110 fill-current' : ''
+                        }`}
+                      />
                       Incentivar · <span className="font-mono-tabular">{post.likesCount}</span>
                     </button>
                   </div>
@@ -553,7 +557,7 @@ export function CommunityHubView({
 
                       <div className="flex flex-col items-center px-2 text-center">
                         <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
-                          <Flame className="h-5 w-5" />
+                          <Flame className="flame-flicker h-5 w-5" />
                         </span>
                         <span className="mt-1 font-mono-tabular text-xs font-bold text-accent">
                           {buddy.combinedStreak}d juntos

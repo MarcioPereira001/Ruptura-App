@@ -601,8 +601,8 @@ export function ProfileCustomizerView({
             return (
               <div
                 key={m.code}
-                className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                  unlocked ? 'border-accent-glow bg-accent-soft' : 'opacity-75'
+                className={`flex flex-col justify-between rounded-2xl border p-4 transition-transform duration-200 hover:-translate-y-0.5 ${
+                  unlocked ? 'medal-shine-container border-accent-glow bg-accent-soft' : 'opacity-75'
                 }`}
                 style={!unlocked ? { borderColor: 'var(--border-subtle)' } : undefined}
               >

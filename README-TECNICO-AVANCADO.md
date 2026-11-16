@@ -144,8 +144,9 @@ Aurora-N10/
     └── components/
         ├── AtmosphereBackground.tsx   # Fundo animado em Canvas + gradientes volumétricos (respeita prefers-reduced-motion)
         ├── AuthView.tsx               # Tela de Login / Cadastro instantâneo + vitrine de recursos e manifesto de privacidade
-        ├── Avatar2D3D.tsx             # Renderizador SVG procedural 2D/3D com gradientes, sombras, poses, zoom por parte e escala
+        ├── Avatar2D3D.tsx             # Renderizador SVG procedural 2D/3D com gradientes, sombras, poses, zoom por parte, escala e motionMode
         ├── AvatarBuilderStudio.tsx    # Estúdio visual sem dropdowns (7 abas, VisualPartTile, filtros de estilo e escala 82%–118%)
+        ├── CelebrationOverlay.tsx     # Engine de celebrações animadas (Canvas confetes 60fps + pop-ups de vitórias, medalhas, metas, duplas e grupos)
         ├── CommunityHubView.tsx       # Hub Comunitário (Feed paginado, publicar conquista, curtidas, Ranking Top 20, Grupos e Modal de Perfil)
         ├── JournalCalendarView.tsx    # Diário Estruturado + Íntimo privado, Calendário mensal navegável e Gráfico 21d/30d/90d
         ├── MorningGameArena.tsx       # Arena principal com escalada SVG arrastável (Dia/Semana/Mês), HUD e 6 painéis modais animados
@@ -238,6 +239,10 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
      3. **Central de Feedbacks dos Usuários**: Recebimento em tempo real dos feedbacks enviados pelos usuários na aba Perfil (`POST /api/feedback`), com avaliação por estrelas, filtro por status (`novo`, `lido`, `resolvido`), resposta oficial do Administrador (`PATCH /api/admin/feedbacks/:id`) e disparo automático de notificação em tempo real + Web Push para o autor.
 8. **Blindagem Mobile Avançada — Android & iOS Safari (`index.css`, `usePWAInstall.ts`, `push-sw.js`)**:
    - Prevenção de auto-zoom em inputs no iOS Safari (`font-size: 16px` em `<= 768px`), detecção de iPadOS desktop-UA em `usePWAInstall.ts`, `.safe-top-header` + `.mobile-bottom-dock` com `env(safe-area-inset-top/bottom)`, `renotify: true` em `public/push-sw.js` e orientação contextual para instalação na Tela de Início (iOS 16.4+) para habilitar Web Push nativo.
+9. **Motor Global de Animações, Avatar Vivo & Pop-ups de Celebração (`CelebrationOverlay.tsx`, `Avatar2D3D.tsx`, `MorningGameArena.tsx`, `App.tsx`, `index.css`)**:
+   - **Animações GPU Leves (`index.css`)**: Keyframes baseados exclusivamente em `transform` e `opacity` (`avatarFloat`, `avatarCelebrate`, `avatarClimbHop`, `shadowBreathe`, `auraPulse`, `nodePulseRing`, `medalShineSweep`, `flameFlicker`, `toastProgressShrink`), desativados automaticamente quando `prefers-reduced-motion: reduce` está ativo.
+   - **Avatar em Movimento na Tela (`Avatar2D3D` + `MorningGameArena`)**: Suporte a `motionMode` (`float`, `climb`, `celebrate`). Na Arena da Manhã, ao concluir uma etapa, o Avatar salta (`climb`) e desliza com física `spring` até o próximo marco da trilha ascendente, executando salto comemorativo (`celebrate`) ao atingir o Cume 100%, com anel pulsante (`.node-pulse-ring`) no nó atual.
+   - **Transições Globais & Pop-ups de Conquistas (`CelebrationOverlay.tsx` + `App.tsx`)**: Transições suaves `<AnimatePresence mode="wait">` entre todas as abas (`Hoje`, `Rotina & Metas`, `Diário`, `Comunidade`, `Perfil`) e pop-ups não-bloqueantes em canto com barra regressiva e `<canvas>` leve de confetes para: conclusão de etapa/tarefa, **Dia de Vitória 100%**, **Medalhas desbloqueadas** (com selo de brilho diagonal), **Meta Nível 10 cumprida**, **Marcos de Ofensiva**, **Conquistas em Dupla** (exibindo os 2 avatares lado a lado com chama animada) e **Conquistas em Grupo / Desafios Coletivos** (com avatares da equipe comemorando).
 
 ---
 
