@@ -12,6 +12,7 @@ interface MorningRunnerModalProps {
   goals: GoalLevel10[];
   onClose: () => void;
   onCompleteTask: (taskId: string, minutesFocused: number) => Promise<void>;
+  onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
   onOpenJournal: () => void;
 }
 
@@ -24,6 +25,7 @@ export function MorningRunnerModal({
   goals,
   onClose,
   onCompleteTask,
+  onUpdateTask,
   onOpenJournal,
 }: MorningRunnerModalProps) {
   const activeTasks = useMemo(() => tasks.filter((t) => t.active), [tasks]);
@@ -162,6 +164,46 @@ export function MorningRunnerModal({
         {/* Contextual Book Guidance per S.A.V.E.R. */}
         <div className="mt-5 space-y-4">
           <p className="text-sm leading-relaxed opacity-85">{currentTask.description}</p>
+
+          {currentTask.subtasks && currentTask.subtasks.length > 0 && (
+            <div className="surface-card space-y-2 rounded-2xl p-4">
+              <p className="text-xs font-semibold text-accent uppercase">
+                Subtarefas desta prática ({currentTask.subtasks.filter((s) => s.done).length}/
+                {currentTask.subtasks.length})
+              </p>
+              <div className="space-y-1.5">
+                {currentTask.subtasks.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    disabled={!onUpdateTask}
+                    onClick={async () => {
+                      if (!onUpdateTask) return;
+                      const nextSubs = currentTask.subtasks.map((s) =>
+                        s.id === sub.id ? { ...s, done: !s.done } : s
+                      );
+                      await onUpdateTask(currentTask.id, { subtasks: nextSubs });
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-xs transition hover:bg-white/5 sm:text-sm"
+                  >
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                        sub.done
+                          ? 'border-transparent bg-[var(--accent)] text-[var(--accent-contrast)]'
+                          : 'opacity-70'
+                      }`}
+                      style={!sub.done ? { borderColor: 'var(--border-strong)' } : undefined}
+                    >
+                      {sub.done && <Check className="h-3 w-3 stroke-[3]" />}
+                    </span>
+                    <span className={sub.done ? 'line-through opacity-60' : 'opacity-90'}>
+                      {sub.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {currentTask.saverType === 'SILENCE' && (
             <div className="surface-card flex items-center gap-4 rounded-2xl p-4">

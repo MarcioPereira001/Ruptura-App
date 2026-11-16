@@ -84,7 +84,11 @@ initDatabase();
 function resolveVapidConfig(): { publicKey: string; privateKey: string; subject: string } {
   const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
   const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
-  const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:suporte@auroranivel10.app';
+  const rawSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:auroran10miracle@gmail.com';
+  const subject =
+    rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
+      ? rawSubject
+      : `mailto:${rawSubject}`;
 
   if (envPublic && envPrivate) {
     return { publicKey: envPublic, privateKey: envPrivate, subject };
@@ -262,7 +266,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   }
 }
 
-function recomputeUserConsistencyStats(userId: string): void {
+function recomputeUserConsistencyStats(userId: string, referenceDate?: string): void {
   const completedRows = db
     .prepare('SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1 ORDER BY log_date DESC')
     .all(userId) as Array<{ log_date: string }>;
@@ -270,15 +274,20 @@ function recomputeUserConsistencyStats(userId: string): void {
   const completedSet = new Set(completedRows.map((r) => r.log_date));
   const totalCompletedDays = completedSet.size;
 
-  const today = getLocalIsoDate(new Date());
-  const yesterdayDt = new Date();
+  const validRef =
+    typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)
+      ? referenceDate
+      : getLocalIsoDate(new Date());
+  const anchorDate = new Date(`${validRef}T12:00:00`);
+  const today = getLocalIsoDate(anchorDate);
+  const yesterdayDt = new Date(anchorDate);
   yesterdayDt.setDate(yesterdayDt.getDate() - 1);
   const yesterday = getLocalIsoDate(yesterdayDt);
 
   let streak = 0;
   let cursor: Date | null = null;
   if (completedSet.has(today)) {
-    cursor = new Date();
+    cursor = new Date(anchorDate);
   } else if (completedSet.has(yesterday)) {
     cursor = yesterdayDt;
   }
@@ -382,14 +391,37 @@ function awardMedalsAndNotify(userId: string, allowAutoShare: boolean): string[]
   return newMedals;
 }
 
-// Health check
-app.get('/api/health', (_req, res) => {
-  res.json({
+// Health check & Cron-Job Keep-Alive endpoints (prevents Render free/MVP spin-down)
+function handleKeepAlive(_req: Request, res: Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
+  let sqliteOk = false;
+  try {
+    const row = db.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
+    sqliteOk = row?.ok === 1;
+  } catch {
+    sqliteOk = false;
+  }
+
+  res.status(200).json({
     status: 'ok',
+    alive: true,
     service: 'aurora-nivel-10',
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.floor(process.uptime()),
+    memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
+    sqliteOk,
     onlineClients: wss.clients.size,
     supabaseConfigured: isSupabaseConfigured(),
   });
+}
+
+app.get(['/api/health', '/api/cron/keep-alive', '/api/ping'], handleKeepAlive);
+app.head(['/api/health', '/api/cron/keep-alive', '/api/ping'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.status(200).end();
 });
 
 function buildFullWorkspace(userId: string) {
@@ -1157,7 +1189,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
   );
 
   db.prepare('UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?').run(xpDelta, userId);
-  recomputeUserConsistencyStats(userId);
+  recomputeUserConsistencyStats(userId, targetDate);
 
   const newMedals = awardMedalsAndNotify(userId, false);
   broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
@@ -1391,7 +1423,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     );
   }
 
-  recomputeUserConsistencyStats(userId);
+  recomputeUserConsistencyStats(userId, targetDate);
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
   const user = mapUserRow(userRow);
 

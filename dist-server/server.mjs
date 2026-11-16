@@ -96,14 +96,29 @@ import path from "node:path";
 var DEFAULT_AVATAR = {
   gender: "male",
   bodyType: "athletic",
+  avatarScale: 1,
   skinTone: "#F5D0B5",
+  faceShape: "round",
+  eyeStyle: "sparkle",
+  eyeColor: "#1E293B",
+  eyebrowStyle: "soft",
+  noseStyle: "button",
+  earStyle: "round",
+  mouthStyle: "smile",
+  expressionLines: "blush",
   hairStyle: "short",
   hairColor: "#1E293B",
   facialHair: "none",
   expression: "radiant",
   outfit: "executive",
   outfitColor: "#D97706",
+  pantsColor: "#1E293B",
+  shoeStyle: "sneakers",
+  shoeColor: "#D97706",
   accessory: "watch",
+  accessoryColor: "#F59E0B",
+  accessory2: "none",
+  accessory2Color: "#38BDF8",
   aura: "dawn"
 };
 var DEFAULT_PREFERENCES = {
@@ -121,7 +136,8 @@ var DEFAULT_PREFERENCES = {
   wakeUpTarget: "05:30",
   reminderEnabled: true,
   reminderTime: "05:35",
-  shareAchievements: true
+  shareAchievements: true,
+  avatarSetupDone: true
 };
 var MEDAL_CATALOG = [
   {
@@ -714,6 +730,17 @@ if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 var DB_PATH = path.join(DATA_DIR, "miracle.db");
+if (!fs.existsSync(DB_PATH) || fs.statSync(DB_PATH).size === 0) {
+  for (const suffix of ["-wal", "-shm"]) {
+    const sidecar = `${DB_PATH}${suffix}`;
+    if (fs.existsSync(sidecar)) {
+      try {
+        fs.unlinkSync(sidecar);
+      } catch {
+      }
+    }
+  }
+}
 var db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
@@ -1856,6 +1883,41 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
         (/* @__PURE__ */ new Date()).toISOString()
       );
     }
+    if (Array.isArray(hydrated.pushSubscriptions)) {
+      const subEndpoints = new Set(hydrated.pushSubscriptions.map((ps) => ps.endpoint));
+      const existingSubs = db.prepare("SELECT endpoint FROM push_subscriptions WHERE user_id = ?").all(hydrated.uid);
+      for (const es of existingSubs) {
+        if (!subEndpoints.has(es.endpoint)) {
+          db.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").run(
+            hydrated.uid,
+            es.endpoint
+          );
+        }
+      }
+      for (const ps of hydrated.pushSubscriptions) {
+        db.prepare(`
+          INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(endpoint) DO UPDATE SET
+            user_id = excluded.user_id,
+            p256dh = excluded.p256dh,
+            auth = excluded.auth,
+            timezone_offset_minutes = excluded.timezone_offset_minutes,
+            last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
+            updated_at = excluded.updated_at
+        `).run(
+          ps.id,
+          hydrated.uid,
+          ps.endpoint,
+          ps.p256dh,
+          ps.auth,
+          ps.timezoneOffsetMinutes,
+          ps.lastSentDate,
+          ps.createdAt,
+          ps.updatedAt
+        );
+      }
+    }
   });
   tx();
 }
@@ -1932,6 +1994,33 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         db.prepare(
           "INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)"
         ).run(m.userId, m.code, m.unlockedAt);
+      }
+    }
+    if (Array.isArray(snapshot.pushSubscriptions)) {
+      for (const ps of snapshot.pushSubscriptions) {
+        if (loadedProfileIds.has(ps.userId)) {
+          db.prepare(`
+            INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET
+              user_id = excluded.user_id,
+              p256dh = excluded.p256dh,
+              auth = excluded.auth,
+              timezone_offset_minutes = excluded.timezone_offset_minutes,
+              last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
+              updated_at = excluded.updated_at
+          `).run(
+            ps.id,
+            ps.userId,
+            ps.endpoint,
+            ps.p256dh,
+            ps.auth,
+            ps.timezoneOffsetMinutes,
+            ps.lastSentDate,
+            ps.createdAt,
+            ps.updatedAt
+          );
+        }
       }
     }
     const fetchedPostIds = /* @__PURE__ */ new Set();
@@ -2224,7 +2313,8 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       { data: logs },
       { data: journals },
       { data: medals },
-      { data: memberships }
+      { data: memberships },
+      { data: pushSubs }
     ] = await Promise.all([
       admin.from("profiles").select("*").eq("id", uid).maybeSingle(),
       admin.from("goals_level10").select("*").eq("user_id", uid),
@@ -2233,7 +2323,8 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       admin.from("daily_logs").select("*").eq("user_id", uid),
       admin.from("journal_entries").select("*").eq("user_id", uid),
       admin.from("user_medals").select("medal_code, unlocked_at").eq("user_id", uid),
-      admin.from("group_members").select("group_id").eq("user_id", uid)
+      admin.from("group_members").select("group_id").eq("user_id", uid),
+      admin.from("push_subscriptions").select("*").eq("user_id", uid)
     ]);
     if (profileErr) {
       console.error("[SupabaseSync] Erro ao hidratar perfil:", profileErr.message);
@@ -2340,7 +2431,18 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
         code: String(m.medal_code),
         unlockedAt: String(m.unlocked_at)
       })),
-      groupIds: (memberships || []).map((g) => String(g.group_id))
+      groupIds: (memberships || []).map((g) => String(g.group_id)),
+      pushSubscriptions: (pushSubs || []).map((ps) => ({
+        id: String(ps.id),
+        userId: uid,
+        endpoint: String(ps.endpoint),
+        p256dh: String(ps.p256dh),
+        auth: String(ps.auth),
+        timezoneOffsetMinutes: Number(ps.timezone_offset_minutes ?? 180),
+        lastSentDate: ps.last_sent_date ? String(ps.last_sent_date) : null,
+        createdAt: String(ps.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+        updatedAt: String(ps.updated_at || (/* @__PURE__ */ new Date()).toISOString())
+      }))
     };
   } catch (err) {
     console.error("[SupabaseSync] Exce\xE7\xE3o ao hidratar workspace:", err);
@@ -2380,14 +2482,16 @@ async function fetchCommunitySnapshotFromSupabase() {
       { data: profileRows, error: profErr },
       { data: groupRows, error: grpErr },
       { data: memberRows },
-      { data: postRows, error: postErr }
+      { data: postRows, error: postErr },
+      { data: pushSubRows }
     ] = await Promise.all([
       admin.from("profiles").select(
         "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
       ).order("xp", { ascending: false }).limit(60),
       admin.from("accountability_groups").select("id, name, focus_area, description, wake_up_window"),
       admin.from("group_members").select("group_id, user_id, joined_at"),
-      admin.from("community_posts").select("id, user_id, post_type, title, message, badge_label, created_at").order("created_at", { ascending: false }).limit(50)
+      admin.from("community_posts").select("id, user_id, post_type, title, message, badge_label, created_at").order("created_at", { ascending: false }).limit(50),
+      admin.from("push_subscriptions").select("*")
     ]);
     if (profErr || grpErr || postErr) {
       console.error(
@@ -2401,7 +2505,8 @@ async function fetchCommunitySnapshotFromSupabase() {
       /* @__PURE__ */ new Set([
         ...(profileRows || []).map((p) => String(p.id)),
         ...(postRows || []).map((p) => String(p.user_id)),
-        ...(memberRows || []).map((m) => String(m.user_id))
+        ...(memberRows || []).map((m) => String(m.user_id)),
+        ...(pushSubRows || []).map((ps) => String(ps.user_id))
       ])
     );
     const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
@@ -2468,6 +2573,17 @@ async function fetchCommunitySnapshotFromSupabase() {
         userId: String(m.user_id),
         code: String(m.medal_code),
         unlockedAt: String(m.unlocked_at)
+      })),
+      pushSubscriptions: (pushSubRows || []).map((ps) => ({
+        id: String(ps.id),
+        userId: String(ps.user_id),
+        endpoint: String(ps.endpoint),
+        p256dh: String(ps.p256dh),
+        auth: String(ps.auth),
+        timezoneOffsetMinutes: Number(ps.timezone_offset_minutes ?? 180),
+        lastSentDate: ps.last_sent_date ? String(ps.last_sent_date) : null,
+        createdAt: String(ps.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+        updatedAt: String(ps.updated_at || (/* @__PURE__ */ new Date()).toISOString())
       })),
       fetchedFullPostList: (postRows || []).length < 50
     };
@@ -2587,6 +2703,14 @@ async function fetchPublicProfileSnapshotFromSupabase(userId) {
   }
 }
 async function executeUpsert(client, table, payload, onConflict) {
+  if (table === "profiles" && typeof payload.id === "string" && (!payload.username || !payload.email || !payload.full_name)) {
+    const { id, ...updateFields } = payload;
+    const updRes = await client.from("profiles").update(updateFields).eq("id", id);
+    if (updRes.error) {
+      return { ok: false, errorMessage: updRes.error.message };
+    }
+    return { ok: true };
+  }
   const res = onConflict ? await client.from(table).upsert(payload, { onConflict }) : await client.from(table).upsert(payload);
   if (res.error && table === "journal_entries") {
     const {
@@ -2806,7 +2930,8 @@ initDatabase();
 function resolveVapidConfig() {
   const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
   const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
-  const subject = process.env.VAPID_SUBJECT?.trim() || "mailto:suporte@auroranivel10.app";
+  const rawSubject = process.env.VAPID_SUBJECT?.trim() || "mailto:auroran10miracle@gmail.com";
+  const subject = rawSubject.startsWith("mailto:") || rawSubject.startsWith("https://") ? rawSubject : `mailto:${rawSubject}`;
   if (envPublic && envPrivate) {
     return { publicKey: envPublic, privateKey: envPrivate, subject };
   }
@@ -2961,18 +3086,20 @@ async function requireAuth(req, res, next) {
     res.status(500).json({ error: "Erro ao validar sess\xE3o." });
   }
 }
-function recomputeUserConsistencyStats(userId) {
+function recomputeUserConsistencyStats(userId, referenceDate) {
   const completedRows = db.prepare("SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1 ORDER BY log_date DESC").all(userId);
   const completedSet = new Set(completedRows.map((r) => r.log_date));
   const totalCompletedDays = completedSet.size;
-  const today = getLocalIsoDate(/* @__PURE__ */ new Date());
-  const yesterdayDt = /* @__PURE__ */ new Date();
+  const validRef = typeof referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate) ? referenceDate : getLocalIsoDate(/* @__PURE__ */ new Date());
+  const anchorDate = /* @__PURE__ */ new Date(`${validRef}T12:00:00`);
+  const today = getLocalIsoDate(anchorDate);
+  const yesterdayDt = new Date(anchorDate);
   yesterdayDt.setDate(yesterdayDt.getDate() - 1);
   const yesterday = getLocalIsoDate(yesterdayDt);
   let streak = 0;
   let cursor = null;
   if (completedSet.has(today)) {
-    cursor = /* @__PURE__ */ new Date();
+    cursor = new Date(anchorDate);
   } else if (completedSet.has(yesterday)) {
     cursor = yesterdayDt;
   }
@@ -3056,13 +3183,33 @@ function awardMedalsAndNotify(userId, allowAutoShare) {
   }
   return newMedals;
 }
-app.get("/api/health", (_req, res) => {
-  res.json({
+function handleKeepAlive(_req, res) {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  let sqliteOk = false;
+  try {
+    const row = db.prepare("SELECT 1 as ok").get();
+    sqliteOk = row?.ok === 1;
+  } catch {
+    sqliteOk = false;
+  }
+  res.status(200).json({
     status: "ok",
+    alive: true,
     service: "aurora-nivel-10",
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    uptimeSeconds: Math.floor(process.uptime()),
+    memoryRssMb: Math.round(process.memoryUsage().rss / 1024 / 1024 * 10) / 10,
+    sqliteOk,
     onlineClients: wss.clients.size,
     supabaseConfigured: isSupabaseConfigured()
   });
+}
+app.get(["/api/health", "/api/cron/keep-alive", "/api/ping"], handleKeepAlive);
+app.head(["/api/health", "/api/cron/keep-alive", "/api/ping"], (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.status(200).end();
 });
 function buildFullWorkspace(userId) {
   const workspace = getUserWorkspace(userId);
@@ -3131,6 +3278,7 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       return;
     }
     const defaultBio = "Em jornada no Desafio de 30 Dias \xB7 O Milagre da Manh\xE3.";
+    const initialPreferences = { ...DEFAULT_PREFERENCES, avatarSetupDone: false };
     const sbResult = await syncRegisterToSupabase({
       email: cleanEmail,
       password,
@@ -3138,7 +3286,7 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       fullName: cleanName,
       bio: defaultBio,
       avatar: DEFAULT_AVATAR,
-      preferences: DEFAULT_PREFERENCES
+      preferences: initialPreferences
     });
     if (isSupabaseConfigured() && !sbResult.uid && sbResult.error) {
       res.status(409).json({ error: "N\xE3o foi poss\xEDvel criar usu\xE1rio no Supabase: " + sbResult.error });
@@ -3158,7 +3306,7 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       cleanName,
       defaultBio,
       JSON.stringify(DEFAULT_AVATAR),
-      JSON.stringify(DEFAULT_PREFERENCES),
+      JSON.stringify(initialPreferences),
       nowIso
     );
     const starter = createUserStarterData(userId);
@@ -3254,7 +3402,7 @@ app.get("/api/history/range", requireAuth, async (req, res) => {
   const rangeData = getUserHistoryRange(userId, start, end);
   res.json(rangeData);
 });
-app.patch("/api/profile", requireAuth, (req, res) => {
+app.patch("/api/profile", requireAuth, async (req, res) => {
   const userId = req.userId;
   const row = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   if (!row) {
@@ -3274,13 +3422,16 @@ app.patch("/api/profile", requireAuth, (req, res) => {
     JSON.stringify(nextPrefs),
     userId
   );
-  void syncRecordToSupabase("profiles", {
+  await syncRecordToSupabase("profiles", {
     id: userId,
+    username: current.username,
+    email: current.email,
     full_name: nextFullName,
     bio: nextBio,
     avatar_config: nextAvatar,
     preferences: nextPrefs,
-    share_achievements: nextPrefs.shareAchievements
+    share_achievements: nextPrefs.shareAchievements,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
   });
   const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const updatedUser = mapUserRow(updatedRow);
@@ -3696,7 +3847,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     targetDate
   );
   db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
-  recomputeUserConsistencyStats(userId);
+  recomputeUserConsistencyStats(userId, targetDate);
   const newMedals = awardMedalsAndNotify(userId, false);
   broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
   const wakeSteps = JSON.parse(String(logRow.wake_steps_json || "[]"));
@@ -3884,7 +4035,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
       "user_id,log_date"
     );
   }
-  recomputeUserConsistencyStats(userId);
+  recomputeUserConsistencyStats(userId, targetDate);
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const user = mapUserRow(userRow);
   if (sharedToFeed && user.preferences.shareAchievements) {

@@ -71,6 +71,7 @@ interface MorningGameArenaProps {
   onOpenJournal: (date?: string) => void;
   onOpenTasksTab: () => void;
   onShareAchievement: (achievementKey: string) => Promise<void>;
+  onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
 }
 
 interface ArenaNode {
@@ -103,6 +104,7 @@ export function MorningGameArena({
   onOpenJournal,
   onOpenTasksTab,
   onShareAchievement,
+  onUpdateTask,
 }: MorningGameArenaProps) {
   const today = getLocalIsoDate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -1441,6 +1443,48 @@ export function MorningGameArena({
                               <p className="mt-1 text-xs opacity-75">{task.description}</p>
                             </div>
                           </button>
+
+                          {task.subtasks && task.subtasks.length > 0 && (
+                            <div
+                              className="mt-2.5 space-y-1.5 border-t pt-2.5 pl-9"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              {task.subtasks.map((sub) => (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  disabled={!onUpdateTask || busyKey === `sub-${sub.id}`}
+                                  onClick={async () => {
+                                    if (!onUpdateTask) return;
+                                    setBusyKey(`sub-${sub.id}`);
+                                    try {
+                                      const nextSubs = task.subtasks.map((s) =>
+                                        s.id === sub.id ? { ...s, done: !s.done } : s
+                                      );
+                                      await onUpdateTask(task.id, { subtasks: nextSubs });
+                                    } finally {
+                                      setBusyKey(null);
+                                    }
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs transition hover:bg-white/5"
+                                >
+                                  <span
+                                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                      sub.done
+                                        ? 'border-transparent bg-[var(--accent)] text-[var(--accent-contrast)]'
+                                        : 'opacity-70'
+                                    }`}
+                                    style={!sub.done ? { borderColor: 'var(--border-strong)' } : undefined}
+                                  >
+                                    {sub.done && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                                  </span>
+                                  <span className={sub.done ? 'line-through opacity-60' : 'opacity-90'}>
+                                    {sub.label}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           {shareItem && user.preferences.shareAchievements && (
                             <div

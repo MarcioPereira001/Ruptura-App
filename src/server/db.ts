@@ -43,6 +43,18 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 const DB_PATH = path.join(DATA_DIR, 'miracle.db');
+if (!fs.existsSync(DB_PATH) || fs.statSync(DB_PATH).size === 0) {
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${DB_PATH}${suffix}`;
+    if (fs.existsSync(sidecar)) {
+      try {
+        fs.unlinkSync(sidecar);
+      } catch {
+        // Ignore orphan WAL/SHM cleanup error
+      }
+    }
+  }
+}
 export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
@@ -1370,6 +1382,44 @@ export function upsertHydratedUserFromSupabase(
         new Date().toISOString()
       );
     }
+
+    if (Array.isArray(hydrated.pushSubscriptions)) {
+      const subEndpoints = new Set(hydrated.pushSubscriptions.map((ps) => ps.endpoint));
+      const existingSubs = db
+        .prepare('SELECT endpoint FROM push_subscriptions WHERE user_id = ?')
+        .all(hydrated.uid) as Array<{ endpoint: string }>;
+      for (const es of existingSubs) {
+        if (!subEndpoints.has(es.endpoint)) {
+          db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(
+            hydrated.uid,
+            es.endpoint
+          );
+        }
+      }
+      for (const ps of hydrated.pushSubscriptions) {
+        db.prepare(`
+          INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(endpoint) DO UPDATE SET
+            user_id = excluded.user_id,
+            p256dh = excluded.p256dh,
+            auth = excluded.auth,
+            timezone_offset_minutes = excluded.timezone_offset_minutes,
+            last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
+            updated_at = excluded.updated_at
+        `).run(
+          ps.id,
+          hydrated.uid,
+          ps.endpoint,
+          ps.p256dh,
+          ps.auth,
+          ps.timezoneOffsetMinutes,
+          ps.lastSentDate,
+          ps.createdAt,
+          ps.updatedAt
+        );
+      }
+    }
   });
 
   tx();
@@ -1458,6 +1508,35 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
         db.prepare(
           'INSERT OR IGNORE INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)'
         ).run(m.userId, m.code, m.unlockedAt);
+      }
+    }
+
+    // Reconcile push_subscriptions for fetched Supabase users so background scheduler survives stateless restarts
+    if (Array.isArray(snapshot.pushSubscriptions)) {
+      for (const ps of snapshot.pushSubscriptions) {
+        if (loadedProfileIds.has(ps.userId)) {
+          db.prepare(`
+            INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET
+              user_id = excluded.user_id,
+              p256dh = excluded.p256dh,
+              auth = excluded.auth,
+              timezone_offset_minutes = excluded.timezone_offset_minutes,
+              last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
+              updated_at = excluded.updated_at
+          `).run(
+            ps.id,
+            ps.userId,
+            ps.endpoint,
+            ps.p256dh,
+            ps.auth,
+            ps.timezoneOffsetMinutes,
+            ps.lastSentDate,
+            ps.createdAt,
+            ps.updatedAt
+          );
+        }
       }
     }
 

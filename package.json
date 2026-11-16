@@ -9,7 +9,8 @@
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/utils/miracleRules.test.ts src/server/serverUtils.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -21,7 +22,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "better-sqlite3": "^13.2.0",
     "dotenv": "^17.2.3",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",

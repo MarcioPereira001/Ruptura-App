@@ -19,6 +19,18 @@ const MAX_SYNC_RETRIES = 3;
 const MAX_RETRY_QUEUE_SIZE = 200;
 let activeRetryQueueCount = 0;
 
+export interface HydratedPushSubscription {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezoneOffsetMinutes: number;
+  lastSentDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface HydratedSupabaseUser {
   uid: string;
   email: string;
@@ -41,6 +53,7 @@ export interface HydratedSupabaseUser {
   journals: JournalEntry[];
   medalCodes: Array<{ code: string; unlockedAt: string }>;
   groupIds: string[];
+  pushSubscriptions: HydratedPushSubscription[];
 }
 
 export interface CommunitySupabaseSnapshot {
@@ -91,6 +104,7 @@ export interface CommunitySupabaseSnapshot {
     code: string;
     unlockedAt: string;
   }>;
+  pushSubscriptions: HydratedPushSubscription[];
   fetchedFullPostList: boolean;
 }
 
@@ -246,6 +260,7 @@ export async function fetchFullUserWorkspaceFromSupabase(
       { data: journals },
       { data: medals },
       { data: memberships },
+      { data: pushSubs },
     ] = await Promise.all([
       admin.from('profiles').select('*').eq('id', uid).maybeSingle(),
       admin.from('goals_level10').select('*').eq('user_id', uid),
@@ -255,6 +270,7 @@ export async function fetchFullUserWorkspaceFromSupabase(
       admin.from('journal_entries').select('*').eq('user_id', uid),
       admin.from('user_medals').select('medal_code, unlocked_at').eq('user_id', uid),
       admin.from('group_members').select('group_id').eq('user_id', uid),
+      admin.from('push_subscriptions').select('*').eq('user_id', uid),
     ]);
 
     if (profileErr) {
@@ -366,6 +382,17 @@ export async function fetchFullUserWorkspaceFromSupabase(
         unlockedAt: String(m.unlocked_at),
       })),
       groupIds: (memberships || []).map((g) => String(g.group_id)),
+      pushSubscriptions: (pushSubs || []).map((ps) => ({
+        id: String(ps.id),
+        userId: uid,
+        endpoint: String(ps.endpoint),
+        p256dh: String(ps.p256dh),
+        auth: String(ps.auth),
+        timezoneOffsetMinutes: Number(ps.timezone_offset_minutes ?? 180),
+        lastSentDate: ps.last_sent_date ? String(ps.last_sent_date) : null,
+        createdAt: String(ps.created_at || new Date().toISOString()),
+        updatedAt: String(ps.updated_at || new Date().toISOString()),
+      })),
     };
   } catch (err) {
     console.error('[SupabaseSync] Exceção ao hidratar workspace:', err);
@@ -425,6 +452,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: groupRows, error: grpErr },
       { data: memberRows },
       { data: postRows, error: postErr },
+      { data: pushSubRows },
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -440,6 +468,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         .select('id, user_id, post_type, title, message, badge_label, created_at')
         .order('created_at', { ascending: false })
         .limit(50),
+      admin.from('push_subscriptions').select('*'),
     ]);
 
     if (profErr || grpErr || postErr) {
@@ -456,6 +485,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         ...(profileRows || []).map((p) => String(p.id)),
         ...(postRows || []).map((p) => String(p.user_id)),
         ...(memberRows || []).map((m) => String(m.user_id)),
+        ...(pushSubRows || []).map((ps) => String(ps.user_id)),
       ])
     );
 
@@ -471,7 +501,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
     ]);
 
-    // Ensure post authors or group members missing from top-60 XP profiles are also fetched
+    // Ensure post authors, group members, or push subscribers missing from top-60 XP profiles are also fetched
     const loadedProfileSet = new Set((profileRows || []).map((p) => String(p.id)));
     const missingProfileIds = profileIds.filter((id) => !loadedProfileSet.has(id) && isValidUuid(id));
     let extraProfiles: Array<Record<string, unknown>> = [];
@@ -537,6 +567,17 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         userId: String(m.user_id),
         code: String(m.medal_code),
         unlockedAt: String(m.unlocked_at),
+      })),
+      pushSubscriptions: (pushSubRows || []).map((ps) => ({
+        id: String(ps.id),
+        userId: String(ps.user_id),
+        endpoint: String(ps.endpoint),
+        p256dh: String(ps.p256dh),
+        auth: String(ps.auth),
+        timezoneOffsetMinutes: Number(ps.timezone_offset_minutes ?? 180),
+        lastSentDate: ps.last_sent_date ? String(ps.last_sent_date) : null,
+        createdAt: String(ps.created_at || new Date().toISOString()),
+        updatedAt: String(ps.updated_at || new Date().toISOString()),
       })),
       fetchedFullPostList: (postRows || []).length < 50,
     };

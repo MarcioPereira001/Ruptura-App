@@ -1,6 +1,6 @@
 -- ============================================================================
 -- AURORA NÍVEL 10 — SCHEMA COMPLETO IDEMPOTENTE SUPABASE
--- PostgreSQL + Auth Trigger + RLS + Segurança de E-mail + RPC + Realtime
+-- PostgreSQL + Auth Trigger + RLS (InitPlan Optimized) + Segurança de E-mail + RPC + Realtime
 -- Baseado em "O Milagre da Manhã" (Hal Elrod)
 -- ============================================================================
 
@@ -41,7 +41,8 @@ create table if not exists public.goals_level10 (
   target_date date,
   progress_pct integer not null default 0 check (progress_pct between 0 and 100),
   status text not null default 'active' check (status in ('active','achieved')),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
 -- 3. Tarefas Matinais (6 Salvadores de Vida + Tarefas Personalizadas)
@@ -65,7 +66,8 @@ create table if not exists public.morning_tasks (
   sort_order integer not null default 1,
   is_default_book_task boolean not null default false,
   active boolean not null default true,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
 -- 4. Afirmações Estruturadas (5 Passos de Hal Elrod)
@@ -79,7 +81,8 @@ create table if not exists public.affirmations (
   what_i_commit_to_do text not null,
   inspiring_quote text not null default '',
   active boolean not null default true,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
 -- 5. Registro Diário de Progresso & NMA (100% Individual)
@@ -193,6 +196,7 @@ create table if not exists public.group_members (
 create index if not exists idx_profiles_xp_desc on public.profiles (xp desc);
 create index if not exists idx_goals_user on public.goals_level10 (user_id);
 create index if not exists idx_tasks_user_sort on public.morning_tasks (user_id, sort_order);
+create index if not exists idx_morning_tasks_goal_id on public.morning_tasks (goal_id);
 create index if not exists idx_affirmations_user on public.affirmations (user_id);
 create index if not exists idx_daily_logs_user_date on public.daily_logs (user_id, log_date desc);
 create index if not exists idx_journal_user_date on public.journal_entries (user_id, entry_date desc);
@@ -208,6 +212,7 @@ create index if not exists idx_push_subs_user on public.push_subscriptions (user
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -220,6 +225,21 @@ create trigger trg_profiles_updated_at
   before update on public.profiles
   for each row execute function public.set_updated_at();
 
+drop trigger if exists trg_goals_updated_at on public.goals_level10;
+create trigger trg_goals_updated_at
+  before update on public.goals_level10
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_tasks_updated_at on public.morning_tasks;
+create trigger trg_tasks_updated_at
+  before update on public.morning_tasks
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_affirmations_updated_at on public.affirmations;
+create trigger trg_affirmations_updated_at
+  before update on public.affirmations
+  for each row execute function public.set_updated_at();
+
 drop trigger if exists trg_daily_logs_updated_at on public.daily_logs;
 create trigger trg_daily_logs_updated_at
   before update on public.daily_logs
@@ -228,6 +248,11 @@ create trigger trg_daily_logs_updated_at
 drop trigger if exists trg_journal_entries_updated_at on public.journal_entries;
 create trigger trg_journal_entries_updated_at
   before update on public.journal_entries
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_push_subs_updated_at on public.push_subscriptions;
+create trigger trg_push_subs_updated_at
+  before update on public.push_subscriptions
   for each row execute function public.set_updated_at();
 
 create or replace function public.sync_post_likes_count()
@@ -269,7 +294,7 @@ declare
 begin
   v_username := coalesce(
     nullif(trim(new.raw_user_meta_data->>'username'), ''),
-    split_part(coalesce(new.email, new.id::text), '@', 1)
+    split_part(coalesce(new.email, new.id::text), '@', 1) || '_' || substr(new.id::text, 1, 6)
   );
   v_full_name := coalesce(
     nullif(trim(new.raw_user_meta_data->>'full_name'), ''),
@@ -277,7 +302,7 @@ begin
   );
 
   insert into public.profiles (id, username, email, full_name)
-  values (new.id, v_username, coalesce(new.email, new.id::text || '@local.app'), v_full_name)
+  values (new.id, lower(v_username), lower(coalesce(new.email, new.id::text || '@local.app')), v_full_name)
   on conflict (id) do nothing;
 
   return new;
@@ -292,7 +317,8 @@ create trigger on_auth_user_created
 -- ============================================================================
 -- VIEW PÚBLICA SEGURA & PROTEÇÃO DA COLUNA EMAIL
 -- ============================================================================
-create or replace view public.public_profiles as
+create or replace view public.public_profiles
+with (security_invoker = true) as
 select
   id,
   username,
@@ -323,44 +349,51 @@ grant select (
 -- RPC ATÔMICA DE CURTIDA ("Incentivar")
 -- ============================================================================
 create or replace function public.toggle_post_like(p_post_id uuid)
-returns table (liked boolean, likes_count integer)
+returns table (post_id uuid, likes_count integer, liked_by_me boolean)
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 declare
-  v_uid uuid := auth.uid();
+  v_uid uuid := (select auth.uid());
   v_exists boolean;
 begin
   if v_uid is null then
     raise exception 'Usuário não autenticado';
   end if;
 
-  select exists(
-    select 1 from public.post_likes where post_id = p_post_id and user_id = v_uid
+  select exists (
+    select 1 from public.post_likes pl
+    where pl.post_id = p_post_id and pl.user_id = v_uid
   ) into v_exists;
 
   if v_exists then
-    delete from public.post_likes where post_id = p_post_id and user_id = v_uid;
-    liked := false;
+    delete from public.post_likes pl
+    where pl.post_id = p_post_id and pl.user_id = v_uid;
   else
-    insert into public.post_likes (post_id, user_id) values (p_post_id, v_uid)
+    insert into public.post_likes (post_id, user_id)
+    values (p_post_id, v_uid)
     on conflict do nothing;
-    liked := true;
   end if;
 
-  select cp.likes_count into likes_count
+  return query
+  select
+    cp.id,
+    cp.likes_count,
+    not v_exists
   from public.community_posts cp
   where cp.id = p_post_id;
-
-  return next;
 end;
 $$;
 
-grant execute on function public.toggle_post_like(uuid) to authenticated;
+revoke all on function public.handle_new_auth_user() from public, anon, authenticated;
+revoke all on function public.sync_post_likes_count() from public, anon, authenticated;
+revoke all on function public.set_updated_at() from public, anon, authenticated;
+revoke all on function public.toggle_post_like(uuid) from public, anon;
+grant execute on function public.toggle_post_like(uuid) to authenticated, service_role;
 
 -- ============================================================================
--- ROW LEVEL SECURITY (RLS) — IDEMPOTENTE
+-- ROW LEVEL SECURITY (RLS) — IDEMPOTENTE E OTIMIZADA COM INITPLAN (select auth.uid())
 -- ============================================================================
 alter table public.profiles enable row level security;
 alter table public.goals_level10 enable row level security;
@@ -377,76 +410,121 @@ alter table public.push_subscriptions enable row level security;
 
 drop policy if exists "Tasks: owner only" on public.morning_tasks;
 create policy "Tasks: owner only" on public.morning_tasks
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Goals: owner only" on public.goals_level10;
 create policy "Goals: owner only" on public.goals_level10
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Affirmations: owner only" on public.affirmations;
 create policy "Affirmations: owner only" on public.affirmations
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Daily logs: owner only" on public.daily_logs;
 create policy "Daily logs: owner only" on public.daily_logs
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Journal: owner only" on public.journal_entries;
 create policy "Journal: owner only" on public.journal_entries
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Push subscriptions: owner only" on public.push_subscriptions;
 create policy "Push subscriptions: owner only" on public.push_subscriptions
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Profiles: readable by authenticated" on public.profiles;
 create policy "Profiles: readable by authenticated" on public.profiles
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated
+  using (true);
+
+drop policy if exists "Profiles: self insert" on public.profiles;
+create policy "Profiles: self insert" on public.profiles
+  for insert to authenticated
+  with check ((select auth.uid()) = id);
 
 drop policy if exists "Profiles: self update" on public.profiles;
 create policy "Profiles: self update" on public.profiles
-  for update using (auth.uid() = id) with check (auth.uid() = id);
+  for update to authenticated
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
 
 drop policy if exists "Medals: readable" on public.user_medals;
 create policy "Medals: readable" on public.user_medals
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated
+  using (true);
 
-drop policy if exists "Medals: insert own" on public.user_medals;
-create policy "Medals: insert own" on public.user_medals
-  for insert with check (auth.uid() = user_id);
+drop policy if exists "Medals: self insert" on public.user_medals;
+create policy "Medals: self insert" on public.user_medals
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Feed: readable" on public.community_posts;
 create policy "Feed: readable" on public.community_posts
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated
+  using (true);
 
 drop policy if exists "Feed: insert own when opt-in" on public.community_posts;
 create policy "Feed: insert own when opt-in" on public.community_posts
-  for insert with check (
-    auth.uid() = user_id
+  for insert to authenticated
+  with check (
+    (select auth.uid()) = user_id
     and exists (
-      select 1 from public.profiles p where p.id = auth.uid() and p.share_achievements = true
+      select 1 from public.profiles p
+      where p.id = (select auth.uid()) and p.share_achievements = true
     )
   );
 
+drop policy if exists "Feed: delete own" on public.community_posts;
+create policy "Feed: delete own" on public.community_posts
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
 drop policy if exists "Likes: readable" on public.post_likes;
 create policy "Likes: readable" on public.post_likes
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated
+  using (true);
 
-drop policy if exists "Likes: manage own" on public.post_likes;
-create policy "Likes: manage own" on public.post_likes
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "Likes: insert own" on public.post_likes;
+create policy "Likes: insert own" on public.post_likes
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Likes: delete own" on public.post_likes;
+create policy "Likes: delete own" on public.post_likes
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Groups: readable" on public.accountability_groups;
 create policy "Groups: readable" on public.accountability_groups
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated
+  using (true);
 
 drop policy if exists "Group members: readable" on public.group_members;
 create policy "Group members: readable" on public.group_members
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated
+  using (true);
 
-drop policy if exists "Group members: manage own" on public.group_members;
-create policy "Group members: manage own" on public.group_members
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "Group members: insert own" on public.group_members;
+create policy "Group members: insert own" on public.group_members
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Group members: delete own" on public.group_members;
+create policy "Group members: delete own" on public.group_members
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
 
 -- ============================================================================
 -- REALTIME PUBLICATION + REPLICA IDENTITY FULL (Comunidade + Multi-Dispositivo)

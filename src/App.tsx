@@ -750,6 +750,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
             onShareAchievement={handleShareAchievement}
+            onUpdateTask={handleUpdateTask}
           />
         )}
 
@@ -880,6 +881,7 @@ export default function App() {
         goals={goals}
         onClose={() => setRunnerOpen(false)}
         onCompleteTask={(taskId, mins) => handleToggleTask(taskId, todayIso, mins)}
+        onUpdateTask={handleUpdateTask}
         onOpenJournal={() => openJournalForDate(todayIso)}
       />
     </div>

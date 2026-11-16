@@ -28,4 +28,4 @@ services:
       - key: VAPID_PRIVATE_KEY
         sync: false
       - key: VAPID_SUBJECT
-        value: mailto:suporte@auroranivel10.app
+        value: mailto:auroran10miracle@gmail.com
