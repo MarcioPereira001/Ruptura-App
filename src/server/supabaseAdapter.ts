@@ -53,6 +53,7 @@ export interface HydratedSupabaseUser {
   journals: JournalEntry[];
   medalCodes: Array<{ code: string; unlockedAt: string }>;
   groupIds: string[];
+  followingIds?: string[];
   pushSubscriptions: HydratedPushSubscription[];
 }
 
@@ -75,6 +76,7 @@ export interface CommunitySupabaseSnapshot {
   }>;
   groups: Array<{
     id: string;
+    creatorId?: string | null;
     name: string;
     focusArea: string;
     description: string;
@@ -84,6 +86,30 @@ export interface CommunitySupabaseSnapshot {
     groupId: string;
     userId: string;
     joinedAt: string;
+  }>;
+  follows?: Array<{
+    followerId: string;
+    followingId: string;
+    createdAt: string;
+  }>;
+  challenges?: Array<{
+    id: string;
+    creatorId: string | null;
+    title: string;
+    description: string;
+    challengeType: string;
+    lifeArea: string;
+    targetValue: number;
+    metricLabel: string;
+    targetDate: string;
+    createdAt: string;
+  }>;
+  challengeParticipants?: Array<{
+    challengeId: string;
+    userId: string;
+    contributionValue: number;
+    joinedAt: string;
+    updatedAt: string;
   }>;
   posts: Array<{
     id: string;
@@ -120,6 +146,10 @@ export interface SupabaseRealtimeChange {
     | 'community_posts'
     | 'post_likes'
     | 'group_members'
+    | 'accountability_groups'
+    | 'user_follows'
+    | 'community_challenges'
+    | 'challenge_participants'
     | 'profiles'
     | 'user_medals'
     | 'daily_logs'
@@ -453,6 +483,9 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: memberRows },
       { data: postRows, error: postErr },
       { data: pushSubRows },
+      { data: followRows },
+      { data: challengeRows },
+      { data: challengePartRows },
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -461,7 +494,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         )
         .order('xp', { ascending: false })
         .limit(60),
-      admin.from('accountability_groups').select('id, name, focus_area, description, wake_up_window'),
+      admin.from('accountability_groups').select('id, creator_id, name, focus_area, description, wake_up_window'),
       admin.from('group_members').select('group_id, user_id, joined_at'),
       admin
         .from('community_posts')
@@ -469,6 +502,9 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         .order('created_at', { ascending: false })
         .limit(50),
       admin.from('push_subscriptions').select('*'),
+      admin.from('user_follows').select('follower_id, following_id, created_at'),
+      admin.from('community_challenges').select('*').order('created_at', { ascending: false }),
+      admin.from('challenge_participants').select('*'),
     ]);
 
     if (profErr || grpErr || postErr) {
@@ -486,6 +522,8 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         ...(postRows || []).map((p) => String(p.user_id)),
         ...(memberRows || []).map((m) => String(m.user_id)),
         ...(pushSubRows || []).map((ps) => String(ps.user_id)),
+        ...(followRows || []).flatMap((f) => [String(f.follower_id), String(f.following_id)]),
+        ...(challengePartRows || []).map((cp) => String(cp.user_id)),
       ])
     );
 
@@ -539,6 +577,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       })),
       groups: (groupRows || []).map((g) => ({
         id: String(g.id),
+        creatorId: g.creator_id ? String(g.creator_id) : null,
         name: String(g.name),
         focusArea: String(g.focus_area),
         description: String(g.description),
@@ -548,6 +587,30 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         groupId: String(m.group_id),
         userId: String(m.user_id),
         joinedAt: String(m.joined_at || new Date().toISOString()),
+      })),
+      follows: (followRows || []).map((f) => ({
+        followerId: String(f.follower_id),
+        followingId: String(f.following_id),
+        createdAt: String(f.created_at || new Date().toISOString()),
+      })),
+      challenges: (challengeRows || []).map((c) => ({
+        id: String(c.id),
+        creatorId: c.creator_id ? String(c.creator_id) : null,
+        title: String(c.title),
+        description: String(c.description ?? ''),
+        challengeType: String(c.challenge_type || 'shared_goal'),
+        lifeArea: String(c.life_area || 'MENTALIDADE'),
+        targetValue: Number(c.target_value ?? 30),
+        metricLabel: String(c.metric_label || 'dias'),
+        targetDate: String(c.target_date || ''),
+        createdAt: String(c.created_at || new Date().toISOString()),
+      })),
+      challengeParticipants: (challengePartRows || []).map((cp) => ({
+        challengeId: String(cp.challenge_id),
+        userId: String(cp.user_id),
+        contributionValue: Number(cp.contribution_value ?? 0),
+        joinedAt: String(cp.joined_at || new Date().toISOString()),
+        updatedAt: String(cp.updated_at || new Date().toISOString()),
       })),
       posts: (postRows || []).map((p) => ({
         id: String(p.id),
@@ -796,8 +859,8 @@ export async function syncRecordToSupabase(
   if (
     hasNonUuidKeys(
       payload,
-      ['id', 'user_id', 'post_id', 'group_id'],
-      ['goal_id']
+      ['id', 'user_id', 'post_id', 'group_id', 'follower_id', 'following_id', 'challenge_id'],
+      ['goal_id', 'creator_id']
     )
   ) {
     return;
@@ -830,7 +893,17 @@ export async function deleteRecordFromSupabase(
   const client = getSupabaseAdmin();
   if (!client) return;
 
-  if (hasNonUuidKeys(match, ['id', 'user_id', 'post_id', 'group_id'])) {
+  if (
+    hasNonUuidKeys(match, [
+      'id',
+      'user_id',
+      'post_id',
+      'group_id',
+      'follower_id',
+      'following_id',
+      'challenge_id',
+    ])
+  ) {
     return;
   }
 
@@ -957,6 +1030,10 @@ export function subscribeToSupabaseCommunityRealtime(
     'community_posts',
     'post_likes',
     'group_members',
+    'accountability_groups',
+    'user_follows',
+    'community_challenges',
+    'challenge_participants',
     'profiles',
     'user_medals',
     'daily_logs',

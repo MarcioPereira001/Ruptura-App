@@ -66,82 +66,84 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   return (
     <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-6xl items-center px-3.5 py-6 sm:px-8 sm:py-10">
       <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center lg:gap-x-10 lg:gap-y-6">
-        {/* Editorial Heading + Dual Victory Avatars */}
-        <section className="space-y-5 lg:col-span-6 lg:col-start-1 lg:row-start-1 lg:self-end">
-          <div className="space-y-2.5 text-center sm:text-left">
+        {/* Editorial Heading + Dual Victory Avatars (Minimalist on Mobile: only Title + Avatars) */}
+        <section className="space-y-4 lg:col-span-6 lg:col-start-1 lg:row-start-1 lg:space-y-5 lg:self-end">
+          <div className="space-y-1.5 text-center lg:space-y-2.5 lg:text-left">
             <p className="font-mono-tabular text-[11px] font-medium tracking-[0.16em] text-accent uppercase sm:text-xs">
-              O Milagre da Manhã · Arquitetura Nível 10
+              Aurora Nível 10 · O Milagre da Manhã
             </p>
-            <h1 className="font-display text-3xl font-semibold tracking-tight sm:text-5xl">
+            <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">
               Conquiste sua manhã antes que o mundo acorde.
             </h1>
-            <p className="mx-auto max-w-xl text-sm leading-relaxed opacity-80 sm:mx-0 sm:text-base">
+            <p className="mx-auto hidden max-w-xl text-sm leading-relaxed opacity-80 lg:mx-0 lg:block lg:text-base">
               Um guia diário e diário estruturado baseado nos 6 Salvadores de Vida de Hal Elrod.
               Transforme os próximos 30 dias com consistência mensurável, metas Nível 10 e comunidade em tempo real.
             </p>
           </div>
 
-          <div className="surface-card grid grid-cols-1 gap-4 rounded-2xl p-4 sm:grid-cols-[auto_1fr] sm:items-center sm:gap-5 sm:p-5">
-            <div className="surface-elevated flex flex-col items-center justify-center rounded-2xl px-4 py-3">
-              <div className="flex items-end justify-center gap-2">
-                <Avatar2D3D
-                  config={{
-                    ...DEFAULT_AVATAR,
-                    gender: 'male',
-                    skinTone: '#F5D0B5',
-                    hairStyle: 'short',
-                    hairColor: '#3B2314',
-                    facialHair: 'none',
-                    outfit: 'athlete',
-                    outfitColor: '#D97706',
-                    accessory: 'watch',
-                    expression: 'radiant',
-                    aura: 'master',
-                  }}
-                  size="md"
-                  pose="victory"
-                />
-                <Avatar2D3D
-                  config={{
-                    ...DEFAULT_AVATAR,
-                    gender: 'female',
-                    bodyType: 'slim',
-                    skinTone: '#F5D0B5',
-                    hairStyle: 'wavy',
-                    hairColor: '#3B2314',
-                    facialHair: 'none',
-                    outfit: 'zen',
-                    outfitColor: '#0F766E',
-                    accessory: 'glasses',
-                    expression: 'radiant',
-                    aura: 'vital',
-                  }}
-                  size="md"
-                  pose="victory"
-                />
+          <div className="flex justify-center lg:block">
+            <div className="surface-card inline-flex flex-col items-center justify-center rounded-2xl px-6 py-3 lg:grid lg:w-full lg:grid-cols-[auto_1fr] lg:items-center lg:gap-5 lg:p-5">
+              <div className="flex flex-col items-center justify-center lg:rounded-2xl lg:px-4 lg:py-3">
+                <div className="flex items-end justify-center gap-2">
+                  <Avatar2D3D
+                    config={{
+                      ...DEFAULT_AVATAR,
+                      gender: 'male',
+                      skinTone: '#F5D0B5',
+                      hairStyle: 'short',
+                      hairColor: '#3B2314',
+                      facialHair: 'none',
+                      outfit: 'athlete',
+                      outfitColor: '#D97706',
+                      accessory: 'watch',
+                      expression: 'radiant',
+                      aura: 'master',
+                    }}
+                    size="md"
+                    pose="victory"
+                  />
+                  <Avatar2D3D
+                    config={{
+                      ...DEFAULT_AVATAR,
+                      gender: 'female',
+                      bodyType: 'slim',
+                      skinTone: '#F5D0B5',
+                      hairStyle: 'wavy',
+                      hairColor: '#3B2314',
+                      facialHair: 'none',
+                      outfit: 'zen',
+                      outfitColor: '#0F766E',
+                      accessory: 'glasses',
+                      expression: 'radiant',
+                      aura: 'vital',
+                    }}
+                    size="md"
+                    pose="victory"
+                  />
+                </div>
+                <span className="mt-1 font-mono-tabular text-[11px] font-semibold text-accent">
+                  Comunidade Nível 10 em Vitória
+                </span>
               </div>
-              <span className="mt-1 font-mono-tabular text-[11px] font-semibold text-accent">
-                Comunidade Nível 10 em Vitória
-              </span>
-            </div>
-            <div className="space-y-2.5 sm:space-y-3">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
-                  <strong>6 Salvadores de Vida (S.A.V.E.R.S.)</strong> com modo completo ou expresso de 6 minutos.
-                </p>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <Flame className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
-                  <strong>Desafio de 30 Dias</strong>, estratégia anti-soneca (NMA 1–6) e diário de Gratidão 2.0.
-                </p>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
-                  <strong>Privacidade rigorosa</strong>: tarefas e diários são 100% individuais; você decide o que vai para o Hub.
-                </p>
+              <div className="hidden space-y-2.5 lg:block lg:space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
+                    <strong>6 Salvadores de Vida (S.A.V.E.R.S.)</strong> com modo completo ou expresso de 6 minutos.
+                  </p>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Flame className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
+                    <strong>Desafio de 30 Dias</strong>, estratégia anti-soneca (NMA 1–6) e diário de Gratidão 2.0.
+                  </p>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <Shield className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
+                    <strong>Privacidade rigorosa</strong>: tarefas e diários são 100% individuais; você decide o que vai para o Hub.
+                  </p>
+                </div>
               </div>
             </div>
           </div>
@@ -312,7 +314,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           </div>
         </section>
 
-        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs opacity-70 sm:justify-start lg:col-span-6 lg:col-start-1 lg:row-start-2 lg:self-start">
+        <div className="hidden flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs opacity-70 lg:col-span-6 lg:col-start-1 lg:row-start-2 lg:flex lg:justify-start lg:self-start">
           <span className="inline-flex items-center gap-1.5">
             <BookOpenCheck className="h-3.5 w-3.5 text-accent" />
             Meta anual de 3.650 páginas (10 pág./dia)

@@ -3,12 +3,14 @@ import type {
   AccountabilityGroup,
   AchievementMedal,
   AffirmationItem,
+  CommunityChallenge,
   DailyLog,
   FeedPost,
   GoalLevel10,
   JournalEntry,
   MorningTask,
   PublicProfileData,
+  SocialConnection,
   UserProfile,
 } from '../types/miracle';
 
@@ -77,6 +79,8 @@ export interface WorkspacePayload {
   communityFeedHasMore?: boolean;
   leaderboard: LeaderboardEntry[];
   groups: AccountabilityGroup[];
+  socialConnections?: SocialConnection[];
+  challenges?: CommunityChallenge[];
   onlineCount?: number;
   newlyUnlockedMedals?: string[];
 }

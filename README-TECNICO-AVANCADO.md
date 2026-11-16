@@ -169,13 +169,16 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 5. **`journal_entries`**: Diário guiado do livro + campos livres íntimos 100% privados (`gratitude`, `accomplishments`, `improvements`, `commitments`, `daily_synopsis`, `dominant_feeling`, `what_i_did`, `liked_most`, `disliked_most`, `feelings_notes`, `private_diary_text`, `mood_score`, `energy_score`, `pages_read`, `book_title`, `shared_to_feed`).
 6. **`push_subscriptions`**: Inscrições Web Push por dispositivo (`id`, `user_id`, `endpoint` único, `p256dh`, `auth`, `timezone_offset_minutes`, `last_sent_date`, `created_at`, `updated_at`), com índice `idx_push_subs_user` e RLS estrita de proprietário (`TO authenticated`).
 
-### 5.2. Tabelas Comunitárias & Gamificação no PostgreSQL (Total: 12 tabelas no schema `public`)
+### 5.2. Tabelas Comunitárias, Amizades, Desafios & Gamificação no PostgreSQL (Total: 15 tabelas no schema `public`)
 7. **`profiles`**: Perfil sincronizado com `auth.users` (`username`, `email`, `full_name`, `bio`, `xp`, `streak`, `best_streak`, `total_completed_days`, `total_pages_read`, `total_journal_entries`, `avatar_config`, `preferences`, `share_achievements`).
 8. **`user_medals`**: 8 medalhas desbloqueadas (`FIRST_DAWN`, `NO_SNOOZE`, `PHASE_1_10D`, `PHASE_2_20D`, `UNSTOPPABLE_30D`, `READER_100P`, `SCRIBE_7`, `TRIBE_MENTOR`).
 9. **`community_posts`**: Publicações de conquistas no feed (`id`, `user_id`, `post_type`, `title`, `message`, `badge_label`, `likes_count`, `created_at`).
 10. **`post_likes`**: Curtidas únicas por `(post_id, user_id)`.
-11. **`accountability_groups`**: Grupos matinais pré-semeados com UUIDs determinísticos (`00000000-0000-4000-a000-000000000001..0003`).
-12. **`group_members`**: Membros vinculados aos grupos (`(group_id, user_id)`).
+11. **`accountability_groups`**: Grupos matinais pré-semeados (`00000000-0000-4000-a000-000000000001..0003`) + grupos customizados criados pelos usuários (`creator_id`, `name`, `focus_area`, `description`, `wake_up_window`).
+12. **`group_members`**: Membros vinculados aos grupos (`(group_id, user_id)`), exibindo o avatar e a ofensiva de cada participante e somando a `collectiveStreak` da tribo.
+13. **`user_follows`**: Conexões entre praticantes (`(follower_id, following_id)` com constraint `follower_id <> following_id`), habilitando seguir colegas, amizades mútuas e **Ofensivas Juntos (`sharedStreak` & `combinedStreak`)** com avatares lado a lado.
+14. **`community_challenges`**: Desafios comunitários e Metas Nível 10 coletivas (`id`, `creator_id`, `title`, `description`, `challenge_type`, `life_area`, `target_value`, `metric_label`, `target_date`, `created_at`), com 3 desafios iniciais semeados (`00000000-0000-4000-b000-000000000001..0003`) e criação livre pelos usuários.
+15. **`challenge_participants`**: Participantes de cada desafio/meta coletiva (`(challenge_id, user_id)`, `contribution_value`, `joined_at`, `updated_at`), exibindo o avatar e a contribuição individual na barra de progresso conjunta.
 
 ### 5.3. Triggers, Funções, RPC, Índices e Blindagem de Segurança no Supabase (`supabase/schema.sql`)
 - **Trigger `on_auth_user_created` → `public.handle_new_auth_user()`**: Dispara `AFTER INSERT ON auth.users` (`security definer`, `set search_path = public`, com `EXECUTE` revogado de `public, anon, authenticated`) criando ou atualizando automaticamente a linha correspondente em `public.profiles` com `avatar_config` e `preferences` padrão.
@@ -204,11 +207,17 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
    - **Catálogo completo e estilo fofo**: 6 formatos de rosto, 8 olhos + 8 cores de íris, 6 sobrancelhas, 6 narizes, 6 orelhas, 8 bocas, 8 linhas de expressão/bochechas (rubor, sardas, covinhas, brilho kawaii, etc.), 14 cabelos (com filtro *Todos / Fem / Masc* + 12 cores), 7 barbas/bigodes, 6 biotipos, 10 roupas + cores independentes de blusa e calça, 7 sapatos + cores, 15 acessórios principais + 10 acessórios combináveis (femininos e masculinos) com paleta de cores independente para cada acessório, 6 auras e ajuste contínuo de **Tamanho do Avatar** (`82%` a `118%`) ancorado nos pés.
    - **Quadros visuais sem dropdowns (`VisualPartTile`)**: Cada categoria exibe miniaturas SVG ampliadas e focadas na parte selecionada (`focusPart`: rosto, olhos, nariz, orelhas, boca, expressão, cabelo, barba, roupa, sapatos, acessórios, corpo, aura) já na paleta atual do personagem, além do botão *"Surpresa Fofa"* e alternância de pose *Padrão / Vitória*.
    - **Onboarding Obrigatório Pós-Cadastro (`avatarSetupDone: false`)**: Ao criar uma conta em `POST /api/auth/register`, o servidor inicializa `preferences.avatarSetupDone = false` e `App.tsx` encaminha o novo usuário diretamente para o **Estúdio de Criação de Avatar** antes de liberar a Arena Matinal pela primeira vez.
-3. **Arquitetura Mobile-First, Rodapé Fixo & PWA (`PWAControls.tsx`, `usePWAInstall.ts`, `useOnlineStatus.ts`)**:
+3. **Arquitetura Mobile-First, Tela Inicial Minimalista, Rodapé Fixo & PWA (`AuthView.tsx`, `PWAControls.tsx`, `usePWAInstall.ts`, `useOnlineStatus.ts`)**:
+   - **Página Inicial Mobile Simplificada (`AuthView.tsx`)**: Em telas móveis (`< lg`), exibe exclusivamente o **Título**, os **dois bonecos (Avatares 2D/3D em pose de vitória)** centralizados e o **Quadro de Login / Cadastro + Botão de Conta Demonstração** logo abaixo deles, sem textos longos ou blocos secundários.
    - Barra inferior fixa (`mobile-bottom-dock` com `env(safe-area-inset-bottom)`), *bottom-sheets* em celulares, proteção contra overflow horizontal e `touch-action: manipulation`.
    - **Botão de Instalação Inteligente (`PWAInstallButton`)**: Captura `beforeinstallprompt` em Android/Desktop Chrome/Edge e exibe guia passo a passo nativo no Safari iOS (*Compartilhar → Adicionar à Tela de Início*).
    - **Indicador Offline (`OfflineIndicator`)**: Detecta queda de conexão (`navigator.onLine`) e avisa o usuário enquanto o Workbox serve a casca do app em cache.
-4. **Arena Inicial Estilo Jogo (`MorningGameArena.tsx`) & Modo Guiado (`MorningRunnerModal.tsx`)**:
+4. **Hub Comunitário Multi-Usuário (`CommunityHubView.tsx`)**:
+   - **4 Sub-Abas Interativas**: *Feed & Ranking*, *Amigos & Ofensivas*, *Desafios & Metas* e *Grupos Matinais*.
+   - **Amigos & Ofensivas Juntos (`user_follows`)**: Permite seguir outros praticantes e exibe cartões de dupla com o seu `Avatar2D3D` e o `Avatar2D3D` do parceiro lado a lado, somando a ofensiva conjunta (`combinedStreak`) e a sincronia (`sharedStreak`).
+   - **Desafios & Metas Coletivas (`community_challenges` + `challenge_participants`)**: Permite criar metas conjuntas, entrar/sair de desafios, visualizar a vitrine com os avatares de todos os participantes e registrar progresso (`+1`, `+5`, `+10` com recompensa de `+10 XP`).
+   - **Grupos Matinais Personalizados (`accountability_groups` + `group_members`)**: Permite criar novos grupos matinais e exibe todos os integrantes com seus avatares 2D/3D e a ofensiva coletiva da tribo (`collectiveStreak`).
+5. **Arena Inicial Estilo Jogo (`MorningGameArena.tsx`) & Modo Guiado (`MorningRunnerModal.tsx`)**:
    - **Topo limpo e centralizado**: saudação personalizada (`Sua Escalada Matinal, <Nome>!`) e intenção diária extraída das afirmações do usuário.
    - **Escalada centralizada sem barra de rolagem (`no-scrollbar`)**: mapa ascendente arrastável por toque no celular ou arraste com o mouse no desktop (`PointerEvent`), equipado no canto superior direito com um **botão compacto de filtro** para alternar **Dia**, **Semana atual** ou **Mês atual**, **Completa** ou **6 Minutos**, ocultar etapas concluídas e centralizar no avatar.
    - **Controles, Subtarefas Interativas e Métricas Reais**: botão principal **Concluir Etapa** e botão menor **Iniciar Guia Matinal**, seguidos da linha real de progresso (`Fase · Nível · Ofensiva · XP`) e dos cartões de acesso rápido (*Diário Pessoal*, *Tarefas Diárias*, *NMA*, *Lembrete & Coach*, *Avanço 14 Dias*, *Desafio 30 Dias* e *Leitura & Metas*), que abrem painéis modais animados (`motion/react` spring) e permitem visibilidade individual em `preferences.widgets`.
@@ -264,12 +273,17 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
   - `POST /api/daily-logs/toggle-task` — Alterna conclusão de prática matinal, recalcula XP/ofensiva (`recomputeUserConsistencyStats(userId, targetDate)` ancorado na data local do cliente) e medalhas.
   - `POST /api/daily-logs/wake-step` — Alterna passo anti-soneca (`1..5`), recalcula `nmaScore` (`1..6`), XP e medalha `NO_SNOOZE`.
   - `POST /api/journal` — Salva/atualiza diário estruturado + diário íntimo privado (`privateDiaryText`) para a data informada, sincronizando `pages_read_today` e recalculando consistência ancorada em `targetDate`.
-- **Comunidade & Paginação**:
+- **Comunidade, Amizades, Desafios, Grupos & Paginação**:
   - `GET /api/community/feed?before=<ISO>&limit=20` — Paginação cursor-based do feed comunitário.
   - `POST /api/community/posts` — Publica conquista real do mês corrente (exige `shareAchievements: true`, valida `achievementKey` em `buildShareableAchievements` e deduplica por `deterministicAchievementUuid`).
   - `POST /api/community/posts/:id/like` — Alterna curtida em publicação e transmite evento `feed:liked`.
+  - `POST /api/community/follows/:id/toggle` — Segue ou deixa de seguir outro praticante (`user_follows`), atualizando as duplas de ofensiva (`socialConnections`) no SQLite e no Supabase.
+  - `POST /api/community/groups` — Cria novo Grupo de Responsabilização Matinal (`accountability_groups`) e adiciona o criador como membro inicial (`group_members`).
   - `POST /api/community/groups/:id/join` — Entra ou sai de grupo de responsabilidade e transmite evento `group:updated`.
-  - `GET /api/users/:id/public` — Hidrata e retorna `PublicProfileData` (perfil público, medalhas e últimas conquistas, sem expor dados privados ou e-mail).
+  - `POST /api/community/challenges` — Cria novo Desafio ou Meta Coletiva Nível 10 (`community_challenges`) e inscreve o criador automaticamente (`challenge_participants`).
+  - `POST /api/community/challenges/:id/join` — Entra ou sai de um Desafio / Meta Coletiva (`challenge_participants`).
+  - `POST /api/community/challenges/:id/progress` — Registra avanço (`+delta`) na Meta Coletiva, concede `+10 XP` ao usuário e sincroniza em tempo real no Supabase.
+  - `GET /api/users/:id/public` — Hidrata e retorna `PublicProfileData` (perfil público, medalhas, seguidores, seguindo, `isFollowedByMe`, `sharedStreakWithMe` e últimas conquistas, sem expor dados privados ou e-mail).
 - **Web Push (VAPID)**:
   - `GET /api/push/vapid-public-key` — Retorna `{ publicKey, enabled }`.
   - `POST /api/push/subscribe` — Registra ou atualiza inscrição Web Push do navegador + `timezoneOffsetMinutes`.

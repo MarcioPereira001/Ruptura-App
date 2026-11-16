@@ -176,6 +176,7 @@ create table if not exists public.post_likes (
 -- 9. Grupos de Responsabilização (Accountability Partners)
 create table if not exists public.accountability_groups (
   id uuid primary key default gen_random_uuid(),
+  creator_id uuid references public.profiles(id) on delete set null,
   name text not null,
   focus_area text not null,
   description text not null,
@@ -183,11 +184,46 @@ create table if not exists public.accountability_groups (
   created_at timestamptz not null default now()
 );
 
+alter table public.accountability_groups
+  add column if not exists creator_id uuid references public.profiles(id) on delete set null;
+
 create table if not exists public.group_members (
   group_id uuid not null references public.accountability_groups(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
   joined_at timestamptz not null default now(),
   primary key (group_id, user_id)
+);
+
+-- 10. Conexões Sociais (Seguir Praticantes & Ofensivas Juntos)
+create table if not exists public.user_follows (
+  follower_id uuid not null references public.profiles(id) on delete cascade,
+  following_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (follower_id, following_id),
+  constraint user_follows_no_self_follow check (follower_id <> following_id)
+);
+
+-- 11. Desafios Comunitários & Metas Coletivas Nível 10
+create table if not exists public.community_challenges (
+  id uuid primary key default gen_random_uuid(),
+  creator_id uuid references public.profiles(id) on delete set null,
+  title text not null,
+  description text not null default '',
+  challenge_type text not null default 'shared_goal' check (challenge_type in ('streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d')),
+  life_area text not null default 'MENTALIDADE' check (life_area in ('SAUDE','FINANCAS','CARREIRA','RELACIONAMENTOS','MENTALIDADE','ESPIRITUALIDADE')),
+  target_value integer not null default 30 check (target_value >= 1),
+  metric_label text not null default 'dias',
+  target_date date,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.challenge_participants (
+  challenge_id uuid not null references public.community_challenges(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  contribution_value integer not null default 0 check (contribution_value >= 0),
+  joined_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (challenge_id, user_id)
 );
 
 -- ============================================================================
@@ -205,6 +241,11 @@ create index if not exists idx_community_posts_created on public.community_posts
 create index if not exists idx_community_posts_user on public.community_posts (user_id, created_at desc);
 create index if not exists idx_group_members_user on public.group_members (user_id);
 create index if not exists idx_push_subs_user on public.push_subscriptions (user_id);
+create index if not exists idx_user_follows_follower on public.user_follows (follower_id);
+create index if not exists idx_user_follows_following on public.user_follows (following_id);
+create index if not exists idx_accountability_groups_creator on public.accountability_groups (creator_id);
+create index if not exists idx_community_challenges_creator on public.community_challenges (creator_id);
+create index if not exists idx_challenge_participants_user on public.challenge_participants (user_id);
 
 -- ============================================================================
 -- TRIGGERS: updated_at + likes_count + Auto-Criação de Profile em auth.users
@@ -511,6 +552,11 @@ create policy "Groups: readable" on public.accountability_groups
   for select to authenticated
   using (true);
 
+drop policy if exists "Groups: authenticated insert" on public.accountability_groups;
+create policy "Groups: authenticated insert" on public.accountability_groups
+  for insert to authenticated
+  with check ((select auth.uid()) = creator_id or creator_id is null);
+
 drop policy if exists "Group members: readable" on public.group_members;
 create policy "Group members: readable" on public.group_members
   for select to authenticated
@@ -526,13 +572,67 @@ create policy "Group members: delete own" on public.group_members
   for delete to authenticated
   using ((select auth.uid()) = user_id);
 
+alter table public.user_follows enable row level security;
+alter table public.community_challenges enable row level security;
+alter table public.challenge_participants enable row level security;
+
+drop policy if exists "Follows: readable" on public.user_follows;
+create policy "Follows: readable" on public.user_follows
+  for select to authenticated
+  using (true);
+
+drop policy if exists "Follows: insert own" on public.user_follows;
+create policy "Follows: insert own" on public.user_follows
+  for insert to authenticated
+  with check ((select auth.uid()) = follower_id);
+
+drop policy if exists "Follows: delete own" on public.user_follows;
+create policy "Follows: delete own" on public.user_follows
+  for delete to authenticated
+  using ((select auth.uid()) = follower_id);
+
+drop policy if exists "Challenges: readable" on public.community_challenges;
+create policy "Challenges: readable" on public.community_challenges
+  for select to authenticated
+  using (true);
+
+drop policy if exists "Challenges: authenticated insert" on public.community_challenges;
+create policy "Challenges: authenticated insert" on public.community_challenges
+  for insert to authenticated
+  with check ((select auth.uid()) = creator_id or creator_id is null);
+
+drop policy if exists "Challenge participants: readable" on public.challenge_participants;
+create policy "Challenge participants: readable" on public.challenge_participants
+  for select to authenticated
+  using (true);
+
+drop policy if exists "Challenge participants: insert own" on public.challenge_participants;
+create policy "Challenge participants: insert own" on public.challenge_participants
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Challenge participants: update own" on public.challenge_participants;
+create policy "Challenge participants: update own" on public.challenge_participants
+  for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Challenge participants: delete own" on public.challenge_participants;
+create policy "Challenge participants: delete own" on public.challenge_participants
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
 -- ============================================================================
 -- REALTIME PUBLICATION + REPLICA IDENTITY FULL (Comunidade + Multi-Dispositivo)
 -- ============================================================================
 alter table public.community_posts replica identity full;
 alter table public.post_likes replica identity full;
 alter table public.profiles replica identity full;
+alter table public.accountability_groups replica identity full;
 alter table public.group_members replica identity full;
+alter table public.user_follows replica identity full;
+alter table public.community_challenges replica identity full;
+alter table public.challenge_participants replica identity full;
 alter table public.user_medals replica identity full;
 alter table public.daily_logs replica identity full;
 alter table public.journal_entries replica identity full;
@@ -548,7 +648,11 @@ begin
     'community_posts',
     'post_likes',
     'profiles',
+    'accountability_groups',
     'group_members',
+    'user_follows',
+    'community_challenges',
+    'challenge_participants',
     'user_medals',
     'daily_logs',
     'journal_entries',
@@ -570,11 +674,18 @@ end;
 $$;
 
 -- ============================================================================
--- GRUPOS INICIAIS DE RESPONSABILIZAÇÃO (Idempotente)
+-- GRUPOS & DESAFIOS INICIAIS (Idempotente)
 -- ============================================================================
 insert into public.accountability_groups (id, name, focus_area, description, wake_up_window)
 values
   ('00000000-0000-4000-a000-000000000001', 'Clube das 5h · Foco & Carreira', 'CARREIRA', 'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.', '05:00 - 06:30'),
   ('00000000-0000-4000-a000-000000000002', 'Desafio 30 Dias · Nível 10', 'SAUDE', 'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.', '05:30 - 07:30'),
   ('00000000-0000-4000-a000-000000000003', 'Leitores & Milagre de 6 Minutos', 'MENTALIDADE', 'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.', '06:00 - 08:00')
+on conflict (id) do nothing;
+
+insert into public.community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date)
+values
+  ('00000000-0000-4000-b000-000000000001', null, 'Esquadrão 30 Dias Irrefreáveis', 'Somar 30 dias de ofensiva coletiva concluindo os 6 Salvadores antes das 07h.', 'streak_squad', 'SAUDE', 30, 'dias de ofensiva', (current_date + interval '30 days')::date),
+  ('00000000-0000-4000-b000-000000000002', null, 'Meta Coletiva Nível 10 · 500 Páginas', 'Ler 10+ páginas por manhã em equipe para acelerar nossa evolução intelectual.', 'reading_sprint', 'MENTALIDADE', 500, 'páginas lidas', (current_date + interval '30 days')::date),
+  ('00000000-0000-4000-b000-000000000003', null, 'Pacto Zero Soneca · NMA 6 em Dupla/Grupo', 'Acumular 50 despertares sem tocar no botão soneca entre os parceiros da meta.', 'shared_goal', 'CARREIRA', 50, 'manhãs sem soneca', (current_date + interval '30 days')::date)
 on conflict (id) do nothing;

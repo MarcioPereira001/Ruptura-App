@@ -1,21 +1,44 @@
-import { useMemo, useState } from 'react';
-import { Award, Check, Flame, Heart, Share2, Trophy, Users, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import {
+  Award,
+  Check,
+  Flame,
+  Heart,
+  Plus,
+  Search,
+  Share2,
+  Target,
+  Trophy,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   AccountabilityGroup,
+  CommunityChallenge,
   FeedPost,
+  LifeArea,
   PublicProfileData,
   ShareableAchievement,
+  SocialConnection,
   UserProfile,
 } from '../types/miracle';
 import type { LeaderboardEntry } from '../lib/api';
 import { fetchPublicProfile } from '../lib/api';
+import { LIFE_AREA_LABELS } from '../utils/themes';
+import { getLocalIsoDate } from '../utils/miracleRules';
 import { Avatar2D3D } from './Avatar2D3D';
+
+type HubSection = 'feed' | 'friends' | 'challenges' | 'groups';
 
 interface CommunityHubViewProps {
   currentUser: UserProfile;
   feed: FeedPost[];
   leaderboard: LeaderboardEntry[];
   groups: AccountabilityGroup[];
+  socialConnections?: SocialConnection[];
+  challenges?: CommunityChallenge[];
   shareableAchievements: ShareableAchievement[];
   onlineCount: number;
   hasMoreFeed?: boolean;
@@ -23,13 +46,40 @@ interface CommunityHubViewProps {
   onToggleLike: (postId: string) => Promise<void>;
   onShareAchievement: (achievementKey: string) => Promise<void>;
   onToggleGroupJoin: (groupId: string) => Promise<void>;
+  onCreateGroup?: (payload: {
+    name: string;
+    focusArea: string;
+    description: string;
+    wakeUpWindow: string;
+  }) => Promise<void>;
+  onToggleFollow?: (targetUserId: string) => Promise<void>;
+  onCreateChallenge?: (payload: {
+    title: string;
+    description: string;
+    challengeType: string;
+    lifeArea: string;
+    targetValue: number;
+    metricLabel: string;
+    targetDate: string;
+  }) => Promise<void>;
+  onToggleChallengeJoin?: (challengeId: string) => Promise<void>;
+  onContributeChallenge?: (challengeId: string, delta?: number) => Promise<void>;
 }
+
+const CHALLENGE_TYPE_LABELS: Record<string, string> = {
+  streak_squad: 'Ofensiva em Equipe',
+  shared_goal: 'Meta Nível 10 Conjunta',
+  reading_sprint: 'Maratona de Leitura',
+  savers_30d: 'Desafio 6 Salvadores',
+};
 
 export function CommunityHubView({
   currentUser,
   feed,
   leaderboard,
   groups,
+  socialConnections = [],
+  challenges = [],
   shareableAchievements,
   onlineCount,
   hasMoreFeed = false,
@@ -37,7 +87,13 @@ export function CommunityHubView({
   onToggleLike,
   onShareAchievement,
   onToggleGroupJoin,
+  onCreateGroup,
+  onToggleFollow,
+  onCreateChallenge,
+  onToggleChallengeJoin,
+  onContributeChallenge,
 }: CommunityHubViewProps) {
+  const [section, setSection] = useState<HubSection>('feed');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'profile' | 'tasks'>('all');
   const [sharingKey, setSharingKey] = useState<string | null>(null);
@@ -46,6 +102,33 @@ export function CommunityHubView({
   const [publicProfile, setPublicProfile] = useState<PublicProfileData | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+
+  // Search & Filter for Friends / Practitioners
+  const [friendQuery, setFriendQuery] = useState('');
+
+  // Create Group Modal State
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [grpName, setGrpName] = useState('');
+  const [grpArea, setGrpArea] = useState<LifeArea>('CARREIRA');
+  const [grpWindow, setGrpWindow] = useState('05:30 - 07:00');
+  const [grpDesc, setGrpDesc] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
+
+  // Create Challenge / Shared Goal Modal State
+  const [createChallengeOpen, setCreateChallengeOpen] = useState(false);
+  const [chTitle, setChTitle] = useState('');
+  const [chType, setChType] = useState('shared_goal');
+  const [chArea, setChArea] = useState<LifeArea>('MENTALIDADE');
+  const [chTarget, setChTarget] = useState(30);
+  const [chMetric, setChMetric] = useState('dias');
+  const [chDate, setChDate] = useState(() => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + 30);
+    return getLocalIsoDate(dt);
+  });
+  const [chDesc, setChDesc] = useState('');
+  const [savingChallenge, setSavingChallenge] = useState(false);
 
   const unsharedAchievements = useMemo(
     () => shareableAchievements.filter((a) => !a.alreadyShared),
@@ -56,6 +139,22 @@ export function CommunityHubView({
     if (sourceFilter === 'all') return unsharedAchievements;
     return unsharedAchievements.filter((a) => a.source === sourceFilter);
   }, [sourceFilter, unsharedAchievements]);
+
+  const activeStreakBuddies = useMemo(
+    () => socialConnections.filter((c) => c.isFollowing || c.followsMe),
+    [socialConnections]
+  );
+
+  const filteredConnections = useMemo(() => {
+    const q = friendQuery.trim().toLowerCase();
+    if (!q) return socialConnections;
+    return socialConnections.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        c.username.toLowerCase().includes(q) ||
+        c.bio.toLowerCase().includes(q)
+    );
+  }, [friendQuery, socialConnections]);
 
   const currentMonthLabel = useMemo(
     () =>
@@ -90,206 +189,1017 @@ export function CommunityHubView({
     }
   }
 
+  async function handleFollowClick(targetUserId: string) {
+    if (!onToggleFollow || targetUserId === currentUser.id) return;
+    setBusyActionId(`follow-${targetUserId}`);
+    try {
+      await onToggleFollow(targetUserId);
+      if (publicProfile && publicProfile.id === targetUserId) {
+        const refreshed = await fetchPublicProfile(targetUserId);
+        setPublicProfile(refreshed);
+      }
+    } finally {
+      setBusyActionId(null);
+    }
+  }
+
+  async function handleCreateGroupSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!onCreateGroup || !grpName.trim()) return;
+    setSavingGroup(true);
+    try {
+      await onCreateGroup({
+        name: grpName.trim(),
+        focusArea: grpArea,
+        description: grpDesc.trim(),
+        wakeUpWindow: grpWindow.trim() || '05:30 - 07:00',
+      });
+      setGrpName('');
+      setGrpDesc('');
+      setCreateGroupOpen(false);
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
+  async function handleCreateChallengeSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!onCreateChallenge || !chTitle.trim()) return;
+    setSavingChallenge(true);
+    try {
+      await onCreateChallenge({
+        title: chTitle.trim(),
+        description: chDesc.trim(),
+        challengeType: chType,
+        lifeArea: chArea,
+        targetValue: Math.max(1, Number(chTarget) || 30),
+        metricLabel: chMetric.trim() || 'dias',
+        targetDate: chDate,
+      });
+      setChTitle('');
+      setChDesc('');
+      setCreateChallengeOpen(false);
+    } finally {
+      setSavingChallenge(false);
+    }
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Header Banner */}
-      <section className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-4 sm:p-6">
-        <div>
-          <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase sm:text-xs">
-            Hub em Tempo Real · {Math.max(1, onlineCount)} conectado(s) agora
-          </p>
-          <h1 className="font-display mt-1 text-xl font-semibold sm:text-2xl">Comunidade Aurora Nível 10</h1>
-          <p className="mt-1 text-xs opacity-75 sm:text-sm">
-            Vitórias reais do mês compartilhadas do perfil ou das tarefas de cada membro. Incentive colegas e participe de grupos matinais.
-          </p>
+      {/* Header Banner + Section Tabs */}
+      <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase sm:text-xs">
+              Hub em Tempo Real · {Math.max(1, onlineCount)} conectado(s) agora
+            </p>
+            <h1 className="font-display mt-1 text-xl font-semibold sm:text-2xl">
+              Comunidade Aurora Nível 10
+            </h1>
+            <p className="mt-1 text-xs opacity-75 sm:text-sm">
+              Siga praticantes, faça ofensivas juntos com avatares em dupla, crie metas coletivas e participe de grupos matinais.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShareError(null);
+              setShareSuccess(null);
+              setPickerOpen(true);
+            }}
+            className="accent-glow-btn inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm"
+          >
+            <Share2 className="h-4 w-4" />
+            Compartilhar conquista
+          </button>
+        </div>
+
+        {/* Sub-navigation tabs */}
+        <div
+          className="grid grid-cols-2 gap-1.5 rounded-2xl border p-1.5 sm:grid-cols-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+          role="tablist"
+          aria-label="Seções da comunidade"
+        >
+          {(
+            [
+              { id: 'feed', label: 'Feed & Ranking', count: feed.length },
+              {
+                id: 'friends',
+                label: 'Amigos & Ofensivas',
+                count: activeStreakBuddies.length,
+              },
+              {
+                id: 'challenges',
+                label: 'Desafios & Metas',
+                count: challenges.length,
+              },
+              {
+                id: 'groups',
+                label: 'Grupos Matinais',
+                count: groups.length,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSection(tab.id)}
+                className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  active ? 'accent-glow-btn' : 'opacity-75 hover:bg-white/5 hover:opacity-100'
+                }`}
+              >
+                <span className="truncate">{tab.label}</span>
+                <span className="font-mono-tabular rounded-md bg-black/20 px-1.5 py-0.5 text-[10px]">
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-        {/* Feed Column */}
-        <div className="space-y-4 sm:space-y-5 lg:col-span-7">
-          {/* Single unboxed action button (sem quadro) */}
-          <div>
-            <button
-              type="button"
-              onClick={() => {
-                setShareError(null);
-                setShareSuccess(null);
-                setPickerOpen(true);
-              }}
-              className="accent-glow-btn inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition sm:min-h-0"
-            >
-              <Share2 className="h-4 w-4" />
-              Compartilhar conquistas
-            </button>
-          </div>
-
-          {feed.map((post) => (
-            <article key={post.id} className="surface-card rounded-3xl p-4 sm:p-5">
-              <div className="flex items-start justify-between gap-2 sm:gap-3">
-                <button
-                  type="button"
-                  onClick={() => openProfile(post.userId)}
-                  className="flex min-w-0 items-center gap-3 text-left transition hover:opacity-85"
-                >
-                  <div className="shrink-0 rounded-2xl border p-1" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <Avatar2D3D config={post.authorAvatar} size="xs" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="truncate text-sm font-semibold">{post.authorName}</span>
-                      <span className="font-mono-tabular truncate text-xs opacity-65">@{post.authorUsername}</span>
-                    </div>
-                    <p className="font-mono-tabular text-[11px] text-accent sm:text-xs">
-                      Nível {post.authorLevel} · {post.authorStreak}d ofensiva · {post.badgeLabel}
-                    </p>
-                  </div>
-                </button>
-
-                <span className="font-mono-tabular shrink-0 text-[11px] opacity-60">
-                  {new Date(post.createdAt).toLocaleTimeString('pt-BR', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-
-              <div className="mt-3 space-y-1">
-                <h3 className="text-sm font-semibold">{post.title}</h3>
-                <p className="text-sm leading-relaxed opacity-85">{post.message}</p>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
-                <button
-                  type="button"
-                  onClick={() => openProfile(post.userId)}
-                  className="text-xs font-semibold opacity-75 transition hover:text-accent hover:opacity-100"
-                >
-                  Ver Perfil & Medalhas
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onToggleLike(post.id)}
-                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                    post.likedByMe ? 'border-accent-glow bg-accent-soft text-accent' : 'hover:bg-white/5'
-                  }`}
-                  style={!post.likedByMe ? { borderColor: 'var(--border-subtle)' } : undefined}
-                >
-                  <Heart className={`h-3.5 w-3.5 ${post.likedByMe ? 'fill-current' : ''}`} />
-                  Incentivar · <span className="font-mono-tabular">{post.likesCount}</span>
-                </button>
-              </div>
-            </article>
-          ))}
-
-          {hasMoreFeed && onLoadMoreFeed && (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                disabled={loadingMore}
-                onClick={async () => {
-                  setLoadingMore(true);
-                  try {
-                    await onLoadMoreFeed();
-                  } finally {
-                    setLoadingMore(false);
-                  }
-                }}
-                className="min-h-[42px] rounded-xl border px-5 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-60"
-                style={{ borderColor: 'var(--border-strong)' }}
-              >
-                {loadingMore ? 'Carregando...' : 'Carregar mais conquistas'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Right Column: Leaderboard + Accountability Groups */}
-        <div className="space-y-6 lg:col-span-5">
-          <section className="surface-card rounded-3xl p-6">
-            <div className="flex items-center gap-2">
-              <Trophy className="h-5 w-5 text-accent" />
-              <h2 className="font-display text-lg font-semibold">Ranking de Consistência</h2>
-            </div>
-
-            <div className="mt-4 space-y-2.5">
-              {leaderboard.map((entry, idx) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => openProfile(entry.id)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition hover:bg-white/5 ${
-                    entry.id === currentUser.id ? 'border-accent-glow bg-accent-soft' : ''
-                  }`}
-                  style={entry.id !== currentUser.id ? { borderColor: 'var(--border-subtle)' } : undefined}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono-tabular w-5 text-center text-xs font-bold opacity-75">
-                      #{idx + 1}
-                    </span>
-                    <Avatar2D3D config={entry.avatar} size="xs" />
-                    <div>
-                      <p className="text-xs font-semibold">{entry.fullName}</p>
-                      <p className="font-mono-tabular text-[11px] opacity-65">
-                        Nível {entry.level} · {entry.totalCompletedDays} dias completos
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-mono-tabular text-xs font-bold text-accent">{entry.xp} XP</p>
-                    <p className="font-mono-tabular text-[11px] opacity-75">
-                      <Flame className="mr-0.5 inline h-3 w-3 text-accent" />
-                      {entry.streak}d
-                    </p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="surface-card rounded-3xl p-6">
-            <div className="flex items-center gap-2">
-              <Users className="h-5 w-5 text-accent" />
-              <h2 className="font-display text-lg font-semibold">Grupos de Responsabilização</h2>
-            </div>
-
-            <div className="mt-4 space-y-3">
-              {groups.map((grp) => (
-                <div
-                  key={grp.id}
-                  className="space-y-2.5 rounded-2xl border p-4"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold">{grp.name}</h3>
-                      <p className="font-mono-tabular text-[11px] text-accent">
-                        Janela: {grp.wakeUpWindow} · {grp.memberCount} membro(s)
-                      </p>
-                    </div>
+      {/* SECTION 1: FEED & RANKING */}
+      {section === 'feed' && (
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+          {/* Feed Column */}
+          <div className="space-y-4 sm:space-y-5 lg:col-span-7">
+            {feed.map((post) => {
+              const connection = socialConnections.find((c) => c.userId === post.userId);
+              const isMe = post.userId === currentUser.id;
+              return (
+                <article key={post.id} className="surface-card rounded-3xl p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-2 sm:gap-3">
                     <button
                       type="button"
-                      onClick={() => onToggleGroupJoin(grp.id)}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                        grp.joinedByMe
-                          ? 'border hover:bg-white/5'
-                          : 'accent-glow-btn'
-                      }`}
-                      style={grp.joinedByMe ? { borderColor: 'var(--border-strong)' } : undefined}
+                      onClick={() => openProfile(post.userId)}
+                      className="flex min-w-0 items-center gap-3 text-left transition hover:opacity-85"
                     >
-                      {grp.joinedByMe ? 'Participando' : 'Entrar'}
+                      <div
+                        className="shrink-0 rounded-2xl border p-1"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <Avatar2D3D config={post.authorAvatar} size="xs" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="truncate text-sm font-semibold">{post.authorName}</span>
+                          <span className="font-mono-tabular truncate text-xs opacity-65">
+                            @{post.authorUsername}
+                          </span>
+                        </div>
+                        <p className="font-mono-tabular text-[11px] text-accent sm:text-xs">
+                          Nível {post.authorLevel} · {post.authorStreak}d ofensiva · {post.badgeLabel}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {!isMe && onToggleFollow && (
+                        <button
+                          type="button"
+                          disabled={busyActionId === `follow-${post.userId}`}
+                          onClick={() => handleFollowClick(post.userId)}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            connection?.isFollowing
+                              ? 'border-accent-glow bg-accent-soft text-accent'
+                              : 'hover:bg-white/5'
+                          }`}
+                          style={
+                            !connection?.isFollowing ? { borderColor: 'var(--border-subtle)' } : undefined
+                          }
+                        >
+                          {connection?.isFollowing ? (
+                            <>
+                              <UserCheck className="h-3 w-3" />
+                              Seguindo
+                            </>
+                          ) : (
+                            <>
+                              <UserPlus className="h-3 w-3" />
+                              Seguir
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <span className="font-mono-tabular text-[11px] opacity-60">
+                        {new Date(post.createdAt).toLocaleTimeString('pt-BR', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 space-y-1">
+                    <h3 className="text-sm font-semibold">{post.title}</h3>
+                    <p className="text-sm leading-relaxed opacity-85">{post.message}</p>
+                  </div>
+
+                  <div
+                    className="mt-4 flex items-center justify-between border-t pt-3"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openProfile(post.userId)}
+                      className="text-xs font-semibold opacity-75 transition hover:text-accent hover:opacity-100"
+                    >
+                      Ver Perfil & Medalhas
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onToggleLike(post.id)}
+                      className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        post.likedByMe ? 'border-accent-glow bg-accent-soft text-accent' : 'hover:bg-white/5'
+                      }`}
+                      style={!post.likedByMe ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      <Heart className={`h-3.5 w-3.5 ${post.likedByMe ? 'fill-current' : ''}`} />
+                      Incentivar · <span className="font-mono-tabular">{post.likesCount}</span>
                     </button>
                   </div>
-                  <p className="text-xs leading-relaxed opacity-75">{grp.description}</p>
+                </article>
+              );
+            })}
+
+            {hasMoreFeed && onLoadMoreFeed && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={async () => {
+                    setLoadingMore(true);
+                    try {
+                      await onLoadMoreFeed();
+                    } finally {
+                      setLoadingMore(false);
+                    }
+                  }}
+                  className="min-h-[42px] rounded-xl border px-5 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-60"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  {loadingMore ? 'Carregando...' : 'Carregar mais conquistas'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Leaderboard + Quick Shared Streak Preview */}
+          <div className="space-y-6 lg:col-span-5">
+            <section className="surface-card rounded-3xl p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-5 w-5 text-accent" />
+                  <h2 className="font-display text-lg font-semibold">Ranking de Consistência</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSection('friends')}
+                  className="text-xs font-semibold text-accent hover:underline"
+                >
+                  Ver Amigos →
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-2.5">
+                {leaderboard.map((entry, idx) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => openProfile(entry.id)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition hover:bg-white/5 ${
+                      entry.id === currentUser.id ? 'border-accent-glow bg-accent-soft' : ''
+                    }`}
+                    style={
+                      entry.id !== currentUser.id ? { borderColor: 'var(--border-subtle)' } : undefined
+                    }
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono-tabular w-5 text-center text-xs font-bold opacity-75">
+                        #{idx + 1}
+                      </span>
+                      <Avatar2D3D config={entry.avatar} size="xs" />
+                      <div>
+                        <p className="text-xs font-semibold">{entry.fullName}</p>
+                        <p className="font-mono-tabular text-[11px] opacity-65">
+                          Nível {entry.level} · {entry.totalCompletedDays} dias completos
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-mono-tabular text-xs font-bold text-accent">{entry.xp} XP</p>
+                      <p className="font-mono-tabular text-[11px] opacity-75">
+                        <Flame className="mr-0.5 inline h-3 w-3 text-accent" />
+                        {entry.streak}d
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 2: AMIGOS & OFENSIVAS JUNTOS (SHARED STREAKS WITH DUAL AVATARS) */}
+      {section === 'friends' && (
+        <div className="space-y-6">
+          {/* Active Streak Buddies Showcase */}
+          <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                  Parceiros de Ofensiva · Duplas em Vitória
+                </p>
+                <h2 className="font-display text-lg font-semibold sm:text-xl">
+                  Ofensivas Juntos ({activeStreakBuddies.length})
+                </h2>
+                <p className="text-xs opacity-75">
+                  Cada amizade exibe seu avatar lado a lado com o do parceiro e soma a chama de consistência da dupla.
+                </p>
+              </div>
+            </div>
+
+            {activeStreakBuddies.length === 0 ? (
+              <div
+                className="rounded-2xl border p-6 text-center text-xs opacity-75"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                Você ainda não segue nenhum parceiro de ofensiva. Clique em <strong>Seguir</strong> nos praticantes abaixo para formar sua primeira dupla!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {activeStreakBuddies.map((buddy) => (
+                  <div
+                    key={buddy.userId}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border p-4"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    {/* Dual Avatar Display */}
+                    <div className="surface-elevated flex items-center justify-around rounded-2xl px-3 py-3">
+                      <div className="flex flex-col items-center">
+                        <Avatar2D3D config={currentUser.avatar} size="sm" pose="victory" />
+                        <span className="mt-1 max-w-[84px] truncate text-[11px] font-semibold">
+                          Você ({currentUser.streak}d)
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col items-center px-2 text-center">
+                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
+                          <Flame className="h-5 w-5" />
+                        </span>
+                        <span className="mt-1 font-mono-tabular text-xs font-bold text-accent">
+                          {buddy.combinedStreak}d juntos
+                        </span>
+                        <span className="font-mono-tabular text-[10px] opacity-65">
+                          Sincronia: {buddy.sharedStreak}d
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openProfile(buddy.userId)}
+                        className="flex flex-col items-center transition hover:opacity-85"
+                      >
+                        <Avatar2D3D config={buddy.avatar} size="sm" pose="victory" />
+                        <span className="mt-1 max-w-[84px] truncate text-[11px] font-semibold">
+                          {buddy.fullName.split(' ')[0]} ({buddy.streak}d)
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openProfile(buddy.userId)}
+                            className="truncate text-sm font-semibold hover:text-accent"
+                          >
+                            {buddy.fullName}
+                          </button>
+                          {buddy.isMutualFriend && (
+                            <span className="rounded-md bg-accent-soft px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-accent">
+                              Mútuo
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-mono-tabular text-[11px] opacity-65">
+                          @{buddy.username} · Nível {buddy.level}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busyActionId === `follow-${buddy.userId}`}
+                        onClick={() => handleFollowClick(buddy.userId)}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                          buddy.isFollowing
+                            ? 'border-accent-glow bg-accent-soft text-accent'
+                            : 'accent-glow-btn border-transparent'
+                        }`}
+                      >
+                        {buddy.isFollowing ? 'Seguindo' : 'Seguir de volta'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Directory of All Practitioners to Follow */}
+          <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="font-display text-lg font-semibold">Descobrir Praticantes</h2>
+                <p className="text-xs opacity-75">
+                  Siga outros membros da comunidade para acompanhar conquistas e somar ofensivas.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-50" />
+                <input
+                  type="search"
+                  value={friendQuery}
+                  onChange={(e) => setFriendQuery(e.target.value)}
+                  placeholder="Buscar por nome ou @usuario..."
+                  className="w-full rounded-xl border bg-transparent py-2 pr-3 pl-9 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredConnections.map((person) => (
+                <div
+                  key={person.userId}
+                  className="flex items-center justify-between gap-3 rounded-2xl border p-3.5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openProfile(person.userId)}
+                    className="flex min-w-0 items-center gap-3 text-left transition hover:opacity-85"
+                  >
+                    <Avatar2D3D config={person.avatar} size="xs" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold sm:text-sm">{person.fullName}</p>
+                      <p className="font-mono-tabular truncate text-[11px] opacity-65">
+                        @{person.username} · Nível {person.level}
+                      </p>
+                      <p className="font-mono-tabular text-[11px] text-accent">
+                        <Flame className="mr-0.5 inline h-3 w-3" />
+                        {person.streak}d ofensiva · {person.xp} XP
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyActionId === `follow-${person.userId}`}
+                    onClick={() => handleFollowClick(person.userId)}
+                    className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      person.isFollowing
+                        ? 'border-accent-glow bg-accent-soft text-accent'
+                        : 'accent-glow-btn border-transparent'
+                    }`}
+                  >
+                    {person.isFollowing ? 'Seguindo' : 'Seguir'}
+                  </button>
                 </div>
               ))}
             </div>
           </section>
         </div>
-      </div>
+      )}
 
-      {/* Public Profile Modal (Bottom sheet on mobile) */}
+      {/* SECTION 3: DESAFIOS & METAS COLETIVAS ENTRE USUÁRIOS */}
+      {section === 'challenges' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold sm:text-xl">
+                Desafios & Metas Nível 10 em Equipe
+              </h2>
+              <p className="text-xs opacity-75 sm:text-sm">
+                Crie metas conjuntas com amigos ou entre em desafios coletivos. Cada participante contribui para a barra da equipe!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreateChallengeOpen(true)}
+              className="accent-glow-btn inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold sm:text-sm"
+            >
+              <Plus className="h-4 w-4" />
+              Criar Meta Coletiva / Desafio
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {challenges.map((ch) => (
+              <div
+                key={ch.id}
+                className="surface-card flex flex-col justify-between space-y-4 rounded-3xl p-5 sm:p-6"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                        {CHALLENGE_TYPE_LABELS[ch.challengeType] || 'Meta Coletiva'} ·{' '}
+                        {LIFE_AREA_LABELS[ch.lifeArea] || ch.lifeArea}
+                      </span>
+                      <h3 className="font-display mt-0.5 text-base font-semibold sm:text-lg">
+                        {ch.title}
+                      </h3>
+                    </div>
+                    <span className="font-mono-tabular shrink-0 rounded-xl bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent">
+                      <Flame className="mr-1 inline h-3.5 w-3.5" />
+                      {ch.collectiveStreak}d equipe
+                    </span>
+                  </div>
+
+                  <p className="text-xs leading-relaxed opacity-80 sm:text-sm">{ch.description}</p>
+
+                  {/* Collective Progress Bar */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium opacity-80">
+                        Progresso Coletivo ({ch.participantCount} participante
+                        {ch.participantCount === 1 ? '' : 's'})
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-accent">
+                        {ch.totalProgress} / {ch.targetValue} {ch.metricLabel} ({ch.progressPct}%)
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${ch.progressPct}%`, backgroundColor: 'var(--accent)' }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Participants Avatars Showcase */}
+                  <div className="space-y-2 pt-2">
+                    <p className="font-mono-tabular text-[11px] font-semibold uppercase opacity-70">
+                      Esquadrão Participante (Avatares & Contribuição)
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {ch.participants.map((part) => (
+                        <button
+                          key={part.userId}
+                          type="button"
+                          onClick={() => openProfile(part.userId)}
+                          className="flex items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left transition hover:border-[var(--accent)] hover:bg-white/5"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <Avatar2D3D config={part.avatar} size="xs" />
+                          <div>
+                            <p className="max-w-[100px] truncate text-xs font-semibold">
+                              {part.fullName.split(' ')[0]}
+                            </p>
+                            <p className="font-mono-tabular text-[10px] text-accent">
+                              +{part.contributionValue} · {part.streak}d 🔥
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Footer */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-3.5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <button
+                    type="button"
+                    disabled={busyActionId === `ch-join-${ch.id}`}
+                    onClick={async () => {
+                      if (!onToggleChallengeJoin) return;
+                      setBusyActionId(`ch-join-${ch.id}`);
+                      try {
+                        await onToggleChallengeJoin(ch.id);
+                      } finally {
+                        setBusyActionId(null);
+                      }
+                    }}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                      ch.joinedByMe ? 'border hover:bg-white/5' : 'accent-glow-btn'
+                    }`}
+                    style={ch.joinedByMe ? { borderColor: 'var(--border-strong)' } : undefined}
+                  >
+                    {ch.joinedByMe ? 'Participando ✓ (Sair)' : 'Participar da Meta'}
+                  </button>
+
+                  {ch.joinedByMe && onContributeChallenge && (
+                    <div className="flex items-center gap-1.5">
+                      {[1, 5, 10].map((step) => (
+                        <button
+                          key={step}
+                          type="button"
+                          disabled={busyActionId === `ch-prog-${ch.id}-${step}`}
+                          onClick={async () => {
+                            setBusyActionId(`ch-prog-${ch.id}-${step}`);
+                            try {
+                              await onContributeChallenge(ch.id, step);
+                            } finally {
+                              setBusyActionId(null);
+                            }
+                          }}
+                          className="rounded-xl border border-accent-glow bg-accent-soft px-2.5 py-1.5 font-mono-tabular text-xs font-semibold text-accent transition hover:scale-105"
+                        >
+                          +{step}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 4: GRUPOS MATINAIS MULTI-USUÁRIO COM AVATARES E OFENSIVA COLETIVA */}
+      {section === 'groups' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold sm:text-xl">
+                Grupos de Responsabilização Matinal
+              </h2>
+              <p className="text-xs opacity-75 sm:text-sm">
+                Crie seu próprio grupo ou junte-se a uma tribo. Todos os integrantes aparecem com seu avatar personalizado e somam ofensiva!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreateGroupOpen(true)}
+              className="accent-glow-btn inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold sm:text-sm"
+            >
+              <Plus className="h-4 w-4" />
+              Criar Novo Grupo
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {groups.map((grp) => (
+              <div
+                key={grp.id}
+                className="surface-card flex flex-col justify-between space-y-4 rounded-3xl p-5 sm:p-6"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                        Foco: {LIFE_AREA_LABELS[grp.focusArea as LifeArea] || grp.focusArea} · Janela{' '}
+                        {grp.wakeUpWindow}
+                      </span>
+                      <h3 className="font-display mt-0.5 text-base font-semibold sm:text-lg">
+                        {grp.name}
+                      </h3>
+                    </div>
+
+                    <span className="font-mono-tabular shrink-0 rounded-xl bg-accent-soft px-2.5 py-1 text-xs font-bold text-accent">
+                      <Flame className="mr-1 inline h-3.5 w-3.5" />
+                      {grp.collectiveStreak ?? 0}d tribo
+                    </span>
+                  </div>
+
+                  <p className="text-xs leading-relaxed opacity-80 sm:text-sm">{grp.description}</p>
+
+                  {/* Group Members Avatars Showcase */}
+                  <div className="space-y-2 pt-1">
+                    <p className="font-mono-tabular text-[11px] font-semibold uppercase opacity-70">
+                      Integrantes da Tribo ({grp.memberCount})
+                    </p>
+                    {grp.membersPreview.length === 0 ? (
+                      <p className="text-xs opacity-60">
+                        Seja o primeiro a entrar neste grupo e exibir seu avatar!
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {grp.membersPreview.map((member) => (
+                          <button
+                            key={member.id}
+                            type="button"
+                            onClick={() => openProfile(member.id)}
+                            className="flex items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left transition hover:border-[var(--accent)] hover:bg-white/5"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <Avatar2D3D config={member.avatar} size="xs" />
+                            <div>
+                              <p className="max-w-[105px] truncate text-xs font-semibold">
+                                {member.fullName.split(' ')[0]}
+                              </p>
+                              <p className="font-mono-tabular text-[10px] text-accent">
+                                <Flame className="mr-0.5 inline h-2.5 w-2.5" />
+                                {member.streak}d
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="flex items-center justify-between border-t pt-3.5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <span className="font-mono-tabular text-xs opacity-70">
+                    {grp.memberCount} praticante(s) ativo(s)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleGroupJoin(grp.id)}
+                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                      grp.joinedByMe ? 'border hover:bg-white/5' : 'accent-glow-btn'
+                    }`}
+                    style={grp.joinedByMe ? { borderColor: 'var(--border-strong)' } : undefined}
+                  >
+                    {grp.joinedByMe ? 'Participando ✓ (Sair)' : 'Entrar no Grupo'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CREATE CUSTOM ACCOUNTABILITY GROUP */}
+      {createGroupOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Criar novo grupo de responsabilização"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
+        >
+          <div className="surface-elevated mobile-sheet-pad relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-7">
+            <button
+              type="button"
+              onClick={() => setCreateGroupOpen(false)}
+              aria-label="Fechar modal de grupo"
+              className="absolute top-5 right-5 rounded-xl border p-2 opacity-75 hover:opacity-100"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h2 className="font-display text-xl font-semibold">Criar Grupo Matinal</h2>
+            <p className="mt-1 text-xs opacity-75">
+              Monte uma tribo com seus amigos. Cada membro aparece com seu próprio avatar e soma na ofensiva do grupo.
+            </p>
+
+            <form onSubmit={handleCreateGroupSubmit} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="grp-name" className="mb-1 block text-xs font-medium opacity-80">
+                  Nome do Grupo
+                </label>
+                <input
+                  id="grp-name"
+                  type="text"
+                  required
+                  minLength={3}
+                  value={grpName}
+                  onChange={(e) => setGrpName(e.target.value)}
+                  placeholder="Ex.: Guardiões das 05:30 · Alta Performance"
+                  className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="grp-area" className="mb-1 block text-xs font-medium opacity-80">
+                    Área de foco
+                  </label>
+                  <select
+                    id="grp-area"
+                    value={grpArea}
+                    onChange={(e) => setGrpArea(e.target.value as LifeArea)}
+                    className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2.5 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    {Object.entries(LIFE_AREA_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="grp-window" className="mb-1 block text-xs font-medium opacity-80">
+                    Janela de despertar
+                  </label>
+                  <input
+                    id="grp-window"
+                    type="text"
+                    value={grpWindow}
+                    onChange={(e) => setGrpWindow(e.target.value)}
+                    placeholder="Ex.: 05:00 - 06:30"
+                    className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="grp-desc" className="mb-1 block text-xs font-medium opacity-80">
+                  Propósito e compromisso do grupo
+                </label>
+                <textarea
+                  id="grp-desc"
+                  rows={3}
+                  value={grpDesc}
+                  onChange={(e) => setGrpDesc(e.target.value)}
+                  placeholder="Descreva o objetivo conjunto dos membros deste grupo..."
+                  className="w-full rounded-xl border bg-transparent p-3 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingGroup}
+                className="accent-glow-btn flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold"
+              >
+                <Users className="h-4 w-4" />
+                {savingGroup ? 'Criando grupo...' : 'Criar Grupo e Entrar'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CREATE SHARED CHALLENGE / COLLECTIVE GOAL */}
+      {createChallengeOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Criar meta coletiva ou desafio"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
+        >
+          <div className="surface-elevated mobile-sheet-pad relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-7">
+            <button
+              type="button"
+              onClick={() => setCreateChallengeOpen(false)}
+              aria-label="Fechar modal de desafio"
+              className="absolute top-5 right-5 rounded-xl border p-2 opacity-75 hover:opacity-100"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h2 className="font-display text-xl font-semibold">Criar Meta Coletiva / Desafio</h2>
+            <p className="mt-1 text-xs opacity-75">
+              Defina um alvo compartilhado para alcançar junto com outros usuários da comunidade.
+            </p>
+
+            <form onSubmit={handleCreateChallengeSubmit} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="ch-title" className="mb-1 block text-xs font-medium opacity-80">
+                  Título do Desafio ou Meta Conjunta
+                </label>
+                <input
+                  id="ch-title"
+                  type="text"
+                  required
+                  minLength={3}
+                  value={chTitle}
+                  onChange={(e) => setChTitle(e.target.value)}
+                  placeholder="Ex.: 100 Manhãs Nível 10 em Equipe"
+                  className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="ch-type" className="mb-1 block text-xs font-medium opacity-80">
+                    Modalidade
+                  </label>
+                  <select
+                    id="ch-type"
+                    value={chType}
+                    onChange={(e) => setChType(e.target.value)}
+                    className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2.5 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    {Object.entries(CHALLENGE_TYPE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="ch-area" className="mb-1 block text-xs font-medium opacity-80">
+                    Área da vida
+                  </label>
+                  <select
+                    id="ch-area"
+                    value={chArea}
+                    onChange={(e) => setChArea(e.target.value as LifeArea)}
+                    className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2.5 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    {Object.entries(LIFE_AREA_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="ch-target" className="mb-1 block text-xs font-medium opacity-80">
+                    Alvo total
+                  </label>
+                  <input
+                    id="ch-target"
+                    type="number"
+                    min={1}
+                    max={100000}
+                    value={chTarget}
+                    onChange={(e) => setChTarget(Number(e.target.value))}
+                    className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ch-metric" className="mb-1 block text-xs font-medium opacity-80">
+                    Unidade
+                  </label>
+                  <input
+                    id="ch-metric"
+                    type="text"
+                    value={chMetric}
+                    onChange={(e) => setChMetric(e.target.value)}
+                    placeholder="dias, páginas, min..."
+                    className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ch-date" className="mb-1 block text-xs font-medium opacity-80">
+                    Prazo final
+                  </label>
+                  <input
+                    id="ch-date"
+                    type="date"
+                    value={chDate}
+                    onChange={(e) => setChDate(e.target.value)}
+                    className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="ch-desc" className="mb-1 block text-xs font-medium opacity-80">
+                  Regras e motivação da meta conjunta
+                </label>
+                <textarea
+                  id="ch-desc"
+                  rows={3}
+                  value={chDesc}
+                  onChange={(e) => setChDesc(e.target.value)}
+                  placeholder="Explique como cada participante contribui para baterem a meta juntos..."
+                  className="w-full rounded-xl border bg-transparent p-3 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingChallenge}
+                className="accent-glow-btn flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold"
+              >
+                <Target className="h-4 w-4" />
+                {savingChallenge ? 'Criando desafio...' : 'Lançar Desafio Coletivo'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Public Profile Modal (Bottom sheet on mobile, now with Follow & Shared Streak) */}
       {(publicProfile || loadingProfile) && (
         <div
           role="dialog"
@@ -316,26 +1226,71 @@ export function CommunityHubView({
                   <div className="surface-card flex shrink-0 items-center justify-center rounded-3xl p-4">
                     <Avatar2D3D config={publicProfile.avatar} size="lg" />
                   </div>
-                  <div className="space-y-2 text-center sm:text-left">
-                    <p className="font-mono-tabular text-xs font-semibold text-accent uppercase">
-                      Nível {publicProfile.level} · {publicProfile.levelTitle}
-                    </p>
+                  <div className="flex-1 space-y-2 text-center sm:text-left">
+                    <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-between">
+                      <p className="font-mono-tabular text-xs font-semibold text-accent uppercase">
+                        Nível {publicProfile.level} · {publicProfile.levelTitle}
+                      </p>
+                      {publicProfile.id !== currentUser.id && onToggleFollow && (
+                        <button
+                          type="button"
+                          disabled={busyActionId === `follow-${publicProfile.id}`}
+                          onClick={() => handleFollowClick(publicProfile.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                            publicProfile.isFollowedByMe
+                              ? 'border-accent-glow bg-accent-soft text-accent'
+                              : 'accent-glow-btn border-transparent'
+                          }`}
+                        >
+                          {publicProfile.isFollowedByMe ? (
+                            <>
+                              <UserCheck className="h-3.5 w-3.5" />
+                              Seguindo
+                            </>
+                          ) : (
+                            <>
+                              <UserPlus className="h-3.5 w-3.5" />
+                              Seguir Praticante
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
                     <h2 className="font-display text-2xl font-semibold">{publicProfile.fullName}</h2>
-                    <p className="font-mono-tabular text-xs opacity-65">@{publicProfile.username}</p>
+                    <p className="font-mono-tabular text-xs opacity-65">
+                      @{publicProfile.username} · {publicProfile.followersCount ?? 0} seguidor(es) ·{' '}
+                      {publicProfile.followingCount ?? 0} seguindo
+                    </p>
                     <p className="text-sm leading-relaxed opacity-85">{publicProfile.bio}</p>
 
                     <div className="grid grid-cols-3 gap-3 pt-2">
-                      <div className="rounded-xl border p-2.5 text-center" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <p className="font-mono-tabular text-base font-bold text-accent">{publicProfile.streak}d</p>
+                      <div
+                        className="rounded-xl border p-2.5 text-center"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <p className="font-mono-tabular text-base font-bold text-accent">
+                          {publicProfile.streak}d
+                        </p>
                         <p className="text-[11px] opacity-70">Ofensiva</p>
                       </div>
-                      <div className="rounded-xl border p-2.5 text-center" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <p className="font-mono-tabular text-base font-bold">{publicProfile.totalCompletedDays}</p>
+                      <div
+                        className="rounded-xl border p-2.5 text-center"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <p className="font-mono-tabular text-base font-bold">
+                          {publicProfile.totalCompletedDays}
+                        </p>
                         <p className="text-[11px] opacity-70">Dias totais</p>
                       </div>
-                      <div className="rounded-xl border p-2.5 text-center" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <p className="font-mono-tabular text-base font-bold">{publicProfile.totalPagesRead}</p>
-                        <p className="text-[11px] opacity-70">Páginas</p>
+                      <div
+                        className="rounded-xl border p-2.5 text-center"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <p className="font-mono-tabular text-base font-bold text-accent">
+                          {publicProfile.sharedStreakWithMe ?? publicProfile.streak + currentUser.streak}d 🔥
+                        </p>
+                        <p className="text-[11px] opacity-70">Ofensiva Juntos</p>
                       </div>
                     </div>
                   </div>
@@ -368,6 +1323,7 @@ export function CommunityHubView({
           </div>
         </div>
       )}
+
       {/* Current-Month Unshared Achievements Picker Modal (Bottom sheet on mobile) */}
       {pickerOpen && (
         <div
@@ -454,7 +1410,9 @@ export function CommunityHubView({
                       className="rounded-2xl border p-5 text-center text-xs leading-relaxed opacity-75"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
-                      Nenhuma conquista pendente de compartilhamento nesta categoria em {currentMonthLabel}. Complete novas etapas em <strong>Hoje</strong> ou <strong>Rotina</strong> para desbloquear novas vitórias neste mês.
+                      Nenhuma conquista pendente de compartilhamento nesta categoria em{' '}
+                      {currentMonthLabel}. Complete novas etapas em <strong>Hoje</strong> ou{' '}
+                      <strong>Rotina</strong> para desbloquear novas vitórias neste mês.
                     </div>
                   ) : (
                     filteredUnshared.map((item) => (
@@ -466,7 +1424,8 @@ export function CommunityHubView({
                         <div className="min-w-0 space-y-1">
                           <p className="font-mono-tabular text-[11px] font-semibold text-accent">
                             {item.source === 'profile' ? 'Perfil' : 'Tarefas'} ·{' '}
-                            {item.achievedDate.split('-').reverse().slice(0, 2).join('/')} · {item.badgeLabel}
+                            {item.achievedDate.split('-').reverse().slice(0, 2).join('/')} ·{' '}
+                            {item.badgeLabel}
                           </p>
                           <h3 className="text-sm font-semibold">{item.title}</h3>
                           <p className="text-xs leading-relaxed opacity-75">{item.message}</p>

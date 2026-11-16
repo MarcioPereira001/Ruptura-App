@@ -304,11 +304,13 @@ export interface FeedPost {
 
 export interface AccountabilityGroup {
   id: string;
+  creatorId?: string | null;
   name: string;
   focusArea: string;
   description: string;
   wakeUpWindow: string;
   memberCount: number;
+  collectiveStreak: number;
   joinedByMe: boolean;
   membersPreview: Array<{
     id: string;
@@ -317,6 +319,54 @@ export interface AccountabilityGroup {
     streak: number;
     avatar: AvatarConfig;
   }>;
+}
+
+export interface SocialConnection {
+  userId: string;
+  fullName: string;
+  username: string;
+  bio: string;
+  xp: number;
+  level: number;
+  streak: number;
+  totalCompletedDays: number;
+  avatar: AvatarConfig;
+  isFollowing: boolean;
+  followsMe: boolean;
+  isMutualFriend: boolean;
+  sharedStreak: number;
+  combinedStreak: number;
+}
+
+export type ChallengeType = 'streak_squad' | 'shared_goal' | 'reading_sprint' | 'savers_30d';
+
+export interface CommunityChallengeParticipant {
+  userId: string;
+  fullName: string;
+  username: string;
+  streak: number;
+  contributionValue: number;
+  avatar: AvatarConfig;
+}
+
+export interface CommunityChallenge {
+  id: string;
+  creatorId: string | null;
+  title: string;
+  description: string;
+  challengeType: ChallengeType;
+  lifeArea: LifeArea;
+  targetValue: number;
+  metricLabel: string;
+  targetDate: string;
+  createdAt: string;
+  joinedByMe: boolean;
+  myContribution: number;
+  totalProgress: number;
+  progressPct: number;
+  collectiveStreak: number;
+  participantCount: number;
+  participants: CommunityChallengeParticipant[];
 }
 
 export interface PublicProfileData {
@@ -334,6 +384,11 @@ export interface PublicProfileData {
   avatar: AvatarConfig;
   medals: AchievementMedal[];
   recentPosts: FeedPost[];
+  followersCount?: number;
+  followingCount?: number;
+  isFollowedByMe?: boolean;
+  followsMe?: boolean;
+  sharedStreakWithMe?: number;
 }
 
 export interface ShareableAchievement {

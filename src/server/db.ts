@@ -7,12 +7,16 @@ import type {
   AchievementMedal,
   AffirmationItem,
   AvatarConfig,
+  ChallengeType,
+  CommunityChallenge,
   DailyLog,
   FeedPost,
   GoalLevel10,
   JournalEntry,
+  LifeArea,
   MorningTask,
   PublicProfileData,
+  SocialConnection,
   UserPreferences,
   UserProfile,
 } from '../types/miracle';
@@ -221,10 +225,40 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_follows (
+      follower_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      following_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (follower_id, following_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS community_challenges (
+      id TEXT PRIMARY KEY,
+      creator_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      challenge_type TEXT NOT NULL DEFAULT 'shared_goal',
+      life_area TEXT NOT NULL DEFAULT 'MENTALIDADE',
+      target_value INTEGER NOT NULL DEFAULT 30,
+      metric_label TEXT NOT NULL DEFAULT 'dias',
+      target_date TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS challenge_participants (
+      challenge_id TEXT NOT NULL REFERENCES community_challenges(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      contribution_value INTEGER NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (challenge_id, user_id)
+    );
   `);
 
   seedCommunityIfEmpty();
   ensureSeedGenderAndUuidConsistency();
+  seedSocialChallengesIfEmpty();
 }
 
 function ensureSeedGenderAndUuidConsistency(): void {
@@ -290,6 +324,106 @@ function ensureSeedGenderAndUuidConsistency(): void {
       db.exec(`ALTER TABLE journal_entries ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
     }
   }
+
+  const groupCols = new Set(
+    (db.prepare('PRAGMA table_info(accountability_groups)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  if (!groupCols.has('creator_id')) {
+    db.exec('ALTER TABLE accountability_groups ADD COLUMN creator_id TEXT REFERENCES users(id) ON DELETE SET NULL');
+  }
+}
+
+function seedSocialChallengesIfEmpty(): void {
+  const challengeCount = db.prepare('SELECT COUNT(*) as c FROM community_challenges').get() as { c: number };
+  if (challengeCount.c > 0) return;
+
+  const nowIso = new Date().toISOString();
+  const targetDt = new Date();
+  targetDt.setDate(targetDt.getDate() + 30);
+  const targetDateIso = getLocalIsoDate(targetDt);
+
+  const initialChallenges = [
+    {
+      id: '00000000-0000-4000-b000-000000000001',
+      title: 'Esquadrão 30 Dias Irrefreáveis',
+      description: 'Somar 30 dias de ofensiva coletiva concluindo os 6 Salvadores antes das 07h.',
+      challengeType: 'streak_squad',
+      lifeArea: 'SAUDE',
+      targetValue: 30,
+      metricLabel: 'dias de ofensiva',
+      targetDate: targetDateIso,
+    },
+    {
+      id: '00000000-0000-4000-b000-000000000002',
+      title: 'Meta Coletiva Nível 10 · 500 Páginas',
+      description: 'Ler 10+ páginas por manhã em equipe para acelerar nossa evolução intelectual.',
+      challengeType: 'reading_sprint',
+      lifeArea: 'MENTALIDADE',
+      targetValue: 500,
+      metricLabel: 'páginas lidas',
+      targetDate: targetDateIso,
+    },
+    {
+      id: '00000000-0000-4000-b000-000000000003',
+      title: 'Pacto Zero Soneca · NMA 6 em Dupla/Grupo',
+      description: 'Acumular 50 despertares sem tocar no botão soneca entre os parceiros da meta.',
+      challengeType: 'shared_goal',
+      lifeArea: 'CARREIRA',
+      targetValue: 50,
+      metricLabel: 'manhãs sem soneca',
+      targetDate: targetDateIso,
+    },
+  ];
+
+  const tx = db.transaction(() => {
+    for (const ch of initialChallenges) {
+      db.prepare(`
+        INSERT OR IGNORE INTO community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(ch.id, ch.title, ch.description, ch.challengeType, ch.lifeArea, ch.targetValue, ch.metricLabel, ch.targetDate, nowIso);
+    }
+
+    const seedParticipants: Array<[string, string, number]> = [
+      ['00000000-0000-4000-b000-000000000001', 'seed-marina', 12],
+      ['00000000-0000-4000-b000-000000000001', 'seed-camila', 11],
+      ['00000000-0000-4000-b000-000000000001', 'seed-demo', 5],
+      ['00000000-0000-4000-b000-000000000002', 'seed-rafael', 140],
+      ['00000000-0000-4000-b000-000000000002', 'seed-marina', 180],
+      ['00000000-0000-4000-b000-000000000003', 'seed-camila', 22],
+      ['00000000-0000-4000-b000-000000000003', 'seed-rafael', 14],
+    ];
+    for (const [cid, uid, val] of seedParticipants) {
+      const userExists = db.prepare('SELECT id FROM users WHERE id = ?').get(uid);
+      if (userExists) {
+        db.prepare(`
+          INSERT OR IGNORE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(cid, uid, val, nowIso, nowIso);
+      }
+    }
+
+    const seedFollows: Array<[string, string]> = [
+      ['seed-demo', 'seed-marina'],
+      ['seed-marina', 'seed-demo'],
+      ['seed-demo', 'seed-camila'],
+      ['seed-camila', 'seed-marina'],
+      ['seed-rafael', 'seed-demo'],
+    ];
+    for (const [f1, f2] of seedFollows) {
+      const u1 = db.prepare('SELECT id FROM users WHERE id = ?').get(f1);
+      const u2 = db.prepare('SELECT id FROM users WHERE id = ?').get(f2);
+      if (u1 && u2) {
+        db.prepare('INSERT OR IGNORE INTO user_follows (follower_id, following_id, created_at) VALUES (?, ?, ?)').run(
+          f1,
+          f2,
+          nowIso
+        );
+      }
+    }
+  });
+  tx();
 }
 
 export function createUserStarterData(userId: string): {
@@ -1106,21 +1240,149 @@ export function getAccountabilityGroups(viewerUserId: string): AccountabilityGro
       `)
       .all(groupId) as Array<Record<string, unknown>>;
 
+    const collectiveStreak = members.reduce((sum, m) => sum + Number(m.streak ?? 0), 0);
+
     return {
       id: groupId,
+      creatorId: g.creator_id ? String(g.creator_id) : null,
       name: String(g.name),
       focusArea: String(g.focus_area),
       description: String(g.description),
       wakeUpWindow: String(g.wake_up_window),
       memberCount: members.length,
+      collectiveStreak,
       joinedByMe: members.some((m) => String(m.id) === viewerUserId),
-      membersPreview: members.slice(0, 6).map((m) => ({
+      membersPreview: members.slice(0, 12).map((m) => ({
         id: String(m.id),
         fullName: String(m.full_name),
         username: String(m.username),
         streak: Number(m.streak ?? 0),
         avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(m.avatar_json || '{}')) },
       })),
+    };
+  });
+}
+
+export function getSocialConnections(viewerUserId: string): SocialConnection[] {
+  const viewerRow = db.prepare('SELECT streak FROM users WHERE id = ?').get(viewerUserId) as
+    | { streak: number }
+    | undefined;
+  const myStreak = Number(viewerRow?.streak ?? 0);
+
+  const followingSet = new Set(
+    (
+      db
+        .prepare('SELECT following_id FROM user_follows WHERE follower_id = ?')
+        .all(viewerUserId) as Array<{ following_id: string }>
+    ).map((r) => String(r.following_id))
+  );
+
+  const followersSet = new Set(
+    (
+      db
+        .prepare('SELECT follower_id FROM user_follows WHERE following_id = ?')
+        .all(viewerUserId) as Array<{ follower_id: string }>
+    ).map((r) => String(r.follower_id))
+  );
+
+  const rows = db
+    .prepare(
+      'SELECT id, full_name, username, bio, xp, streak, total_completed_days, avatar_json FROM users WHERE id != ? ORDER BY xp DESC LIMIT 40'
+    )
+    .all(viewerUserId) as Array<Record<string, unknown>>;
+
+  return rows
+    .map((r) => {
+      const uid = String(r.id);
+      const theirStreak = Number(r.streak ?? 0);
+      const isFollowing = followingSet.has(uid);
+      const followsMe = followersSet.has(uid);
+      const isMutualFriend = isFollowing && followsMe;
+      const sharedStreak = Math.min(myStreak, theirStreak);
+      const combinedStreak = myStreak + theirStreak;
+      return {
+        userId: uid,
+        fullName: String(r.full_name),
+        username: String(r.username),
+        bio: String(r.bio ?? ''),
+        xp: Number(r.xp ?? 0),
+        level: computeLevelFromXp(Number(r.xp ?? 0)).level,
+        streak: theirStreak,
+        totalCompletedDays: Number(r.total_completed_days ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+        isFollowing,
+        followsMe,
+        isMutualFriend,
+        sharedStreak,
+        combinedStreak,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isMutualFriend !== b.isMutualFriend) return a.isMutualFriend ? -1 : 1;
+      if (a.isFollowing !== b.isFollowing) return a.isFollowing ? -1 : 1;
+      if (a.followsMe !== b.followsMe) return a.followsMe ? -1 : 1;
+      return b.xp - a.xp;
+    });
+}
+
+export function getCommunityChallenges(viewerUserId: string): CommunityChallenge[] {
+  const challengeRows = db
+    .prepare('SELECT * FROM community_challenges ORDER BY created_at DESC, rowid ASC')
+    .all() as Array<Record<string, unknown>>;
+
+  return challengeRows.map((ch) => {
+    const challengeId = String(ch.id);
+    const challengeType = (ch.challenge_type as ChallengeType) || 'shared_goal';
+    const targetValue = Math.max(1, Number(ch.target_value ?? 30));
+
+    const partRows = db
+      .prepare(`
+        SELECT cp.user_id, cp.contribution_value, u.full_name, u.username, u.streak, u.avatar_json
+        FROM challenge_participants cp
+        JOIN users u ON u.id = cp.user_id
+        WHERE cp.challenge_id = ?
+        ORDER BY cp.contribution_value DESC, u.streak DESC
+      `)
+      .all(challengeId) as Array<Record<string, unknown>>;
+
+    const participants = partRows.map((p) => {
+      const userStreak = Number(p.streak ?? 0);
+      const rawContribution = Number(p.contribution_value ?? 0);
+      const effectiveContribution =
+        challengeType === 'streak_squad' ? Math.max(rawContribution, userStreak) : rawContribution;
+      return {
+        userId: String(p.user_id),
+        fullName: String(p.full_name),
+        username: String(p.username),
+        streak: userStreak,
+        contributionValue: effectiveContribution,
+        avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(p.avatar_json || '{}')) },
+      };
+    });
+
+    const collectiveStreak = participants.reduce((sum, p) => sum + p.streak, 0);
+    const totalProgress = participants.reduce((sum, p) => sum + p.contributionValue, 0);
+    const progressPct = Math.min(100, Math.round((totalProgress / targetValue) * 100));
+    const me = participants.find((p) => p.userId === viewerUserId);
+
+    return {
+      id: challengeId,
+      creatorId: ch.creator_id ? String(ch.creator_id) : null,
+      title: String(ch.title),
+      description: String(ch.description ?? ''),
+      challengeType,
+      lifeArea: (ch.life_area as LifeArea) || 'MENTALIDADE',
+      targetValue,
+      metricLabel: String(ch.metric_label || 'dias'),
+      targetDate: String(ch.target_date || ''),
+      createdAt: String(ch.created_at || new Date().toISOString()),
+      joinedByMe: Boolean(me),
+      myContribution: me?.contributionValue ?? 0,
+      totalProgress,
+      progressPct,
+      collectiveStreak,
+      participantCount: participants.length,
+      participants,
     };
   });
 }
@@ -1134,6 +1396,23 @@ export function getPublicProfile(targetUserId: string, viewerUserId: string): Pu
   const lvl = computeLevelFromXp(user.xp);
   const medals = getUserMedals(user.id);
   const recentPosts = getCommunityFeed(viewerUserId).filter((p) => p.userId === user.id).slice(0, 8);
+
+  const followersRow = db
+    .prepare('SELECT COUNT(*) as c FROM user_follows WHERE following_id = ?')
+    .get(targetUserId) as { c: number };
+  const followingRow = db
+    .prepare('SELECT COUNT(*) as c FROM user_follows WHERE follower_id = ?')
+    .get(targetUserId) as { c: number };
+  const isFollowedRow = db
+    .prepare('SELECT 1 as ok FROM user_follows WHERE follower_id = ? AND following_id = ?')
+    .get(viewerUserId, targetUserId) as { ok: number } | undefined;
+  const followsMeRow = db
+    .prepare('SELECT 1 as ok FROM user_follows WHERE follower_id = ? AND following_id = ?')
+    .get(targetUserId, viewerUserId) as { ok: number } | undefined;
+  const viewerRow = db.prepare('SELECT streak FROM users WHERE id = ?').get(viewerUserId) as
+    | { streak: number }
+    | undefined;
+
   return {
     id: user.id,
     username: user.username,
@@ -1149,6 +1428,11 @@ export function getPublicProfile(targetUserId: string, viewerUserId: string): Pu
     avatar: user.avatar,
     medals,
     recentPosts,
+    followersCount: Number(followersRow?.c ?? 0),
+    followingCount: Number(followingRow?.c ?? 0),
+    isFollowedByMe: Boolean(isFollowedRow),
+    followsMe: Boolean(followsMeRow),
+    sharedStreakWithMe: user.streak + Number(viewerRow?.streak ?? 0),
   };
 }
 
@@ -1471,9 +1755,9 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
   const tx = db.transaction(() => {
     for (const g of snapshot.groups) {
       db.prepare(`
-        INSERT OR REPLACE INTO accountability_groups (id, name, focus_area, description, wake_up_window)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+        INSERT OR REPLACE INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(g.id, g.creatorId ?? null, g.name, g.focusArea, g.description, g.wakeUpWindow);
     }
 
     const loadedProfileIds = new Set<string>();
@@ -1499,6 +1783,72 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
         db.prepare(
           'INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
         ).run(m.groupId, m.userId, m.joinedAt);
+      }
+    }
+
+    // Reconcile user_follows for Supabase UUID users
+    if (Array.isArray(snapshot.follows)) {
+      const existingFollows = db
+        .prepare('SELECT follower_id, following_id FROM user_follows')
+        .all() as Array<{ follower_id: string; following_id: string }>;
+      for (const ef of existingFollows) {
+        if (isValidUuid(ef.follower_id) && isValidUuid(ef.following_id)) {
+          db.prepare('DELETE FROM user_follows WHERE follower_id = ? AND following_id = ?').run(
+            ef.follower_id,
+            ef.following_id
+          );
+        }
+      }
+      for (const f of snapshot.follows) {
+        if (loadedProfileIds.has(f.followerId) && loadedProfileIds.has(f.followingId)) {
+          db.prepare(
+            'INSERT OR IGNORE INTO user_follows (follower_id, following_id, created_at) VALUES (?, ?, ?)'
+          ).run(f.followerId, f.followingId, f.createdAt);
+        }
+      }
+    }
+
+    // Reconcile community_challenges & challenge_participants
+    if (Array.isArray(snapshot.challenges)) {
+      for (const ch of snapshot.challenges) {
+        const validCreator = ch.creatorId && loadedProfileIds.has(ch.creatorId) ? ch.creatorId : null;
+        db.prepare(`
+          INSERT OR REPLACE INTO community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          ch.id,
+          validCreator,
+          ch.title,
+          ch.description,
+          ch.challengeType,
+          ch.lifeArea,
+          ch.targetValue,
+          ch.metricLabel,
+          ch.targetDate,
+          ch.createdAt
+        );
+      }
+    }
+
+    if (Array.isArray(snapshot.challengeParticipants)) {
+      const existingParts = db
+        .prepare('SELECT challenge_id, user_id FROM challenge_participants')
+        .all() as Array<{ challenge_id: string; user_id: string }>;
+      for (const ep of existingParts) {
+        if (isValidUuid(ep.user_id)) {
+          db.prepare('DELETE FROM challenge_participants WHERE challenge_id = ? AND user_id = ?').run(
+            ep.challenge_id,
+            ep.user_id
+          );
+        }
+      }
+      for (const cp of snapshot.challengeParticipants) {
+        if (loadedProfileIds.has(cp.userId)) {
+          db.prepare(`
+            INSERT OR REPLACE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+          `).run(cp.challengeId, cp.userId, cp.contributionValue, cp.joinedAt, cp.updatedAt);
+        }
       }
     }
 

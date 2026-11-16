@@ -493,6 +493,86 @@ export default function App() {
     notifyNewMedals(res.newlyUnlockedMedals);
   }
 
+  async function handleCreateGroup(payload: {
+    name: string;
+    focusArea: string;
+    description: string;
+    wakeUpWindow: string;
+  }) {
+    const res = await apiFetch<{
+      groups: WorkspacePayload['groups'];
+      medals: WorkspacePayload['medals'];
+      newlyUnlockedMedals?: string[];
+    }>('/api/community/groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setWorkspace((prev) =>
+      prev ? { ...prev, groups: res.groups, medals: res.medals } : prev
+    );
+    notifyNewMedals(res.newlyUnlockedMedals);
+  }
+
+  async function handleToggleFollow(targetUserId: string) {
+    const res = await apiFetch<{
+      following: boolean;
+      socialConnections: WorkspacePayload['socialConnections'];
+    }>(`/api/community/follows/${targetUserId}/toggle`, { method: 'POST' });
+    setWorkspace((prev) =>
+      prev ? { ...prev, socialConnections: res.socialConnections } : prev
+    );
+  }
+
+  async function handleCreateChallenge(payload: {
+    title: string;
+    description: string;
+    challengeType: string;
+    lifeArea: string;
+    targetValue: number;
+    metricLabel: string;
+    targetDate: string;
+  }) {
+    const res = await apiFetch<{
+      challenges: WorkspacePayload['challenges'];
+    }>('/api/community/challenges', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setWorkspace((prev) =>
+      prev ? { ...prev, challenges: res.challenges } : prev
+    );
+  }
+
+  async function handleToggleChallengeJoin(challengeId: string) {
+    const res = await apiFetch<{
+      challenges: WorkspacePayload['challenges'];
+    }>(`/api/community/challenges/${challengeId}/join`, { method: 'POST' });
+    setWorkspace((prev) =>
+      prev ? { ...prev, challenges: res.challenges } : prev
+    );
+  }
+
+  async function handleContributeChallenge(challengeId: string, delta = 1) {
+    const res = await apiFetch<{
+      challenges: WorkspacePayload['challenges'];
+      user: WorkspacePayload['user'];
+      leaderboard: WorkspacePayload['leaderboard'];
+    }>(`/api/community/challenges/${challengeId}/progress`, {
+      method: 'POST',
+      body: JSON.stringify({ delta }),
+    });
+    setWorkspace((prev) =>
+      prev
+        ? {
+            ...prev,
+            challenges: res.challenges,
+            user: res.user,
+            leaderboard: res.leaderboard,
+          }
+        : prev
+    );
+  }
+
   const shareableAchievements = useMemo(() => {
     if (!workspace) return [];
     return buildShareableAchievements({
@@ -791,6 +871,8 @@ export default function App() {
             feed={communityFeed}
             leaderboard={leaderboard}
             groups={groups}
+            socialConnections={workspace.socialConnections ?? []}
+            challenges={workspace.challenges ?? []}
             shareableAchievements={shareableAchievements}
             onlineCount={onlineCount}
             hasMoreFeed={Boolean(workspace.communityFeedHasMore)}
@@ -798,6 +880,11 @@ export default function App() {
             onToggleLike={handleToggleLike}
             onShareAchievement={handleShareAchievement}
             onToggleGroupJoin={handleToggleGroupJoin}
+            onCreateGroup={handleCreateGroup}
+            onToggleFollow={handleToggleFollow}
+            onCreateChallenge={handleCreateChallenge}
+            onToggleChallengeJoin={handleToggleChallengeJoin}
+            onContributeChallenge={handleContributeChallenge}
           />
         )}
 
