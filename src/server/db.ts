@@ -1305,7 +1305,11 @@ export function getAccountabilityGroups(viewerUserId: string): AccountabilityGro
   });
 }
 
-export function getSocialConnections(viewerUserId: string): SocialConnection[] {
+function getViewerFollowContext(viewerUserId: string): {
+  myStreak: number;
+  followingSet: Set<string>;
+  followersSet: Set<string>;
+} {
   const viewerRow = db.prepare('SELECT streak FROM users WHERE id = ?').get(viewerUserId) as
     | { streak: number }
     | undefined;
@@ -1327,6 +1331,44 @@ export function getSocialConnections(viewerUserId: string): SocialConnection[] {
     ).map((r) => String(r.follower_id))
   );
 
+  return { myStreak, followingSet, followersSet };
+}
+
+export function buildSocialConnectionItem(params: {
+  id: string;
+  fullName: string;
+  username: string;
+  bio: string;
+  xp: number;
+  streak: number;
+  totalCompletedDays: number;
+  avatar: AvatarConfig;
+  viewerContext: { myStreak: number; followingSet: Set<string>; followersSet: Set<string> };
+}): SocialConnection {
+  const { viewerContext } = params;
+  const isFollowing = viewerContext.followingSet.has(params.id);
+  const followsMe = viewerContext.followersSet.has(params.id);
+  return {
+    userId: params.id,
+    fullName: params.fullName,
+    username: params.username,
+    bio: params.bio,
+    xp: params.xp,
+    level: computeLevelFromXp(params.xp).level,
+    streak: params.streak,
+    totalCompletedDays: params.totalCompletedDays,
+    avatar: params.avatar,
+    isFollowing,
+    followsMe,
+    isMutualFriend: isFollowing && followsMe,
+    sharedStreak: Math.min(viewerContext.myStreak, params.streak),
+    combinedStreak: viewerContext.myStreak + params.streak,
+  };
+}
+
+export function getSocialConnections(viewerUserId: string): SocialConnection[] {
+  const viewerContext = getViewerFollowContext(viewerUserId);
+
   const rows = db
     .prepare(
       'SELECT id, full_name, username, bio, xp, streak, total_completed_days, avatar_json FROM users WHERE id != ? ORDER BY xp DESC LIMIT 40'
@@ -1334,37 +1376,65 @@ export function getSocialConnections(viewerUserId: string): SocialConnection[] {
     .all(viewerUserId) as Array<Record<string, unknown>>;
 
   return rows
-    .map((r) => {
-      const uid = String(r.id);
-      const theirStreak = Number(r.streak ?? 0);
-      const isFollowing = followingSet.has(uid);
-      const followsMe = followersSet.has(uid);
-      const isMutualFriend = isFollowing && followsMe;
-      const sharedStreak = Math.min(myStreak, theirStreak);
-      const combinedStreak = myStreak + theirStreak;
-      return {
-        userId: uid,
+    .map((r) =>
+      buildSocialConnectionItem({
+        id: String(r.id),
         fullName: String(r.full_name),
         username: String(r.username),
         bio: String(r.bio ?? ''),
         xp: Number(r.xp ?? 0),
-        level: computeLevelFromXp(Number(r.xp ?? 0)).level,
-        streak: theirStreak,
+        streak: Number(r.streak ?? 0),
         totalCompletedDays: Number(r.total_completed_days ?? 0),
         avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
-        isFollowing,
-        followsMe,
-        isMutualFriend,
-        sharedStreak,
-        combinedStreak,
-      };
-    })
+        viewerContext,
+      })
+    )
     .sort((a, b) => {
       if (a.isMutualFriend !== b.isMutualFriend) return a.isMutualFriend ? -1 : 1;
       if (a.isFollowing !== b.isFollowing) return a.isFollowing ? -1 : 1;
       if (a.followsMe !== b.followsMe) return a.followsMe ? -1 : 1;
       return b.xp - a.xp;
     });
+}
+
+export function findUsersByEmails(
+  viewerUserId: string,
+  emails: string[]
+): Array<SocialConnection & { matchedEmail: string }> {
+  const cleanEmails = Array.from(
+    new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 150);
+  if (cleanEmails.length === 0) return [];
+
+  const viewerContext = getViewerFollowContext(viewerUserId);
+  const placeholders = cleanEmails.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT id, email, full_name, username, bio, xp, streak, total_completed_days, avatar_json
+       FROM users
+       WHERE id != ? AND LOWER(email) IN (${placeholders})
+       ORDER BY xp DESC`
+    )
+    .all(viewerUserId, ...cleanEmails) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    ...buildSocialConnectionItem({
+      id: String(r.id),
+      fullName: String(r.full_name),
+      username: String(r.username),
+      bio: String(r.bio ?? ''),
+      xp: Number(r.xp ?? 0),
+      streak: Number(r.streak ?? 0),
+      totalCompletedDays: Number(r.total_completed_days ?? 0),
+      avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+      viewerContext,
+    }),
+    matchedEmail: String(r.email || '').trim().toLowerCase(),
+  }));
+}
+
+export function getViewerFollowSnapshot(viewerUserId: string) {
+  return getViewerFollowContext(viewerUserId);
 }
 
 export function getCommunityChallenges(viewerUserId: string): CommunityChallenge[] {

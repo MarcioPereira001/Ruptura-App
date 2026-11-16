@@ -1,14 +1,17 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Award,
   Check,
+  Contact,
   Flame,
   Heart,
+  Mail,
   Plus,
   Search,
   Share2,
   Target,
   Trophy,
+  Upload,
   UserCheck,
   UserPlus,
   Users,
@@ -17,6 +20,8 @@ import {
 import type {
   AccountabilityGroup,
   CommunityChallenge,
+  ContactInputItem,
+  ContactMatchResponse,
   FeedPost,
   LifeArea,
   PublicProfileData,
@@ -25,9 +30,10 @@ import type {
   UserProfile,
 } from '../types/miracle';
 import type { LeaderboardEntry } from '../lib/api';
-import { fetchPublicProfile } from '../lib/api';
+import { fetchPublicProfile, matchContactsByEmail } from '../lib/api';
 import { LIFE_AREA_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
+import { extractContactsFromText, parseContactImportFile } from '../utils/contactParser';
 import { Avatar2D3D } from './Avatar2D3D';
 
 type HubSection = 'feed' | 'friends' | 'challenges' | 'groups';
@@ -104,8 +110,22 @@ export function CommunityHubView({
   const [loadingMore, setLoadingMore] = useState(false);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
 
-  // Search & Filter for Friends / Practitioners
+  // Search & Filter for Friends / Practitioners + Contacts & E-mail Finder
   const [friendQuery, setFriendQuery] = useState('');
+  const [contactEmailInput, setContactEmailInput] = useState('');
+  const [matchingContacts, setMatchingContacts] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [contactNotice, setContactNotice] = useState<string | null>(null);
+  const [contactResult, setContactResult] = useState<ContactMatchResponse | null>(null);
+  const contactFileRef = useRef<HTMLInputElement | null>(null);
+
+  const supportsNativeContactPicker =
+    typeof navigator !== 'undefined' &&
+    Boolean(
+      (navigator as Navigator & { contacts?: { select?: unknown } }).contacts &&
+        typeof (navigator as Navigator & { contacts?: { select?: unknown } }).contacts?.select ===
+          'function'
+    );
 
   // Create Group Modal State
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -194,12 +214,135 @@ export function CommunityHubView({
     setBusyActionId(`follow-${targetUserId}`);
     try {
       await onToggleFollow(targetUserId);
+      setContactResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              matches: prev.matches.map((m) =>
+                m.userId === targetUserId
+                  ? {
+                      ...m,
+                      isFollowing: !m.isFollowing,
+                      isMutualFriend: !m.isFollowing && m.followsMe,
+                    }
+                  : m
+              ),
+            }
+          : null
+      );
       if (publicProfile && publicProfile.id === targetUserId) {
         const refreshed = await fetchPublicProfile(targetUserId);
         setPublicProfile(refreshed);
       }
     } finally {
       setBusyActionId(null);
+    }
+  }
+
+  async function runContactLookup(items: ContactInputItem[], sourceLabel: string) {
+    setContactError(null);
+    setContactNotice(null);
+    if (items.length === 0) {
+      setContactError(
+        'Nenhum e-mail válido encontrado. Digite um e-mail ou selecione contatos com e-mail cadastrado.'
+      );
+      return;
+    }
+    setMatchingContacts(true);
+    try {
+      const response = await matchContactsByEmail(items);
+      setContactResult(response);
+      setContactNotice(
+        response.matches.length > 0
+          ? `${sourceLabel}: ${response.matches.length} amigo(s) encontrado(s) no Aurora Nível 10.`
+          : `${sourceLabel}: ${response.checkedCount} e-mail(s) verificado(s), nenhum ainda cadastrado.`
+      );
+    } catch (err) {
+      setContactError(err instanceof Error ? err.message : 'Erro ao buscar contatos.');
+    } finally {
+      setMatchingContacts(false);
+    }
+  }
+
+  async function handleEmailSearchSubmit(e: FormEvent) {
+    e.preventDefault();
+    const extracted = extractContactsFromText(contactEmailInput);
+    await runContactLookup(extracted, 'Busca por e-mail');
+  }
+
+  async function handleNativeContactsPick() {
+    setContactError(null);
+    setContactNotice(null);
+    const navContacts = (
+      navigator as Navigator & {
+        contacts?: {
+          select: (
+            props: string[],
+            opts?: { multiple?: boolean }
+          ) => Promise<Array<{ name?: string[]; email?: string[] }>>;
+        };
+      }
+    ).contacts;
+    if (!navContacts || typeof navContacts.select !== 'function') {
+      setContactError('Agenda nativa não disponível neste navegador. Use o arquivo .vcf/.csv ou digite o e-mail.');
+      return;
+    }
+    try {
+      const picked = await navContacts.select(['name', 'email'], { multiple: true });
+      const items: ContactInputItem[] = [];
+      for (const entry of picked || []) {
+        const displayName = Array.isArray(entry.name) ? entry.name.find(Boolean) : undefined;
+        const emails = Array.isArray(entry.email) ? entry.email : [];
+        for (const em of emails) {
+          if (em && em.trim()) {
+            items.push({ name: displayName, email: em.trim() });
+          }
+        }
+      }
+      if (!picked || picked.length === 0) return;
+      await runContactLookup(items, 'Agenda do celular');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg && !/abort|cancel/i.test(msg)) {
+        setContactError('Não foi possível ler os contatos selecionados. Tente importar .vcf/.csv ou digitar o e-mail.');
+      }
+    }
+  }
+
+  async function handleContactFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseContactImportFile(file.name, text);
+      await runContactLookup(parsed, `Arquivo (${file.name})`);
+    } catch {
+      setContactError('Não foi possível ler este arquivo de contatos (.vcf ou .csv).');
+    }
+  }
+
+  async function handleInviteContact(contact: ContactInputItem) {
+    const first = contact.name?.split(' ')[0] || 'amigo(a)';
+    const appUrl = typeof window !== 'undefined' ? window.location.origin : 'https://aurora-n10.onrender.com';
+    const inviteText = `Oi ${first}! Estou no Desafio de 30 Dias do Aurora Nível 10 (O Milagre da Manhã). Crie sua conta para fazermos ofensivas juntos: ${appUrl}`;
+
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: 'Aurora Nível 10 — Convite',
+          text: inviteText,
+          url: appUrl,
+        });
+        setContactNotice(`Convite compartilhado com ${contact.name || contact.email}!`);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(inviteText);
+        setContactNotice(`Convite copiado para enviar para ${contact.name || contact.email}!`);
+      }
+    } catch {
+      // Usuário cancelou o menu nativo de compartilhamento
     }
   }
 
@@ -615,6 +758,193 @@ export function CommunityHubView({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </section>
+
+          {/* Find Friends via Device Contacts / vCard & Exact E-mail */}
+          <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+              <div>
+                <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                  Contatos & E-mail · Privacidade Protegida
+                </p>
+                <h2 className="font-display text-lg font-semibold">
+                  Encontrar Amigos por Contatos ou E-mail
+                </h2>
+                <p className="text-xs opacity-75">
+                  Importe sua agenda (Android nativo ou arquivo .vcf/.csv no iPhone e Desktop) ou busque diretamente pelo e-mail de quem já participa.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {supportsNativeContactPicker && (
+                  <button
+                    type="button"
+                    disabled={matchingContacts}
+                    onClick={() => void handleNativeContactsPick()}
+                    className="accent-glow-btn inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition disabled:opacity-60"
+                  >
+                    <Contact className="h-3.5 w-3.5" />
+                    Agenda do Celular
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={matchingContacts}
+                  onClick={() => contactFileRef.current?.click()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5 disabled:opacity-60"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <Upload className="h-3.5 w-3.5 text-accent" />
+                  Importar (.vcf / .csv)
+                </button>
+                <input
+                  ref={contactFileRef}
+                  type="file"
+                  accept=".vcf,.vcard,.csv,text/vcard,text/x-vcard,text/csv"
+                  onChange={handleContactFileChange}
+                  className="sr-only"
+                />
+              </div>
+            </div>
+
+            <form onSubmit={handleEmailSearchSubmit} className="flex flex-col gap-2.5 sm:flex-row">
+              <div className="relative flex-1">
+                <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-50" />
+                <input
+                  type="text"
+                  value={contactEmailInput}
+                  onChange={(e) => setContactEmailInput(e.target.value)}
+                  placeholder="Digite ou cole e-mail(s) separados por vírgula (ex.: amigo@gmail.com)"
+                  className="min-h-[42px] w-full rounded-xl border bg-transparent py-2 pr-3 pl-9 text-xs outline-none focus:border-[var(--accent)] sm:text-sm"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={matchingContacts || !contactEmailInput.trim()}
+                className="accent-glow-btn inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-55"
+              >
+                <Search className="h-3.5 w-3.5" />
+                {matchingContacts ? 'Buscando...' : 'Buscar por E-mail'}
+              </button>
+            </form>
+
+            {contactError && (
+              <p className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                {contactError}
+              </p>
+            )}
+            {contactNotice && (
+              <p className="flex items-center justify-between gap-2 text-xs font-medium text-accent">
+                <span>{contactNotice}</span>
+                {contactResult && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContactResult(null);
+                      setContactNotice(null);
+                    }}
+                    className="underline opacity-80 hover:opacity-100"
+                  >
+                    Limpar resultados
+                  </button>
+                )}
+              </p>
+            )}
+
+            {contactResult && (
+              <div className="space-y-4 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+                {contactResult.matches.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
+                      Encontrados no Aurora Nível 10 ({contactResult.matches.length})
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {contactResult.matches.map((person) => {
+                        const liveConn = socialConnections.find((c) => c.userId === person.userId);
+                        const isFollowingNow = liveConn?.isFollowing ?? person.isFollowing;
+                        return (
+                          <div
+                            key={person.userId}
+                            className="flex items-center justify-between gap-3 rounded-2xl border p-3.5"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openProfile(person.userId)}
+                              className="flex min-w-0 items-center gap-3 text-left transition hover:opacity-85"
+                            >
+                              <Avatar2D3D config={person.avatar} size="xs" />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold sm:text-sm">
+                                  {person.fullName}
+                                </p>
+                                {person.contactName && person.contactName !== person.fullName && (
+                                  <p className="truncate text-[10px] opacity-70">
+                                    Contato: {person.contactName}
+                                  </p>
+                                )}
+                                <p className="font-mono-tabular truncate text-[11px] opacity-65">
+                                  @{person.username} · Nível {person.level}
+                                </p>
+                                <p className="font-mono-tabular text-[11px] text-accent">
+                                  <Flame className="mr-0.5 inline h-3 w-3" />
+                                  {person.streak}d ofensiva · {person.xp} XP
+                                </p>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={busyActionId === `follow-${person.userId}`}
+                              onClick={() => handleFollowClick(person.userId)}
+                              className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                                isFollowingNow
+                                  ? 'border-accent-glow bg-accent-soft text-accent'
+                                  : 'accent-glow-btn border-transparent'
+                              }`}
+                            >
+                              {isFollowingNow ? 'Seguindo' : 'Seguir'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {contactResult.unmatchedContacts.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="font-mono-tabular text-[11px] font-semibold uppercase opacity-70">
+                      Convidar contatos que ainda não participam ({contactResult.unmatchedContacts.length})
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {contactResult.unmatchedContacts.slice(0, 9).map((c) => (
+                        <div
+                          key={c.email}
+                          className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="min-w-0">
+                            {c.name && <p className="truncate font-semibold">{c.name}</p>}
+                            <p className="truncate font-mono-tabular text-[11px] opacity-65">
+                              {c.email}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleInviteContact(c)}
+                            className="shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold text-accent transition hover:bg-white/5"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            Convidar
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>

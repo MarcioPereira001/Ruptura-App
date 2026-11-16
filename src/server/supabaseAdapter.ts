@@ -1225,3 +1225,54 @@ export async function updateAuthUserCredentialsInSupabase(
     };
   }
 }
+
+export async function fetchProfilesByEmailsFromSupabase(
+  emails: string[],
+  excludeUserId: string
+): Promise<
+  Array<{
+    id: string;
+    email: string;
+    username: string;
+    fullName: string;
+    bio: string;
+    xp: number;
+    streak: number;
+    totalCompletedDays: number;
+    avatar: AvatarConfig;
+  }>
+> {
+  const admin = getSupabaseAdmin();
+  const cleanEmails = Array.from(
+    new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 150);
+  if (!admin || cleanEmails.length === 0) return [];
+
+  try {
+    const { data, error } = await admin
+      .from('profiles')
+      .select('id, email, username, full_name, bio, xp, streak, total_completed_days, avatar_config')
+      .in('email', cleanEmails);
+
+    if (error || !data) return [];
+
+    return data
+      .filter((row) => String(row.id) !== excludeUserId)
+      .map((row) => ({
+        id: String(row.id),
+        email: String(row.email || '').trim().toLowerCase(),
+        username: String(row.username || ''),
+        fullName: String(row.full_name || ''),
+        bio: String(row.bio || ''),
+        xp: Number(row.xp ?? 0),
+        streak: Number(row.streak ?? 0),
+        totalCompletedDays: Number(row.total_completed_days ?? 0),
+        avatar: {
+          ...DEFAULT_AVATAR,
+          ...((row.avatar_config as Partial<AvatarConfig>) || {}),
+        },
+      }));
+  } catch {
+    return [];
+  }
+}

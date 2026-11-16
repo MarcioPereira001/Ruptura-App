@@ -4,6 +4,8 @@ import type {
   AchievementMedal,
   AffirmationItem,
   CommunityChallenge,
+  ContactInputItem,
+  ContactMatchResponse,
   DailyLog,
   FeedbackCategory,
   FeedPost,
@@ -118,6 +120,15 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
 export async function fetchPublicProfile(userId: string): Promise<PublicProfileData> {
   const data = await apiFetch<{ profile: PublicProfileData }>(`/api/users/${userId}/public`);
   return data.profile;
+}
+
+export async function matchContactsByEmail(
+  contacts: ContactInputItem[]
+): Promise<ContactMatchResponse> {
+  return apiFetch<ContactMatchResponse>('/api/social/contacts/match', {
+    method: 'POST',
+    body: JSON.stringify({ contacts }),
+  });
 }
 
 export async function fetchHistoryRange(

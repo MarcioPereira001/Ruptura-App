@@ -1881,7 +1881,7 @@ function getAccountabilityGroups(viewerUserId) {
     };
   });
 }
-function getSocialConnections(viewerUserId) {
+function getViewerFollowContext(viewerUserId) {
   const viewerRow = db.prepare("SELECT streak FROM users WHERE id = ?").get(viewerUserId);
   const myStreak = Number(viewerRow?.streak ?? 0);
   const followingSet = new Set(
@@ -1890,39 +1890,83 @@ function getSocialConnections(viewerUserId) {
   const followersSet = new Set(
     db.prepare("SELECT follower_id FROM user_follows WHERE following_id = ?").all(viewerUserId).map((r) => String(r.follower_id))
   );
+  return { myStreak, followingSet, followersSet };
+}
+function buildSocialConnectionItem(params) {
+  const { viewerContext } = params;
+  const isFollowing = viewerContext.followingSet.has(params.id);
+  const followsMe = viewerContext.followersSet.has(params.id);
+  return {
+    userId: params.id,
+    fullName: params.fullName,
+    username: params.username,
+    bio: params.bio,
+    xp: params.xp,
+    level: computeLevelFromXp(params.xp).level,
+    streak: params.streak,
+    totalCompletedDays: params.totalCompletedDays,
+    avatar: params.avatar,
+    isFollowing,
+    followsMe,
+    isMutualFriend: isFollowing && followsMe,
+    sharedStreak: Math.min(viewerContext.myStreak, params.streak),
+    combinedStreak: viewerContext.myStreak + params.streak
+  };
+}
+function getSocialConnections(viewerUserId) {
+  const viewerContext = getViewerFollowContext(viewerUserId);
   const rows = db.prepare(
     "SELECT id, full_name, username, bio, xp, streak, total_completed_days, avatar_json FROM users WHERE id != ? ORDER BY xp DESC LIMIT 40"
   ).all(viewerUserId);
-  return rows.map((r) => {
-    const uid = String(r.id);
-    const theirStreak = Number(r.streak ?? 0);
-    const isFollowing = followingSet.has(uid);
-    const followsMe = followersSet.has(uid);
-    const isMutualFriend = isFollowing && followsMe;
-    const sharedStreak = Math.min(myStreak, theirStreak);
-    const combinedStreak = myStreak + theirStreak;
-    return {
-      userId: uid,
+  return rows.map(
+    (r) => buildSocialConnectionItem({
+      id: String(r.id),
       fullName: String(r.full_name),
       username: String(r.username),
       bio: String(r.bio ?? ""),
       xp: Number(r.xp ?? 0),
-      level: computeLevelFromXp(Number(r.xp ?? 0)).level,
-      streak: theirStreak,
+      streak: Number(r.streak ?? 0),
       totalCompletedDays: Number(r.total_completed_days ?? 0),
       avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || "{}")) },
-      isFollowing,
-      followsMe,
-      isMutualFriend,
-      sharedStreak,
-      combinedStreak
-    };
-  }).sort((a, b) => {
+      viewerContext
+    })
+  ).sort((a, b) => {
     if (a.isMutualFriend !== b.isMutualFriend) return a.isMutualFriend ? -1 : 1;
     if (a.isFollowing !== b.isFollowing) return a.isFollowing ? -1 : 1;
     if (a.followsMe !== b.followsMe) return a.followsMe ? -1 : 1;
     return b.xp - a.xp;
   });
+}
+function findUsersByEmails(viewerUserId, emails) {
+  const cleanEmails = Array.from(
+    new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 150);
+  if (cleanEmails.length === 0) return [];
+  const viewerContext = getViewerFollowContext(viewerUserId);
+  const placeholders = cleanEmails.map(() => "?").join(",");
+  const rows = db.prepare(
+    `SELECT id, email, full_name, username, bio, xp, streak, total_completed_days, avatar_json
+       FROM users
+       WHERE id != ? AND LOWER(email) IN (${placeholders})
+       ORDER BY xp DESC`
+  ).all(viewerUserId, ...cleanEmails);
+  return rows.map((r) => ({
+    ...buildSocialConnectionItem({
+      id: String(r.id),
+      fullName: String(r.full_name),
+      username: String(r.username),
+      bio: String(r.bio ?? ""),
+      xp: Number(r.xp ?? 0),
+      streak: Number(r.streak ?? 0),
+      totalCompletedDays: Number(r.total_completed_days ?? 0),
+      avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || "{}")) },
+      viewerContext
+    }),
+    matchedEmail: String(r.email || "").trim().toLowerCase()
+  }));
+}
+function getViewerFollowSnapshot(viewerUserId) {
+  return getViewerFollowContext(viewerUserId);
 }
 function getCommunityChallenges(viewerUserId) {
   const challengeRows = db.prepare("SELECT * FROM community_challenges ORDER BY created_at DESC, rowid ASC").all();
@@ -3785,6 +3829,33 @@ async function updateAuthUserCredentialsInSupabase(uid, params) {
     };
   }
 }
+async function fetchProfilesByEmailsFromSupabase(emails, excludeUserId) {
+  const admin = getSupabaseAdmin();
+  const cleanEmails = Array.from(
+    new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 150);
+  if (!admin || cleanEmails.length === 0) return [];
+  try {
+    const { data, error } = await admin.from("profiles").select("id, email, username, full_name, bio, xp, streak, total_completed_days, avatar_config").in("email", cleanEmails);
+    if (error || !data) return [];
+    return data.filter((row) => String(row.id) !== excludeUserId).map((row) => ({
+      id: String(row.id),
+      email: String(row.email || "").trim().toLowerCase(),
+      username: String(row.username || ""),
+      fullName: String(row.full_name || ""),
+      bio: String(row.bio || ""),
+      xp: Number(row.xp ?? 0),
+      streak: Number(row.streak ?? 0),
+      totalCompletedDays: Number(row.total_completed_days ?? 0),
+      avatar: {
+        ...DEFAULT_AVATAR,
+        ...row.avatar_config || {}
+      }
+    }));
+  } catch {
+    return [];
+  }
+}
 
 // src/utils/avatarCatalog.ts
 function clampAvatarScale(scale) {
@@ -3818,6 +3889,33 @@ function normalizeAvatarConfig(raw) {
     accessory2: merged.accessory2 || "none",
     accessory2Color: merged.accessory2Color || "#EC4899"
   };
+}
+
+// src/utils/contactParser.ts
+var MAX_CONTACT_LOOKUP_BATCH = 150;
+var EMAIL_VALIDATION_REGEX = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+function normalizeContactEmail(raw) {
+  const cleaned = (raw || "").trim().replace(/^mailto:/i, "").toLowerCase();
+  if (!cleaned || cleaned.length > 254 || !EMAIL_VALIDATION_REGEX.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+function deduplicateContacts(items, max = MAX_CONTACT_LOOKUP_BATCH) {
+  const map = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const email = normalizeContactEmail(item.email);
+    if (!email) continue;
+    const cleanName = (item.name || "").trim().slice(0, 80);
+    const existing = map.get(email);
+    if (!existing) {
+      map.set(email, cleanName ? { name: cleanName, email } : { email });
+    } else if (!existing.name && cleanName) {
+      map.set(email, { name: cleanName, email });
+    }
+    if (map.size >= max) break;
+  }
+  return Array.from(map.values());
 }
 
 // src/utils/passwordPolicy.ts
@@ -5510,6 +5608,79 @@ app.post("/api/community/follows/:id/toggle", requireAuth, (req, res) => {
   res.json({
     following: !existing,
     socialConnections
+  });
+});
+var contactsMatchLimiter = createRateLimiter({ windowMs: 6e4, maxRequests: 25 });
+app.post("/api/social/contacts/match", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const rl = contactsMatchLimiter.check(`contacts:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `Muitas buscas de contatos seguidas. Aguarde ${rl.retryAfterSeconds}s e tente novamente.`
+    });
+    return;
+  }
+  const b = req.body;
+  const rawContacts = Array.isArray(b.contacts) ? b.contacts.filter((c) => c && typeof c.email === "string").map((c) => ({
+    name: typeof c.name === "string" ? c.name.trim().slice(0, 80) : void 0,
+    email: String(c.email)
+  })) : [];
+  const sanitized = deduplicateContacts(rawContacts, MAX_CONTACT_LOOKUP_BATCH);
+  if (sanitized.length === 0) {
+    res.status(400).json({
+      error: "Informe ou importe pelo menos 1 endere\xE7o de e-mail v\xE1lido para procurar amigos."
+    });
+    return;
+  }
+  const emails = sanitized.map((c) => c.email);
+  const contactNameMap = new Map(sanitized.map((c) => [c.email, c.name]));
+  const localMatches = findUsersByEmails(userId, emails);
+  const byUserId = /* @__PURE__ */ new Map();
+  for (const item of localMatches) {
+    byUserId.set(item.userId, {
+      ...item,
+      contactName: contactNameMap.get(item.matchedEmail)
+    });
+  }
+  if (isSupabaseConfigured()) {
+    const remoteProfiles = await fetchProfilesByEmailsFromSupabase(emails, userId);
+    if (remoteProfiles.length > 0) {
+      const viewerContext = getViewerFollowSnapshot(userId);
+      for (const rp of remoteProfiles) {
+        if (!byUserId.has(rp.id)) {
+          byUserId.set(rp.id, {
+            ...buildSocialConnectionItem({
+              id: rp.id,
+              fullName: rp.fullName,
+              username: rp.username,
+              bio: rp.bio,
+              xp: rp.xp,
+              streak: rp.streak,
+              totalCompletedDays: rp.totalCompletedDays,
+              avatar: rp.avatar,
+              viewerContext
+            }),
+            matchedEmail: rp.email,
+            contactName: contactNameMap.get(rp.email)
+          });
+        }
+      }
+    }
+  }
+  const matches = Array.from(byUserId.values()).sort((a, bItem) => {
+    if (a.isFollowing !== bItem.isFollowing) return a.isFollowing ? 1 : -1;
+    return bItem.xp - a.xp;
+  });
+  const matchedEmailSet = new Set(matches.map((m) => m.matchedEmail.toLowerCase()));
+  const meRow = db.prepare("SELECT LOWER(email) AS email FROM users WHERE id = ?").get(userId);
+  const myEmail = (meRow?.email || "").toLowerCase();
+  const unmatchedContacts = sanitized.filter(
+    (c) => !matchedEmailSet.has(c.email) && c.email !== myEmail
+  );
+  res.json({
+    checkedCount: sanitized.length,
+    matches,
+    unmatchedContacts
   });
 });
 app.post("/api/community/challenges", requireAuth, (req, res) => {

@@ -338,6 +338,22 @@ export interface SocialConnection {
   combinedStreak: number;
 }
 
+export interface ContactInputItem {
+  name?: string;
+  email: string;
+}
+
+export interface ContactFriendMatch extends SocialConnection {
+  matchedEmail: string;
+  contactName?: string;
+}
+
+export interface ContactMatchResponse {
+  checkedCount: number;
+  matches: ContactFriendMatch[];
+  unmatchedContacts: ContactInputItem[];
+}
+
 export type ChallengeType = 'streak_squad' | 'shared_goal' | 'reading_sprint' | 'savers_30d';
 
 export interface CommunityChallengeParticipant {

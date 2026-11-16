@@ -17,6 +17,7 @@ import {
   verifySessionToken,
 } from './src/server/auth';
 import {
+  buildSocialConnectionItem,
   createUserFeedback,
   createUserStarterData,
   db,
@@ -24,6 +25,7 @@ import {
   deletePushSubscriptionByEndpoint,
   deleteUserAccountLocal,
   exportUserArchive,
+  findUsersByEmails,
   getAccountabilityGroups,
   getActiveValidatedRelease,
   getAdminUserFullDetail,
@@ -41,6 +43,7 @@ import {
   getUserHistoryRange,
   getUserPushSubscriptions,
   getUserWorkspace,
+  getViewerFollowSnapshot,
   initDatabase,
   insertSystemLog,
   mapUserRow,
@@ -64,6 +67,7 @@ import {
   deleteAuthUserFromSupabase,
   deleteRecordFromSupabase,
   fetchCommunitySnapshotFromSupabase,
+  fetchProfilesByEmailsFromSupabase,
   fetchPublicProfileSnapshotFromSupabase,
   fetchUserHistoryRangeFromSupabase,
   hydrateUserFromSupabaseById,
@@ -88,6 +92,7 @@ import {
   shouldFireScheduledReminder,
 } from './src/utils/miracleRules';
 import { normalizeAvatarConfig } from './src/utils/avatarCatalog';
+import { deduplicateContacts, MAX_CONTACT_LOOKUP_BATCH } from './src/utils/contactParser';
 import { evaluatePasswordPolicy } from './src/utils/passwordPolicy';
 
 interface AuthedRequest extends Request {
@@ -2067,6 +2072,101 @@ app.post('/api/community/follows/:id/toggle', requireAuth, (req: AuthedRequest, 
   res.json({
     following: !existing,
     socialConnections,
+  });
+});
+
+const contactsMatchLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25 });
+
+// Community Hub: Find friends from user's Contacts / E-mails (Privacy-preserving: checks only submitted batch)
+app.post('/api/social/contacts/match', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const rl = contactsMatchLimiter.check(`contacts:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({
+      error: `Muitas buscas de contatos seguidas. Aguarde ${rl.retryAfterSeconds}s e tente novamente.`,
+    });
+    return;
+  }
+
+  const b = req.body as {
+    contacts?: Array<{ name?: string; email?: string }>;
+  };
+
+  const rawContacts = Array.isArray(b.contacts)
+    ? b.contacts
+        .filter((c) => c && typeof c.email === 'string')
+        .map((c) => ({
+          name: typeof c.name === 'string' ? c.name.trim().slice(0, 80) : undefined,
+          email: String(c.email),
+        }))
+    : [];
+
+  const sanitized = deduplicateContacts(rawContacts, MAX_CONTACT_LOOKUP_BATCH);
+  if (sanitized.length === 0) {
+    res.status(400).json({
+      error: 'Informe ou importe pelo menos 1 endereço de e-mail válido para procurar amigos.',
+    });
+    return;
+  }
+
+  const emails = sanitized.map((c) => c.email);
+  const contactNameMap = new Map(sanitized.map((c) => [c.email, c.name]));
+
+  const localMatches = findUsersByEmails(userId, emails);
+  const byUserId = new Map<string, ReturnType<typeof buildSocialConnectionItem> & { matchedEmail: string; contactName?: string }>();
+
+  for (const item of localMatches) {
+    byUserId.set(item.userId, {
+      ...item,
+      contactName: contactNameMap.get(item.matchedEmail),
+    });
+  }
+
+  if (isSupabaseConfigured()) {
+    const remoteProfiles = await fetchProfilesByEmailsFromSupabase(emails, userId);
+    if (remoteProfiles.length > 0) {
+      const viewerContext = getViewerFollowSnapshot(userId);
+      for (const rp of remoteProfiles) {
+        if (!byUserId.has(rp.id)) {
+          byUserId.set(rp.id, {
+            ...buildSocialConnectionItem({
+              id: rp.id,
+              fullName: rp.fullName,
+              username: rp.username,
+              bio: rp.bio,
+              xp: rp.xp,
+              streak: rp.streak,
+              totalCompletedDays: rp.totalCompletedDays,
+              avatar: rp.avatar,
+              viewerContext,
+            }),
+            matchedEmail: rp.email,
+            contactName: contactNameMap.get(rp.email),
+          });
+        }
+      }
+    }
+  }
+
+  const matches = Array.from(byUserId.values()).sort((a, bItem) => {
+    if (a.isFollowing !== bItem.isFollowing) return a.isFollowing ? 1 : -1;
+    return bItem.xp - a.xp;
+  });
+
+  const matchedEmailSet = new Set(matches.map((m) => m.matchedEmail.toLowerCase()));
+  const meRow = db.prepare('SELECT LOWER(email) AS email FROM users WHERE id = ?').get(userId) as
+    | { email: string }
+    | undefined;
+  const myEmail = (meRow?.email || '').toLowerCase();
+
+  const unmatchedContacts = sanitized.filter(
+    (c) => !matchedEmailSet.has(c.email) && c.email !== myEmail
+  );
+
+  res.json({
+    checkedCount: sanitized.length,
+    matches,
+    unmatchedContacts,
   });
 });
 
