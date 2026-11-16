@@ -47,7 +47,7 @@ import { JournalCalendarView } from './components/JournalCalendarView';
 import { CommunityHubView } from './components/CommunityHubView';
 import { ProfileCustomizerView } from './components/ProfileCustomizerView';
 import { AdminPortalView } from './components/AdminPortalView';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { OfflineIndicator, PWAInstallBanner, PWAInstallButton } from './components/PWAControls';
 import { computeLevelFromXp } from './utils/miracleRules';
 import { normalizeAvatarConfig } from './utils/avatarCatalog';
 
@@ -1236,6 +1236,7 @@ export default function App() {
 
       {/* Main Content Workspace with Smooth Animated Tab Transitions */}
       <main className="relative mx-auto max-w-7xl px-3.5 py-4 sm:px-6 sm:py-8">
+        <PWAInstallBanner variant="app" />
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}

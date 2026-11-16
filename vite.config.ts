@@ -28,6 +28,10 @@ export default defineConfig(() => {
           theme_color: '#0b101b',
           background_color: '#0b101b',
           display: 'standalone',
+          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+          orientation: 'any',
+          prefer_related_applications: false,
+          categories: ['lifestyle', 'productivity', 'health'],
           start_url: '/',
           scope: '/',
           icons: [

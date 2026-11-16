@@ -39,6 +39,7 @@ import { ACCENT_PRESETS, THEME_PRESETS, WIDGET_CATALOG } from '../utils/themes';
 import { computeLevelFromXp } from '../utils/miracleRules';
 import { normalizeAvatarConfig } from '../utils/avatarCatalog';
 import { AvatarBuilderStudio } from './AvatarBuilderStudio';
+import { PWAInstallStatusCard } from './PWAControls';
 
 interface ProfileCustomizerViewProps {
   user: UserProfile;
@@ -436,6 +437,8 @@ export function ProfileCustomizerView({
 
               {pushFeedback && <p className="text-xs font-medium text-accent">{pushFeedback}</p>}
             </div>
+
+            <PWAInstallStatusCard />
           </section>
         </div>
 

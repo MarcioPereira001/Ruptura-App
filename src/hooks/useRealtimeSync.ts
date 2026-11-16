@@ -98,8 +98,35 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
 
     connect();
 
+    const ensureConnectedAndSync = () => {
+      if (closedByCleanup) return;
+      if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        connect();
+      }
+      scheduleWorkspaceSync();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        ensureConnectedAndSync();
+      }
+    };
+
+    const handleOnline = () => {
+      ensureConnectedAndSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+
     return () => {
       closedByCleanup = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }

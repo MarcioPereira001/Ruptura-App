@@ -15,6 +15,7 @@ import {
 import type { WorkspacePayload } from '../lib/api';
 import { apiFetch, setStoredToken } from '../lib/api';
 import { Avatar2D3D } from './Avatar2D3D';
+import { PWAInstallBanner } from './PWAControls';
 import { DEFAULT_AVATAR } from '../utils/miracleRules';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
@@ -102,7 +103,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   }
 
   return (
-    <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-6xl items-center px-3.5 py-6 sm:px-8 sm:py-10">
+    <div
+      className="safe-top-header relative z-10 mx-auto flex min-h-screen w-full max-w-6xl items-center px-3.5 pt-6 sm:px-8 sm:pt-10"
+      style={{ paddingBottom: 'max(1.75rem, env(safe-area-inset-bottom))' }}
+    >
       <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center lg:gap-x-10 lg:gap-y-6">
         {/* Editorial Heading + Dual Victory Avatars (Minimalist on Mobile: only Title + Avatars) */}
         <section className="space-y-4 lg:col-span-6 lg:col-start-1 lg:row-start-1 lg:space-y-5 lg:self-end">
@@ -528,6 +532,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 Explorar Conta Demonstração (Alexandro · alex@auroranivel10.app)
               </button>
             </div>
+          </div>
+
+          <div className="mt-4">
+            <PWAInstallBanner variant="auth" />
           </div>
         </section>
 
