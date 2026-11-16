@@ -689,3 +689,86 @@ values
   ('00000000-0000-4000-b000-000000000002', null, 'Meta Coletiva Nível 10 · 500 Páginas', 'Ler 10+ páginas por manhã em equipe para acelerar nossa evolução intelectual.', 'reading_sprint', 'MENTALIDADE', 500, 'páginas lidas', (current_date + interval '30 days')::date),
   ('00000000-0000-4000-b000-000000000003', null, 'Pacto Zero Soneca · NMA 6 em Dupla/Grupo', 'Acumular 50 despertares sem tocar no botão soneca entre os parceiros da meta.', 'shared_goal', 'CARREIRA', 50, 'manhãs sem soneca', (current_date + interval '30 days')::date)
 on conflict (id) do nothing;
+
+-- ============================================================================
+-- 16. FEEDBACKS DOS USUÁRIOS (user_feedbacks)
+-- ============================================================================
+create table if not exists public.user_feedbacks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  category text not null default 'sugestao'
+    check (category in ('sugestao', 'elogio', 'bug', 'duvida', 'outro')),
+  rating integer not null default 5 check (rating between 1 and 5),
+  message text not null,
+  status text not null default 'novo'
+    check (status in ('novo', 'lido', 'resolvido')),
+  admin_notes text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_user_feedbacks_user_id on public.user_feedbacks(user_id);
+create index if not exists idx_user_feedbacks_created_at on public.user_feedbacks(created_at desc);
+
+-- ============================================================================
+-- 17. RELEASES & DEPLOYS VALIDADOS PELO ADMIN (app_releases)
+-- ============================================================================
+create table if not exists public.app_releases (
+  id uuid primary key default gen_random_uuid(),
+  version_tag text not null unique,
+  notes text not null default '',
+  validated_by text not null default 'auroran10miracle@gmail.com',
+  is_active boolean not null default true,
+  validated_at timestamptz not null default now()
+);
+
+create index if not exists idx_app_releases_active on public.app_releases(is_active, validated_at desc);
+
+-- ============================================================================
+-- 18. LOGS E TELEMETRIA DO SISTEMA (system_logs)
+-- ============================================================================
+create table if not exists public.system_logs (
+  id uuid primary key default gen_random_uuid(),
+  level text not null default 'INFO'
+    check (level in ('INFO', 'WARN', 'ERROR', 'AUTH', 'SYNC', 'ADMIN', 'DEPLOY')),
+  method text not null default '',
+  path text not null default '',
+  status_code integer not null default 200,
+  latency_ms integer not null default 0,
+  user_id uuid references public.profiles(id) on delete set null,
+  message text not null,
+  meta jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_system_logs_created_at on public.system_logs(created_at desc);
+create index if not exists idx_system_logs_level on public.system_logs(level);
+
+alter table public.user_feedbacks enable row level security;
+alter table public.app_releases enable row level security;
+alter table public.system_logs enable row level security;
+
+drop policy if exists "Feedbacks: owner select" on public.user_feedbacks;
+create policy "Feedbacks: owner select" on public.user_feedbacks
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "Feedbacks: owner insert" on public.user_feedbacks;
+create policy "Feedbacks: owner insert" on public.user_feedbacks
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Releases: readable by all" on public.app_releases;
+create policy "Releases: readable by all" on public.app_releases
+  for select to anon, authenticated
+  using (true);
+
+drop policy if exists "System logs: service role only" on public.system_logs;
+create policy "System logs: service role only" on public.system_logs
+  for all to service_role
+  using (true)
+  with check (true);
+
+alter table public.user_feedbacks replica identity full;
+alter table public.app_releases replica identity full;
+

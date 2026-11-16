@@ -105,3 +105,18 @@ test('computeLocalTimeAtOffset converts UTC timestamp into user local date and H
   const prevDay = computeLocalTimeAtOffset(new Date('2026-11-15T02:10:00.000Z'), 180);
   assert.deepEqual(prevDay, { hhmm: '23:10', isoDate: '2026-11-14' });
 });
+
+test('verifyAdminCredentials and signAdminToken/verifyAdminToken enforce root admin security', async () => {
+  const { signAdminToken, verifyAdminCredentials, verifyAdminToken } = await import('./auth');
+  assert.equal(verifyAdminCredentials('auroran10miracle@gmail.com', 'AdMarcio27$$'), true);
+  assert.equal(verifyAdminCredentials('AURORAN10MIRACLE@GMAIL.COM ', 'AdMarcio27$$'), true);
+  assert.equal(verifyAdminCredentials('auroran10miracle@gmail.com', 'wrongpass'), false);
+  assert.equal(verifyAdminCredentials('other@gmail.com', 'AdMarcio27$$'), false);
+
+  const token = signAdminToken('auroran10miracle@gmail.com');
+  const verified = verifyAdminToken(token);
+  assert.ok(verified);
+  assert.equal(verified?.role, 'admin');
+  assert.equal(verified?.email, 'auroran10miracle@gmail.com');
+  assert.equal(verifyAdminToken('invalid.token'), null);
+});

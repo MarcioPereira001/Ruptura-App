@@ -85,6 +85,69 @@ function extractTokenFromRequest(req) {
   }
   return null;
 }
+var DEFAULT_ADMIN_EMAIL = "auroran10miracle@gmail.com";
+var DEFAULT_ADMIN_PASS = "AdMarcio27$$";
+function safeStringEqual(a, b) {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+function verifyAdminCredentials(email, password) {
+  const targetEmail = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+  const targetPass = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASS;
+  const cleanEmail = (email || "").trim().toLowerCase();
+  const emailOk = safeStringEqual(cleanEmail, targetEmail);
+  const passOk = safeStringEqual(password || "", targetPass);
+  return emailOk && passOk;
+}
+function signAdminToken(email) {
+  const payload = {
+    role: "admin",
+    email: email.trim().toLowerCase(),
+    exp: Date.now() + 1e3 * 60 * 60 * 12
+    // 12 hours
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifyAdminToken(token) {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (parsed.role !== "admin" || !parsed.email || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function extractAdminTokenFromRequest(req) {
+  const headerToken = req.headers["x-admin-token"];
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies = cookieHeader.split(";").map((c) => c.trim());
+    for (const c of cookies) {
+      if (c.startsWith("an10_admin_token=")) {
+        return decodeURIComponent(c.slice("an10_admin_token=".length));
+      }
+    }
+  }
+  return null;
+}
 
 // src/server/db.ts
 import Database from "better-sqlite3";
@@ -934,6 +997,40 @@ function initDatabase() {
       joined_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (challenge_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_feedbacks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'sugestao',
+      rating INTEGER NOT NULL DEFAULT 5,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'novo',
+      admin_notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_releases (
+      id TEXT PRIMARY KEY,
+      version_tag TEXT UNIQUE NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      validated_by TEXT NOT NULL DEFAULT 'auroran10miracle@gmail.com',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      validated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS system_logs (
+      id TEXT PRIMARY KEY,
+      level TEXT NOT NULL DEFAULT 'INFO',
+      method TEXT NOT NULL DEFAULT '',
+      path TEXT NOT NULL DEFAULT '',
+      status_code INTEGER NOT NULL DEFAULT 200,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      user_id TEXT,
+      message TEXT NOT NULL DEFAULT '',
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
     );
   `);
   seedCommunityIfEmpty();
@@ -2307,6 +2404,44 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         ).run(m.userId, m.code, m.unlockedAt);
       }
     }
+    if (Array.isArray(snapshot.feedbacks)) {
+      for (const fb of snapshot.feedbacks) {
+        if (loadedProfileIds.has(fb.userId)) {
+          db.prepare(`
+            INSERT OR REPLACE INTO user_feedbacks (id, user_id, category, rating, message, status, admin_notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            fb.id,
+            fb.userId,
+            fb.category,
+            fb.rating,
+            fb.message,
+            fb.status,
+            fb.adminNotes,
+            fb.createdAt,
+            fb.updatedAt
+          );
+        }
+      }
+    }
+    if (snapshot.activeRelease) {
+      db.prepare("UPDATE app_releases SET is_active = 0").run();
+      db.prepare(`
+        INSERT INTO app_releases (id, version_tag, notes, validated_by, is_active, validated_at)
+        VALUES (?, ?, ?, ?, 1, ?)
+        ON CONFLICT(version_tag) DO UPDATE SET
+          notes = excluded.notes,
+          validated_by = excluded.validated_by,
+          is_active = 1,
+          validated_at = excluded.validated_at
+      `).run(
+        snapshot.activeRelease.id,
+        snapshot.activeRelease.versionTag,
+        snapshot.activeRelease.notes,
+        snapshot.activeRelease.validatedBy,
+        snapshot.activeRelease.validatedAt
+      );
+    }
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
         if (loadedProfileIds.has(ps.userId)) {
@@ -2509,6 +2644,277 @@ function exportUserArchive(userId) {
 }
 function deleteUserAccountLocal(userId) {
   db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+}
+function insertSystemLog(params) {
+  const id = crypto2.randomUUID();
+  const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+  const method = (params.method || "").slice(0, 16);
+  const reqPath = (params.path || "").slice(0, 200);
+  const statusCode = Number(params.statusCode ?? 200);
+  const latencyMs = Math.max(0, Math.round(Number(params.latencyMs ?? 0)));
+  const userId = params.userId ?? null;
+  const message = String(params.message || "").slice(0, 1e3);
+  const meta = params.meta || {};
+  try {
+    db.prepare(`
+      INSERT INTO system_logs (id, level, method, path, status_code, latency_ms, user_id, message, meta_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      params.level,
+      method,
+      reqPath,
+      statusCode,
+      latencyMs,
+      userId,
+      message,
+      JSON.stringify(meta),
+      createdAt
+    );
+    db.prepare(`
+      DELETE FROM system_logs
+      WHERE id NOT IN (
+        SELECT id FROM system_logs ORDER BY created_at DESC LIMIT 1500
+      )
+    `).run();
+  } catch {
+  }
+  return {
+    id,
+    level: params.level,
+    method,
+    path: reqPath,
+    statusCode,
+    latencyMs,
+    userId,
+    message,
+    meta,
+    createdAt
+  };
+}
+function getSystemLogs(params) {
+  const safeLimit = Math.min(400, Math.max(10, Number(params?.limit ?? 150)));
+  const level = (params?.level || "").trim().toUpperCase();
+  const search = (params?.search || "").trim().toLowerCase();
+  const rows = db.prepare("SELECT * FROM system_logs ORDER BY created_at DESC LIMIT ?").all(safeLimit * 2);
+  return rows.map((r) => {
+    let meta = {};
+    try {
+      meta = JSON.parse(String(r.meta_json || "{}"));
+    } catch {
+      meta = {};
+    }
+    return {
+      id: String(r.id),
+      level: String(r.level) || "INFO",
+      method: String(r.method || ""),
+      path: String(r.path || ""),
+      statusCode: Number(r.status_code ?? 200),
+      latencyMs: Number(r.latency_ms ?? 0),
+      userId: r.user_id ? String(r.user_id) : null,
+      message: String(r.message || ""),
+      meta,
+      createdAt: String(r.created_at)
+    };
+  }).filter((entry) => {
+    if (level && level !== "ALL" && level !== "TODOS" && entry.level !== level) return false;
+    if (search) {
+      const hay = `${entry.level} ${entry.method} ${entry.path} ${entry.message} ${entry.userId || ""}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  }).slice(0, safeLimit);
+}
+function createUserFeedback(params) {
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(params.userId);
+  if (!userRow) return null;
+  const user = mapUserRow(userRow);
+  const id = crypto2.randomUUID();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const rating = Math.min(5, Math.max(1, Math.round(Number(params.rating || 5))));
+  const cleanMsg = String(params.message || "").trim().slice(0, 2e3);
+  db.prepare(`
+    INSERT INTO user_feedbacks (id, user_id, category, rating, message, status, admin_notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'novo', '', ?, ?)
+  `).run(id, params.userId, params.category, rating, cleanMsg, nowIso, nowIso);
+  return {
+    id,
+    userId: user.id,
+    userFullName: user.fullName,
+    username: user.username,
+    userEmail: user.email,
+    userAvatar: user.avatar,
+    category: params.category,
+    rating,
+    message: cleanMsg,
+    status: "novo",
+    adminNotes: "",
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+}
+function getUserFeedbacks(userId) {
+  const rows = db.prepare(`
+      SELECT uf.*, u.full_name, u.username, u.email, u.avatar_json
+      FROM user_feedbacks uf
+      JOIN users u ON u.id = uf.user_id
+      WHERE uf.user_id = ?
+      ORDER BY uf.created_at DESC
+    `).all(userId);
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    userFullName: String(r.full_name),
+    username: String(r.username),
+    userEmail: String(r.email),
+    userAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || "{}")) },
+    category: r.category || "sugestao",
+    rating: Number(r.rating ?? 5),
+    message: String(r.message ?? ""),
+    status: r.status || "novo",
+    adminNotes: String(r.admin_notes ?? ""),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+}
+function getAllFeedbacksForAdmin() {
+  const rows = db.prepare(`
+      SELECT uf.*, u.full_name, u.username, u.email, u.avatar_json
+      FROM user_feedbacks uf
+      JOIN users u ON u.id = uf.user_id
+      ORDER BY uf.created_at DESC
+    `).all();
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    userFullName: String(r.full_name),
+    username: String(r.username),
+    userEmail: String(r.email),
+    userAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || "{}")) },
+    category: r.category || "sugestao",
+    rating: Number(r.rating ?? 5),
+    message: String(r.message ?? ""),
+    status: r.status || "novo",
+    adminNotes: String(r.admin_notes ?? ""),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at)
+  }));
+}
+function updateFeedbackAdmin(feedbackId, status, adminNotes) {
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    "UPDATE user_feedbacks SET status = ?, admin_notes = ?, updated_at = ? WHERE id = ?"
+  ).run(status, adminNotes, nowIso, feedbackId);
+  const row = db.prepare(`
+      SELECT uf.*, u.full_name, u.username, u.email, u.avatar_json
+      FROM user_feedbacks uf
+      JOIN users u ON u.id = uf.user_id
+      WHERE uf.id = ?
+    `).get(feedbackId);
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    userFullName: String(row.full_name),
+    username: String(row.username),
+    userEmail: String(row.email),
+    userAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || "{}")) },
+    category: row.category || "sugestao",
+    rating: Number(row.rating ?? 5),
+    message: String(row.message ?? ""),
+    status: row.status || "novo",
+    adminNotes: String(row.admin_notes ?? ""),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at)
+  };
+}
+function getActiveValidatedRelease() {
+  const row = db.prepare(
+    "SELECT version_tag, notes, validated_by, validated_at FROM app_releases WHERE is_active = 1 ORDER BY validated_at DESC LIMIT 1"
+  ).get();
+  if (!row) return null;
+  return {
+    versionTag: String(row.version_tag),
+    notes: String(row.notes ?? ""),
+    validatedBy: String(row.validated_by ?? "auroran10miracle@gmail.com"),
+    validatedAt: String(row.validated_at)
+  };
+}
+function setActiveValidatedRelease(params) {
+  const id = crypto2.randomUUID();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE app_releases SET is_active = 0").run();
+    db.prepare(`
+      INSERT INTO app_releases (id, version_tag, notes, validated_by, is_active, validated_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT(version_tag) DO UPDATE SET
+        notes = excluded.notes,
+        validated_by = excluded.validated_by,
+        is_active = 1,
+        validated_at = excluded.validated_at
+    `).run(id, params.versionTag, params.notes, params.validatedBy, nowIso);
+  });
+  tx();
+  const saved = db.prepare("SELECT id FROM app_releases WHERE version_tag = ?").get(params.versionTag);
+  return {
+    id: saved?.id || id,
+    versionTag: params.versionTag,
+    notes: params.notes,
+    validatedBy: params.validatedBy,
+    validatedAt: nowIso
+  };
+}
+function getAdminUsersSummaryList() {
+  const rows = db.prepare(`
+      SELECT
+        u.*,
+        (SELECT COUNT(*) FROM morning_tasks mt WHERE mt.user_id = u.id) as tasks_count,
+        (SELECT COUNT(*) FROM goals_level10 g WHERE g.user_id = u.id) as goals_count,
+        (SELECT COUNT(*) FROM affirmations a WHERE a.user_id = u.id) as affirmations_count,
+        (SELECT COUNT(*) FROM user_feedbacks uf WHERE uf.user_id = u.id) as feedbacks_count
+      FROM users u
+      ORDER BY u.created_at DESC, u.xp DESC
+    `).all();
+  return rows.map((r) => {
+    const user = mapUserRow(r);
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      fullName: user.fullName,
+      bio: user.bio,
+      xp: user.xp,
+      level: computeLevelFromXp(user.xp).level,
+      streak: user.streak,
+      bestStreak: user.bestStreak,
+      totalCompletedDays: user.totalCompletedDays,
+      totalPagesRead: user.totalPagesRead,
+      totalJournalEntries: user.totalJournalEntries,
+      tasksCount: Number(r.tasks_count ?? 0),
+      goalsCount: Number(r.goals_count ?? 0),
+      affirmationsCount: Number(r.affirmations_count ?? 0),
+      feedbacksCount: Number(r.feedbacks_count ?? 0),
+      avatar: user.avatar,
+      createdAt: user.createdAt
+    };
+  });
+}
+function getAdminUserFullDetail(userId) {
+  const ws = getUserWorkspace(userId);
+  if (!ws) return null;
+  const fullHistory = getUserHistoryRange(userId, "1970-01-01", "2999-12-31");
+  const feedbacks = getUserFeedbacks(userId);
+  return {
+    user: ws.user,
+    tasks: ws.tasks,
+    goals: ws.goals,
+    affirmations: ws.affirmations,
+    logs: fullHistory.logs,
+    journals: fullHistory.journals,
+    medals: ws.medals,
+    feedbacks
+  };
 }
 
 // src/server/supabaseAdapter.ts
@@ -2808,7 +3214,9 @@ async function fetchCommunitySnapshotFromSupabase() {
       { data: pushSubRows },
       { data: followRows },
       { data: challengeRows },
-      { data: challengePartRows }
+      { data: challengePartRows },
+      { data: feedbackRows },
+      { data: activeReleaseRow }
     ] = await Promise.all([
       admin.from("profiles").select(
         "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
@@ -2819,7 +3227,9 @@ async function fetchCommunitySnapshotFromSupabase() {
       admin.from("push_subscriptions").select("*"),
       admin.from("user_follows").select("follower_id, following_id, created_at"),
       admin.from("community_challenges").select("*").order("created_at", { ascending: false }),
-      admin.from("challenge_participants").select("*")
+      admin.from("challenge_participants").select("*"),
+      admin.from("user_feedbacks").select("*").order("created_at", { ascending: false }).limit(200),
+      admin.from("app_releases").select("*").eq("is_active", true).order("validated_at", { ascending: false }).limit(1).maybeSingle()
     ]);
     if (profErr || grpErr || postErr) {
       console.error(
@@ -2836,7 +3246,8 @@ async function fetchCommunitySnapshotFromSupabase() {
         ...(memberRows || []).map((m) => String(m.user_id)),
         ...(pushSubRows || []).map((ps) => String(ps.user_id)),
         ...(followRows || []).flatMap((f) => [String(f.follower_id), String(f.following_id)]),
-        ...(challengePartRows || []).map((cp) => String(cp.user_id))
+        ...(challengePartRows || []).map((cp) => String(cp.user_id)),
+        ...(feedbackRows || []).map((fb) => String(fb.user_id))
       ])
     );
     const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
@@ -2940,6 +3351,24 @@ async function fetchCommunitySnapshotFromSupabase() {
         createdAt: String(ps.created_at || (/* @__PURE__ */ new Date()).toISOString()),
         updatedAt: String(ps.updated_at || (/* @__PURE__ */ new Date()).toISOString())
       })),
+      feedbacks: (feedbackRows || []).map((fb) => ({
+        id: String(fb.id),
+        userId: String(fb.user_id),
+        category: String(fb.category || "sugestao"),
+        rating: Number(fb.rating ?? 5),
+        message: String(fb.message ?? ""),
+        status: String(fb.status || "novo"),
+        adminNotes: String(fb.admin_notes ?? ""),
+        createdAt: String(fb.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+        updatedAt: String(fb.updated_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      activeRelease: activeReleaseRow ? {
+        id: String(activeReleaseRow.id),
+        versionTag: String(activeReleaseRow.version_tag),
+        notes: String(activeReleaseRow.notes ?? ""),
+        validatedBy: String(activeReleaseRow.validated_by ?? "auroran10miracle@gmail.com"),
+        validatedAt: String(activeReleaseRow.validated_at || (/* @__PURE__ */ new Date()).toISOString())
+      } : null,
       fetchedFullPostList: (postRows || []).length < 50
     };
   } catch (err) {
@@ -3291,6 +3720,36 @@ async function deleteAuthUserFromSupabase(uid) {
     return false;
   }
 }
+async function updateAuthUserCredentialsInSupabase(uid, params) {
+  if (!isValidUuid(uid)) return { ok: true };
+  const admin = getSupabaseAdmin();
+  if (!admin) return { ok: true };
+  try {
+    const attrs = {};
+    if (params.email) {
+      attrs.email = params.email.trim().toLowerCase();
+      attrs.email_confirm = true;
+    }
+    if (params.password) {
+      attrs.password = params.password;
+    }
+    if (Object.keys(attrs).length > 0) {
+      const { error } = await admin.auth.admin.updateUserById(uid, attrs);
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+    }
+    if (params.email) {
+      await admin.from("profiles").update({ email: params.email.trim().toLowerCase(), updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", uid);
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao atualizar credenciais no Supabase."
+    };
+  }
+}
 
 // src/utils/avatarCatalog.ts
 function clampAvatarScale(scale) {
@@ -3356,6 +3815,63 @@ try {
 var app = express();
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "2mb" }));
+var SERVER_BUILD_ID = process.env.RENDER_GIT_COMMIT?.slice(0, 7) || `v10-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "")}`;
+var latencyWindow = [];
+var totalHttpRequests = 0;
+var totalHttpErrors = 0;
+var lastLatencyMs = 1;
+function logSystemEvent(params) {
+  const entry = insertSystemLog(params);
+  if (params.persistRemote || params.level === "ERROR" || params.level === "ADMIN" || params.level === "DEPLOY") {
+    void syncRecordToSupabase("system_logs", {
+      id: entry.id,
+      level: entry.level,
+      method: entry.method,
+      path: entry.path,
+      status_code: entry.statusCode,
+      latency_ms: entry.latencyMs,
+      user_id: entry.userId && isValidUuid(entry.userId) ? entry.userId : null,
+      message: entry.message,
+      meta: entry.meta,
+      created_at: entry.createdAt
+    });
+  }
+}
+app.use((req, res, next) => {
+  if (!req.originalUrl.startsWith("/api")) {
+    next();
+    return;
+  }
+  const startHr = process.hrtime.bigint();
+  res.on("finish", () => {
+    const durationMs = Math.max(1, Math.round(Number(process.hrtime.bigint() - startHr) / 1e6));
+    totalHttpRequests += 1;
+    lastLatencyMs = durationMs;
+    latencyWindow.push(durationMs);
+    if (latencyWindow.length > 300) {
+      latencyWindow.shift();
+    }
+    const status = res.statusCode;
+    if (status >= 400) {
+      totalHttpErrors += 1;
+    }
+    const isSilentCheck = status < 400 && (req.originalUrl.startsWith("/api/health") || req.originalUrl.startsWith("/api/ping") || req.originalUrl.startsWith("/api/cron/keep-alive") || req.originalUrl.startsWith("/api/admin/overview"));
+    if (!isSilentCheck) {
+      const authedReq = req;
+      const level = status >= 500 ? "ERROR" : status >= 400 ? "WARN" : req.originalUrl.startsWith("/api/admin") ? "ADMIN" : req.originalUrl.startsWith("/api/auth") ? "AUTH" : "INFO";
+      logSystemEvent({
+        level,
+        method: req.method,
+        path: req.originalUrl.split("?")[0],
+        statusCode: status,
+        latencyMs: durationMs,
+        userId: authedReq.userId ?? null,
+        message: `${req.method} ${req.originalUrl.split("?")[0]} -> ${status} (${durationMs}ms)`
+      });
+    }
+  });
+  next();
+});
 var authRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1e3,
   maxRequests: 25
@@ -3389,6 +3905,57 @@ function broadcastToUser(userId, payload) {
     const hb = client;
     if (hb.readyState === WebSocket.OPEN && hb.userId === userId) {
       hb.send(serialized);
+    }
+  }
+}
+async function notifyUserInAppAndPush(params) {
+  if (!params.targetUserId) return;
+  broadcastToUser(params.targetUserId, {
+    type: "social:notification",
+    notification: {
+      id: crypto3.randomUUID(),
+      title: params.title,
+      body: params.body,
+      category: params.category,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    }
+  });
+  const subs = getUserPushSubscriptions(params.targetUserId);
+  if (subs.length === 0) return;
+  const pushPayload = JSON.stringify({
+    title: params.title,
+    body: params.body,
+    url: "/",
+    tag: params.tag || `aurora-${params.category}-${Date.now()}`
+  });
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth }
+        },
+        pushPayload
+      );
+    } catch (err) {
+      const statusCode = err?.statusCode;
+      if (statusCode === 404 || statusCode === 410) {
+        deletePushSubscriptionByEndpoint(sub.endpoint);
+        void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+      }
+    }
+  }
+}
+function notifyFollowersOfUser(actorUserId, title, body, category = "social") {
+  const followerRows = db.prepare("SELECT follower_id FROM user_follows WHERE following_id = ?").all(actorUserId);
+  for (const r of followerRows) {
+    if (r.follower_id && r.follower_id !== actorUserId) {
+      void notifyUserInAppAndPush({
+        targetUserId: r.follower_id,
+        title,
+        body,
+        category
+      });
     }
   }
 }
@@ -3652,6 +4219,9 @@ function buildFullWorkspace(userId) {
     groups: getAccountabilityGroups(userId),
     socialConnections: getSocialConnections(userId),
     challenges: getCommunityChallenges(userId),
+    myFeedbacks: getUserFeedbacks(userId),
+    validatedRelease: getActiveValidatedRelease(),
+    currentBuildId: SERVER_BUILD_ID,
     onlineCount: wss.clients.size
   };
 }
@@ -4601,7 +5171,15 @@ app.post("/api/community/posts", requireAuth, (req, res) => {
   const newMedals = awardMedalsAndNotify(userId, false);
   const updatedFeed = getCommunityFeed(userId);
   const post = updatedFeed.find((p) => p.id === postId);
-  if (post) broadcastWs({ type: "feed:new", post });
+  if (post) {
+    broadcastWs({ type: "feed:new", post });
+    notifyFollowersOfUser(
+      userId,
+      `\u{1F525} ${user.fullName.split(" ")[0]} publicou uma conquista!`,
+      `${achievement.title} \u2014 Entre na Arena para incentivar e manter sua ofensiva juntos!`,
+      "social"
+    );
+  }
   res.status(201).json({
     post,
     communityFeed: updatedFeed,
@@ -4633,6 +5211,17 @@ app.post("/api/community/posts/:id/like", requireAuth, (req, res) => {
       { post_id: postId, user_id: userId, created_at: nowIso },
       "post_id,user_id"
     );
+    const postRow = db.prepare("SELECT user_id, title FROM community_posts WHERE id = ?").get(postId);
+    const actorRow = db.prepare("SELECT full_name FROM users WHERE id = ?").get(userId);
+    if (postRow && postRow.user_id !== userId) {
+      const actorName = (actorRow?.full_name || "Um praticante").split(" ")[0];
+      void notifyUserInAppAndPush({
+        targetUserId: postRow.user_id,
+        title: `\u2764\uFE0F ${actorName} incentivou sua conquista!`,
+        body: `Sua vit\xF3ria "${postRow.title}" recebeu incentivo no Hub Comunit\xE1rio.`,
+        category: "social"
+      });
+    }
   }
   const countRow = db.prepare("SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?").get(postId);
   const likesCount = Number(countRow.c ?? 0);
@@ -4747,6 +5336,14 @@ app.post("/api/community/follows/:id/toggle", requireAuth, (req, res) => {
       { follower_id: userId, following_id: targetUserId, created_at: nowIso },
       "follower_id,following_id"
     );
+    const actorRow = db.prepare("SELECT full_name, streak FROM users WHERE id = ?").get(userId);
+    const actorName = (actorRow?.full_name || "Um praticante").split(" ")[0];
+    void notifyUserInAppAndPush({
+      targetUserId,
+      title: `\u{1F91D} ${actorName} come\xE7ou a seguir voc\xEA!`,
+      body: `Voc\xEAs agora formam uma dupla de ofensiva na Comunidade Aurora N\xEDvel 10!`,
+      category: "social"
+    });
   }
   const socialConnections = getSocialConnections(userId);
   broadcastWs({ type: "group:updated" });
@@ -4911,6 +5508,20 @@ app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
     updated_at: nowIso
   });
   const challenges = getCommunityChallenges(userId);
+  const challengeInfo = challenges.find((c) => c.id === challengeId);
+  if (challengeInfo) {
+    const firstName = updatedUser.fullName.split(" ")[0];
+    for (const partUser of challengeInfo.participants) {
+      if (partUser.userId !== userId) {
+        void notifyUserInAppAndPush({
+          targetUserId: partUser.userId,
+          title: `\u26A1 ${firstName} avan\xE7ou na meta coletiva!`,
+          body: `+${delta} ${challengeInfo.metricLabel} em "${challengeInfo.title}" (${challengeInfo.progressPct}% conclu\xEDdo).`,
+          category: "goal"
+        });
+      }
+    }
+  }
   broadcastWs({ type: "group:updated" });
   broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
   res.json({
@@ -5072,6 +5683,316 @@ app.delete("/api/account", requireAuth, async (req, res) => {
   broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
   res.json({ ok: true });
 });
+app.get("/api/feedback", requireAuth, (req, res) => {
+  const userId = req.userId;
+  res.json({ feedbacks: getUserFeedbacks(userId) });
+});
+app.post("/api/feedback", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const b = req.body;
+  const cleanMessage = String(b.message || "").trim();
+  if (cleanMessage.length < 3) {
+    res.status(400).json({ error: "Escreva uma mensagem com pelo menos 3 caracteres." });
+    return;
+  }
+  const allowedCats = /* @__PURE__ */ new Set(["sugestao", "elogio", "bug", "duvida", "outro"]);
+  const category = allowedCats.has(String(b.category)) ? b.category : "sugestao";
+  const rating = Math.min(5, Math.max(1, Math.round(Number(b.rating ?? 5))));
+  const created = createUserFeedback({
+    userId,
+    category,
+    rating,
+    message: cleanMessage
+  });
+  if (!created) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  void syncRecordToSupabase("user_feedbacks", {
+    id: created.id,
+    user_id: userId,
+    category: created.category,
+    rating: created.rating,
+    message: created.message,
+    status: created.status,
+    admin_notes: created.adminNotes,
+    created_at: created.createdAt,
+    updated_at: created.updatedAt
+  });
+  logSystemEvent({
+    level: "INFO",
+    method: "POST",
+    path: "/api/feedback",
+    statusCode: 201,
+    userId,
+    message: `Novo feedback recebido (${created.category}, ${created.rating}\u2605): ${created.message.slice(0, 120)}`,
+    persistRemote: true
+  });
+  res.status(201).json({
+    feedback: created,
+    feedbacks: getUserFeedbacks(userId)
+  });
+});
+function requireAdmin(req, res, next) {
+  const token = extractAdminTokenFromRequest(req);
+  const payload = verifyAdminToken(token);
+  if (!payload) {
+    res.status(401).json({ error: "Acesso administrativo n\xE3o autorizado." });
+    return;
+  }
+  next();
+}
+function computeMetricsSummary() {
+  const mem = process.memoryUsage();
+  const sortedLat = [...latencyWindow].sort((a, b) => a - b);
+  const avgLatencyMs = sortedLat.length > 0 ? Math.round(sortedLat.reduce((acc, v) => acc + v, 0) / sortedLat.length * 10) / 10 : 1;
+  const p95Index = Math.max(0, Math.min(sortedLat.length - 1, Math.floor(sortedLat.length * 0.95)));
+  const p95LatencyMs = sortedLat.length > 0 ? sortedLat[p95Index] : 1;
+  return {
+    onlineClients: wss.clients.size,
+    uptimeSeconds: Math.floor(process.uptime()),
+    memoryRssMb: Math.round(mem.rss / 1024 / 1024 * 10) / 10,
+    heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024 * 10) / 10,
+    totalRequests: totalHttpRequests,
+    errorCount: totalHttpErrors,
+    avgLatencyMs,
+    p95LatencyMs,
+    lastLatencyMs,
+    supabaseConfigured: isSupabaseConfigured(),
+    currentBuildId: SERVER_BUILD_ID,
+    validatedRelease: getActiveValidatedRelease()
+  };
+}
+app.post("/api/admin/login", rateLimitAuth, (req, res) => {
+  const { email, password } = req.body;
+  if (!verifyAdminCredentials(email || "", password || "")) {
+    logSystemEvent({
+      level: "WARN",
+      method: "POST",
+      path: "/api/admin/login",
+      statusCode: 401,
+      message: `Tentativa de login administrativo recusada para: ${String(email || "").slice(0, 60)}`,
+      persistRemote: true
+    });
+    res.status(401).json({ error: "Credenciais de administrador inv\xE1lidas." });
+    return;
+  }
+  const cleanEmail = (email || "auroran10miracle@gmail.com").trim().toLowerCase();
+  const adminToken = signAdminToken(cleanEmail);
+  res.cookie("an10_admin_token", adminToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 1e3 * 60 * 60 * 12
+  });
+  logSystemEvent({
+    level: "ADMIN",
+    method: "POST",
+    path: "/api/admin/login",
+    statusCode: 200,
+    message: `Administrador autenticado com sucesso (${cleanEmail}).`,
+    persistRemote: true
+  });
+  res.json({
+    authenticated: true,
+    adminToken,
+    email: cleanEmail
+  });
+});
+app.get("/api/admin/session", (req, res) => {
+  const token = extractAdminTokenFromRequest(req);
+  const payload = verifyAdminToken(token);
+  if (!payload) {
+    res.json({ authenticated: false });
+    return;
+  }
+  res.json({ authenticated: true, email: payload.email });
+});
+app.post("/api/admin/logout", (_req, res) => {
+  res.clearCookie("an10_admin_token", {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production"
+  });
+  res.json({ ok: true });
+});
+app.get("/api/admin/overview", requireAdmin, async (req, res) => {
+  if (isSupabaseConfigured()) {
+    await syncCommunityFromSupabase(true);
+  }
+  const level = typeof req.query.level === "string" ? req.query.level : "TODOS";
+  const search = typeof req.query.search === "string" ? req.query.search : "";
+  res.json({
+    metrics: computeMetricsSummary(),
+    logs: getSystemLogs({ limit: 200, level, search }),
+    users: getAdminUsersSummaryList(),
+    feedbacks: getAllFeedbacksForAdmin()
+  });
+});
+app.get("/api/admin/users/:id/full", requireAdmin, async (req, res) => {
+  const targetUserId = String(req.params.id || "").trim();
+  if (isSupabaseConfigured() && isValidUuid(targetUserId)) {
+    const hydrated = await hydrateUserFromSupabaseById(targetUserId);
+    if (hydrated) {
+      upsertHydratedUserFromSupabase(hydrated);
+    }
+  }
+  const detail = getAdminUserFullDetail(targetUserId);
+  if (!detail) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  res.json({ detail });
+});
+app.patch("/api/admin/users/:id/credentials", requireAdmin, async (req, res) => {
+  const targetUserId = String(req.params.id || "").trim();
+  const { email, password, fullName } = req.body;
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(targetUserId);
+  if (!userRow) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const nextEmail = typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : String(userRow.email);
+  const nextName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim() : String(userRow.full_name);
+  const hasNewPassword = typeof password === "string" && password.length >= 6;
+  const nextPassHash = hasNewPassword ? hashPassword(password) : String(userRow.password_hash);
+  const emailConflict = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?").get(nextEmail, targetUserId);
+  if (emailConflict) {
+    res.status(409).json({ error: "Este e-mail j\xE1 est\xE1 em uso por outra conta." });
+    return;
+  }
+  if (isSupabaseConfigured() && isValidUuid(targetUserId)) {
+    const remoteRes = await updateAuthUserCredentialsInSupabase(targetUserId, {
+      email: nextEmail !== String(userRow.email) ? nextEmail : void 0,
+      password: hasNewPassword ? password : void 0
+    });
+    if (!remoteRes.ok) {
+      res.status(400).json({ error: remoteRes.error || "Erro ao atualizar credenciais no Supabase Auth." });
+      return;
+    }
+  }
+  db.prepare("UPDATE users SET email = ?, full_name = ?, password_hash = ? WHERE id = ?").run(
+    nextEmail,
+    nextName,
+    nextPassHash,
+    targetUserId
+  );
+  void syncRecordToSupabase("profiles", {
+    id: targetUserId,
+    username: String(userRow.username),
+    email: nextEmail,
+    full_name: nextName,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  logSystemEvent({
+    level: "ADMIN",
+    method: "PATCH",
+    path: `/api/admin/users/${targetUserId}/credentials`,
+    statusCode: 200,
+    userId: targetUserId,
+    message: `Credenciais atualizadas pelo Admin para @${String(userRow.username)} (${nextEmail})${hasNewPassword ? " [senha alterada]" : ""}.`,
+    persistRemote: true
+  });
+  const detail = getAdminUserFullDetail(targetUserId);
+  res.json({
+    ok: true,
+    detail,
+    users: getAdminUsersSummaryList()
+  });
+});
+app.patch("/api/admin/feedbacks/:id", requireAdmin, (req, res) => {
+  const feedbackId = String(req.params.id || "").trim();
+  const b = req.body;
+  const allowedStatus = /* @__PURE__ */ new Set(["novo", "lido", "resolvido"]);
+  const status = allowedStatus.has(String(b.status)) ? b.status : "lido";
+  const adminNotes = String(b.adminNotes ?? "").trim().slice(0, 1e3);
+  const updated = updateFeedbackAdmin(feedbackId, status, adminNotes);
+  if (!updated) {
+    res.status(404).json({ error: "Feedback n\xE3o encontrado." });
+    return;
+  }
+  void syncRecordToSupabase("user_feedbacks", {
+    id: updated.id,
+    user_id: updated.userId,
+    category: updated.category,
+    rating: updated.rating,
+    message: updated.message,
+    status: updated.status,
+    admin_notes: updated.adminNotes,
+    created_at: updated.createdAt,
+    updated_at: updated.updatedAt
+  });
+  res.json({
+    feedback: updated,
+    feedbacks: getAllFeedbacksForAdmin()
+  });
+});
+app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
+  const b = req.body;
+  const rawTag = String(b.versionTag || "").trim();
+  const versionTag = rawTag || `${SERVER_BUILD_ID}-${(/* @__PURE__ */ new Date()).toISOString().slice(11, 16).replace(":", "")}`;
+  const notes = String(b.notes || "").trim() || "Nova atualiza\xE7\xE3o validada dispon\xEDvel! Clique em Atualizar Agora para carregar as novidades.";
+  const release = setActiveValidatedRelease({
+    versionTag,
+    notes,
+    validatedBy: "auroran10miracle@gmail.com"
+  });
+  void syncRecordToSupabase(
+    "app_releases",
+    {
+      id: release.id,
+      version_tag: release.versionTag,
+      notes: release.notes,
+      validated_by: release.validatedBy,
+      is_active: true,
+      validated_at: release.validatedAt
+    },
+    "version_tag"
+  );
+  logSystemEvent({
+    level: "DEPLOY",
+    method: "POST",
+    path: "/api/admin/releases/validate",
+    statusCode: 201,
+    message: `Deploy / Vers\xE3o ${release.versionTag} validada e liberada pelo Administrador.`,
+    meta: { versionTag: release.versionTag, notes: release.notes },
+    persistRemote: true
+  });
+  broadcastWs({
+    type: "app:update-available",
+    release: {
+      versionTag: release.versionTag,
+      notes: release.notes,
+      validatedBy: release.validatedBy,
+      validatedAt: release.validatedAt
+    }
+  });
+  const allSubs = getAllPushSubscriptionsForScheduler();
+  const pushPayload = JSON.stringify({
+    title: `\u{1F680} Nova Vers\xE3o Validada (${release.versionTag})`,
+    body: release.notes,
+    url: "/",
+    tag: `aurora-release-${release.versionTag}`
+  });
+  for (const sub of allSubs) {
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth }
+        },
+        pushPayload
+      );
+    } catch {
+    }
+  }
+  res.status(201).json({
+    release,
+    metrics: computeMetricsSummary()
+  });
+});
 function startPushReminderScheduler() {
   const runTick = async () => {
     const subs = getAllPushSubscriptionsForScheduler();
@@ -5105,6 +6026,25 @@ function startPushReminderScheduler() {
         streak: sub.streak,
         nextPendingTitle: nextPending?.title
       });
+      const topGoal = db.prepare("SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1").get(sub.userId, "active");
+      const buddyRow = db.prepare(`
+          SELECT u.full_name, u.streak
+          FROM user_follows uf
+          JOIN users u ON u.id = uf.following_id
+          WHERE uf.follower_id = ?
+          ORDER BY u.streak DESC
+          LIMIT 1
+        `).get(sub.userId);
+      const extraParts = [];
+      if (topGoal) {
+        extraParts.push(`Meta N10: "${topGoal.title}" (${topGoal.progress_pct}%)`);
+      }
+      if (buddyRow) {
+        extraParts.push(
+          `Parceiro ${buddyRow.full_name.split(" ")[0]} est\xE1 com ${buddyRow.streak}d de ofensiva!`
+        );
+      }
+      const enrichedBody = extraParts.length > 0 ? `${msg.body} \xB7 ${extraParts.join(" \xB7 ")}` : msg.body;
       markPushSubscriptionSentDate(sub.id, isoDate);
       void syncRecordToSupabase(
         "push_subscriptions",
@@ -5129,7 +6069,7 @@ function startPushReminderScheduler() {
           },
           JSON.stringify({
             title: msg.headline,
-            body: msg.body,
+            body: enrichedBody,
             url: "/",
             tag: `aurora-daily-${isoDate}`
           })
@@ -5147,6 +6087,14 @@ function startPushReminderScheduler() {
     void runTick();
   }, 6e4);
   timer.unref?.();
+  const externalBase = (process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || "").trim();
+  if (externalBase.startsWith("https://")) {
+    const keepAliveTimer = setInterval(() => {
+      fetch(`${externalBase.replace(/\/$/, "")}/api/cron/keep-alive`).catch(() => {
+      });
+    }, 9 * 6e4);
+    keepAliveTimer.unref?.();
+  }
 }
 async function startServer() {
   const isProd = process.env.NODE_ENV === "production";

@@ -137,6 +137,24 @@ export interface CommunitySupabaseSnapshot {
     unlockedAt: string;
   }>;
   pushSubscriptions: HydratedPushSubscription[];
+  feedbacks?: Array<{
+    id: string;
+    userId: string;
+    category: string;
+    rating: number;
+    message: string;
+    status: string;
+    adminNotes: string;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  activeRelease?: {
+    id: string;
+    versionTag: string;
+    notes: string;
+    validatedBy: string;
+    validatedAt: string;
+  } | null;
   fetchedFullPostList: boolean;
 }
 
@@ -503,6 +521,8 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: followRows },
       { data: challengeRows },
       { data: challengePartRows },
+      { data: feedbackRows },
+      { data: activeReleaseRow },
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -522,6 +542,14 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       admin.from('user_follows').select('follower_id, following_id, created_at'),
       admin.from('community_challenges').select('*').order('created_at', { ascending: false }),
       admin.from('challenge_participants').select('*'),
+      admin.from('user_feedbacks').select('*').order('created_at', { ascending: false }).limit(200),
+      admin
+        .from('app_releases')
+        .select('*')
+        .eq('is_active', true)
+        .order('validated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
     ]);
 
     if (profErr || grpErr || postErr) {
@@ -541,6 +569,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         ...(pushSubRows || []).map((ps) => String(ps.user_id)),
         ...(followRows || []).flatMap((f) => [String(f.follower_id), String(f.following_id)]),
         ...(challengePartRows || []).map((cp) => String(cp.user_id)),
+        ...(feedbackRows || []).map((fb) => String(fb.user_id)),
       ])
     );
 
@@ -659,6 +688,26 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         createdAt: String(ps.created_at || new Date().toISOString()),
         updatedAt: String(ps.updated_at || new Date().toISOString()),
       })),
+      feedbacks: (feedbackRows || []).map((fb) => ({
+        id: String(fb.id),
+        userId: String(fb.user_id),
+        category: String(fb.category || 'sugestao'),
+        rating: Number(fb.rating ?? 5),
+        message: String(fb.message ?? ''),
+        status: String(fb.status || 'novo'),
+        adminNotes: String(fb.admin_notes ?? ''),
+        createdAt: String(fb.created_at || new Date().toISOString()),
+        updatedAt: String(fb.updated_at || new Date().toISOString()),
+      })),
+      activeRelease: activeReleaseRow
+        ? {
+            id: String(activeReleaseRow.id),
+            versionTag: String(activeReleaseRow.version_tag),
+            notes: String(activeReleaseRow.notes ?? ''),
+            validatedBy: String(activeReleaseRow.validated_by ?? 'auroran10miracle@gmail.com'),
+            validatedAt: String(activeReleaseRow.validated_at || new Date().toISOString()),
+          }
+        : null,
       fetchedFullPostList: (postRows || []).length < 50,
     };
   } catch (err) {
@@ -1103,5 +1152,46 @@ export async function deleteAuthUserFromSupabase(uid: string): Promise<boolean> 
   } catch (err) {
     console.error('[SupabaseSync] Exceção ao excluir usuário no Auth:', err);
     return false;
+  }
+}
+
+export async function updateAuthUserCredentialsInSupabase(
+  uid: string,
+  params: { email?: string; password?: string }
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidUuid(uid)) return { ok: true };
+  const admin = getSupabaseAdmin();
+  if (!admin) return { ok: true };
+
+  try {
+    const attrs: { email?: string; password?: string; email_confirm?: boolean } = {};
+    if (params.email) {
+      attrs.email = params.email.trim().toLowerCase();
+      attrs.email_confirm = true;
+    }
+    if (params.password) {
+      attrs.password = params.password;
+    }
+
+    if (Object.keys(attrs).length > 0) {
+      const { error } = await admin.auth.admin.updateUserById(uid, attrs);
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+    }
+
+    if (params.email) {
+      await admin
+        .from('profiles')
+        .update({ email: params.email.trim().toLowerCase(), updated_at: new Date().toISOString() })
+        .eq('id', uid);
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao atualizar credenciais no Supabase.',
+    };
   }
 }

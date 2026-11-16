@@ -406,3 +406,101 @@ export interface ShareableAchievement {
   goalId?: string;
 }
 
+export type FeedbackCategory = 'sugestao' | 'elogio' | 'bug' | 'duvida' | 'outro';
+export type FeedbackStatus = 'novo' | 'lido' | 'resolvido';
+
+export interface UserFeedbackItem {
+  id: string;
+  userId: string;
+  userFullName: string;
+  username: string;
+  userEmail: string;
+  userAvatar: AvatarConfig;
+  category: FeedbackCategory;
+  rating: number;
+  message: string;
+  status: FeedbackStatus;
+  adminNotes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SystemLogLevel = 'INFO' | 'WARN' | 'ERROR' | 'AUTH' | 'SYNC' | 'ADMIN' | 'DEPLOY';
+
+export interface SystemLogEntry {
+  id: string;
+  level: SystemLogLevel;
+  method: string;
+  path: string;
+  statusCode: number;
+  latencyMs: number;
+  userId: string | null;
+  message: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ValidatedReleaseInfo {
+  versionTag: string;
+  notes: string;
+  validatedBy: string;
+  validatedAt: string;
+}
+
+export interface AdminMetricsSummary {
+  onlineClients: number;
+  uptimeSeconds: number;
+  memoryRssMb: number;
+  heapUsedMb: number;
+  totalRequests: number;
+  errorCount: number;
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  lastLatencyMs: number;
+  supabaseConfigured: boolean;
+  currentBuildId: string;
+  validatedRelease: ValidatedReleaseInfo | null;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  email: string;
+  fullName: string;
+  bio: string;
+  xp: number;
+  level: number;
+  streak: number;
+  bestStreak: number;
+  totalCompletedDays: number;
+  totalPagesRead: number;
+  totalJournalEntries: number;
+  tasksCount: number;
+  goalsCount: number;
+  affirmationsCount: number;
+  feedbacksCount: number;
+  avatar: AvatarConfig;
+  createdAt: string;
+}
+
+export interface AdminUserFullDetail {
+  user: UserProfile;
+  tasks: MorningTask[];
+  goals: GoalLevel10[];
+  affirmations: AffirmationItem[];
+  logs: DailyLog[];
+  journals: JournalEntry[];
+  medals: AchievementMedal[];
+  feedbacks: UserFeedbackItem[];
+}
+
+export interface InAppNotificationToast {
+  id: string;
+  title: string;
+  body: string;
+  category: 'medal' | 'motivation' | 'social' | 'update' | 'goal';
+  createdAt: string;
+  actionLabel?: string;
+  versionTag?: string;
+}
+

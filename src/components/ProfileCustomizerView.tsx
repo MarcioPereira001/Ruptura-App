@@ -7,23 +7,27 @@ import {
   Check,
   Download,
   Lock,
+  MessageSquarePlus,
   Palette,
   Save,
   Send,
   Share2,
   Shield,
+  Star,
   Trash2,
   UserCheck,
 } from 'lucide-react';
 import type {
   AchievementMedal,
   AvatarConfig,
+  FeedbackCategory,
   ShareableAchievement,
+  UserFeedbackItem,
   UserPreferences,
   UserProfile,
   WidgetId,
 } from '../types/miracle';
-import { deleteAccount, exportAccountData } from '../lib/api';
+import { deleteAccount, exportAccountData, submitUserFeedback } from '../lib/api';
 import {
   getActivePushSubscription,
   isWebPushSupported,
@@ -40,6 +44,8 @@ interface ProfileCustomizerViewProps {
   user: UserProfile;
   medals: AchievementMedal[];
   shareableAchievements: ShareableAchievement[];
+  myFeedbacks?: UserFeedbackItem[];
+  onFeedbacksUpdated?: (feedbacks: UserFeedbackItem[]) => void;
   onShareAchievement: (achievementKey: string) => Promise<void>;
   onSaveProfile: (payload: {
     fullName?: string;
@@ -54,6 +60,8 @@ export function ProfileCustomizerView({
   user,
   medals,
   shareableAchievements,
+  myFeedbacks = [],
+  onFeedbacksUpdated,
   onShareAchievement,
   onSaveProfile,
   onAccountDeleted,
@@ -77,6 +85,13 @@ export function ProfileCustomizerView({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [accountNotice, setAccountNotice] = useState<string | null>(null);
+
+  // User Feedback state
+  const [fbCategory, setFbCategory] = useState<FeedbackCategory>('sugestao');
+  const [fbRating, setFbRating] = useState<number>(5);
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbSending, setFbSending] = useState(false);
+  const [fbNotice, setFbNotice] = useState<string | null>(null);
 
   const webPushSupported = isWebPushSupported();
   const lvl = computeLevelFromXp(user.xp);
@@ -627,6 +642,137 @@ export function ProfileCustomizerView({
             );
           })}
         </div>
+      </section>
+
+      {/* Direct User Feedback to Admin */}
+      <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <MessageSquarePlus className="h-5 w-5 text-accent" />
+            <div>
+              <h2 className="font-display text-lg font-semibold">Enviar Feedback / Sugestão ao Administrador</h2>
+              <p className="text-xs opacity-75">
+                Sua mensagem vai diretamente para a central do Administrador (sugestões, melhorias, elogios ou relatos de bugs).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium opacity-80">Categoria</label>
+            <select
+              value={fbCategory}
+              onChange={(e) => setFbCategory(e.target.value as FeedbackCategory)}
+              className="min-h-[40px] w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <option value="sugestao" className="bg-slate-900 text-white">Sugestão de Melhoria</option>
+              <option value="elogio" className="bg-slate-900 text-white">Elogio</option>
+              <option value="bug" className="bg-slate-900 text-white">Relatar Problema / Bug</option>
+              <option value="duvida" className="bg-slate-900 text-white">Dúvida</option>
+              <option value="outro" className="bg-slate-900 text-white">Outro</option>
+            </select>
+          </div>
+
+          <div>
+            <span className="mb-1 block text-xs font-medium opacity-80">Sua Avaliação do App</span>
+            <div className="flex items-center gap-1.5 pt-1">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setFbRating(star)}
+                  className="rounded-lg p-1.5 transition hover:scale-110"
+                  aria-label={`Avaliar com ${star} estrelas`}
+                >
+                  <Star
+                    className={`h-5 w-5 ${
+                      star <= fbRating ? 'fill-amber-400 text-amber-400' : 'opacity-40'
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <textarea
+            rows={3}
+            value={fbMessage}
+            onChange={(e) => setFbMessage(e.target.value)}
+            placeholder="Escreva aqui seu feedback, ideia ou mensagem para o Administrador..."
+            className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-xs outline-none focus:border-[var(--accent)]"
+            style={{ borderColor: 'var(--border-strong)' }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {fbNotice ? (
+            <span className="text-xs font-medium text-accent">{fbNotice}</span>
+          ) : (
+            <span className="text-[11px] opacity-65">Sincronizado em tempo real com o painel administrativo.</span>
+          )}
+          <button
+            type="button"
+            disabled={fbSending}
+            onClick={async () => {
+              if (fbMessage.trim().length < 4) {
+                setFbNotice('Escreva pelo menos uma frase curta para enviar o feedback.');
+                return;
+              }
+              setFbSending(true);
+              setFbNotice(null);
+              try {
+                const res = await submitUserFeedback({
+                  category: fbCategory,
+                  rating: fbRating,
+                  message: fbMessage.trim(),
+                });
+                setFbMessage('');
+                onFeedbacksUpdated?.(res.feedbacks);
+                setFbNotice('Feedback enviado com sucesso ao Administrador!');
+              } catch (err) {
+                setFbNotice(err instanceof Error ? err.message : 'Erro ao enviar feedback.');
+              } finally {
+                setFbSending(false);
+              }
+            }}
+            className="accent-glow-btn inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {fbSending ? 'Enviando...' : 'Enviar Feedback'}
+          </button>
+        </div>
+
+        {myFeedbacks.length > 0 && (
+          <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <p className="text-xs font-semibold opacity-80">Seus feedbacks enviados ({myFeedbacks.length})</p>
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {myFeedbacks.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border p-3 text-xs space-y-1"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold uppercase text-accent text-[10px]">
+                      {item.category} • {item.rating}★
+                    </span>
+                    <span className="text-[10px] opacity-70 uppercase">Status: {item.status}</span>
+                  </div>
+                  <p className="opacity-90">{item.message}</p>
+                  {item.adminNotes && (
+                    <p className="mt-1 rounded-lg bg-accent-soft px-2.5 py-1.5 text-[11px] font-medium text-accent">
+                      Resposta do Admin: {item.adminNotes}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* LGPD Privacy, Export & Permanent Account Deletion */}

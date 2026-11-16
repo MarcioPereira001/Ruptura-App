@@ -28,9 +28,9 @@ O sistema integra **diário matinal estruturado + diário íntimo 100% privado**
 | **Backend HTTP & WS** | Node.js 22 + Express 4 + `ws` (`WebSocketServer`) | API REST autenticada, bundler `esbuild` (`^0.28.0`) para produção (`dist-server/server.mjs`) e canal WS com autenticação por token |
 | **Web Push** | `web-push` (VAPID P-256 / RFC 8291) | Envio criptografado de lembretes matinais em segundo plano e limpeza automática de inscrições expiradas (`404`/`410`) |
 | **Persistência Local / Edge** | `better-sqlite3` (`^13.2.0`, modo WAL) | Cache operacional zero-latência (`data/miracle.db`), proteção contra sidecars `-wal`/`-shm` órfãos + fallback offline resiliente |
-| **Persistência Cloud & Auth** | `@supabase/supabase-js` (`^2.119.0`) + PostgreSQL 15+ (`supabase/schema.sql`) | Banco relacional escalável (12 tabelas + view segura `public_profiles`), Auth Admin instantânea, Realtime (`10 tabelas`) e RLS otimizada com `InitPlan` |
-| **Infraestrutura & MCP** | Render (`render.yaml`) + Supabase (`kjjykcppvsvdmrihrztn`) + MCP `supabase-aurora-n10` | Build (`vite build && esbuild server.ts ...`), `npm start` (`node dist-server/server.mjs`), health-check `/api/health` e gestão via MCP |
-| **Testes Automatizados** | Node Test Runner (`npm test` / `tsx --test`) + Playwright CLI | 21 testes unitários em `src/utils/miracleRules.test.ts` e `src/server/serverUtils.test.ts` + verificação E2E |
+| **Persistência Cloud & Auth** | `@supabase/supabase-js` (`^2.119.0`) + PostgreSQL 15+ (`supabase/schema.sql`) | Banco relacional escalável (18 tabelas + view segura `public_profiles`), Auth Admin instantânea, Realtime (`16 tabelas`) e RLS otimizada com `InitPlan` |
+| **Infraestrutura & MCP** | Render (`render.yaml`) + Supabase (`kjjykcppvsvdmrihrztn`) + MCP `supabase-aurora-n10` | Build (`vite build && esbuild server.ts ...`), `npm start` (`node dist-server/server.mjs`), health-check `/api/health`, auto-keep-alive e gestão via MCP |
+| **Testes Automatizados** | Node Test Runner (`npm test` / `tsx --test`) + Playwright CLI | 22 testes unitários em `src/utils/miracleRules.test.ts` e `src/server/serverUtils.test.ts` + verificação E2E |
 
 ---
 
@@ -150,7 +150,8 @@ Aurora-N10/
         ├── JournalCalendarView.tsx    # Diário Estruturado + Íntimo privado, Calendário mensal navegável e Gráfico 21d/30d/90d
         ├── MorningGameArena.tsx       # Arena principal com escalada SVG arrastável (Dia/Semana/Mês), HUD e 6 painéis modais animados
         ├── MorningRunnerModal.tsx     # Guia cronometrado sequencial dos Salvadores (Completa em min ou 6 Minutos em seg + áudio WebAudio)
-        ├── ProfileCustomizerView.tsx  # Gestão de Perfil, Estúdio de Avatar, Temas, Alarme & Web Push, Privacidade, Medalhas e LGPD
+        ├── ProfileCustomizerView.tsx  # Gestão de Perfil, Estúdio de Avatar, Temas, Alarme & Web Push, Feedbacks, Medalhas e LGPD
+        ├── AdminPortalView.tsx        # Console Secreto do Administrador (/admin): Logs, Latência, Deploy Render, Inspeção 360° e Senhas
         ├── PWAControls.tsx            # Componentes de cabeçalho para instalação PWA (Android/Desktop/iOS modal) e badge Offline
         └── TasksGoalsManager.tsx      # Gerenciador CRUD de Tarefas Matinais (com subtarefas e filtro S.A.V.E.R.S.), Metas N10 e Afirmações
 ```
@@ -169,7 +170,7 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 5. **`journal_entries`**: Diário guiado do livro + campos livres íntimos 100% privados (`gratitude`, `accomplishments`, `improvements`, `commitments`, `daily_synopsis`, `dominant_feeling`, `what_i_did`, `liked_most`, `disliked_most`, `feelings_notes`, `private_diary_text`, `mood_score`, `energy_score`, `pages_read`, `book_title`, `shared_to_feed`).
 6. **`push_subscriptions`**: Inscrições Web Push por dispositivo (`id`, `user_id`, `endpoint` único, `p256dh`, `auth`, `timezone_offset_minutes`, `last_sent_date`, `created_at`, `updated_at`), com índice `idx_push_subs_user` e RLS estrita de proprietário (`TO authenticated`).
 
-### 5.2. Tabelas Comunitárias, Amizades, Desafios & Gamificação no PostgreSQL (Total: 15 tabelas no schema `public`)
+### 5.2. Tabelas Comunitárias, Amizades, Desafios, Gamificação & Admin no PostgreSQL (Total: 18 tabelas no schema `public`)
 7. **`profiles`**: Perfil sincronizado com `auth.users` (`username`, `email`, `full_name`, `bio`, `xp`, `streak`, `best_streak`, `total_completed_days`, `total_pages_read`, `total_journal_entries`, `avatar_config`, `preferences`, `share_achievements`).
 8. **`user_medals`**: 8 medalhas desbloqueadas (`FIRST_DAWN`, `NO_SNOOZE`, `PHASE_1_10D`, `PHASE_2_20D`, `UNSTOPPABLE_30D`, `READER_100P`, `SCRIBE_7`, `TRIBE_MENTOR`).
 9. **`community_posts`**: Publicações de conquistas no feed (`id`, `user_id`, `post_type`, `title`, `message`, `badge_label`, `likes_count`, `created_at`).
@@ -179,6 +180,9 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 13. **`user_follows`**: Conexões entre praticantes (`(follower_id, following_id)` com constraint `follower_id <> following_id`), habilitando seguir colegas, amizades mútuas e **Ofensivas Juntos (`sharedStreak` & `combinedStreak`)** com avatares lado a lado.
 14. **`community_challenges`**: Desafios comunitários e Metas Nível 10 coletivas (`id`, `creator_id`, `title`, `description`, `challenge_type`, `life_area`, `target_value`, `metric_label`, `target_date`, `created_at`), com 3 desafios iniciais semeados (`00000000-0000-4000-b000-000000000001..0003`) e criação livre pelos usuários.
 15. **`challenge_participants`**: Participantes de cada desafio/meta coletiva (`(challenge_id, user_id)`, `contribution_value`, `joined_at`, `updated_at`), exibindo o avatar e a contribuição individual na barra de progresso conjunta.
+16. **`user_feedbacks`**: Feedbacks, sugestões, relatos de bugs e avaliações (`1..5★`) enviados pelos usuários (`id`, `user_id`, `category`, `rating`, `message`, `status`, `admin_notes`, `created_at`, `updated_at`), com leitura/inserção do próprio titular via RLS e gestão completa pelo Administrador em `/admin`.
+17. **`app_releases`**: Versões e deploys validados pelo Administrador (`id`, `version_tag`, `notes`, `validated_by`, `is_active`, `validated_at`), controlando a exibição do pop-up de atualização pós-deploy nos clientes conectados.
+18. **`system_logs`**: Telemetria e logs estruturados de todo o sistema (`id`, `level` in `INFO | WARN | ERROR | AUTH | SYNC | ADMIN | DEPLOY`, `method`, `path`, `status_code`, `latency_ms`, `user_id`, `message`, `meta`, `created_at`), protegidos por política RLS exclusiva `service_role`.
 
 ### 5.3. Triggers, Funções, RPC, Índices e Blindagem de Segurança no Supabase (`supabase/schema.sql`)
 - **Trigger `on_auth_user_created` → `public.handle_new_auth_user()`**: Dispara `AFTER INSERT ON auth.users` (`security definer`, `set search_path = public`, com `EXECUTE` revogado de `public, anon, authenticated`) criando ou atualizando automaticamente a linha correspondente em `public.profiles` com `avatar_config` e `preferences` padrão.
@@ -222,6 +226,16 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
    - **Escalada centralizada sem barra de rolagem (`no-scrollbar`)**: mapa ascendente arrastável por toque no celular ou arraste com o mouse no desktop (`PointerEvent`), equipado no canto superior direito com um **botão compacto de filtro** para alternar **Dia**, **Semana atual** ou **Mês atual**, **Completa** ou **6 Minutos**, ocultar etapas concluídas e centralizar no avatar.
    - **Controles, Subtarefas Interativas e Métricas Reais**: botão principal **Concluir Etapa** e botão menor **Iniciar Guia Matinal**, seguidos da linha real de progresso (`Fase · Nível · Ofensiva · XP`) e dos cartões de acesso rápido (*Diário Pessoal*, *Tarefas Diárias*, *NMA*, *Lembrete & Coach*, *Avanço 14 Dias*, *Desafio 30 Dias* e *Leitura & Metas*), que abrem painéis modais animados (`motion/react` spring) e permitem visibilidade individual em `preferences.widgets`.
    - **Checklist de Subtarefas em Tempo Real (`subtasks`)**: Tanto no painel *Salvadores de Vida de Hoje* da Arena quanto durante o cronômetro do *Modo Guiado*, o usuário pode visualizar e marcar/desmarcar cada subtarefa (`SubtaskItem.label` / `done`), sincronizando instantaneamente via `PATCH /api/tasks/:id`.
+6. **Notificações Flutuantes no Canto (*Zero Layout Shift*) & Web Push Rico em Segundo Plano (`App.tsx` + `server.ts`)**:
+   - **Sobreposição no Canto (`Floating Corner Overlay Stack`)**: Todos os pop-ups de notificações, medalhas desbloqueadas, alertas motivacionais, interações da comunidade (`social:notification`) e avisos de nova versão validada (`app:update-available`) abrem empilhados no canto superior direito (`fixed top-16 right-3 sm:top-20 sm:right-6 z-50 pointer-events-none`) com `backdrop-blur-2xl`, sem jamais deslocar ou interferir na estrutura e no layout do aplicativo.
+   - **Notificações Ricas em Segundo Plano**: O agendador VAPID (`startPushReminderScheduler`) e os disparadores em tempo real (`notifyUserInAppAndPush` / `notifyFollowersOfUser`) enviam notificações mesmo com o app fechado contendo: incentivo motivacional, próxima tarefa matinal pendente, evolução da Meta Nível 10 ativa, status da ofensiva em dupla/amigos, conquistas publicadas por quem o usuário segue, curtidas (*"Incentivar"*), novos seguidores e avanços dos parceiros em desafios/metas coletivas.
+7. **App Sempre Online, Deploy Validado pelo Admin & Console Secreto (`/admin` — `AdminPortalView.tsx`)**:
+   - **Auto-Keep-Alive + Cron**: Além das rotas públicas `GET | HEAD /api/cron/keep-alive`, `/api/ping` e `/api/health`, o servidor executa auto-ping interno a cada 9 minutos quando `RENDER_EXTERNAL_URL` ou `APP_URL` está configurado no Render.
+   - **Fluxo de Atualização Validada Pós-Deploy**: Uma nova versão do deploy só exibe o cartão flutuante *"Nova Versão Validada Disponível — Baixar & Atualizar Agora"* para os usuários após o Administrador validá-la manualmente em `/admin` (`POST /api/admin/releases/validate`), disparando evento WebSocket `app:update-available` e Web Push em segundo plano. Ao clicar em atualizar, o cliente atualiza o Service Worker, limpa os caches Workbox, grava `an10_installed_release` e recarrega a aplicação.
+   - **Console Secreto `/admin` (`AdminPortalView.tsx`)**: Acessível exclusivamente navegando para `/admin` (nenhum link visível para usuários comuns), protegido por login administrativo (`auroran10miracle@gmail.com` e chave master verificada com `timingSafeEqual` SHA-256 + token `an10_admin_token`). Oferece:
+     1. **Observabilidade, Telemetria & Logs Completos**: Quadros ao vivo de acessos online (`onlineClients`), latência média (`avgLatencyMs`), latência P95 (`p95LatencyMs`), última latência (`lastLatencyMs`), total de requisições, contagem de erros, uso de memória e painel completo de `system_logs` filtrável por nível (`TODOS`, `ERROR`, `WARN`, `ADMIN`, `AUTH`, `DEPLOY`, `INFO`) e busca textual.
+     2. **Inspeção 360° de Cada Usuário & Alteração de E-mail/Senha**: Lista pesquisável de todos os usuários com visualização integral de progressos S.A.V.E.R.S. (`logs`), tarefas e subtarefas (`tasks`), Metas Nível 10 (`goals`), afirmações (`affirmations`), medalhas (`medals`) e diários completos (`journals`, incluindo `privateDiaryText`), além de formulário direto para alterar nome, e-mail e/ou senha de qualquer usuário (`PATCH /api/admin/users/:id/credentials`) sincronizado com SQLite + Supabase Auth Admin (`auth.admin.updateUserById`).
+     3. **Central de Feedbacks dos Usuários**: Recebimento em tempo real dos feedbacks enviados pelos usuários na aba Perfil (`POST /api/feedback`), com avaliação por estrelas, filtro por status (`novo`, `lido`, `resolvido`) e resposta oficial do Administrador (`PATCH /api/admin/feedbacks/:id`).
 
 ---
 
@@ -289,19 +303,27 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
   - `POST /api/push/subscribe` — Registra ou atualiza inscrição Web Push do navegador + `timezoneOffsetMinutes`.
   - `DELETE /api/push/subscribe` — Remove inscrição Web Push por `endpoint` (ou todas do usuário).
   - `POST /api/push/test` — Dispara notificação Web Push imediata para todos os dispositivos inscritos do usuário autenticado.
+- **Feedbacks & Console Secreto do Administrador (`/admin` -> `/api/admin/*`)**:
+  - `GET /api/feedback` e `POST /api/feedback` — Lista os feedbacks do usuário autenticado e envia novo feedback (`category`, `rating`, `message`) sincronizado com `user_feedbacks` no SQLite e Supabase.
+  - `POST /api/admin/login`, `GET /api/admin/session`, `POST /api/admin/logout` — Autenticação administrativa exclusiva (`auroran10miracle@gmail.com`) com verificação *timing-safe* SHA-256 e cookie/token `an10_admin_token`.
+  - `GET /api/admin/overview` — Retorna telemetria em tempo real (`onlineClients`, `avgLatencyMs`, `p95LatencyMs`, `lastLatencyMs`, `totalRequests`, `errorCount`, `memoryRssMb`, `uptimeSeconds`, `validatedRelease`), lista filtrável de `system_logs`, resumo de todos os usuários e todos os feedbacks recebidos.
+  - `GET /api/admin/users/:id/full` — Inspeção 360° de qualquer usuário (perfil, progressos `daily_logs`, tarefas e subtarefas, Metas Nível 10, afirmações, medalhas, feedbacks e diários completos incluindo `privateDiaryText`).
+  - `PATCH /api/admin/users/:id/credentials` — Altera nome, e-mail e/ou senha de qualquer usuário sincronizando com SQLite e Supabase Auth Admin (`auth.admin.updateUserById`) + `public.profiles`.
+  - `PATCH /api/admin/feedbacks/:id` — Atualiza status (`novo`, `lido`, `resolvido`) e resposta administrativa (`adminNotes`) de um feedback.
+  - `POST /api/admin/releases/validate` — Valida uma versão de deploy (`app_releases`), transmite `app:update-available` via WebSocket e envia Web Push em segundo plano convidando os usuários a atualizar.
 - **LGPD & Conta**:
   - `GET /api/account/export` — Exporta JSON completo de portabilidade de dados do titular.
   - `DELETE /api/account` — Exclui permanentemente conta e dados do SQLite e do Supabase (`auth.admin.deleteUser` + cascade) e limpa o cookie `an10_token`.
 - **Canal WebSocket (`/ws?token=<token>`)**:
-  - Eventos emitidos pelo servidor: `presence:count`, `feed:new`, `feed:liked`, `group:updated`, `leaderboard:update` e `workspace:sync` (direcionado exclusivamente aos sockets autenticados do próprio `userId`).
+  - Eventos emitidos pelo servidor: `presence:count`, `feed:new`, `feed:liked`, `group:updated`, `leaderboard:update`, `app:update-available`, `social:notification` e `workspace:sync` (direcionados aos sockets autenticados do próprio `userId`).
 
 ---
 
 ## 8. Como Implantar em Produção (Render + Supabase + MCP `supabase-aurora-n10`)
 
 1. **Banco de Dados no Supabase (`project_ref: kjjykcppvsvdmrihrztn`)**:
-   - Execute o conteúdo completo de `supabase/schema.sql` no SQL Editor do Supabase (ou via `apply_migration` do MCP `supabase-aurora-n10`). O script é 100% idempotente e inclui todas as 12 tabelas, a view `public_profiles`, o RPC `toggle_post_like`, triggers seguros com `set search_path = public` e as 15 políticas RLS otimizadas com `(select auth.uid())`.
-   - Verifique em *Database → Replication* que `supabase_realtime` inclui as 10 tabelas listadas na seção 3.
+   - Execute o conteúdo completo de `supabase/schema.sql` no SQL Editor do Supabase (ou via `apply_migration` do MCP `supabase-aurora-n10`). O script é 100% idempotente e inclui todas as 18 tabelas, a view `public_profiles`, o RPC `toggle_post_like`, triggers seguros com `set search_path = public` e as políticas RLS otimizadas com `(select auth.uid())`.
+   - Verifique em *Database → Replication* que `supabase_realtime` inclui as 16 tabelas listadas em `supabase/schema.sql`.
 2. **Servidor MCP Exclusivo (`supabase-aurora-n10`)**:
    - Configurado em `~/.gemini/antigravity/mcp_config.json` apontando para `https://mcp.supabase.com/mcp?project_ref=kjjykcppvsvdmrihrztn&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cfeedback%2Cnotebooks%2Cstorage` com autenticação Bearer PAT (`sbp_...`), permitindo inspeção de tabelas, advisors de segurança/performance, logs e migrations em tempo real.
 3. **Gerar Chaves VAPID (Opcional — recomendável fixar no Render)**:
@@ -318,6 +340,6 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
      - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
      - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:auroran10miracle@gmail.com`)
 5. **Checklist de Verificação Antes do Deploy**:
-   - Testes unitários (21/21): `npm test` (`npx tsx --test src/utils/miracleRules.test.ts src/server/serverUtils.test.ts`)
+   - Testes unitários (22/22): `npm test` (`npx tsx --test src/utils/miracleRules.test.ts src/server/serverUtils.test.ts`)
    - Checagem de tipos & build completo: `npm run lint && npm run build`
    - Smoke-test de produção: `NODE_ENV=production PORT=3100 npm start` e validar `GET /api/health` e `GET /api/push/vapid-public-key`.

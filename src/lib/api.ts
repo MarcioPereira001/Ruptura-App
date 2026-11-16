@@ -5,16 +5,20 @@ import type {
   AffirmationItem,
   CommunityChallenge,
   DailyLog,
+  FeedbackCategory,
   FeedPost,
   GoalLevel10,
   JournalEntry,
   MorningTask,
   PublicProfileData,
   SocialConnection,
+  UserFeedbackItem,
   UserProfile,
+  ValidatedReleaseInfo,
 } from '../types/miracle';
 
 const TOKEN_STORAGE_KEY = 'an10_session_token';
+const ADMIN_TOKEN_STORAGE_KEY = 'an10_admin_session_token';
 
 export function getStoredToken(): string | null {
   try {
@@ -81,6 +85,9 @@ export interface WorkspacePayload {
   groups: AccountabilityGroup[];
   socialConnections?: SocialConnection[];
   challenges?: CommunityChallenge[];
+  myFeedbacks?: UserFeedbackItem[];
+  validatedRelease?: ValidatedReleaseInfo | null;
+  currentBuildId?: string;
   onlineCount?: number;
   newlyUnlockedMedals?: string[];
 }
@@ -135,4 +142,58 @@ export async function exportAccountData(): Promise<Record<string, unknown>> {
 
 export async function deleteAccount(): Promise<{ ok: boolean }> {
   return apiFetch<{ ok: boolean }>('/api/account', { method: 'DELETE' });
+}
+
+export async function submitUserFeedback(payload: {
+  category: FeedbackCategory;
+  rating: number;
+  message: string;
+}): Promise<{ feedback: UserFeedbackItem; feedbacks: UserFeedbackItem[] }> {
+  return apiFetch<{ feedback: UserFeedbackItem; feedbacks: UserFeedbackItem[] }>('/api/feedback', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getStoredAdminToken(): string | null {
+  try {
+    return window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAdminToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function adminFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredAdminToken();
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('x-admin-token', token);
+  }
+
+  const res = await fetch(url, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Erro administrativo (${res.status}).`);
+  }
+  return data;
 }

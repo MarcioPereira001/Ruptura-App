@@ -89,3 +89,83 @@ export function extractTokenFromRequest(req: Request): string | null {
   }
   return null;
 }
+
+const DEFAULT_ADMIN_EMAIL = 'auroran10miracle@gmail.com';
+const DEFAULT_ADMIN_PASS = 'AdMarcio27$$';
+
+function safeStringEqual(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+export function verifyAdminCredentials(email: string, password: string): boolean {
+  const targetEmail = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+  const targetPass = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASS;
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const emailOk = safeStringEqual(cleanEmail, targetEmail);
+  const passOk = safeStringEqual(password || '', targetPass);
+  return emailOk && passOk;
+}
+
+export interface AdminTokenPayload {
+  role: 'admin';
+  email: string;
+  exp: number;
+}
+
+export function signAdminToken(email: string): string {
+  const payload: AdminTokenPayload = {
+    role: 'admin',
+    email: email.trim().toLowerCase(),
+    exp: Date.now() + 1000 * 60 * 60 * 12, // 12 hours
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', `${AUTH_SECRET}:admin`)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyAdminToken(token: string | undefined | null): AdminTokenPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', `${AUTH_SECRET}:admin`)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as AdminTokenPayload;
+    if (parsed.role !== 'admin' || !parsed.email || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function extractAdminTokenFromRequest(req: Request): string | null {
+  const headerToken = req.headers['x-admin-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies = cookieHeader.split(';').map((c) => c.trim());
+    for (const c of cookies) {
+      if (c.startsWith('an10_admin_token=')) {
+        return decodeURIComponent(c.slice('an10_admin_token='.length));
+      }
+    }
+  }
+  return null;
+}

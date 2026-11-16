@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { FeedPost } from '../types/miracle';
+import type { FeedPost, InAppNotificationToast, ValidatedReleaseInfo } from '../types/miracle';
 import { getStoredToken, type LeaderboardEntry } from '../lib/api';
 
 interface RealtimeHandlers {
@@ -10,6 +10,8 @@ interface RealtimeHandlers {
   onGroupUpdated: () => void;
   onWorkspaceSync: () => void;
   onPresenceCount: (onlineCount: number) => void;
+  onSocialNotification?: (toast: InAppNotificationToast) => void;
+  onAppUpdateAvailable?: (release: ValidatedReleaseInfo) => void;
 }
 
 export function useRealtimeSync(handlers: RealtimeHandlers): void {
@@ -62,6 +64,8 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
             likesCount?: number;
             leaderboard?: LeaderboardEntry[];
             onlineCount?: number;
+            notification?: InAppNotificationToast;
+            release?: ValidatedReleaseInfo;
           };
           if (msg.type === 'feed:new' && msg.post) {
             handlersRef.current.onFeedNew(msg.post);
@@ -75,6 +79,10 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
             scheduleWorkspaceSync();
           } else if (msg.type === 'presence:count' && typeof msg.onlineCount === 'number') {
             handlersRef.current.onPresenceCount(msg.onlineCount);
+          } else if (msg.type === 'social:notification' && msg.notification) {
+            handlersRef.current.onSocialNotification?.(msg.notification);
+          } else if (msg.type === 'app:update-available' && msg.release) {
+            handlersRef.current.onAppUpdateAvailable?.(msg.release);
           }
         } catch {
           // Ignore malformed frame

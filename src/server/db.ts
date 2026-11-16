@@ -5,11 +5,15 @@ import path from 'node:path';
 import type {
   AccountabilityGroup,
   AchievementMedal,
+  AdminUserFullDetail,
+  AdminUserSummary,
   AffirmationItem,
   AvatarConfig,
   ChallengeType,
   CommunityChallenge,
   DailyLog,
+  FeedbackCategory,
+  FeedbackStatus,
   FeedPost,
   GoalLevel10,
   JournalEntry,
@@ -17,8 +21,12 @@ import type {
   MorningTask,
   PublicProfileData,
   SocialConnection,
+  SystemLogEntry,
+  SystemLogLevel,
+  UserFeedbackItem,
   UserPreferences,
   UserProfile,
+  ValidatedReleaseInfo,
 } from '../types/miracle';
 import {
   DEFAULT_AVATAR,
@@ -253,6 +261,40 @@ export function initDatabase(): void {
       joined_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (challenge_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_feedbacks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'sugestao',
+      rating INTEGER NOT NULL DEFAULT 5,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'novo',
+      admin_notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_releases (
+      id TEXT PRIMARY KEY,
+      version_tag TEXT UNIQUE NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      validated_by TEXT NOT NULL DEFAULT 'auroran10miracle@gmail.com',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      validated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS system_logs (
+      id TEXT PRIMARY KEY,
+      level TEXT NOT NULL DEFAULT 'INFO',
+      method TEXT NOT NULL DEFAULT '',
+      path TEXT NOT NULL DEFAULT '',
+      status_code INTEGER NOT NULL DEFAULT 200,
+      latency_ms INTEGER NOT NULL DEFAULT 0,
+      user_id TEXT,
+      message TEXT NOT NULL DEFAULT '',
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
     );
   `);
 
@@ -1889,6 +1931,46 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       }
     }
 
+    if (Array.isArray(snapshot.feedbacks)) {
+      for (const fb of snapshot.feedbacks) {
+        if (loadedProfileIds.has(fb.userId)) {
+          db.prepare(`
+            INSERT OR REPLACE INTO user_feedbacks (id, user_id, category, rating, message, status, admin_notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            fb.id,
+            fb.userId,
+            fb.category,
+            fb.rating,
+            fb.message,
+            fb.status,
+            fb.adminNotes,
+            fb.createdAt,
+            fb.updatedAt
+          );
+        }
+      }
+    }
+
+    if (snapshot.activeRelease) {
+      db.prepare('UPDATE app_releases SET is_active = 0').run();
+      db.prepare(`
+        INSERT INTO app_releases (id, version_tag, notes, validated_by, is_active, validated_at)
+        VALUES (?, ?, ?, ?, 1, ?)
+        ON CONFLICT(version_tag) DO UPDATE SET
+          notes = excluded.notes,
+          validated_by = excluded.validated_by,
+          is_active = 1,
+          validated_at = excluded.validated_at
+      `).run(
+        snapshot.activeRelease.id,
+        snapshot.activeRelease.versionTag,
+        snapshot.activeRelease.notes,
+        snapshot.activeRelease.validatedBy,
+        snapshot.activeRelease.validatedAt
+      );
+    }
+
     // Reconcile push_subscriptions for fetched Supabase users so background scheduler survives stateless restarts
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
@@ -2149,6 +2231,348 @@ export function exportUserArchive(userId: string): Record<string, unknown> | nul
 
 export function deleteUserAccountLocal(userId: string): void {
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+}
+
+export function insertSystemLog(params: {
+  level: SystemLogLevel;
+  method?: string;
+  path?: string;
+  statusCode?: number;
+  latencyMs?: number;
+  userId?: string | null;
+  message: string;
+  meta?: Record<string, unknown>;
+}): SystemLogEntry {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const method = (params.method || '').slice(0, 16);
+  const reqPath = (params.path || '').slice(0, 200);
+  const statusCode = Number(params.statusCode ?? 200);
+  const latencyMs = Math.max(0, Math.round(Number(params.latencyMs ?? 0)));
+  const userId = params.userId ?? null;
+  const message = String(params.message || '').slice(0, 1000);
+  const meta = params.meta || {};
+
+  try {
+    db.prepare(`
+      INSERT INTO system_logs (id, level, method, path, status_code, latency_ms, user_id, message, meta_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      params.level,
+      method,
+      reqPath,
+      statusCode,
+      latencyMs,
+      userId,
+      message,
+      JSON.stringify(meta),
+      createdAt
+    );
+
+    // Keep circular buffer of most recent 1500 logs in SQLite to prevent unbounded growth
+    db.prepare(`
+      DELETE FROM system_logs
+      WHERE id NOT IN (
+        SELECT id FROM system_logs ORDER BY created_at DESC LIMIT 1500
+      )
+    `).run();
+  } catch {
+    // Non-fatal logging error
+  }
+
+  return {
+    id,
+    level: params.level,
+    method,
+    path: reqPath,
+    statusCode,
+    latencyMs,
+    userId,
+    message,
+    meta,
+    createdAt,
+  };
+}
+
+export function getSystemLogs(params?: {
+  limit?: number;
+  level?: string;
+  search?: string;
+}): SystemLogEntry[] {
+  const safeLimit = Math.min(400, Math.max(10, Number(params?.limit ?? 150)));
+  const level = (params?.level || '').trim().toUpperCase();
+  const search = (params?.search || '').trim().toLowerCase();
+
+  const rows = db
+    .prepare('SELECT * FROM system_logs ORDER BY created_at DESC LIMIT ?')
+    .all(safeLimit * 2) as Array<Record<string, unknown>>;
+
+  return rows
+    .map((r) => {
+      let meta: Record<string, unknown> = {};
+      try {
+        meta = JSON.parse(String(r.meta_json || '{}')) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+      return {
+        id: String(r.id),
+        level: (String(r.level) as SystemLogLevel) || 'INFO',
+        method: String(r.method || ''),
+        path: String(r.path || ''),
+        statusCode: Number(r.status_code ?? 200),
+        latencyMs: Number(r.latency_ms ?? 0),
+        userId: r.user_id ? String(r.user_id) : null,
+        message: String(r.message || ''),
+        meta,
+        createdAt: String(r.created_at),
+      };
+    })
+    .filter((entry) => {
+      if (level && level !== 'ALL' && level !== 'TODOS' && entry.level !== level) return false;
+      if (search) {
+        const hay = `${entry.level} ${entry.method} ${entry.path} ${entry.message} ${entry.userId || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    })
+    .slice(0, safeLimit);
+}
+
+export function createUserFeedback(params: {
+  userId: string;
+  category: FeedbackCategory;
+  rating: number;
+  message: string;
+}): UserFeedbackItem | null {
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(params.userId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!userRow) return null;
+  const user = mapUserRow(userRow);
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const rating = Math.min(5, Math.max(1, Math.round(Number(params.rating || 5))));
+  const cleanMsg = String(params.message || '').trim().slice(0, 2000);
+
+  db.prepare(`
+    INSERT INTO user_feedbacks (id, user_id, category, rating, message, status, admin_notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'novo', '', ?, ?)
+  `).run(id, params.userId, params.category, rating, cleanMsg, nowIso, nowIso);
+
+  return {
+    id,
+    userId: user.id,
+    userFullName: user.fullName,
+    username: user.username,
+    userEmail: user.email,
+    userAvatar: user.avatar,
+    category: params.category,
+    rating,
+    message: cleanMsg,
+    status: 'novo',
+    adminNotes: '',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export function getUserFeedbacks(userId: string): UserFeedbackItem[] {
+  const rows = db
+    .prepare(`
+      SELECT uf.*, u.full_name, u.username, u.email, u.avatar_json
+      FROM user_feedbacks uf
+      JOIN users u ON u.id = uf.user_id
+      WHERE uf.user_id = ?
+      ORDER BY uf.created_at DESC
+    `)
+    .all(userId) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    userFullName: String(r.full_name),
+    username: String(r.username),
+    userEmail: String(r.email),
+    userAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+    category: (r.category as FeedbackCategory) || 'sugestao',
+    rating: Number(r.rating ?? 5),
+    message: String(r.message ?? ''),
+    status: (r.status as FeedbackStatus) || 'novo',
+    adminNotes: String(r.admin_notes ?? ''),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function getAllFeedbacksForAdmin(): UserFeedbackItem[] {
+  const rows = db
+    .prepare(`
+      SELECT uf.*, u.full_name, u.username, u.email, u.avatar_json
+      FROM user_feedbacks uf
+      JOIN users u ON u.id = uf.user_id
+      ORDER BY uf.created_at DESC
+    `)
+    .all() as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    userFullName: String(r.full_name),
+    username: String(r.username),
+    userEmail: String(r.email),
+    userAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(r.avatar_json || '{}')) },
+    category: (r.category as FeedbackCategory) || 'sugestao',
+    rating: Number(r.rating ?? 5),
+    message: String(r.message ?? ''),
+    status: (r.status as FeedbackStatus) || 'novo',
+    adminNotes: String(r.admin_notes ?? ''),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function updateFeedbackAdmin(
+  feedbackId: string,
+  status: FeedbackStatus,
+  adminNotes: string
+): UserFeedbackItem | null {
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    'UPDATE user_feedbacks SET status = ?, admin_notes = ?, updated_at = ? WHERE id = ?'
+  ).run(status, adminNotes, nowIso, feedbackId);
+
+  const row = db
+    .prepare(`
+      SELECT uf.*, u.full_name, u.username, u.email, u.avatar_json
+      FROM user_feedbacks uf
+      JOIN users u ON u.id = uf.user_id
+      WHERE uf.id = ?
+    `)
+    .get(feedbackId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    userFullName: String(row.full_name),
+    username: String(row.username),
+    userEmail: String(row.email),
+    userAvatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || '{}')) },
+    category: (row.category as FeedbackCategory) || 'sugestao',
+    rating: Number(row.rating ?? 5),
+    message: String(row.message ?? ''),
+    status: (row.status as FeedbackStatus) || 'novo',
+    adminNotes: String(row.admin_notes ?? ''),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function getActiveValidatedRelease(): ValidatedReleaseInfo | null {
+  const row = db
+    .prepare(
+      'SELECT version_tag, notes, validated_by, validated_at FROM app_releases WHERE is_active = 1 ORDER BY validated_at DESC LIMIT 1'
+    )
+    .get() as
+    | { version_tag: string; notes: string; validated_by: string; validated_at: string }
+    | undefined;
+  if (!row) return null;
+  return {
+    versionTag: String(row.version_tag),
+    notes: String(row.notes ?? ''),
+    validatedBy: String(row.validated_by ?? 'auroran10miracle@gmail.com'),
+    validatedAt: String(row.validated_at),
+  };
+}
+
+export function setActiveValidatedRelease(params: {
+  versionTag: string;
+  notes: string;
+  validatedBy: string;
+}): ValidatedReleaseInfo & { id: string } {
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const tx = db.transaction(() => {
+    db.prepare('UPDATE app_releases SET is_active = 0').run();
+    db.prepare(`
+      INSERT INTO app_releases (id, version_tag, notes, validated_by, is_active, validated_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT(version_tag) DO UPDATE SET
+        notes = excluded.notes,
+        validated_by = excluded.validated_by,
+        is_active = 1,
+        validated_at = excluded.validated_at
+    `).run(id, params.versionTag, params.notes, params.validatedBy, nowIso);
+  });
+  tx();
+  const saved = db
+    .prepare('SELECT id FROM app_releases WHERE version_tag = ?')
+    .get(params.versionTag) as { id: string } | undefined;
+  return {
+    id: saved?.id || id,
+    versionTag: params.versionTag,
+    notes: params.notes,
+    validatedBy: params.validatedBy,
+    validatedAt: nowIso,
+  };
+}
+
+export function getAdminUsersSummaryList(): AdminUserSummary[] {
+  const rows = db
+    .prepare(`
+      SELECT
+        u.*,
+        (SELECT COUNT(*) FROM morning_tasks mt WHERE mt.user_id = u.id) as tasks_count,
+        (SELECT COUNT(*) FROM goals_level10 g WHERE g.user_id = u.id) as goals_count,
+        (SELECT COUNT(*) FROM affirmations a WHERE a.user_id = u.id) as affirmations_count,
+        (SELECT COUNT(*) FROM user_feedbacks uf WHERE uf.user_id = u.id) as feedbacks_count
+      FROM users u
+      ORDER BY u.created_at DESC, u.xp DESC
+    `)
+    .all() as Array<Record<string, unknown>>;
+
+  return rows.map((r) => {
+    const user = mapUserRow(r);
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      fullName: user.fullName,
+      bio: user.bio,
+      xp: user.xp,
+      level: computeLevelFromXp(user.xp).level,
+      streak: user.streak,
+      bestStreak: user.bestStreak,
+      totalCompletedDays: user.totalCompletedDays,
+      totalPagesRead: user.totalPagesRead,
+      totalJournalEntries: user.totalJournalEntries,
+      tasksCount: Number(r.tasks_count ?? 0),
+      goalsCount: Number(r.goals_count ?? 0),
+      affirmationsCount: Number(r.affirmations_count ?? 0),
+      feedbacksCount: Number(r.feedbacks_count ?? 0),
+      avatar: user.avatar,
+      createdAt: user.createdAt,
+    };
+  });
+}
+
+export function getAdminUserFullDetail(userId: string): AdminUserFullDetail | null {
+  const ws = getUserWorkspace(userId);
+  if (!ws) return null;
+  const fullHistory = getUserHistoryRange(userId, '1970-01-01', '2999-12-31');
+  const feedbacks = getUserFeedbacks(userId);
+  return {
+    user: ws.user,
+    tasks: ws.tasks,
+    goals: ws.goals,
+    affirmations: ws.affirmations,
+    logs: fullHistory.logs,
+    journals: fullHistory.journals,
+    medals: ws.medals,
+    feedbacks,
+  };
 }
 
 
