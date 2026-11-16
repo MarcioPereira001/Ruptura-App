@@ -45,7 +45,18 @@ interface OverviewResponse {
   feedbacks: UserFeedbackItem[];
 }
 
+function checkIsDesktopEnvironment(): boolean {
+  if (typeof window === 'undefined') return true;
+  const ua = window.navigator.userAgent || '';
+  const isMobileUa =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+  if (isMobileUa) return false;
+  return window.innerWidth >= 1024;
+}
+
 export const AdminPortalView: React.FC = () => {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => checkIsDesktopEnvironment());
   const [adminToken, setAdminToken] = useState<string | null>(() => getStoredAdminToken());
   const [adminEmail, setAdminEmail] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
@@ -318,6 +329,40 @@ export const AdminPortalView: React.FC = () => {
     if (feedbackFilter === 'TODOS') return list;
     return list.filter((f) => f.status === feedbackFilter);
   }, [overview?.feedbacks, feedbackFilter]);
+
+  useEffect(() => {
+    const onResize = () => setIsDesktop(checkIsDesktopEnvironment());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  if (!isDesktop) {
+    return (
+      <div className="min-h-screen bg-[#050814] text-slate-100 flex items-center justify-center p-5">
+        <div className="w-full max-w-md rounded-3xl border border-amber-500/30 bg-slate-900/95 p-6 text-center space-y-4 shadow-2xl">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mx-auto text-amber-400">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
+              Política de Segurança • Root Console
+            </span>
+            <h1 className="text-lg font-black text-white">Modo Admin Exclusivo para Desktop</h1>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            O Painel Administrativo (<code className="text-amber-300">/admin</code>) é restrito exclusivamente a computadores Desktop (largura mínima de 1024px) para inspeção 360°, auditoria de logs e validação de deploys.
+          </p>
+          <a
+            href="/"
+            className="inline-flex items-center justify-center gap-2 w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black py-3 text-xs shadow-lg"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Voltar ao Aplicativo Principal
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   if (!adminToken) {
     return (

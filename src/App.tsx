@@ -118,7 +118,12 @@ export default function App() {
     try {
       if ('serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.update()));
+        await Promise.all(
+          regs.map(async (r) => {
+            await r.update();
+            r.waiting?.postMessage({ type: 'SKIP_WAITING' });
+          })
+        );
       }
       if ('caches' in window) {
         const keys = await caches.keys();
@@ -496,6 +501,14 @@ export default function App() {
     setWorkspace((prev) => (prev ? { ...prev, affirmations: res.affirmations } : prev));
   }
 
+  async function handleUpdateAffirmation(id: string, payload: Partial<AffirmationItem>) {
+    const res = await apiFetch<{ affirmations: AffirmationItem[] }>(`/api/affirmations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    setWorkspace((prev) => (prev ? { ...prev, affirmations: res.affirmations } : prev));
+  }
+
   async function handleDeleteAffirmation(id: string) {
     const res = await apiFetch<{ affirmations: AffirmationItem[] }>(`/api/affirmations/${id}`, {
       method: 'DELETE',
@@ -778,7 +791,7 @@ export default function App() {
 
       {/* Top Navigation Bar (Strict 3-Zone Header Contract, compact on mobile) */}
       <header
-        className="sticky top-0 z-30 border-b backdrop-blur-xl"
+        className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
@@ -1022,6 +1035,7 @@ export default function App() {
             onUpdateGoal={handleUpdateGoal}
             onDeleteGoal={handleDeleteGoal}
             onCreateAffirmation={handleCreateAffirmation}
+            onUpdateAffirmation={handleUpdateAffirmation}
             onDeleteAffirmation={handleDeleteAffirmation}
           />
         )}

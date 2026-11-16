@@ -2442,6 +2442,25 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         snapshot.activeRelease.validatedAt
       );
     }
+    if (Array.isArray(snapshot.systemLogs)) {
+      for (const sl of snapshot.systemLogs) {
+        db.prepare(`
+          INSERT OR IGNORE INTO system_logs (id, level, method, path, status_code, latency_ms, user_id, message, meta_json, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          sl.id,
+          sl.level,
+          sl.method,
+          sl.path,
+          sl.statusCode,
+          sl.latencyMs,
+          sl.userId,
+          sl.message,
+          JSON.stringify(sl.meta || {}),
+          sl.createdAt
+        );
+      }
+    }
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
         if (loadedProfileIds.has(ps.userId)) {
@@ -3216,7 +3235,8 @@ async function fetchCommunitySnapshotFromSupabase() {
       { data: challengeRows },
       { data: challengePartRows },
       { data: feedbackRows },
-      { data: activeReleaseRow }
+      { data: activeReleaseRow },
+      { data: systemLogRows }
     ] = await Promise.all([
       admin.from("profiles").select(
         "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
@@ -3229,7 +3249,8 @@ async function fetchCommunitySnapshotFromSupabase() {
       admin.from("community_challenges").select("*").order("created_at", { ascending: false }),
       admin.from("challenge_participants").select("*"),
       admin.from("user_feedbacks").select("*").order("created_at", { ascending: false }).limit(200),
-      admin.from("app_releases").select("*").eq("is_active", true).order("validated_at", { ascending: false }).limit(1).maybeSingle()
+      admin.from("app_releases").select("*").eq("is_active", true).order("validated_at", { ascending: false }).limit(1).maybeSingle(),
+      admin.from("system_logs").select("*").order("created_at", { ascending: false }).limit(150)
     ]);
     if (profErr || grpErr || postErr) {
       console.error(
@@ -3369,6 +3390,18 @@ async function fetchCommunitySnapshotFromSupabase() {
         validatedBy: String(activeReleaseRow.validated_by ?? "auroran10miracle@gmail.com"),
         validatedAt: String(activeReleaseRow.validated_at || (/* @__PURE__ */ new Date()).toISOString())
       } : null,
+      systemLogs: (systemLogRows || []).map((sl) => ({
+        id: String(sl.id),
+        level: String(sl.level || "INFO"),
+        method: String(sl.method || ""),
+        path: String(sl.path || ""),
+        statusCode: Number(sl.status_code ?? 200),
+        latencyMs: Number(sl.latency_ms ?? 0),
+        userId: sl.user_id ? String(sl.user_id) : null,
+        message: String(sl.message || ""),
+        meta: sl.meta || {},
+        createdAt: String(sl.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
       fetchedFullPostList: (postRows || []).length < 50
     };
   } catch (err) {
@@ -3676,7 +3709,9 @@ function subscribeToSupabaseCommunityRealtime(onChange) {
     "journal_entries",
     "morning_tasks",
     "goals_level10",
-    "affirmations"
+    "affirmations",
+    "user_feedbacks",
+    "app_releases"
   ];
   const channel = admin.channel("aurora-server-realtime-bridge");
   for (const table of tables) {
@@ -4851,6 +4886,16 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   recomputeUserConsistencyStats(userId, targetDate);
   if (!wasRoutineDone && isRoutineDoneNow) {
     autoAdvanceUserChallenges(userId, ["streak_squad", "savers_30d"], 1);
+    const actorRow = db.prepare("SELECT full_name, streak FROM users WHERE id = ?").get(userId);
+    if (actorRow) {
+      const firstName = actorRow.full_name.split(" ")[0];
+      notifyFollowersOfUser(
+        userId,
+        `\u{1F305} ${firstName} concluiu 100% da manh\xE3!`,
+        `Ofensiva atual de ${actorRow.streak} dia(s)! Bora manter a chama de voc\xEAs acessa hoje?`,
+        "social"
+      );
+    }
   }
   if (taskRow.saver_type === "READING" && !wasCompleted && shouldComplete) {
     autoAdvanceUserChallenges(userId, ["reading_sprint"], Number(taskRow.target_metric_value || 10));
@@ -5252,6 +5297,17 @@ app.post("/api/community/groups/:id/join", requireAuth, (req, res) => {
       { group_id: groupId, user_id: userId, joined_at: nowIso },
       "group_id,user_id"
     );
+    const groupRow = db.prepare("SELECT name, creator_id FROM accountability_groups WHERE id = ?").get(groupId);
+    const actorRow = db.prepare("SELECT full_name FROM users WHERE id = ?").get(userId);
+    const actorFirst = (actorRow?.full_name || "Novo praticante").split(" ")[0];
+    if (groupRow?.creator_id && groupRow.creator_id !== userId) {
+      void notifyUserInAppAndPush({
+        targetUserId: groupRow.creator_id,
+        title: `\u{1F465} ${actorFirst} entrou no grupo "${groupRow.name}"!`,
+        body: "Seu grupo de responsabiliza\xE7\xE3o matinal acaba de ficar ainda mais forte.",
+        category: "social"
+      });
+    }
   }
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
@@ -5460,6 +5516,17 @@ app.post("/api/community/challenges/:id/join", requireAuth, (req, res) => {
       },
       "challenge_id,user_id"
     );
+    const chRow = db.prepare("SELECT title, creator_id FROM community_challenges WHERE id = ?").get(challengeId);
+    const actorRow = db.prepare("SELECT full_name FROM users WHERE id = ?").get(userId);
+    const actorFirst = (actorRow?.full_name || "Novo parceiro").split(" ")[0];
+    if (chRow?.creator_id && chRow.creator_id !== userId) {
+      void notifyUserInAppAndPush({
+        targetUserId: chRow.creator_id,
+        title: `\u{1F3AF} ${actorFirst} entrou no seu desafio!`,
+        body: `Agora voc\xEAs perseguem juntos a meta "${chRow.title}".`,
+        category: "goal"
+      });
+    }
   }
   const challenges = getCommunityChallenges(userId);
   broadcastWs({ type: "group:updated" });
@@ -5733,7 +5800,15 @@ app.post("/api/feedback", requireAuth, (req, res) => {
     feedbacks: getUserFeedbacks(userId)
   });
 });
+function isExplicitMobileUserAgent(req) {
+  const ua = String(req.headers["user-agent"] || "");
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+}
 function requireAdmin(req, res, next) {
+  if (isExplicitMobileUserAgent(req)) {
+    res.status(403).json({ error: "Modo Administrador dispon\xEDvel exclusivamente no Desktop." });
+    return;
+  }
   const token = extractAdminTokenFromRequest(req);
   const payload = verifyAdminToken(token);
   if (!payload) {
@@ -5764,6 +5839,10 @@ function computeMetricsSummary() {
   };
 }
 app.post("/api/admin/login", rateLimitAuth, (req, res) => {
+  if (isExplicitMobileUserAgent(req)) {
+    res.status(403).json({ error: "Modo Administrador dispon\xEDvel exclusivamente no Desktop." });
+    return;
+  }
   const { email, password } = req.body;
   if (!verifyAdminCredentials(email || "", password || "")) {
     logSystemEvent({
@@ -5924,6 +6003,15 @@ app.patch("/api/admin/feedbacks/:id", requireAdmin, (req, res) => {
     created_at: updated.createdAt,
     updated_at: updated.updatedAt
   });
+  broadcastToUser(updated.userId, { type: "workspace:sync", table: "user_feedbacks" });
+  if (updated.adminNotes || updated.status === "resolvido") {
+    void notifyUserInAppAndPush({
+      targetUserId: updated.userId,
+      title: "\u{1F4AC} O Administrador respondeu seu feedback!",
+      body: updated.adminNotes ? `"${updated.adminNotes.slice(0, 120)}"` : "Seu feedback foi marcado como resolvido no painel.",
+      category: "social"
+    });
+  }
   res.json({
     feedback: updated,
     feedbacks: getAllFeedbacksForAdmin()
@@ -6147,6 +6235,16 @@ async function startServer() {
             broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
           }
           broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+        } else if (change.table === "user_feedbacks") {
+          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
+          if (isValidUuid(targetUserId)) {
+            broadcastToUser(targetUserId, { type: "workspace:sync", table: "user_feedbacks" });
+          }
+        } else if (change.table === "app_releases") {
+          const activeRelease = getActiveValidatedRelease();
+          if (activeRelease) {
+            broadcastWs({ type: "app:update-available", release: activeRelease });
+          }
         } else {
           broadcastWs({ type: "group:updated" });
         }

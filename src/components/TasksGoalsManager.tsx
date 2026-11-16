@@ -27,6 +27,7 @@ interface TasksGoalsManagerProps {
   onUpdateGoal: (id: string, payload: Partial<GoalLevel10>) => Promise<void>;
   onDeleteGoal: (id: string) => Promise<void>;
   onCreateAffirmation: (payload: Partial<AffirmationItem>) => Promise<void>;
+  onUpdateAffirmation?: (id: string, payload: Partial<AffirmationItem>) => Promise<void>;
   onDeleteAffirmation: (id: string) => Promise<void>;
 }
 
@@ -54,6 +55,7 @@ export function TasksGoalsManager({
   onUpdateGoal,
   onDeleteGoal,
   onCreateAffirmation,
+  onUpdateAffirmation,
   onDeleteAffirmation,
 }: TasksGoalsManagerProps) {
   const [subTab, setSubTab] = useState<'tasks' | 'goals' | 'affirmations'>('tasks');
@@ -109,6 +111,7 @@ export function TasksGoalsManager({
   const [savingGoal, setSavingGoal] = useState(false);
 
   // Affirmation 5-step Form State
+  const [editingAffId, setEditingAffId] = useState<string | null>(null);
   const [affArea, setAffArea] = useState<LifeArea>('MENTALIDADE');
   const [whatIWant, setWhatIWant] = useState('');
   const [whyIWantIt, setWhyIWantIt] = useState('');
@@ -159,11 +162,23 @@ export function TasksGoalsManager({
     if (!taskTitle.trim()) return;
     setSavingTask(true);
     try {
+      const existingTask = editingTaskId ? tasks.find((t) => t.id === editingTaskId) : undefined;
+      const existingSubsByLabel = new Map(
+        (existingTask?.subtasks || []).map((s) => [s.label.trim().toLowerCase(), s])
+      );
+
       const subtasks: SubtaskItem[] = subtasksText
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
-        .map((label, idx) => ({ id: `sub-${Date.now()}-${idx}`, label, done: false }));
+        .map((label, idx) => {
+          const prev = existingSubsByLabel.get(label.toLowerCase());
+          return {
+            id: prev?.id || `sub-${Date.now()}-${idx}`,
+            label,
+            done: prev?.done ?? false,
+          };
+        });
 
       const payload: Partial<MorningTask> = {
         title: taskTitle.trim(),
@@ -245,24 +260,45 @@ export function TasksGoalsManager({
     }
   }
 
+  function resetAffForm() {
+    setEditingAffId(null);
+    setAffArea('MENTALIDADE');
+    setWhatIWant('');
+    setWhyIWantIt('');
+    setWhoICommitToBe('');
+    setWhatICommitToDo('');
+    setInspiringQuote('');
+  }
+
+  function loadAffForEdit(aff: AffirmationItem) {
+    setEditingAffId(aff.id);
+    setAffArea(aff.lifeArea);
+    setWhatIWant(aff.whatIWant);
+    setWhyIWantIt(aff.whyIWantIt);
+    setWhoICommitToBe(aff.whoICommitToBe);
+    setWhatICommitToDo(aff.whatICommitToDo);
+    setInspiringQuote(aff.inspiringQuote);
+  }
+
   async function handleAffirmationSubmit(e: FormEvent) {
     e.preventDefault();
     if (!whatIWant.trim()) return;
     setSavingAff(true);
     try {
-      await onCreateAffirmation({
+      const payload: Partial<AffirmationItem> = {
         lifeArea: affArea,
         whatIWant: whatIWant.trim(),
         whyIWantIt: whyIWantIt.trim(),
         whoICommitToBe: whoICommitToBe.trim(),
         whatICommitToDo: whatICommitToDo.trim(),
         inspiringQuote: inspiringQuote.trim(),
-      });
-      setWhatIWant('');
-      setWhyIWantIt('');
-      setWhoICommitToBe('');
-      setWhatICommitToDo('');
-      setInspiringQuote('');
+      };
+      if (editingAffId && onUpdateAffirmation) {
+        await onUpdateAffirmation(editingAffId, payload);
+      } else {
+        await onCreateAffirmation(payload);
+      }
+      resetAffForm();
     } finally {
       setSavingAff(false);
     }
@@ -1042,14 +1078,30 @@ export function TasksGoalsManager({
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={savingAff}
-              className="accent-glow-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
-            >
-              <Sparkles className="h-4 w-4" />
-              {savingAff ? 'Salvando...' : 'Salvar Afirmação Estruturada'}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={savingAff}
+                className="accent-glow-btn flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+              >
+                <Sparkles className="h-4 w-4" />
+                {savingAff
+                  ? 'Salvando...'
+                  : editingAffId
+                    ? 'Atualizar Afirmação'
+                    : 'Salvar Afirmação Estruturada'}
+              </button>
+              {editingAffId && (
+                <button
+                  type="button"
+                  onClick={resetAffForm}
+                  className="rounded-xl border px-3 py-2.5 text-xs font-semibold hover:bg-white/5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="surface-card space-y-4 rounded-3xl p-6 lg:col-span-7">
@@ -1064,15 +1116,28 @@ export function TasksGoalsManager({
                   <span className="font-mono-tabular text-xs font-semibold text-accent uppercase">
                     {LIFE_AREA_LABELS[a.lifeArea]}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteAffirmation(a.id)}
-                    aria-label="Excluir afirmação"
-                    className="rounded-lg border p-1.5 text-red-400 hover:bg-red-500/10"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {onUpdateAffirmation && (
+                      <button
+                        type="button"
+                        onClick={() => loadAffForEdit(a)}
+                        aria-label="Editar afirmação"
+                        className="rounded-lg border p-1.5 hover:bg-white/5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDeleteAffirmation(a.id)}
+                      aria-label="Excluir afirmação"
+                      className="rounded-lg border p-1.5 text-red-400 hover:bg-red-500/10"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <p className="text-sm font-semibold">“{a.whatIWant}”</p>
                 {a.whyIWantIt && <p className="text-xs opacity-80"><strong>Por quê:</strong> {a.whyIWantIt}</p>}

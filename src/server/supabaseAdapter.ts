@@ -155,6 +155,18 @@ export interface CommunitySupabaseSnapshot {
     validatedBy: string;
     validatedAt: string;
   } | null;
+  systemLogs?: Array<{
+    id: string;
+    level: string;
+    method: string;
+    path: string;
+    statusCode: number;
+    latencyMs: number;
+    userId: string | null;
+    message: string;
+    meta: Record<string, unknown>;
+    createdAt: string;
+  }>;
   fetchedFullPostList: boolean;
 }
 
@@ -180,7 +192,9 @@ export interface SupabaseRealtimeChange {
     | 'journal_entries'
     | 'morning_tasks'
     | 'goals_level10'
-    | 'affirmations';
+    | 'affirmations'
+    | 'user_feedbacks'
+    | 'app_releases';
   eventType: 'INSERT' | 'UPDATE' | 'DELETE';
   newRow: Record<string, unknown> | null;
   oldRow: Record<string, unknown> | null;
@@ -523,6 +537,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: challengePartRows },
       { data: feedbackRows },
       { data: activeReleaseRow },
+      { data: systemLogRows },
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -550,6 +565,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         .order('validated_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
+      admin.from('system_logs').select('*').order('created_at', { ascending: false }).limit(150),
     ]);
 
     if (profErr || grpErr || postErr) {
@@ -708,6 +724,18 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
             validatedAt: String(activeReleaseRow.validated_at || new Date().toISOString()),
           }
         : null,
+      systemLogs: (systemLogRows || []).map((sl) => ({
+        id: String(sl.id),
+        level: String(sl.level || 'INFO'),
+        method: String(sl.method || ''),
+        path: String(sl.path || ''),
+        statusCode: Number(sl.status_code ?? 200),
+        latencyMs: Number(sl.latency_ms ?? 0),
+        userId: sl.user_id ? String(sl.user_id) : null,
+        message: String(sl.message || ''),
+        meta: (sl.meta as Record<string, unknown>) || {},
+        createdAt: String(sl.created_at || new Date().toISOString()),
+      })),
       fetchedFullPostList: (postRows || []).length < 50,
     };
   } catch (err) {
@@ -1107,6 +1135,8 @@ export function subscribeToSupabaseCommunityRealtime(
     'morning_tasks',
     'goals_level10',
     'affirmations',
+    'user_feedbacks',
+    'app_releases',
   ];
 
   const channel: RealtimeChannel = admin.channel('aurora-server-realtime-bridge');

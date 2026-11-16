@@ -1422,6 +1422,18 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
 
   if (!wasRoutineDone && isRoutineDoneNow) {
     autoAdvanceUserChallenges(userId, ['streak_squad', 'savers_30d'], 1);
+    const actorRow = db
+      .prepare('SELECT full_name, streak FROM users WHERE id = ?')
+      .get(userId) as { full_name: string; streak: number } | undefined;
+    if (actorRow) {
+      const firstName = actorRow.full_name.split(' ')[0];
+      notifyFollowersOfUser(
+        userId,
+        `🌅 ${firstName} concluiu 100% da manhã!`,
+        `Ofensiva atual de ${actorRow.streak} dia(s)! Bora manter a chama de vocês acessa hoje?`,
+        'social'
+      );
+    }
   }
   if (taskRow.saver_type === 'READING' && !wasCompleted && shouldComplete) {
     autoAdvanceUserChallenges(userId, ['reading_sprint'], Number(taskRow.target_metric_value || 10));
@@ -1899,6 +1911,21 @@ app.post('/api/community/groups/:id/join', requireAuth, (req: AuthedRequest, res
       { group_id: groupId, user_id: userId, joined_at: nowIso },
       'group_id,user_id'
     );
+    const groupRow = db
+      .prepare('SELECT name, creator_id FROM accountability_groups WHERE id = ?')
+      .get(groupId) as { name: string; creator_id: string | null } | undefined;
+    const actorRow = db.prepare('SELECT full_name FROM users WHERE id = ?').get(userId) as
+      | { full_name: string }
+      | undefined;
+    const actorFirst = (actorRow?.full_name || 'Novo praticante').split(' ')[0];
+    if (groupRow?.creator_id && groupRow.creator_id !== userId) {
+      void notifyUserInAppAndPush({
+        targetUserId: groupRow.creator_id,
+        title: `👥 ${actorFirst} entrou no grupo "${groupRow.name}"!`,
+        body: 'Seu grupo de responsabilização matinal acaba de ficar ainda mais forte.',
+        category: 'social',
+      });
+    }
   }
 
   const newMedals = awardMedalsAndNotify(userId, false);
@@ -2169,6 +2196,21 @@ app.post('/api/community/challenges/:id/join', requireAuth, (req: AuthedRequest,
       },
       'challenge_id,user_id'
     );
+    const chRow = db
+      .prepare('SELECT title, creator_id FROM community_challenges WHERE id = ?')
+      .get(challengeId) as { title: string; creator_id: string | null } | undefined;
+    const actorRow = db.prepare('SELECT full_name FROM users WHERE id = ?').get(userId) as
+      | { full_name: string }
+      | undefined;
+    const actorFirst = (actorRow?.full_name || 'Novo parceiro').split(' ')[0];
+    if (chRow?.creator_id && chRow.creator_id !== userId) {
+      void notifyUserInAppAndPush({
+        targetUserId: chRow.creator_id,
+        title: `🎯 ${actorFirst} entrou no seu desafio!`,
+        body: `Agora vocês perseguem juntos a meta "${chRow.title}".`,
+        category: 'goal',
+      });
+    }
   }
 
   const challenges = getCommunityChallenges(userId);
@@ -2510,9 +2552,18 @@ app.post('/api/feedback', requireAuth, (req: AuthedRequest, res) => {
 });
 
 // ============================================================================
-// EXCLUSIVE ADMIN PORTAL ROUTES (/admin -> /api/admin/*)
+// EXCLUSIVE ADMIN PORTAL ROUTES (/admin -> /api/admin/* — Desktop Only Policy)
 // ============================================================================
+function isExplicitMobileUserAgent(req: Request): boolean {
+  const ua = String(req.headers['user-agent'] || '');
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+}
+
 function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (isExplicitMobileUserAgent(req)) {
+    res.status(403).json({ error: 'Modo Administrador disponível exclusivamente no Desktop.' });
+    return;
+  }
   const token = extractAdminTokenFromRequest(req);
   const payload = verifyAdminToken(token);
   if (!payload) {
@@ -2549,6 +2600,10 @@ function computeMetricsSummary() {
 }
 
 app.post('/api/admin/login', rateLimitAuth, (req, res) => {
+  if (isExplicitMobileUserAgent(req)) {
+    res.status(403).json({ error: 'Modo Administrador disponível exclusivamente no Desktop.' });
+    return;
+  }
   const { email, password } = req.body as { email?: string; password?: string };
   if (!verifyAdminCredentials(email || '', password || '')) {
     logSystemEvent({
@@ -2743,6 +2798,18 @@ app.patch('/api/admin/feedbacks/:id', requireAdmin, (req, res) => {
     created_at: updated.createdAt,
     updated_at: updated.updatedAt,
   });
+
+  broadcastToUser(updated.userId, { type: 'workspace:sync', table: 'user_feedbacks' });
+  if (updated.adminNotes || updated.status === 'resolvido') {
+    void notifyUserInAppAndPush({
+      targetUserId: updated.userId,
+      title: '💬 O Administrador respondeu seu feedback!',
+      body: updated.adminNotes
+        ? `"${updated.adminNotes.slice(0, 120)}"`
+        : 'Seu feedback foi marcado como resolvido no painel.',
+      category: 'social',
+    });
+  }
 
   res.json({
     feedback: updated,
@@ -3013,6 +3080,16 @@ async function startServer(): Promise<void> {
             broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'profiles' });
           }
           broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+        } else if (change.table === 'user_feedbacks') {
+          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
+          if (isValidUuid(targetUserId)) {
+            broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'user_feedbacks' });
+          }
+        } else if (change.table === 'app_releases') {
+          const activeRelease = getActiveValidatedRelease();
+          if (activeRelease) {
+            broadcastWs({ type: 'app:update-available', release: activeRelease });
+          }
         } else {
           broadcastWs({ type: 'group:updated' });
         }

@@ -1971,6 +1971,26 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       );
     }
 
+    if (Array.isArray(snapshot.systemLogs)) {
+      for (const sl of snapshot.systemLogs) {
+        db.prepare(`
+          INSERT OR IGNORE INTO system_logs (id, level, method, path, status_code, latency_ms, user_id, message, meta_json, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          sl.id,
+          sl.level,
+          sl.method,
+          sl.path,
+          sl.statusCode,
+          sl.latencyMs,
+          sl.userId,
+          sl.message,
+          JSON.stringify(sl.meta || {}),
+          sl.createdAt
+        );
+      }
+    }
+
     // Reconcile push_subscriptions for fetched Supabase users so background scheduler survives stateless restarts
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {

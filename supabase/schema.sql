@@ -772,3 +772,21 @@ create policy "System logs: service role only" on public.system_logs
 alter table public.user_feedbacks replica identity full;
 alter table public.app_releases replica identity full;
 
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array['user_feedbacks', 'app_releases'] loop
+    if not exists (
+      select 1
+      from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = tbl
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', tbl);
+    end if;
+  end loop;
+end;
+$$;
+

@@ -384,7 +384,11 @@ export function ProfileCustomizerView({
                   <p className="text-xs font-semibold">Push em Segundo Plano (App Fechado)</p>
                   <p className="text-[11px] opacity-75">
                     {!webPushSupported
-                      ? 'Web Push indisponível neste navegador — lembretes locais seguem ativos dentro do app.'
+                      ? typeof navigator !== 'undefined' &&
+                        (/iphone|ipad|ipod/i.test(navigator.userAgent) ||
+                          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+                        ? 'No iPhone/iPad (iOS 16.4+), toque em Compartilhar → Adicionar à Tela de Início e abra o app pela Tela Inicial para ativar o Web Push em 2º plano.'
+                        : 'Web Push indisponível neste navegador — lembretes locais seguem ativos dentro do app.'
                       : pushSubscribed
                         ? 'Dispositivo inscrito via VAPID · recebe lembrete mesmo com a aba fechada.'
                         : notifPermission === 'denied'
