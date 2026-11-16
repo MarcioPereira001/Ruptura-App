@@ -1,10 +1,22 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, BookOpenCheck, CheckCircle2, Flame, Shield, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  BookOpenCheck,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Flame,
+  Shield,
+  Sparkles,
+} from 'lucide-react';
 import type { WorkspacePayload } from '../lib/api';
 import { apiFetch, setStoredToken } from '../lib/api';
 import { Avatar2D3D } from './Avatar2D3D';
 import { DEFAULT_AVATAR } from '../utils/miracleRules';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 
 interface AuthViewProps {
   onAuthenticated: (workspace: WorkspacePayload) => void;
@@ -18,12 +30,36 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const passwordPolicy = useMemo(
+    () => evaluatePasswordPolicy(password, { email, username, fullName }),
+    [email, fullName, password, username]
+  );
+  const passwordsMatch =
+    confirmPassword.length > 0 && password === confirmPassword;
+  const registerReady =
+    mode === 'login' || (passwordPolicy.isValid && passwordsMatch);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (mode === 'register') {
+      if (!passwordPolicy.isValid) {
+        setError(passwordPolicy.firstError || 'Crie uma senha forte para continuar.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('A confirmação de senha deve ser idêntica à senha digitada.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       if (mode === 'login') {
@@ -36,7 +72,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
       } else {
         const res = await apiFetch<{ token: string; workspace: WorkspacePayload }>('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ fullName, username, email, password }),
+          body: JSON.stringify({ fullName, username, email, password, confirmPassword }),
         });
         setStoredToken(res.token);
         onAuthenticated(res.workspace);
@@ -177,6 +213,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   type="button"
                   onClick={() => {
                     setMode('login');
+                    setConfirmPassword('');
                     setError(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1.5 ${
@@ -189,6 +226,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   type="button"
                   onClick={() => {
                     setMode('register');
+                    setConfirmPassword('');
                     setError(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1.5 ${
@@ -282,23 +320,193 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 <label htmlFor="auth-password" className="mb-1.5 block text-xs font-medium opacity-80">
                   Senha
                 </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Mínimo 6 caracteres"
-                  className="min-h-[44px] w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none transition focus:border-[var(--accent)]"
-                  style={{ borderColor: 'var(--border-strong)' }}
-                />
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    required
+                    minLength={mode === 'register' ? 8 : 6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={
+                      mode === 'register' ? 'Mínimo 8 caracteres fortes' : 'Mínimo 6 caracteres'
+                    }
+                    className="min-h-[44px] w-full rounded-xl border bg-transparent py-2.5 pr-11 pl-3.5 text-sm outline-none transition focus:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 opacity-65 transition hover:bg-white/5 hover:opacity-100"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+
+                {mode === 'register' && (
+                  <div
+                    className="mt-2.5 space-y-2.5 rounded-2xl border p-3"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                    aria-live="polite"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold opacity-80">Força da senha</span>
+                      <span
+                        className={`font-mono-tabular font-bold ${
+                          !password
+                            ? 'opacity-55'
+                            : !passwordPolicy.notCommonWeak
+                              ? 'text-red-400'
+                              : passwordPolicy.isValid
+                                ? 'text-emerald-400'
+                                : passwordPolicy.score >= 3
+                                  ? 'text-amber-400'
+                                  : 'text-rose-400'
+                        }`}
+                      >
+                        {!password
+                          ? 'Aguardando...'
+                          : !passwordPolicy.notCommonWeak
+                            ? 'Muito comum / Fraca'
+                            : passwordPolicy.isValid
+                              ? 'Senha Forte ✓'
+                              : passwordPolicy.score >= 3
+                                ? 'Quase lá'
+                                : 'Fraca'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1">
+                      {[1, 2, 3, 4, 5].map((bar) => {
+                        const active =
+                          password.length > 0 &&
+                          passwordPolicy.notCommonWeak &&
+                          passwordPolicy.score >= bar;
+                        const barColor =
+                          passwordPolicy.isValid
+                            ? 'bg-emerald-400'
+                            : passwordPolicy.score >= 3
+                              ? 'bg-amber-400'
+                              : 'bg-rose-400';
+                        return (
+                          <span
+                            key={bar}
+                            className={`h-1.5 rounded-full transition-colors ${
+                              active ? barColor : 'bg-white/10'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <ul className="grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-2">
+                      {(
+                        [
+                          { ok: passwordPolicy.minLength, label: 'Mínimo 8 caracteres' },
+                          { ok: passwordPolicy.hasUppercase, label: 'Letra maiúscula (A–Z)' },
+                          { ok: passwordPolicy.hasLowercase, label: 'Letra minúscula (a–z)' },
+                          { ok: passwordPolicy.hasNumber, label: 'Número (0–9)' },
+                          { ok: passwordPolicy.hasSpecial, label: 'Caractere especial (!@#$)' },
+                        ] as const
+                      ).map((item) => (
+                        <li
+                          key={item.label}
+                          className={`flex items-center gap-1.5 transition-colors ${
+                            item.ok ? 'font-medium text-emerald-400' : 'opacity-65'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                              item.ok
+                                ? 'border-emerald-400/50 bg-emerald-400/20 text-emerald-300'
+                                : 'border-white/20'
+                            }`}
+                          >
+                            {item.ok && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                          </span>
+                          <span>{item.label}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {password.length > 0 && !passwordPolicy.notCommonWeak && (
+                      <p className="flex items-start gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Essa senha é comum ou contém seu e-mail/usuário. Escolha uma combinação exclusiva.
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {mode === 'register' && (
+                <div>
+                  <label
+                    htmlFor="auth-confirm-password"
+                    className="mb-1.5 block text-xs font-medium opacity-80"
+                  >
+                    Confirmar senha
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="auth-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={8}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Repita a senha criada"
+                      className="min-h-[44px] w-full rounded-xl border bg-transparent py-2.5 pr-11 pl-3.5 text-sm outline-none transition focus:border-[var(--accent)]"
+                      style={{
+                        borderColor:
+                          confirmPassword.length === 0
+                            ? 'var(--border-strong)'
+                            : passwordsMatch
+                              ? 'rgb(52 211 153 / 0.65)'
+                              : 'rgb(248 113 113 / 0.65)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Ocultar confirmação' : 'Mostrar confirmação'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1.5 opacity-65 transition hover:bg-white/5 hover:opacity-100"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  {confirmPassword.length > 0 && (
+                    <p
+                      className={`mt-1.5 flex items-center gap-1.5 text-[11px] font-medium ${
+                        passwordsMatch ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {passwordsMatch ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          As senhas coincidem.
+                        </>
+                      ) : (
+                        'As senhas ainda não coincidem.'
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <button
                 type="submit"
-                disabled={loading}
-                className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition disabled:opacity-60"
+                disabled={loading || (mode === 'register' && !registerReady)}
+                className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition disabled:opacity-50"
               >
                 {loading
                   ? 'Sincronizando...'

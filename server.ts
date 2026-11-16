@@ -88,6 +88,7 @@ import {
   shouldFireScheduledReminder,
 } from './src/utils/miracleRules';
 import { normalizeAvatarConfig } from './src/utils/avatarCatalog';
+import { evaluatePasswordPolicy } from './src/utils/passwordPolicy';
 
 interface AuthedRequest extends Request {
   userId?: string;
@@ -700,11 +701,12 @@ app.get('/api/auth/session', async (req, res) => {
 // Auth: instant registration without email confirmation
 app.post('/api/auth/register', rateLimitAuth, async (req, res) => {
   try {
-    const { fullName, username, email, password } = req.body as {
+    const { fullName, username, email, password, confirmPassword } = req.body as {
       fullName?: string;
       username?: string;
       email?: string;
       password?: string;
+      confirmPassword?: string;
     };
 
     const cleanName = (fullName || '').trim();
@@ -726,8 +728,21 @@ app.post('/api/auth/register', rateLimitAuth, async (req, res) => {
       res.status(400).json({ error: 'Nome de usuário precisa ter ao menos 3 caracteres válidos.' });
       return;
     }
-    if (!password || password.length < 6) {
-      res.status(400).json({ error: 'A senha deve ter no mínimo 6 caracteres.' });
+    if (typeof password !== 'string') {
+      res.status(400).json({ error: 'Informe uma senha válida.' });
+      return;
+    }
+    const passwordCheck = evaluatePasswordPolicy(password, {
+      email: cleanEmail,
+      username: cleanUsername,
+      fullName: cleanName,
+    });
+    if (!passwordCheck.isValid) {
+      res.status(400).json({ error: passwordCheck.firstError || 'Escolha uma senha forte.' });
+      return;
+    }
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      res.status(400).json({ error: 'As senhas informadas não coincidem.' });
       return;
     }
 

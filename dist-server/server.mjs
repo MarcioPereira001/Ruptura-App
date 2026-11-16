@@ -3820,6 +3820,105 @@ function normalizeAvatarConfig(raw) {
   };
 }
 
+// src/utils/passwordPolicy.ts
+var COMMON_WEAK_PASSWORDS = /* @__PURE__ */ new Set([
+  "123456",
+  "1234567",
+  "12345678",
+  "123456789",
+  "1234567890",
+  "00000000",
+  "11111111",
+  "22222222",
+  "12312312",
+  "12341234",
+  "password",
+  "password1",
+  "password123",
+  "passw0rd",
+  "qwerty",
+  "qwerty123",
+  "qwertyui",
+  "qwertyuiop",
+  "asdfghjk",
+  "zxcvbnm",
+  "abc12345",
+  "abcd1234",
+  "admin123",
+  "admin1234",
+  "letmein1",
+  "welcome1",
+  "iloveyou",
+  "mudar123",
+  "trocar123",
+  "senha123",
+  "senha1234",
+  "senhaforte",
+  "minhasenha",
+  "aurora10",
+  "aurora123",
+  "auroran10",
+  "milagre10",
+  "test1234"
+]);
+function isCommonOrWeakPassword(password, context) {
+  const cleaned = password.trim().toLowerCase();
+  if (!cleaned) return true;
+  const alphaNum = cleaned.replace(/[^a-z0-9]/g, "");
+  if (COMMON_WEAK_PASSWORDS.has(cleaned) || COMMON_WEAK_PASSWORDS.has(alphaNum)) {
+    return true;
+  }
+  if (cleaned.length >= 6 && (new Set(cleaned).size <= 2 || /(.)\1{4,}/.test(cleaned))) {
+    return true;
+  }
+  const emailLocal = context?.email?.split("@")[0]?.trim().toLowerCase();
+  if (emailLocal && emailLocal.length >= 4 && cleaned.includes(emailLocal)) {
+    return true;
+  }
+  const cleanUsername = context?.username?.trim().toLowerCase();
+  if (cleanUsername && cleanUsername.length >= 4 && cleaned.includes(cleanUsername)) {
+    return true;
+  }
+  return false;
+}
+function evaluatePasswordPolicy(password, context) {
+  const value = typeof password === "string" ? password : "";
+  const minLength = value.length >= 8;
+  const hasUppercase = /\p{Lu}/u.test(value);
+  const hasLowercase = /\p{Ll}/u.test(value);
+  const hasNumber = /\d/.test(value);
+  const hasSpecial = /[^A-Za-z0-9\p{L}\s]/u.test(value);
+  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value, context);
+  const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
+  const score = checks.filter(Boolean).length;
+  const isValid = minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
+  let firstError = null;
+  if (!minLength) {
+    firstError = "A senha deve ter no m\xEDnimo 8 caracteres.";
+  } else if (!hasUppercase) {
+    firstError = "Inclua pelo menos 1 letra mai\xFAscula na senha.";
+  } else if (!hasLowercase) {
+    firstError = "Inclua pelo menos 1 letra min\xFAscula na senha.";
+  } else if (!hasNumber) {
+    firstError = "Inclua pelo menos 1 n\xFAmero na senha.";
+  } else if (!hasSpecial) {
+    firstError = "Inclua pelo menos 1 caractere especial (ex.: !@#$%&*).";
+  } else if (!notCommonWeak) {
+    firstError = "Esta senha \xE9 muito comum ou usa seu e-mail/usu\xE1rio. Escolha outra combina\xE7\xE3o.";
+  }
+  return {
+    minLength,
+    hasUppercase,
+    hasLowercase,
+    hasNumber,
+    hasSpecial,
+    notCommonWeak,
+    score,
+    isValid,
+    firstError
+  };
+}
+
 // server.ts
 initDatabase();
 function resolveVapidConfig() {
@@ -4288,7 +4387,7 @@ app.get("/api/auth/session", async (req, res) => {
 });
 app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
   try {
-    const { fullName, username, email, password } = req.body;
+    const { fullName, username, email, password, confirmPassword } = req.body;
     const cleanName = (fullName || "").trim();
     const cleanEmail = (email || "").trim().toLowerCase();
     const cleanUsername = (username || cleanEmail.split("@")[0] || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
@@ -4304,8 +4403,21 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       res.status(400).json({ error: "Nome de usu\xE1rio precisa ter ao menos 3 caracteres v\xE1lidos." });
       return;
     }
-    if (!password || password.length < 6) {
-      res.status(400).json({ error: "A senha deve ter no m\xEDnimo 6 caracteres." });
+    if (typeof password !== "string") {
+      res.status(400).json({ error: "Informe uma senha v\xE1lida." });
+      return;
+    }
+    const passwordCheck = evaluatePasswordPolicy(password, {
+      email: cleanEmail,
+      username: cleanUsername,
+      fullName: cleanName
+    });
+    if (!passwordCheck.isValid) {
+      res.status(400).json({ error: passwordCheck.firstError || "Escolha uma senha forte." });
+      return;
+    }
+    if (confirmPassword !== void 0 && password !== confirmPassword) {
+      res.status(400).json({ error: "As senhas informadas n\xE3o coincidem." });
       return;
     }
     const existing = db.prepare("SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?").get(cleanEmail, cleanUsername);
