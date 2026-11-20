@@ -73,6 +73,7 @@ export function evaluatePasswordPolicy(
   _context?: { email?: string; username?: string; fullName?: string }
 ): PasswordPolicyResult {
   const value = typeof password === 'string' ? password : '';
+  const maxLengthOk = value.length <= 128;
   const minLength = value.length >= 8;
   const hasUppercase = /\p{Lu}/u.test(value);
   const hasLowercase = /\p{Ll}/u.test(value);
@@ -82,10 +83,13 @@ export function evaluatePasswordPolicy(
 
   const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
   const score = checks.filter(Boolean).length;
-  const isValid = minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
+  const isValid =
+    maxLengthOk && minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
 
   let firstError: string | null = null;
-  if (!minLength) {
+  if (!maxLengthOk) {
+    firstError = 'A senha deve ter no máximo 128 caracteres.';
+  } else if (!minLength) {
     firstError = 'A senha deve ter no mínimo 8 caracteres.';
   } else if (!hasUppercase) {
     firstError = 'Inclua pelo menos 1 letra maiúscula na senha.';

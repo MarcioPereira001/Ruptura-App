@@ -7,7 +7,15 @@ import {initPWAInstallListener} from './lib/pwaInstallStore';
 initPWAInstallListener();
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({immediate: true});
+  registerSW({
+    immediate: true,
+    onRegisterError(err) {
+      console.warn('[PWA] Falha ao registrar Service Worker:', err);
+    },
+  });
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(<App />);
+}

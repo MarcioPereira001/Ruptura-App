@@ -27,7 +27,7 @@ function PWAInstallGuideModal({
   platform: PwaPlatform;
   osLabel: string;
   isInstallable: boolean;
-  onTryNativeInstall: () => void;
+  onTryNativeInstall: () => Promise<boolean> | boolean | void;
   onClose: () => void;
 }) {
   const isIOS = platform === 'ios-safari' || platform === 'ios-chrome' || platform === 'ios-other';
@@ -45,7 +45,7 @@ function PWAInstallGuideModal({
       }}
     >
       <div
-        className="surface-elevated mobile-sheet-pad w-full max-w-md rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+        className="surface-elevated mobile-sheet-pad max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl sm:p-6"
         style={{ borderColor: 'var(--border-strong)' }}
       >
         <div className="flex items-start justify-between gap-3">
@@ -188,9 +188,9 @@ function PWAInstallGuideModal({
           {isInstallable && (
             <button
               type="button"
-              onClick={() => {
-                void onTryNativeInstall();
-                onClose();
+              onClick={async () => {
+                const accepted = await onTryNativeInstall();
+                if (accepted === true) onClose();
               }}
               className="accent-glow-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold"
             >

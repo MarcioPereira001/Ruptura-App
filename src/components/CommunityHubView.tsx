@@ -217,7 +217,7 @@ export function CommunityHubView({
     return () => {
       active = false;
     };
-  }, [selectedGroupBoardId, groups, challenges]);
+  }, [selectedGroupBoardId]);
 
   const unsharedAchievements = useMemo(
     () => shareableAchievements.filter((a) => !a.alreadyShared),
@@ -382,6 +382,13 @@ export function CommunityHubView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const MAX_CONTACT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+    if (file.size > MAX_CONTACT_FILE_BYTES) {
+      setContactError(
+        'Arquivo muito grande (máximo 5 MB). Exporte seus contatos sem fotos embutidas ou cole os e-mails.'
+      );
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = parseContactImportFile(file.name, text);
@@ -1708,7 +1715,7 @@ export function CommunityHubView({
           role="dialog"
           aria-modal="true"
           aria-label="Criar meta coletiva ou desafio"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
         >
           <div className="surface-elevated mobile-sheet-pad relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-7">
             <button
@@ -2337,9 +2344,13 @@ export function CommunityHubView({
                         style={{ borderColor: 'var(--border-subtle)' }}
                       >
                         <p className="font-mono-tabular text-base font-bold text-accent">
-                          {publicProfile.sharedStreakWithMe ?? publicProfile.streak + currentUser.streak}d 🔥
+                          {publicProfile.id === currentUser.id
+                            ? `${publicProfile.streak}d 🔥`
+                            : `${publicProfile.sharedStreakWithMe ?? publicProfile.streak + currentUser.streak}d 🔥`}
                         </p>
-                        <p className="text-[11px] opacity-70">Ofensiva Juntos</p>
+                        <p className="text-[11px] opacity-70">
+                          {publicProfile.id === currentUser.id ? 'Sua Ofensiva' : 'Ofensiva Juntos'}
+                        </p>
                       </div>
                     </div>
                   </div>

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
   Bell,
   CalendarHeart,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -12,20 +13,26 @@ import {
   Play,
   Plus,
   Sparkles,
+  Target,
   Trash2,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   AlarmSoundPreset,
   CareProfile,
+  GoalLevel10,
+  LifeArea,
   LovedOne,
   LovedOneRelationship,
+  MorningTask,
   NotificationSoundPreset,
   SmartAlarm,
   SmartAlarmCategory,
   UserPreferences,
 } from '../types/miracle';
 import { apiFetch } from '../lib/api';
+import { getActivePushSubscription, subscribeToWebPush } from '../lib/pushClient';
 import { normalizeCareProfile } from '../utils/miracleRules';
 import {
   ALARM_SOUND_CATALOG,
@@ -38,6 +45,11 @@ interface CareAndAlarmsPanelProps {
   preferences: UserPreferences;
   userFullName: string;
   onboardingMode?: boolean;
+  tasks?: MorningTask[];
+  goals?: GoalLevel10[];
+  onCreateTask?: (payload: Partial<MorningTask>) => Promise<void>;
+  onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
+  onCreateGoal?: (payload: Partial<GoalLevel10>) => Promise<void>;
   onSavePreferences: (prefs: UserPreferences) => Promise<void>;
   onTestAlarm: (alarm: SmartAlarm, startAngry?: boolean) => void;
   onSkipOnboarding?: () => Promise<void>;
@@ -89,6 +101,11 @@ export function CareAndAlarmsPanel({
   preferences,
   userFullName,
   onboardingMode = false,
+  tasks = [],
+  goals = [],
+  onCreateTask,
+  onUpdateTask,
+  onCreateGoal,
   onSavePreferences,
   onTestAlarm,
   onSkipOnboarding,
@@ -101,12 +118,31 @@ export function CareAndAlarmsPanel({
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [geminiActive, setGeminiActive] = useState<boolean | null>(null);
 
-  // New Loved One form state
+  // Push Notifications status inside Care / Onboarding
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
+
+  // New Loved One form state (collapsed behind button by default)
+  const [showNewLovedOne, setShowNewLovedOne] = useState(false);
   const [lovedName, setLovedName] = useState('');
   const [lovedNick, setLovedNick] = useState('');
   const [lovedRel, setLovedRel] = useState<LovedOneRelationship>('filha');
   const [lovedBday, setLovedBday] = useState('');
   const [lovedNote, setLovedNote] = useState('');
+
+  // Onboarding Step 5: Quick Task & Goal creation (collapsed behind buttons by default)
+  const [showQuickTask, setShowQuickTask] = useState(false);
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [quickTaskTime, setQuickTaskTime] = useState('06:30');
+  const [quickTaskDuration, setQuickTaskDuration] = useState(10);
+  const [savingQuickTask, setSavingQuickTask] = useState(false);
+
+  const [showQuickGoal, setShowQuickGoal] = useState(false);
+  const [quickGoalTitle, setQuickGoalTitle] = useState('');
+  const [quickGoalArea, setQuickGoalArea] = useState<LifeArea>('SAUDE');
+  const [quickGoalWhy, setQuickGoalWhy] = useState('');
+  const [savingQuickGoal, setSavingQuickGoal] = useState(false);
 
   // New Alarm form state
   const [showNewAlarm, setShowNewAlarm] = useState(false);
@@ -125,7 +161,22 @@ export function CareAndAlarmsPanel({
     source: string;
   } | null>(null);
 
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const hasUnsavedRef = useRef(false);
+  hasUnsavedRef.current = hasUnsavedChanges;
+
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hasUnsavedRef.current) return;
     setCare(normalizeCareProfile(preferences.careProfile));
     setReminderEnabled(preferences.reminderEnabled);
     setReminderTime(preferences.reminderTime || '07:00');
@@ -138,26 +189,93 @@ export function CareAndAlarmsPanel({
         if (mounted) setGeminiActive(Boolean(res.geminiConfigured));
       })
       .catch(() => {});
+    void getActivePushSubscription().then((sub) => {
+      if (mounted) setPushSubscribed(Boolean(sub));
+    });
     return () => {
       mounted = false;
     };
   }, []);
 
+  async function handleActivatePushInCare() {
+    setPushBusy(true);
+    setPushStatusMsg(null);
+    try {
+      const res = await subscribeToWebPush();
+      setPushSubscribed(res.ok);
+      setPushStatusMsg(res.message);
+      if (res.ok) {
+        setReminderEnabled(true);
+        setHasUnsavedChanges(true);
+      }
+    } catch (err) {
+      setPushStatusMsg(err instanceof Error ? err.message : 'Erro ao ativar notificações Push.');
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleQuickAddTask() {
+    if (!onCreateTask || !quickTaskTitle.trim()) return;
+    setSavingQuickTask(true);
+    try {
+      await onCreateTask({
+        title: quickTaskTitle.trim(),
+        scheduledTime: quickTaskTime,
+        durationMinutes: quickTaskDuration,
+        saverType: 'CUSTOM',
+        fiee: 'INTELECTUAL',
+        lifeArea: 'MENTALIDADE',
+        priority: 'alta',
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      });
+      setQuickTaskTitle('');
+      setShowQuickTask(false);
+    } finally {
+      setSavingQuickTask(false);
+    }
+  }
+
+  async function handleQuickAddGoal() {
+    if (!onCreateGoal || !quickGoalTitle.trim()) return;
+    setSavingQuickGoal(true);
+    try {
+      const dt = new Date();
+      dt.setDate(dt.getDate() + 30);
+      await onCreateGoal({
+        title: quickGoalTitle.trim(),
+        lifeArea: quickGoalArea,
+        deepWhy: quickGoalWhy.trim(),
+        currentScore: 5,
+        targetScore: 10,
+        targetDate: dt.toISOString().slice(0, 10),
+        progressPct: 10,
+      });
+      setQuickGoalTitle('');
+      setQuickGoalWhy('');
+      setShowQuickGoal(false);
+    } finally {
+      setSavingQuickGoal(false);
+    }
+  }
+
   function addLovedOne() {
     if (!lovedName.trim()) return;
     const item: LovedOne = {
       id: `loved-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: lovedName.trim(),
-      nickname: lovedNick.trim() || lovedName.trim(),
+      name: lovedName.trim().slice(0, 80),
+      nickname: (lovedNick.trim() || lovedName.trim()).slice(0, 60),
       relationship: lovedRel,
       birthday: lovedBday.trim() || undefined,
-      note: lovedNote.trim() || undefined,
+      note: lovedNote.trim().slice(0, 200) || undefined,
     };
-    setCare((prev) => ({ ...prev, lovedOnes: [...prev.lovedOnes, item] }));
+    setCare((prev) => ({ ...prev, lovedOnes: [...prev.lovedOnes.slice(0, 19), item] }));
+    setHasUnsavedChanges(true);
     setLovedName('');
     setLovedNick('');
     setLovedBday('');
     setLovedNote('');
+    setShowNewLovedOne(false);
   }
 
   function removeLovedOne(id: string) {
@@ -165,22 +283,25 @@ export function CareAndAlarmsPanel({
       ...prev,
       lovedOnes: prev.lovedOnes.filter((l) => l.id !== id),
     }));
+    setHasUnsavedChanges(true);
   }
 
   function addSmartAlarm() {
     if (!newAlarmLabel.trim()) return;
+    const safeTime = /^\d{2}:\d{2}$/.test(newAlarmTime) ? newAlarmTime : '07:00';
     const alarm: SmartAlarm = {
       id: `alarm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label: newAlarmLabel.trim(),
-      time: newAlarmTime,
+      label: newAlarmLabel.trim().slice(0, 80),
+      time: safeTime,
       daysOfWeek: newAlarmDays.length > 0 ? newAlarmDays : [0, 1, 2, 3, 4, 5, 6],
       enabled: true,
       sound: newAlarmSound,
-      angryPhrase: newAlarmPhrase.trim() || 'Hey, vamos cumprir esse combinado agora!',
+      angryPhrase: (newAlarmPhrase.trim() || 'Hey, vamos cumprir esse combinado agora!').slice(0, 160),
       category: newAlarmCat,
       antiSnoozeEnabled: true,
     };
-    setCare((prev) => ({ ...prev, alarms: [...prev.alarms, alarm] }));
+    setCare((prev) => ({ ...prev, alarms: [...prev.alarms.slice(0, 19), alarm] }));
+    setHasUnsavedChanges(true);
     setNewAlarmLabel('');
     setShowNewAlarm(false);
   }
@@ -190,6 +311,7 @@ export function CareAndAlarmsPanel({
       ...prev,
       alarms: prev.alarms.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a)),
     }));
+    setHasUnsavedChanges(true);
   }
 
   function updateAlarmField<K extends keyof SmartAlarm>(id: string, key: K, value: SmartAlarm[K]) {
@@ -197,6 +319,7 @@ export function CareAndAlarmsPanel({
       ...prev,
       alarms: prev.alarms.map((a) => (a.id === id ? { ...a, [key]: value } : a)),
     }));
+    setHasUnsavedChanges(true);
   }
 
   function removeAlarm(id: string) {
@@ -204,10 +327,12 @@ export function CareAndAlarmsPanel({
       ...prev,
       alarms: prev.alarms.filter((a) => a.id !== id),
     }));
+    setHasUnsavedChanges(true);
   }
 
   async function persistAll(markSetupDone = true) {
     setSaving(true);
+    setSaveError(null);
     try {
       const nextCare: CareProfile = {
         ...care,
@@ -222,8 +347,17 @@ export function CareAndAlarmsPanel({
         careProfile: nextCare,
       };
       await onSavePreferences(nextPrefs);
+      setHasUnsavedChanges(false);
       setSavedToast('Configurações de acolhimento e alarmes salvas!');
-      window.setTimeout(() => setSavedToast(null), 3200);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setSavedToast(null);
+      }, 3200);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Erro ao salvar configurações. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -327,80 +461,92 @@ export function CareAndAlarmsPanel({
 
   const sectionLovedOnes = (
     <div className="space-y-4">
-      <div>
-        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
-          <Heart className="h-5 w-5 text-rose-400" />
-          Quem você ama (Pessoas & Pets)
-        </h3>
-        <p className="mt-1 text-xs opacity-75">
-          Nos dias em que a energia estiver baixa, a IA usa esses vínculos com carinho para te lembrar
-          por quem e pelo que vale a pena dar um passo — ex.: “Volte pra sua rotina, a Julinha agradece” ou
-          “Se você está bem, a Mel também!”.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+            <Heart className="h-5 w-5 text-rose-400" />
+            Quem você ama (Pessoas &amp; Pets)
+          </h3>
+          <p className="mt-1 text-xs opacity-75">
+            Nos dias em que a energia estiver baixa, a IA usa esses vínculos com carinho para te lembrar
+            por quem e pelo que vale a pena dar um passo — ex.: “Volte pra sua rotina, a Julinha agradece” ou
+            “Se você está bem, a Mel também!”.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowNewLovedOne((v) => !v)}
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:brightness-110 active:scale-95"
+        >
+          {showNewLovedOne ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+          {showNewLovedOne ? 'Fechar' : 'Adicionar Pessoa / Pet'}
+        </button>
       </div>
 
-      {/* Add form */}
-      <div
-        className="space-y-3 rounded-2xl border p-3.5"
-        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <input
-            type="text"
-            value={lovedName}
-            onChange={(e) => setLovedName(e.target.value)}
-            placeholder="Nome (ex.: Júlia, Mel)"
-            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          />
-          <input
-            type="text"
-            value={lovedNick}
-            onChange={(e) => setLovedNick(e.target.value)}
-            placeholder="Apelido carinhoso (ex.: Julinha)"
-            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          />
-          <select
-            value={lovedRel}
-            onChange={(e) => setLovedRel(e.target.value as LovedOneRelationship)}
-            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          >
-            {RELATIONSHIP_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.emoji} {opt.label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="date"
-            value={lovedBday}
-            onChange={(e) => setLovedBday(e.target.value)}
-            title="Data de aniversário (opcional)"
-            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          />
+      {/* Add form (collapsed by default behind button) */}
+      {showNewLovedOne && (
+        <div
+          className="space-y-3 rounded-2xl border p-3.5"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <input
+              type="text"
+              value={lovedName}
+              onChange={(e) => setLovedName(e.target.value)}
+              placeholder="Nome (ex.: Júlia, Mel)"
+              className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+            <input
+              type="text"
+              value={lovedNick}
+              onChange={(e) => setLovedNick(e.target.value)}
+              placeholder="Apelido carinhoso (ex.: Julinha)"
+              className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+            <select
+              value={lovedRel}
+              onChange={(e) => setLovedRel(e.target.value as LovedOneRelationship)}
+              className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            >
+              {RELATIONSHIP_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.emoji} {opt.label}
+                </option>
+              ))}
+            </select>
+            <input
+              type="date"
+              value={lovedBday}
+              onChange={(e) => setLovedBday(e.target.value)}
+              title="Data de aniversário (opcional)"
+              className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              value={lovedNote}
+              onChange={(e) => setLovedNote(e.target.value)}
+              placeholder="Nota opcional (ex.: Minha cachorrinha que adora passear)"
+              className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+            <button
+              type="button"
+              onClick={addLovedOne}
+              disabled={!lovedName.trim()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-slate-950 transition hover:brightness-110 disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" /> Salvar Vínculo
+            </button>
+          </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            value={lovedNote}
-            onChange={(e) => setLovedNote(e.target.value)}
-            placeholder="Nota opcional (ex.: Minha cachorrinha que adora passear)"
-            className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
-            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-          />
-          <button
-            type="button"
-            onClick={addLovedOne}
-            disabled={!lovedName.trim()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-slate-950 transition hover:brightness-110 disabled:opacity-40"
-          >
-            <Plus className="h-4 w-4" /> Adicionar
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* List */}
       {care.lovedOnes.length === 0 ? (
@@ -516,6 +662,49 @@ export function CareAndAlarmsPanel({
             />
           </label>
         </div>
+      </div>
+
+      {/* Push Notifications Activation Card */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-sm font-bold">
+            <Bell className="h-4 w-4 text-accent" />
+            Notificações Push em Segundo Plano
+          </p>
+          <p className="mt-0.5 text-[11px] opacity-75">
+            {pushSubscribed
+              ? 'Ativas neste dispositivo! Você receberá lembretes, alarmes e acolhimentos mesmo com o app fechado.'
+              : 'Ative para receber seus alarmes anti-sabotagem e lembretes matinais mesmo com a tela bloqueada.'}
+          </p>
+          {pushStatusMsg && (
+            <p className="mt-1.5 text-[11px] font-semibold text-accent">{pushStatusMsg}</p>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={pushBusy || pushSubscribed}
+          onClick={() => void handleActivatePushInCare()}
+          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95 ${
+            pushSubscribed
+              ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+              : 'accent-glow-btn'
+          }`}
+        >
+          {pushSubscribed ? (
+            <>
+              <Check className="h-4 w-4" /> Push Ativo
+            </>
+          ) : pushBusy ? (
+            'Ativando...'
+          ) : (
+            <>
+              <Bell className="h-4 w-4" /> Ativar Notificações
+            </>
+          )}
+        </button>
       </div>
 
       {/* AI Nudge Controls */}
@@ -842,12 +1031,207 @@ export function CareAndAlarmsPanel({
     </div>
   );
 
+  const sectionHabitsAndGoals = (
+    <div className="space-y-5">
+      <div>
+        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+          <Target className="h-5 w-5 text-accent" />
+          Seus Hábitos, Tarefas &amp; Metas Iniciais
+        </h3>
+        <p className="mt-1 text-xs opacity-75">
+          Ajuste seu Protocolo de Ativação matinal e adicione suas primeiras metas ou hábitos personalizados.
+          Você poderá editar ou criar mais a qualquer momento na aba Rotina &amp; Metas.
+        </p>
+      </div>
+
+      {/* Tasks quick review + collapsible creator */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-sm font-bold">
+            <CheckSquare className="h-4 w-4 text-accent" />
+            Hábitos &amp; Tarefas Matinais ({tasks.filter((t) => t.active).length} ativas)
+          </h4>
+          {onCreateTask && (
+            <button
+              type="button"
+              onClick={() => setShowQuickTask((v) => !v)}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:bg-white/5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              {showQuickTask ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5 text-accent" />}
+              {showQuickTask ? 'Fechar' : 'Nova Tarefa'}
+            </button>
+          )}
+        </div>
+
+        {showQuickTask && onCreateTask && (
+          <div
+            className="space-y-2.5 rounded-2xl border p-3.5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <input
+              type="text"
+              value={quickTaskTitle}
+              onChange={(e) => setQuickTaskTitle(e.target.value)}
+              placeholder="Ex.: Beber 500ml de água ao acordar"
+              className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[11px] font-semibold">
+                <span>Horário</span>
+                <input
+                  type="time"
+                  value={quickTaskTime}
+                  onChange={(e) => setQuickTaskTime(e.target.value)}
+                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                />
+              </label>
+              <label className="block text-[11px] font-semibold">
+                <span>Duração (min)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={quickTaskDuration}
+                  onChange={(e) => setQuickTaskDuration(Math.max(1, Number(e.target.value) || 5))}
+                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              disabled={savingQuickTask || !quickTaskTitle.trim()}
+              onClick={() => void handleQuickAddTask()}
+              className="accent-glow-btn w-full rounded-xl py-2 text-xs font-bold disabled:opacity-50"
+            >
+              {savingQuickTask ? 'Adicionando...' : 'Salvar Nova Tarefa'}
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {tasks.map((t) => (
+            <div
+              key={t.id}
+              className={`flex items-center justify-between gap-2 rounded-2xl border p-3 transition ${!t.active ? 'opacity-50' : ''}`}
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold">{t.title}</p>
+                <p className="font-mono-tabular text-[11px] opacity-65">
+                  {t.scheduledTime} · {t.durationMinutes} min
+                </p>
+              </div>
+              {onUpdateTask && (
+                <button
+                  type="button"
+                  onClick={() => void onUpdateTask(t.id, { active: !t.active })}
+                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                    t.active ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300' : 'opacity-75'
+                  }`}
+                  style={!t.active ? { borderColor: 'var(--border-subtle)' } : undefined}
+                >
+                  {t.active ? 'Ativa' : 'Pausada'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Goals quick review + collapsible creator */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-sm font-bold">
+            <Target className="h-4 w-4 text-accent" />
+            Metas de Ápice ({goals.length})
+          </h4>
+          {onCreateGoal && (
+            <button
+              type="button"
+              onClick={() => setShowQuickGoal((v) => !v)}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:bg-white/5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              {showQuickGoal ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5 text-accent" />}
+              {showQuickGoal ? 'Fechar' : 'Nova Meta'}
+            </button>
+          )}
+        </div>
+
+        {showQuickGoal && onCreateGoal && (
+          <div
+            className="space-y-2.5 rounded-2xl border p-3.5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <input
+              type="text"
+              value={quickGoalTitle}
+              onChange={(e) => setQuickGoalTitle(e.target.value)}
+              placeholder="Ex.: Correr 5km sem parar ou Ler 1 livro por mês"
+              className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+            <select
+              value={quickGoalArea}
+              onChange={(e) => setQuickGoalArea(e.target.value as LifeArea)}
+              className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            >
+              <option value="SAUDE">Saúde &amp; Energia</option>
+              <option value="CARREIRA">Carreira &amp; Negócios</option>
+              <option value="FINANCAS">Finanças</option>
+              <option value="MENTALIDADE">Mentalidade &amp; Foco</option>
+              <option value="RELACIONAMENTOS">Relacionamentos</option>
+              <option value="ESPIRITUALIDADE">Espiritualidade</option>
+            </select>
+            <input
+              type="text"
+              value={quickGoalWhy}
+              onChange={(e) => setQuickGoalWhy(e.target.value)}
+              placeholder="Por que essa meta importa para você? (opcional)"
+              className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+            />
+            <button
+              type="button"
+              disabled={savingQuickGoal || !quickGoalTitle.trim()}
+              onClick={() => void handleQuickAddGoal()}
+              className="accent-glow-btn w-full rounded-xl py-2 text-xs font-bold disabled:opacity-50"
+            >
+              {savingQuickGoal ? 'Criando...' : 'Salvar Nova Meta'}
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {goals.map((g) => (
+            <div
+              key={g.id}
+              className="rounded-2xl border p-3"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <p className="text-xs font-bold">{g.title}</p>
+              <p className="mt-0.5 text-[11px] opacity-70">
+                {g.lifeArea} · Progresso: {g.progressPct}%
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
   if (onboardingMode) {
     const steps = [
       { title: 'Sobre Você', content: sectionAboutYou },
-      { title: 'Quem Você Ama', content: sectionLovedOnes },
-      { title: 'Horários & IA', content: sectionWakeAndAi },
+      { title: 'Quem Ama', content: sectionLovedOnes },
+      { title: 'Horários & Push', content: sectionWakeAndAi },
       { title: 'Alarmes & Sons', content: sectionAlarmsAndSounds },
+      { title: 'Hábitos & Metas', content: sectionHabitsAndGoals },
     ];
 
     return (
@@ -856,11 +1240,14 @@ export function CareAndAlarmsPanel({
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-300">
-                <Heart className="h-3.5 w-3.5" /> Configuração de Acolhimento · Passo {step + 1} de {steps.length}
+                <Heart className="h-3.5 w-3.5" /> Configuração Inicial Completa · Passo {step + 1} de {steps.length}
               </span>
               <h2 className="mt-2 font-display text-xl font-extrabold tracking-tight sm:text-2xl">
-                Vamos personalizar seu cuidado diário
+                Personalize seu Ruptura antes de começar
               </h2>
+              <p className="mt-1 text-xs opacity-75">
+                Configure seus vínculos, notificações, horários, alarmes, hábitos e metas para liberar todas as funções do app.
+              </p>
             </div>
             {onSkipOnboarding && (
               <button
@@ -873,8 +1260,8 @@ export function CareAndAlarmsPanel({
             )}
           </div>
 
-          {/* Responsive Progress pills (2x2 on small phones, 4 cols on sm+) */}
-          <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {/* Responsive Progress pills */}
+          <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {steps.map((s, idx) => (
               <button
                 key={s.title}
@@ -963,6 +1350,23 @@ export function CareAndAlarmsPanel({
         {savedToast && (
           <div className="mt-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-semibold text-emerald-300">
             ✓ {savedToast}
+          </div>
+        )}
+        {saveError && (
+          <div className="mt-4 rounded-2xl border border-rose-400/40 bg-rose-500/15 px-4 py-2.5 text-xs font-semibold text-rose-300">
+            {saveError}
+          </div>
+        )}
+        {hasUnsavedChanges && !saving && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200">
+            <span>Você tem alterações pendentes em alarmes ou vínculos.</span>
+            <button
+              type="button"
+              onClick={() => void persistAll(true)}
+              className="rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+            >
+              Salvar agora
+            </button>
           </div>
         )}
 

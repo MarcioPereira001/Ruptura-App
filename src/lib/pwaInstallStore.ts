@@ -49,7 +49,7 @@ export function classifyDevicePlatform(
         osLabel,
       };
     }
-    if (/fxios|edgios|opios/.test(ua)) {
+    if (/fxios|edgios|opios|instagram|fban|fbav|whatsapp|line\//.test(ua)) {
       return {
         isIOS: true,
         isApple: true,
@@ -119,11 +119,13 @@ export function classifyDevicePlatform(
 }
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
+let installedInSession = false;
 let initialized = false;
 const listeners = new Set<() => void>();
 
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
+  if (installedInSession) return true;
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: window-controls-overlay)').matches ||
@@ -172,12 +174,17 @@ export function initPWAInstallListener(): void {
 
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
+    installedInSession = true;
     notifyListeners();
   });
 
   const media = window.matchMedia('(display-mode: standalone)');
   if (typeof media.addEventListener === 'function') {
     media.addEventListener('change', notifyListeners);
+  }
+  const wcoMedia = window.matchMedia('(display-mode: window-controls-overlay)');
+  if (typeof wcoMedia.addEventListener === 'function') {
+    wcoMedia.addEventListener('change', notifyListeners);
   }
 }
 
@@ -198,11 +205,14 @@ export function getPWAInstallSnapshot(): PwaInstallSnapshot {
 
 export async function triggerPWAInstallPrompt(): Promise<boolean> {
   if (!deferredPrompt) return false;
+  const promptEvent = deferredPrompt;
+  deferredPrompt = null;
+  notifyListeners();
   try {
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    await promptEvent.prompt();
+    const { outcome } = await promptEvent.userChoice;
     if (outcome === 'accepted') {
-      deferredPrompt = null;
+      installedInSession = true;
       notifyListeners();
       return true;
     }

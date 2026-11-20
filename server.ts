@@ -60,6 +60,7 @@ import {
   mapUserRow,
   markPushSubscriptionSentDate,
   mergeCommunitySnapshotIntoSqlite,
+  mergePagedCommunityPostsIntoSqlite,
   mergePublicProfileSnapshotIntoSqlite,
   mergeUserHistoryRangeIntoSqlite,
   pruneOldCareNotificationLogs,
@@ -86,9 +87,11 @@ import {
   isValidUuid,
 } from './src/server/serverUtils';
 import {
+  deactivateOtherReleasesInSupabase,
   deleteAuthUserFromSupabase,
   deleteRecordFromSupabase,
   fetchCommunitySnapshotFromSupabase,
+  fetchMoreCommunityPostsFromSupabase,
   fetchProfilesByEmailsFromSupabase,
   fetchPublicProfileSnapshotFromSupabase,
   fetchUserHistoryRangeFromSupabase,
@@ -164,7 +167,91 @@ try {
 
 const app = express();
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
+
+const ALLOWED_SAVER_TYPES = new Set([
+  'SILENCE',
+  'AFFIRMATIONS',
+  'VISUALIZATION',
+  'EXERCISE',
+  'READING',
+  'SCRIBING',
+  'CUSTOM',
+]);
+const ALLOWED_FIEE = new Set(['FISICA', 'INTELECTUAL', 'EMOCIONAL', 'ESPIRITUAL']);
+const ALLOWED_LIFE_AREAS = new Set([
+  'SAUDE',
+  'FINANCAS',
+  'CARREIRA',
+  'RELACIONAMENTOS',
+  'MENTALIDADE',
+  'ESPIRITUALIDADE',
+]);
+const ALLOWED_PRIORITIES = new Set(['essencial', 'alta', 'media']);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function sanitizeIsoDate(raw?: unknown): string {
+  if (typeof raw === 'string' && ISO_DATE_RE.test(raw.trim())) {
+    return raw.trim();
+  }
+  return getLocalIsoDate();
+}
+
+function recordCareLogAndSync(params: {
+  userId: string;
+  triggerType: string;
+  eventKey: string;
+  title: string;
+  body: string;
+  source: string;
+}): void {
+  const saved = recordCareNotificationLog(params);
+  if (isValidUuid(params.userId)) {
+    void syncRecordToSupabase('ai_care_log', {
+      id: saved.id,
+      user_id: params.userId,
+      trigger_type: params.triggerType,
+      event_key: params.eventKey,
+      title: params.title,
+      body: params.body,
+      source: params.source,
+      created_at: saved.createdAt,
+    });
+  }
+}
+
+const lastActiveSyncMap = new Map<string, number>();
+function syncLastActiveThrottled(userId: string, preferences: unknown): void {
+  if (!isValidUuid(userId)) return;
+  const now = Date.now();
+  const prev = lastActiveSyncMap.get(userId) ?? 0;
+  if (now - prev < 15 * 60_000) return;
+  lastActiveSyncMap.set(userId, now);
+  if (lastActiveSyncMap.size > 2000) {
+    const oldest = lastActiveSyncMap.keys().next().value;
+    if (oldest) lastActiveSyncMap.delete(oldest);
+  }
+  void syncRecordToSupabase('profiles', {
+    id: userId,
+    preferences,
+    updated_at: new Date(now).toISOString(),
+  });
+}
+
+const inviteCodeLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxRequests: 12 });
+const feedbackRateLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxRequests: 5 });
+const challengeProgressLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxRequests: 25 });
 
 const SERVER_BUILD_ID =
   process.env.RENDER_GIT_COMMIT?.slice(0, 7) ||
@@ -1018,6 +1105,10 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
   const id = crypto.randomUUID();
   const daysOfWeek = Array.isArray(body.daysOfWeek) ? body.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
   const subtasks = Array.isArray(body.subtasks) ? body.subtasks : [];
+  const saverType = ALLOWED_SAVER_TYPES.has(String(body.saverType)) ? String(body.saverType) : 'CUSTOM';
+  const fiee = ALLOWED_FIEE.has(String(body.fiee)) ? String(body.fiee) : 'INTELECTUAL';
+  const lifeArea = ALLOWED_LIFE_AREAS.has(String(body.lifeArea)) ? String(body.lifeArea) : 'MENTALIDADE';
+  const priority = ALLOWED_PRIORITIES.has(String(body.priority)) ? String(body.priority) : 'alta';
 
   db.prepare(`
     INSERT INTO morning_tasks (
@@ -1030,16 +1121,16 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
     id,
     userId,
     body.goalId ? String(body.goalId) : null,
-    title,
-    String(body.description || ''),
-    String(body.saverType || 'CUSTOM'),
-    String(body.fiee || 'INTELECTUAL'),
-    String(body.lifeArea || 'MENTALIDADE'),
+    title.slice(0, 140),
+    String(body.description || '').slice(0, 1000),
+    saverType,
+    fiee,
+    lifeArea,
     Math.max(1, Number(body.durationMinutes ?? 10)),
     Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
-    String(body.scheduledTime || '06:35'),
-    String(body.priority || 'alta'),
-    String(body.targetMetricLabel || 'minutos'),
+    String(body.scheduledTime || '06:35').slice(0, 10),
+    priority,
+    String(body.targetMetricLabel || 'minutos').slice(0, 40),
     Math.max(1, Number(body.targetMetricValue ?? 10)),
     JSON.stringify(daysOfWeek),
     JSON.stringify(subtasks),
@@ -1050,16 +1141,16 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
     id,
     user_id: userId,
     goal_id: body.goalId ? String(body.goalId) : null,
-    title,
-    description: String(body.description || ''),
-    saver_type: String(body.saverType || 'CUSTOM'),
-    fiee: String(body.fiee || 'INTELECTUAL'),
-    life_area: String(body.lifeArea || 'MENTALIDADE'),
+    title: title.slice(0, 140),
+    description: String(body.description || '').slice(0, 1000),
+    saver_type: saverType,
+    fiee,
+    life_area: lifeArea,
     duration_minutes: Math.max(1, Number(body.durationMinutes ?? 10)),
     six_min_duration_seconds: Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
-    scheduled_time: String(body.scheduledTime || '06:35'),
-    priority: String(body.priority || 'alta'),
-    target_metric_label: String(body.targetMetricLabel || 'minutos'),
+    scheduled_time: String(body.scheduledTime || '06:35').slice(0, 10),
+    priority,
+    target_metric_label: String(body.targetMetricLabel || 'minutos').slice(0, 40),
     target_metric_value: Math.max(1, Number(body.targetMetricValue ?? 10)),
     days_of_week: daysOfWeek,
     subtasks,
@@ -1085,15 +1176,15 @@ app.patch('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
   }
   const b = req.body as Record<string, unknown>;
   const updatedGoalId = b.goalId !== undefined ? (b.goalId ? String(b.goalId) : null) : existing.goal_id;
-  const updatedTitle = b.title !== undefined ? String(b.title).trim() : String(existing.title);
-  const updatedDesc = b.description !== undefined ? String(b.description) : String(existing.description);
-  const updatedSaver = b.saverType !== undefined ? String(b.saverType) : String(existing.saver_type);
-  const updatedFiee = b.fiee !== undefined ? String(b.fiee) : String(existing.fiee);
-  const updatedArea = b.lifeArea !== undefined ? String(b.lifeArea) : String(existing.life_area);
+  const updatedTitle = b.title !== undefined ? String(b.title).trim().slice(0, 140) : String(existing.title);
+  const updatedDesc = b.description !== undefined ? String(b.description).slice(0, 1000) : String(existing.description);
+  const updatedSaver = b.saverType !== undefined && ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : String(existing.saver_type);
+  const updatedFiee = b.fiee !== undefined && ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : String(existing.fiee);
+  const updatedArea = b.lifeArea !== undefined && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
   const updatedDur = b.durationMinutes !== undefined ? Math.max(1, Number(b.durationMinutes)) : Number(existing.duration_minutes);
   const updated6Min = b.sixMinDurationSeconds !== undefined ? Math.max(15, Number(b.sixMinDurationSeconds)) : Number(existing.six_min_duration_seconds);
-  const updatedTime = b.scheduledTime !== undefined ? String(b.scheduledTime) : String(existing.scheduled_time);
-  const updatedPrio = b.priority !== undefined ? String(b.priority) : String(existing.priority);
+  const updatedTime = b.scheduledTime !== undefined ? String(b.scheduledTime).slice(0, 10) : String(existing.scheduled_time);
+  const updatedPrio = b.priority !== undefined && ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : String(existing.priority);
   const updatedMetricLbl = b.targetMetricLabel !== undefined ? String(b.targetMetricLabel) : String(existing.target_metric_label);
   const updatedMetricVal = b.targetMetricValue !== undefined ? Math.max(1, Number(b.targetMetricValue)) : Number(existing.target_metric_value);
   const updatedDays = b.daysOfWeek !== undefined ? b.daysOfWeek : JSON.parse(String(existing.days_of_week_json || '[0,1,2,3,4,5,6]'));
@@ -1174,11 +1265,12 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
   const id = crypto.randomUUID();
+  const lifeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : 'CARREIRA';
   const currentScore = Math.min(10, Math.max(1, Number(b.currentScore ?? 5)));
   const targetScore = Math.min(10, Math.max(1, Number(b.targetScore ?? 10)));
   const progressPct = Math.min(100, Math.max(0, Number(b.progressPct ?? Math.round((currentScore / targetScore) * 100))));
   const status = progressPct >= 100 ? 'achieved' : 'active';
-  const targetDate = String(b.targetDate || getLocalIsoDate());
+  const targetDate = sanitizeIsoDate(b.targetDate);
 
   db.prepare(`
     INSERT INTO goals_level10 (
@@ -1188,14 +1280,14 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
   `).run(
     id,
     userId,
-    title,
-    String(b.lifeArea || 'CARREIRA'),
+    title.slice(0, 160),
+    lifeArea,
     currentScore,
     targetScore,
-    String(b.deepWhy || ''),
-    String(b.identityCommitment || ''),
-    String(b.committedAction || ''),
-    String(b.frequencyLabel || 'Diário'),
+    String(b.deepWhy || '').slice(0, 1000),
+    String(b.identityCommitment || '').slice(0, 1000),
+    String(b.committedAction || '').slice(0, 1000),
+    String(b.frequencyLabel || 'Diário').slice(0, 60),
     targetDate,
     progressPct,
     status
@@ -1204,14 +1296,14 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
   void syncRecordToSupabase('goals_level10', {
     id,
     user_id: userId,
-    title,
-    life_area: String(b.lifeArea || 'CARREIRA'),
+    title: title.slice(0, 160),
+    life_area: lifeArea,
     current_score: currentScore,
     target_score: targetScore,
-    deep_why: String(b.deepWhy || ''),
-    identity_commitment: String(b.identityCommitment || ''),
-    committed_action: String(b.committedAction || ''),
-    frequency_label: String(b.frequencyLabel || 'Diário'),
+    deep_why: String(b.deepWhy || '').slice(0, 1000),
+    identity_commitment: String(b.identityCommitment || '').slice(0, 1000),
+    committed_action: String(b.committedAction || '').slice(0, 1000),
+    frequency_label: String(b.frequencyLabel || 'Diário').slice(0, 60),
     target_date: targetDate,
     progress_pct: progressPct,
     status,
@@ -1232,17 +1324,18 @@ app.patch('/api/goals/:id', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
   const b = req.body as Record<string, unknown>;
-  const nextTitle = b.title !== undefined ? String(b.title).trim() : String(existing.title);
-  const nextArea = b.lifeArea !== undefined ? String(b.lifeArea) : String(existing.life_area);
-  const nextCurrent = b.currentScore !== undefined ? Number(b.currentScore) : Number(existing.current_score);
-  const nextTarget = b.targetScore !== undefined ? Number(b.targetScore) : Number(existing.target_score);
-  const nextWhy = b.deepWhy !== undefined ? String(b.deepWhy) : String(existing.deep_why);
-  const nextIdentity = b.identityCommitment !== undefined ? String(b.identityCommitment) : String(existing.identity_commitment);
-  const nextAction = b.committedAction !== undefined ? String(b.committedAction) : String(existing.committed_action);
-  const nextFreq = b.frequencyLabel !== undefined ? String(b.frequencyLabel) : String(existing.frequency_label);
-  const nextDate = b.targetDate !== undefined ? String(b.targetDate) : String(existing.target_date);
+  const nextTitle = b.title !== undefined ? String(b.title).trim().slice(0, 160) : String(existing.title);
+  const nextArea = b.lifeArea !== undefined && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
+  const nextCurrent = b.currentScore !== undefined ? Math.min(10, Math.max(1, Number(b.currentScore))) : Number(existing.current_score);
+  const nextTarget = b.targetScore !== undefined ? Math.min(10, Math.max(1, Number(b.targetScore))) : Number(existing.target_score);
+  const nextWhy = b.deepWhy !== undefined ? String(b.deepWhy).slice(0, 1000) : String(existing.deep_why);
+  const nextIdentity = b.identityCommitment !== undefined ? String(b.identityCommitment).slice(0, 1000) : String(existing.identity_commitment);
+  const nextAction = b.committedAction !== undefined ? String(b.committedAction).slice(0, 1000) : String(existing.committed_action);
+  const nextFreq = b.frequencyLabel !== undefined ? String(b.frequencyLabel).slice(0, 60) : String(existing.frequency_label);
+  const nextDate = b.targetDate !== undefined ? sanitizeIsoDate(b.targetDate) : String(existing.target_date);
   const nextProgress = b.progressPct !== undefined ? Math.min(100, Math.max(0, Number(b.progressPct))) : Number(existing.progress_pct);
-  const nextStatus = b.status !== undefined ? String(b.status) : nextProgress >= 100 ? 'achieved' : String(existing.status);
+  const rawStatus = b.status !== undefined ? String(b.status) : nextProgress >= 100 ? 'achieved' : String(existing.status);
+  const nextStatus = rawStatus === 'achieved' ? 'achieved' : 'active';
 
   db.prepare(`
     UPDATE goals_level10 SET
@@ -1401,7 +1494,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
     res.status(400).json({ error: 'taskId obrigatório.' });
     return;
   }
-  const targetDate = date || getLocalIsoDate();
+  const targetDate = sanitizeIsoDate(date);
 
   const taskRow = db
     .prepare('SELECT id, duration_minutes, saver_type, target_metric_label, target_metric_value FROM morning_tasks WHERE id = ? AND user_id = ?')
@@ -1535,7 +1628,7 @@ app.post('/api/daily-logs/wake-step', requireAuth, (req: AuthedRequest, res) => 
     res.status(400).json({ error: 'Passo IDA inválido (1 a 5).' });
     return;
   }
-  const targetDate = date || getLocalIsoDate();
+  const targetDate = sanitizeIsoDate(date);
 
   let logRow = db
     .prepare('SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?')
@@ -1625,7 +1718,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     sharedToFeed?: boolean;
   };
 
-  const targetDate = b.date || getLocalIsoDate();
+  const targetDate = sanitizeIsoDate(b.date);
   const existing = db
     .prepare('SELECT * FROM journal_entries WHERE user_id = ? AND entry_date = ?')
     .get(userId, targetDate) as Record<string, unknown> | undefined;
@@ -1811,7 +1904,7 @@ app.post('/api/community/posts', requireAuth, (req: AuthedRequest, res) => {
     res.status(403).json({ error: 'Ative o compartilhamento de vitórias no seu Perfil para publicar no Hub.' });
     return;
   }
-  const { achievementKey } = req.body as { achievementKey?: string };
+  const { achievementKey, clientDate } = req.body as { achievementKey?: string; clientDate?: string };
   const cleanKey = typeof achievementKey === 'string' ? achievementKey.trim() : '';
   if (!cleanKey) {
     res.status(400).json({ error: 'Selecione uma conquista realizada do seu perfil ou tarefas para compartilhar.' });
@@ -1824,7 +1917,7 @@ app.post('/api/community/posts', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  const todayIso = getLocalIsoDate();
+  const todayIso = sanitizeIsoDate(clientDate);
   const currentMonth = todayIso.slice(0, 7);
   const existingFeed = getCommunityFeed(userId);
   const shareables = buildShareableAchievements({
@@ -1997,6 +2090,14 @@ app.post('/api/community/groups/:id/join', requireAuth, (req: AuthedRequest, res
 // Community Hub: Join Private or Open Group using its real Invite Code
 app.post('/api/community/groups/join-by-code', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
+  const rl = inviteCodeLimiter.check(`invite:${userId}`);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitas tentativas de código de convite. Aguarde ${rl.retryAfterSeconds}s e tente novamente.`,
+    });
+    return;
+  }
   const b = req.body as { inviteCode?: string };
   const rawCode = String(b.inviteCode || '').trim();
   if (rawCode.length < 4) {
@@ -2537,6 +2638,14 @@ app.post('/api/community/challenges/:id/join', requireAuth, (req: AuthedRequest,
 // Community Hub: Contribute Progress to a Shared Challenge / Collective Goal
 app.post('/api/community/challenges/:id/progress', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
+  const rl = challengeProgressLimiter.check(`ch-prog:${userId}`);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitas contribuições seguidas. Aguarde ${rl.retryAfterSeconds}s e tente novamente.`,
+    });
+    return;
+  }
   const challengeId = String(req.params.id || '').trim();
   const b = req.body as { delta?: number };
   const delta = Math.min(500, Math.max(1, Math.round(Number(b.delta ?? 1))));
@@ -2576,7 +2685,19 @@ app.post('/api/community/challenges/:id/progress', requireAuth, (req: AuthedRequ
       updated_at = excluded.updated_at
   `).run(challengeId, userId, nextValue, joinedAt, nowIso);
 
-  db.prepare('UPDATE users SET xp = xp + 10 WHERE id = ?').run(userId);
+  const xpEventKey = `challenge-xp:${challengeId}:${getLocalIsoDate()}`;
+  const alreadyAwardedXpToday = hasCareNotificationSentRecently(userId, xpEventKey, 24 * 60);
+  if (!alreadyAwardedXpToday) {
+    db.prepare('UPDATE users SET xp = xp + 10 WHERE id = ?').run(userId);
+    recordCareLogAndSync({
+      userId,
+      triggerType: 'challenge_xp',
+      eventKey: xpEventKey,
+      title: 'Avanço em meta coletiva',
+      body: '+10 XP',
+      source: 'user',
+    });
+  }
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
   const updatedUser = mapUserRow(userRow);
 
@@ -2649,7 +2770,14 @@ app.get('/api/community/feed', requireAuth, async (req: AuthedRequest, res) => {
     await syncCommunityFromSupabase();
   }
 
-  const rows = getCommunityFeed(userId, limit + 1, before || undefined);
+  let rows = getCommunityFeed(userId, limit + 1, before || undefined);
+  if (isSupabaseConfigured() && before && rows.length <= limit) {
+    const remotePage = await fetchMoreCommunityPostsFromSupabase(before, limit + 1);
+    if (remotePage && remotePage.posts.length > 0) {
+      mergePagedCommunityPostsIntoSqlite(remotePage);
+      rows = getCommunityFeed(userId, limit + 1, before || undefined);
+    }
+  }
   res.json({
     posts: rows.slice(0, limit),
     hasMore: rows.length > limit,
@@ -2860,8 +2988,11 @@ app.get('/api/care/status', requireAuth, (_req: AuthedRequest, res) => {
 // Touch user activity timestamp so the AI knows when the user is absent and needs a warm nudge
 app.post('/api/care/ping', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
-  const lastActiveAt = touchUserLastActive(userId);
-  res.json({ ok: true, lastActiveAt });
+  const touched = touchUserLastActive(userId);
+  if (touched) {
+    syncLastActiveThrottled(userId, touched.preferences);
+  }
+  res.json({ ok: true, lastActiveAt: touched?.lastActiveAt ?? null });
 });
 
 const aiPreviewRateLimiter = createRateLimiter({
@@ -2913,24 +3044,35 @@ app.post('/api/care/preview-nudge', requireAuth, async (req: AuthedRequest, res)
 // Anti-Sabotage Alarm completed ("Fiz e não me sabotei!")
 app.post('/api/care/alarm-complete', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
-  const body = (req.body || {}) as { alarmId?: string; label?: string };
-  const result = grantAlarmAntiSabotageXp(userId, 15);
-  if (!result) {
+  const body = (req.body || {}) as { alarmId?: string; label?: string; clientDate?: string };
+  const dateKey = sanitizeIsoDate(body.clientDate);
+  const eventKey = `alarm-done:${body.alarmId || 'manual'}:${dateKey}`;
+  const alreadyRewarded = hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
+  const xpGain = alreadyRewarded ? 0 : 15;
+
+  const result = xpGain > 0 ? grantAlarmAntiSabotageXp(userId, xpGain) : null;
+  const touched = touchUserLastActive(userId);
+  if (touched) {
+    syncLastActiveThrottled(userId, touched.preferences);
+  }
+
+  if (!alreadyRewarded) {
+    recordCareLogAndSync({
+      userId,
+      triggerType: 'alarm_completed',
+      eventKey,
+      title: body.label || 'Alarme vencido',
+      body: 'Fiz e não me sabotei! (+15 XP)',
+      source: 'user',
+    });
+  }
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+  if (!userRow) {
     res.status(404).json({ error: 'Usuário não encontrado.' });
     return;
   }
-  touchUserLastActive(userId);
-  recordCareNotificationLog({
-    userId,
-    triggerType: 'alarm_completed',
-    eventKey: `alarm-done:${body.alarmId || 'manual'}:${getLocalIsoDate()}`,
-    title: body.label || 'Alarme vencido',
-    body: 'Fiz e não me sabotei! (+15 XP)',
-    source: 'user',
-  });
-
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
-  if (userRow && isValidUuid(userId)) {
+  if (result && isValidUuid(userId)) {
     void syncRecordToSupabase('profiles', {
       id: userId,
       xp: result.xp,
@@ -2940,8 +3082,8 @@ app.post('/api/care/alarm-complete', requireAuth, (req: AuthedRequest, res) => {
 
   res.json({
     ok: true,
-    xpGain: 15,
-    user: userRow ? mapUserRow(userRow) : null,
+    xpGain,
+    user: mapUserRow(userRow),
   });
 });
 
@@ -2960,6 +3102,10 @@ app.get('/api/account/export', requireAuth, (req: AuthedRequest, res) => {
 // LGPD: Permanently delete user account (local SQLite + Supabase Auth/Cascade)
 app.delete('/api/account', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
+  if (userId === 'seed-demo') {
+    res.status(403).json({ error: 'A conta de demonstração não pode ser excluída.' });
+    return;
+  }
   deleteUserAccountLocal(userId);
   if (isSupabaseConfigured() && isValidUuid(userId)) {
     await deleteAuthUserFromSupabase(userId);
@@ -2984,6 +3130,14 @@ app.get('/api/feedback', requireAuth, (req: AuthedRequest, res) => {
 
 app.post('/api/feedback', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
+  const rl = feedbackRateLimiter.check(`feedback:${userId}`);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitos envios seguidos. Aguarde ${rl.retryAfterSeconds}s antes de enviar outro feedback.`,
+    });
+    return;
+  }
   const b = req.body as {
     category?: FeedbackCategory;
     rating?: number;
@@ -3137,6 +3291,10 @@ app.post('/api/admin/login', rateLimitAuth, (req, res) => {
 });
 
 app.get('/api/admin/session', (req, res) => {
+  if (isExplicitMobileUserAgent(req)) {
+    res.json({ authenticated: false });
+    return;
+  }
   const token = extractAdminTokenFromRequest(req);
   const payload = verifyAdminToken(token);
   if (!payload) {
@@ -3210,7 +3368,18 @@ app.patch('/api/admin/users/:id/credentials', requireAdmin, async (req, res) => 
     typeof fullName === 'string' && fullName.trim().length >= 2
       ? fullName.trim()
       : String(userRow.full_name);
-  const hasNewPassword = typeof password === 'string' && password.length >= 6;
+  const hasNewPassword = typeof password === 'string' && password.trim().length > 0;
+  if (hasNewPassword) {
+    const passEval = evaluatePasswordPolicy(password, {
+      email: nextEmail,
+      username: String(userRow.username),
+      fullName: nextName,
+    });
+    if (!passEval.isValid) {
+      res.status(400).json({ error: passEval.firstError || 'A nova senha não atende à política de segurança (mín. 8 caracteres fortes).' });
+      return;
+    }
+  }
   const nextPassHash = hasNewPassword ? hashPassword(password) : String(userRow.password_hash);
 
   // Check email uniqueness in local SQLite
@@ -3325,17 +3494,19 @@ app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
     validatedBy: 'admin@ruptura.app',
   });
 
-  void syncRecordToSupabase(
-    'app_releases',
-    {
-      id: release.id,
-      version_tag: release.versionTag,
-      notes: release.notes,
-      validated_by: release.validatedBy,
-      is_active: true,
-      validated_at: release.validatedAt,
-    },
-    'version_tag'
+  void deactivateOtherReleasesInSupabase(release.versionTag).then(() =>
+    syncRecordToSupabase(
+      'app_releases',
+      {
+        id: release.id,
+        version_tag: release.versionTag,
+        notes: release.notes,
+        validated_by: release.validatedBy,
+        is_active: true,
+        validated_at: release.validatedAt,
+      },
+      'version_tag'
+    )
   );
 
   logSystemEvent({
@@ -3442,7 +3613,7 @@ function startPushReminderScheduler(): void {
         const aiMsg = await generateAiCareNotification(aiCtx, 'scheduled_reminder');
         headline = aiMsg.title;
         enrichedBody = aiMsg.body;
-        recordCareNotificationLog({
+        recordCareLogAndSync({
           userId: sub.userId,
           triggerType: 'scheduled_reminder',
           eventKey: `daily-reminder:${isoDate}`,
@@ -3557,7 +3728,7 @@ function startPushReminderScheduler(): void {
               trigger: 'alarm' as const,
             };
 
-        recordCareNotificationLog({
+        recordCareLogAndSync({
           userId: u.userId,
           triggerType: 'alarm',
           eventKey: alarmEventKey,
@@ -3591,7 +3762,7 @@ function startPushReminderScheduler(): void {
         const specialKey = `special:${isoDate}`;
         if (!hasCareNotificationSentRecently(u.userId, specialKey, 24 * 60)) {
           const specialMsg = await generateAiCareNotification(ctx, 'birthday_or_seasonal');
-          recordCareNotificationLog({
+          recordCareLogAndSync({
             userId: u.userId,
             triggerType: 'birthday_or_seasonal',
             eventKey: specialKey,
@@ -3634,7 +3805,7 @@ function startPushReminderScheduler(): void {
         const rescueKey = `absence:${isoDate}:${Math.floor(ctx.hoursSinceLastActive / 12)}`;
         if (!hasCareNotificationSentRecently(u.userId, rescueKey, cooldownHours * 60)) {
           const rescueMsg = await generateAiCareNotification(ctx, 'absence_rescue');
-          recordCareNotificationLog({
+          recordCareLogAndSync({
             userId: u.userId,
             triggerType: 'absence_rescue',
             eventKey: rescueKey,
@@ -3658,7 +3829,7 @@ function startPushReminderScheduler(): void {
       const spontaneousKey = `spontaneous:${isoDate}:${Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours)}`;
       if (!hasCareNotificationSentRecently(u.userId, spontaneousKey, cooldownHours * 60)) {
         const careMsg = await generateAiCareNotification(ctx, 'spontaneous_care');
-        recordCareNotificationLog({
+        recordCareLogAndSync({
           userId: u.userId,
           triggerType: 'spontaneous_care',
           eventKey: spontaneousKey,

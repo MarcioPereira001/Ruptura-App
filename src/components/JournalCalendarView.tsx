@@ -135,9 +135,20 @@ export function JournalCalendarView({
   const [sharedToFeed, setSharedToFeed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const lastLoadedDateRef = useRef<string | null>(null);
+  const lastLoadedUpdatedAtRef = useRef<string | null>(null);
 
   useEffect(() => {
     const existing = journals.find((j) => j.date === selectedDate);
+    const sameDate = lastLoadedDateRef.current === selectedDate;
+    const sameRevision = (existing?.updatedAt ?? null) === lastLoadedUpdatedAtRef.current;
+    // Evita sobrescrever texto em digitação quando `journals` atualiza em background para outras datas
+    if (sameDate && sameRevision) {
+      return;
+    }
+    lastLoadedDateRef.current = selectedDate;
+    lastLoadedUpdatedAtRef.current = existing?.updatedAt ?? null;
     if (existing) {
       setDominantFeeling(existing.dominantFeeling || 'Gratidão');
       setMoodScore(existing.moodScore);
@@ -174,6 +185,7 @@ export function JournalCalendarView({
       setSharedToFeed(false);
     }
     setSavedMsg(null);
+    setSaveError(null);
   }, [selectedDate, journals]);
 
   const calendarCells = useMemo(() => {
@@ -242,27 +254,32 @@ export function JournalCalendarView({
     e.preventDefault();
     setSaving(true);
     setSavedMsg(null);
+    setSaveError(null);
     try {
       await onSaveJournal({
         date: selectedDate,
-        gratitude,
-        accomplishments,
-        improvements,
-        commitments,
-        dailySynopsis,
-        dominantFeeling,
-        whatIDid,
-        likedMost,
-        dislikedMost,
-        feelingsNotes,
-        privateDiaryText,
-        moodScore,
-        energyScore,
-        pagesRead,
-        bookTitle,
+        gratitude: gratitude.slice(0, 2000),
+        accomplishments: accomplishments.slice(0, 2000),
+        improvements: improvements.slice(0, 2000),
+        commitments: commitments.slice(0, 2000),
+        dailySynopsis: dailySynopsis.slice(0, 2000),
+        dominantFeeling: dominantFeeling.slice(0, 80),
+        whatIDid: whatIDid.slice(0, 3000),
+        likedMost: likedMost.slice(0, 2000),
+        dislikedMost: dislikedMost.slice(0, 2000),
+        feelingsNotes: feelingsNotes.slice(0, 3000),
+        privateDiaryText: privateDiaryText.slice(0, 10000),
+        moodScore: Math.min(10, Math.max(1, Math.round(moodScore))),
+        energyScore: Math.min(10, Math.max(1, Math.round(energyScore))),
+        pagesRead: Math.max(0, Math.round(pagesRead)),
+        bookTitle: bookTitle.slice(0, 160),
         sharedToFeed: shareEnabled && sharedToFeed,
       });
       setSavedMsg('Seu diário pessoal foi salvo com privacidade total.');
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Erro ao salvar diário. Verifique sua conexão e tente novamente.'
+      );
     } finally {
       setSaving(false);
     }
@@ -306,7 +323,11 @@ export function JournalCalendarView({
               {selectedDate !== todayIso && (
                 <button
                   type="button"
-                  onClick={() => setSelectedDate(todayIso)}
+                  onClick={() => {
+                    setSelectedDate(todayIso);
+                    const now = new Date();
+                    setMonthCursor(new Date(now.getFullYear(), now.getMonth(), 1));
+                  }}
                   className="rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
@@ -315,6 +336,12 @@ export function JournalCalendarView({
               )}
             </div>
           </div>
+
+          {saveError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-400">
+              {saveError}
+            </div>
+          )}
 
           {/* SECTION 1: Perguntas Guiadas (Ritual Matinal) */}
           <div className="space-y-4">

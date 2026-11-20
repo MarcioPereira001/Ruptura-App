@@ -47,7 +47,13 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError(null);
+
+    const cleanIdentifier = identifier.trim();
+    const cleanFullName = fullName.trim();
+    const cleanUsername = username.trim();
+    const cleanEmail = email.trim();
 
     if (mode === 'register') {
       if (!passwordPolicy.isValid) {
@@ -65,14 +71,20 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
       if (mode === 'login') {
         const res = await apiFetch<{ token: string; workspace: WorkspacePayload }>('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ identifier, password }),
+          body: JSON.stringify({ identifier: cleanIdentifier, password }),
         });
         setStoredToken(res.token);
         onAuthenticated(res.workspace);
       } else {
         const res = await apiFetch<{ token: string; workspace: WorkspacePayload }>('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ fullName, username, email, password, confirmPassword }),
+          body: JSON.stringify({
+            fullName: cleanFullName,
+            username: cleanUsername,
+            email: cleanEmail,
+            password,
+            confirmPassword,
+          }),
         });
         setStoredToken(res.token);
         onAuthenticated(res.workspace);

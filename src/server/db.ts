@@ -618,6 +618,9 @@ export function createUserStarterData(userId: string): {
 function seedCommunityIfEmpty(): void {
   const countRow = db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number };
   if (countRow.c > 0) return;
+  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_DEMO_ACCOUNT !== 'true') {
+    return;
+  }
 
   const now = new Date();
   const demoPassHash = hashPassword('ruptura123');
@@ -2284,6 +2287,24 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       }
     }
 
+    if (Array.isArray(snapshot.aiCareLogs)) {
+      for (const cl of snapshot.aiCareLogs) {
+        db.prepare(`
+          INSERT OR IGNORE INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          cl.id,
+          cl.userId,
+          cl.triggerType,
+          cl.eventKey,
+          cl.title,
+          cl.body,
+          cl.source,
+          cl.createdAt
+        );
+      }
+    }
+
     // Reconcile push_subscriptions for fetched Supabase users so background scheduler survives stateless restarts
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
@@ -2380,6 +2401,34 @@ export function mergePublicProfileSnapshotIntoSqlite(snapshot: PublicProfileSnap
     }
   });
 
+  tx();
+}
+
+export function mergePagedCommunityPostsIntoSqlite(page: {
+  profiles: CommunitySupabaseSnapshot['profiles'];
+  posts: CommunitySupabaseSnapshot['posts'];
+  likes: CommunitySupabaseSnapshot['likes'];
+}): void {
+  const tx = db.transaction(() => {
+    for (const p of page.profiles) {
+      upsertCommunityProfileRow(p);
+    }
+    for (const post of page.posts) {
+      const authorExists = db.prepare('SELECT id FROM users WHERE id = ?').get(post.userId);
+      if (!authorExists) continue;
+      db.prepare(`
+        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
+    }
+    for (const like of page.likes) {
+      const authorExists = db.prepare('SELECT id FROM users WHERE id = ?').get(like.userId);
+      if (!authorExists) continue;
+      db.prepare(
+        'INSERT OR IGNORE INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)'
+      ).run(like.postId, like.userId, like.createdAt);
+    }
+  });
   tx();
 }
 
@@ -2557,19 +2606,22 @@ export function recordCareNotificationLog(params: {
   title: string;
   body: string;
   source: string;
-}): void {
+}): { id: string; createdAt: string } {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
   db.prepare(
     'INSERT INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
-    crypto.randomUUID(),
+    id,
     params.userId,
     params.triggerType,
     params.eventKey,
     params.title,
     params.body,
     params.source,
-    new Date().toISOString()
+    createdAt
   );
+  return { id, createdAt };
 }
 
 export function pruneOldCareNotificationLogs(daysToKeep = 30): void {
@@ -2603,7 +2655,7 @@ export function getUserRecentJournalsForAi(
   }));
 }
 
-export function touchUserLastActive(userId: string): string | null {
+export function touchUserLastActive(userId: string): { lastActiveAt: string; preferences: UserPreferences } | null {
   const row = db
     .prepare('SELECT preferences_json FROM users WHERE id = ?')
     .get(userId) as { preferences_json?: string } | undefined;
@@ -2624,7 +2676,7 @@ export function touchUserLastActive(userId: string): string | null {
       JSON.stringify(nextPrefs),
       userId
     );
-    return nowIso;
+    return { lastActiveAt: nowIso, preferences: nextPrefs };
   } catch {
     return null;
   }
@@ -3011,13 +3063,19 @@ export function getAdminUserFullDetail(userId: string): AdminUserFullDetail | nu
   if (!ws) return null;
   const fullHistory = getUserHistoryRange(userId, '1970-01-01', '2999-12-31');
   const feedbacks = getUserFeedbacks(userId);
+  const redactedJournals = fullHistory.journals.map((j) => ({
+    ...j,
+    privateDiaryText: j.privateDiaryText
+      ? `[Privado · ${j.privateDiaryText.length} caracteres protegidos — visível apenas ao usuário]`
+      : '',
+  }));
   return {
     user: ws.user,
     tasks: ws.tasks,
     goals: ws.goals,
     affirmations: ws.affirmations,
     logs: fullHistory.logs,
-    journals: fullHistory.journals,
+    journals: redactedJournals,
     medals: ws.medals,
     feedbacks,
   };

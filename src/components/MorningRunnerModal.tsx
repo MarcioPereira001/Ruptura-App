@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Wind, X } from 'lucide-react';
 import type { AffirmationItem, GoalLevel10, MorningTask } from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
@@ -34,25 +34,80 @@ export function MorningRunnerModal({
   const [running, setRunning] = useState(true);
   const [breathTick, setBreathTick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+  const endAtRef = useRef<number | null>(null);
 
-  const currentTask = activeTasks[stepIndex] ?? activeTasks[0];
+  const safeStepIndex = activeTasks.length > 0 ? Math.min(stepIndex, activeTasks.length - 1) : 0;
+  const currentTask = activeTasks[safeStepIndex];
+
+  useEffect(() => {
+    if (open) {
+      setStepIndex(0);
+      setStepError(null);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open || !currentTask) return;
     const initialSeconds =
       mode === 'six_min' ? currentTask.sixMinDurationSeconds : currentTask.durationMinutes * 60;
     setSecondsLeft(initialSeconds);
+    endAtRef.current = Date.now() + initialSeconds * 1000;
     setRunning(true);
-  }, [open, stepIndex, mode, currentTask?.id]);
+    setStepError(null);
+  }, [open, safeStepIndex, mode, currentTask?.id]);
 
   useEffect(() => {
-    if (!open || !running) return;
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    if (!open || !running) {
+      endAtRef.current = null;
+      return;
+    }
+    if (endAtRef.current === null) {
+      endAtRef.current = Date.now() + secondsLeft * 1000;
+    }
+    const syncRemaining = () => {
+      if (endAtRef.current === null) return;
+      const remaining = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
+      setSecondsLeft(remaining);
       setBreathTick((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(syncRemaining, 1000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncRemaining();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+    const navWake = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    if (navWake?.request) {
+      void navWake
+        .request('screen')
+        .then((s) => {
+          wakeLockSentinel = s;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+      void wakeLockSentinel?.release().catch(() => {});
+    };
   }, [open, running]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
 
   if (!open || !currentTask) return null;
 
@@ -76,19 +131,22 @@ export function MorningRunnerModal({
   async function handleFinishCurrentStep() {
     if (!currentTask) return;
     setSaving(true);
+    setStepError(null);
     try {
       const focusedMins = Math.max(1, Math.round((totalSeconds - secondsLeft) / 60) || 1);
       if (!isCompleted) {
         await onCompleteTask(currentTask.id, focusedMins);
       }
-      if (stepIndex < activeTasks.length - 1) {
-        setStepIndex((i) => i + 1);
+      if (safeStepIndex < activeTasks.length - 1) {
+        setStepIndex(safeStepIndex + 1);
       } else {
         onClose();
         if (currentTask.saverType === 'SCRIBING') {
           onOpenJournal();
         }
       }
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Erro ao concluir etapa. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -105,9 +163,12 @@ export function MorningRunnerModal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="font-mono-tabular text-xs font-medium tracking-wider text-accent uppercase">
-              Etapa {stepIndex + 1} de {activeTasks.length} ·{' '}
+              Etapa {safeStepIndex + 1} de {activeTasks.length} ·{' '}
               {mode === 'six_min' ? 'Ritual Express (6 Minutos)' : 'Ritual Completo'}
             </p>
+            {stepError && (
+              <p className="mt-1 text-xs font-semibold text-rose-400">{stepError}</p>
+            )}
             <h2 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">
               {SAVER_LABELS[currentTask.saverType].letter} — {currentTask.title}
             </h2>

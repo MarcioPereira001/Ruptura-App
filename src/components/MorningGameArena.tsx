@@ -447,11 +447,17 @@ export function MorningGameArena({
     }
   }, [avatarNodeIndex]);
 
+  const activeGrabCleanupRef = useRef<(() => void) | null>(null);
+
   const cancelAvatarSequences = useCallback(() => {
     sequenceTokenRef.current += 1;
     if (grabPhysicsRef.current.rafId) {
       window.cancelAnimationFrame(grabPhysicsRef.current.rafId);
       grabPhysicsRef.current.rafId = 0;
+    }
+    if (activeGrabCleanupRef.current) {
+      activeGrabCleanupRef.current();
+      activeGrabCleanupRef.current = null;
     }
     grabPhysicsRef.current.active = false;
     grabPhysicsRef.current.pointerId = null;
@@ -774,14 +780,22 @@ export function MorningGameArena({
       grabPhysicsRef.current.clientY = ev.clientY;
     };
 
-    const finishGrab = (ev: PointerEvent) => {
-      if (!grabPhysicsRef.current.active) return;
-      if (grabPhysicsRef.current.pointerId !== null && ev.pointerId !== grabPhysicsRef.current.pointerId) {
-        return;
-      }
+    const cleanupListeners = () => {
       window.removeEventListener('pointermove', onWindowMove);
       window.removeEventListener('pointerup', finishGrab);
       window.removeEventListener('pointercancel', finishGrab);
+    };
+
+    const finishGrab = (ev: PointerEvent) => {
+      if (!grabPhysicsRef.current.active) {
+        cleanupListeners();
+        return;
+      }
+      if (grabPhysicsRef.current.pointerId !== null && ev.pointerId !== grabPhysicsRef.current.pointerId) {
+        return;
+      }
+      cleanupListeners();
+      activeGrabCleanupRef.current = null;
 
       const finalHover = grabPhysicsRef.current.hoverIndex;
       const finalPinchX = grabPhysicsRef.current.pinchX;
@@ -791,6 +805,7 @@ export function MorningGameArena({
       void runAvatarReturnSequence(finalHover, finalPinchX, finalPinchY);
     };
 
+    activeGrabCleanupRef.current = cleanupListeners;
     window.addEventListener('pointermove', onWindowMove);
     window.addEventListener('pointerup', finishGrab);
     window.addEventListener('pointercancel', finishGrab);
@@ -1433,7 +1448,9 @@ export function MorningGameArena({
                     {isAvatarHere && (
                       <span
                         aria-hidden="true"
-                        className="node-pulse-ring pointer-events-none absolute inset-0 rounded-inherit border-2 border-[var(--accent)]"
+                        className={`node-pulse-ring pointer-events-none absolute inset-0 border-2 border-[var(--accent)] ${
+                          isMonthCompact ? 'rounded-xl' : 'rounded-2xl'
+                        }`}
                       />
                     )}
                     {node.completed ? (
@@ -1892,7 +1909,7 @@ export function MorningGameArena({
                   : { opacity: 0, scale: 0.94, y: 22 }
               }
               transition={{ type: 'spring', damping: 24, stiffness: 320 }}
-              className="surface-elevated mobile-sheet-pad max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-6"
+              className="surface-elevated mobile-sheet-pad max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-6"
             >
               {/* Pop-Out Modal Header */}
               <div

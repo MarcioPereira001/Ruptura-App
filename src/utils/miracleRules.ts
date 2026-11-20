@@ -501,15 +501,24 @@ export function buildShareableAchievements(params: {
   const currentMonth = refDate.slice(0, 7);
   const lvl = computeLevelFromXp(params.user.xp);
 
+  const toLocalDateStr = (raw: string): string => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getLocalIsoDate(parsed);
+    }
+    return raw.slice(0, 10);
+  };
+
   const userMonthPosts = params.existingFeedPosts.filter(
-    (p) => p.userId === params.user.id && p.createdAt.slice(0, 7) === currentMonth
+    (p) => p.userId === params.user.id && toLocalDateStr(p.createdAt).slice(0, 7) === currentMonth
   );
   const sharedIds = new Set(userMonthPosts.map((p) => p.id));
   const sharedTitles = new Set(userMonthPosts.map((p) => p.title));
 
-  const isShared = (key: string, title: string) => {
+  const isShared = (key: string, title: string, matchTitle = true) => {
     const detId = deterministicAchievementUuid(params.user.id, key);
-    return sharedIds.has(detId) || sharedTitles.has(title);
+    return sharedIds.has(detId) || (matchTitle && sharedTitles.has(title));
   };
 
   const items: ShareableAchievement[] = [];
@@ -517,7 +526,7 @@ export function buildShareableAchievements(params: {
   // 1. Perfil: Medalhas desbloqueadas neste mês
   for (const m of params.medals) {
     if (!m.unlockedAt) continue;
-    const achievedDate = m.unlockedAt.slice(0, 10);
+    const achievedDate = toLocalDateStr(m.unlockedAt);
     if (achievedDate.slice(0, 7) !== currentMonth) continue;
     const key = `medal:${m.code}:${currentMonth}`;
     const title = `Conquistou a medalha ${m.title}`;
@@ -604,7 +613,7 @@ export function buildShareableAchievements(params: {
       badgeLabel: `Tarefa · ${dm}`,
       achievedDate: date,
       monthKey: currentMonth,
-      alreadyShared: isShared(key, title),
+      alreadyShared: isShared(key, title, false),
       taskId: task.id,
     });
   }

@@ -178,6 +178,16 @@ export interface CommunitySupabaseSnapshot {
     meta: Record<string, unknown>;
     createdAt: string;
   }>;
+  aiCareLogs?: Array<{
+    id: string;
+    userId: string;
+    triggerType: string;
+    eventKey: string;
+    title: string;
+    body: string;
+    source: string;
+    createdAt: string;
+  }>;
   fetchedFullPostList: boolean;
 }
 
@@ -551,6 +561,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: feedbackRows },
       { data: activeReleaseRow },
       { data: systemLogRows },
+      { data: aiCareLogRows },
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -558,7 +569,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
           'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
         )
         .order('xp', { ascending: false })
-        .limit(60),
+        .limit(500),
       admin
         .from('accountability_groups')
         .select('id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code'),
@@ -586,6 +597,12 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         .limit(1)
         .maybeSingle(),
       admin.from('system_logs').select('*').order('created_at', { ascending: false }).limit(150),
+      admin
+        .from('ai_care_log')
+        .select('*')
+        .gte('created_at', new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(400),
     ]);
 
     if (profErr || grpErr || postErr) {
@@ -767,6 +784,16 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         message: String(sl.message || ''),
         meta: (sl.meta as Record<string, unknown>) || {},
         createdAt: String(sl.created_at || new Date().toISOString()),
+      })),
+      aiCareLogs: (aiCareLogRows || []).map((cl) => ({
+        id: String(cl.id),
+        userId: String(cl.user_id),
+        triggerType: String(cl.trigger_type || 'spontaneous_care'),
+        eventKey: String(cl.event_key || ''),
+        title: String(cl.title || ''),
+        body: String(cl.body || ''),
+        source: String(cl.source || 'fallback'),
+        createdAt: String(cl.created_at || new Date().toISOString()),
       })),
       fetchedFullPostList: (postRows || []).length < 50,
     };
@@ -1146,6 +1173,101 @@ export async function syncStarterDataToSupabase(params: {
   }
 }
 
+export async function fetchMoreCommunityPostsFromSupabase(
+  beforeIso: string,
+  limit = 20
+): Promise<{
+  posts: CommunitySupabaseSnapshot['posts'];
+  likes: CommunitySupabaseSnapshot['likes'];
+  profiles: CommunitySupabaseSnapshot['profiles'];
+} | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !beforeIso) return null;
+  try {
+    const safeLimit = Math.min(50, Math.max(1, limit));
+    const { data: postRows, error } = await admin
+      .from('community_posts')
+      .select('id, user_id, post_type, title, message, badge_label, created_at')
+      .lt('created_at', beforeIso)
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+
+    if (error || !postRows || postRows.length === 0) {
+      return { posts: [], likes: [], profiles: [] };
+    }
+
+    const postIds = postRows.map((p) => String(p.id));
+    const authorIds = Array.from(new Set(postRows.map((p) => String(p.user_id)).filter(isValidUuid)));
+    const [{ data: likeRows }, { data: profileRows }] = await Promise.all([
+      admin.from('post_likes').select('post_id, user_id, created_at').in('post_id', postIds),
+      authorIds.length > 0
+        ? admin
+            .from('profiles')
+            .select(
+              'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
+            )
+            .in('id', authorIds)
+        : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    ]);
+
+    return {
+      posts: postRows.map((p) => ({
+        id: String(p.id),
+        userId: String(p.user_id),
+        postType: p.post_type as FeedPost['postType'],
+        title: String(p.title),
+        message: String(p.message),
+        badgeLabel: String(p.badge_label),
+        createdAt: String(p.created_at),
+      })),
+      likes: (likeRows || []).map((l) => ({
+        postId: String(l.post_id),
+        userId: String(l.user_id),
+        createdAt: String(l.created_at || new Date().toISOString()),
+      })),
+      profiles: (profileRows || []).map((p) => ({
+        id: String(p.id),
+        username: String(p.username),
+        email: String(p.email || `${String(p.id)}@supabase.local`),
+        fullName: String(p.full_name),
+        bio: String(p.bio ?? ''),
+        xp: Number(p.xp ?? 0),
+        streak: Number(p.streak ?? 0),
+        bestStreak: Number(p.best_streak ?? 0),
+        totalCompletedDays: Number(p.total_completed_days ?? 0),
+        totalPagesRead: Number(p.total_pages_read ?? 0),
+        totalJournalEntries: Number(p.total_journal_entries ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...((p.avatar_config as Partial<AvatarConfig>) || {}) },
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...((p.preferences as Partial<UserPreferences>) || {}),
+        },
+        createdAt: String(p.created_at || new Date().toISOString()),
+      })),
+    };
+  } catch (err) {
+    console.error('[SupabaseSync] Erro ao paginar posts antigos:', err);
+    return null;
+  }
+}
+
+export async function deactivateOtherReleasesInSupabase(activeVersionTag: string): Promise<void> {
+  const admin = getSupabaseAdmin();
+  if (!admin) return;
+  try {
+    const { error } = await admin
+      .from('app_releases')
+      .update({ is_active: false })
+      .neq('version_tag', activeVersionTag)
+      .eq('is_active', true);
+    if (error) {
+      console.error('[SupabaseSync] Erro ao desativar releases anteriores:', error.message);
+    }
+  } catch (err) {
+    console.error('[SupabaseSync] Exceção ao desativar releases anteriores:', err);
+  }
+}
+
 export function subscribeToSupabaseCommunityRealtime(
   onChange: (change: SupabaseRealtimeChange) => void
 ): () => void {
@@ -1172,32 +1294,68 @@ export function subscribeToSupabaseCommunityRealtime(
     'app_releases',
   ];
 
-  const channel: RealtimeChannel = admin.channel('ruptura-server-realtime-bridge');
-  for (const table of tables) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table },
-      (payload) => {
-        onChange({
-          table,
-          eventType: payload.eventType as SupabaseRealtimeChange['eventType'],
-          newRow: (payload.new as Record<string, unknown>) || null,
-          oldRow: (payload.old as Record<string, unknown>) || null,
-        });
-      }
-    );
-  }
+  let activeChannel: RealtimeChannel | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  let reconnectAttempt = 0;
 
-  channel.subscribe((status, err) => {
-    if (status === 'SUBSCRIBED') {
-      console.log('[SupabaseRealtime] Ponte servidor inscrita em tabelas comunitárias e privadas.');
-    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-      console.error('[SupabaseRealtime] Erro/timeout na ponte servidor:', status, err?.message);
+  const connect = () => {
+    if (stopped) return;
+    if (activeChannel) {
+      void admin.removeChannel(activeChannel);
+      activeChannel = null;
     }
-  });
+
+    const channel: RealtimeChannel = admin.channel(`ruptura-server-realtime-bridge-${Date.now()}`);
+    activeChannel = channel;
+
+    for (const table of tables) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload) => {
+          onChange({
+            table,
+            eventType: payload.eventType as SupabaseRealtimeChange['eventType'],
+            newRow: (payload.new as Record<string, unknown>) || null,
+            oldRow: (payload.old as Record<string, unknown>) || null,
+          });
+        }
+      );
+    }
+
+    channel.subscribe((status, err) => {
+      if (stopped) return;
+      if (status === 'SUBSCRIBED') {
+        reconnectAttempt = 0;
+        console.log('[SupabaseRealtime] Ponte servidor inscrita em tabelas comunitárias e privadas.');
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        console.error('[SupabaseRealtime] Queda na ponte servidor, agendando reconexão:', status, err?.message);
+        if (!reconnectTimer) {
+          const delayMs = computeRetryDelayMs(reconnectAttempt, 3000, 30000);
+          reconnectAttempt += 1;
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, delayMs);
+          reconnectTimer.unref?.();
+        }
+      }
+    });
+  };
+
+  connect();
 
   return () => {
-    void admin.removeChannel(channel);
+    stopped = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (activeChannel) {
+      void admin.removeChannel(activeChannel);
+      activeChannel = null;
+    }
   };
 }
 

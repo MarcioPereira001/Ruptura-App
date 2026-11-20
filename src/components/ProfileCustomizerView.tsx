@@ -28,6 +28,7 @@ import type {
   WidgetId,
 } from '../types/miracle';
 import { deleteAccount, exportAccountData, submitUserFeedback } from '../lib/api';
+import { isDarkTheme } from '../utils/themes';
 import {
   getActivePushSubscription,
   isWebPushSupported,
@@ -73,6 +74,23 @@ export function ProfileCustomizerView({
   const [prefs, setPrefs] = useState<UserPreferences>(user.preferences);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Revert theme/accent DOM preview if user leaves without saving
+  useEffect(() => {
+    const savedTheme = user.preferences.theme;
+    const savedAccent = user.preferences.accent;
+    return () => {
+      const root = document.documentElement;
+      root.setAttribute('data-theme', savedTheme);
+      root.setAttribute('data-accent', savedAccent);
+      if (isDarkTheme(savedTheme)) {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+    };
+  }, [user.preferences.theme, user.preferences.accent]);
   const [sharingKey, setSharingKey] = useState<string | null>(null);
   const [medalShareNotice, setMedalShareNotice] = useState<string | null>(null);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -87,7 +105,8 @@ export function ProfileCustomizerView({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [accountNotice, setAccountNotice] = useState<string | null>(null);
 
-  // User Feedback state
+  // User Feedback state (collapsed behind button by default)
+  const [showFeedbackForm, setShowFeedbackForm] = useState(false);
   const [fbCategory, setFbCategory] = useState<FeedbackCategory>('sugestao');
   const [fbRating, setFbRating] = useState<number>(5);
   const [fbMessage, setFbMessage] = useState('');
@@ -162,7 +181,7 @@ export function ProfileCustomizerView({
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       setAccountNotice('Arquivo JSON com todo o seu histórico baixado com sucesso.');
     } catch (err) {
       setAccountNotice(err instanceof Error ? err.message : 'Erro ao exportar seus dados.');
@@ -225,9 +244,23 @@ export function ProfileCustomizerView({
     e.preventDefault();
     setSaving(true);
     setSavedNotice(null);
+    setSaveError(null);
     try {
-      await onSaveProfile({ fullName, bio, avatar, preferences: prefs });
+      const cleanName = fullName.trim();
+      if (cleanName.length < 2) {
+        setSaveError('Informe um nome com ao menos 2 caracteres.');
+        return;
+      }
+      // Preserva careProfile/alarmes mais recentes de user.preferences para nunca sobrescrever com stale state
+      const mergedPrefs: UserPreferences = {
+        ...user.preferences,
+        ...prefs,
+        careProfile: user.preferences.careProfile,
+      };
+      await onSaveProfile({ fullName: cleanName, bio: bio.trim(), avatar, preferences: mergedPrefs });
       setSavedNotice('Avatar, tema, widgets e preferências salvos e sincronizados.');
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Erro ao salvar perfil. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -244,8 +277,9 @@ export function ProfileCustomizerView({
               Personalize rosto, olhos, nariz, orelhas, boca, expressões, cabelo, barba, roupas, sapatos, acessórios, cores e tamanho.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            {savedNotice && <span className="hidden text-xs font-medium text-accent sm:inline">{savedNotice}</span>}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            {savedNotice && <span className="text-xs font-medium text-accent">{savedNotice}</span>}
+            {saveError && <span className="text-xs font-semibold text-rose-400">{saveError}</span>}
             <button
               type="submit"
               disabled={saving}
@@ -657,14 +691,28 @@ export function ProfileCustomizerView({
           <div className="flex items-center gap-2">
             <MessageSquarePlus className="h-5 w-5 text-accent" />
             <div>
-              <h2 className="font-display text-lg font-semibold">Enviar Feedback / Sugestão ao Administrador</h2>
+              <h2 className="font-display text-lg font-semibold">Feedback &amp; Sugestões ao Administrador</h2>
               <p className="text-xs opacity-75">
                 Sua mensagem vai diretamente para a central do Administrador (sugestões, melhorias, elogios ou relatos de bugs).
               </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowFeedbackForm((v) => !v)}
+            className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95"
+          >
+            <MessageSquarePlus className="h-4 w-4" />
+            {showFeedbackForm ? 'Fechar Formulário' : 'Novo Feedback'}
+          </button>
         </div>
 
+        {fbNotice && !showFeedbackForm && (
+          <p className="text-xs font-medium text-accent">{fbNotice}</p>
+        )}
+
+        {showFeedbackForm && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium opacity-80">Categoria</label>
@@ -740,6 +788,7 @@ export function ProfileCustomizerView({
                 setFbMessage('');
                 onFeedbacksUpdated?.(res.feedbacks);
                 setFbNotice('Feedback enviado com sucesso ao Administrador!');
+                setShowFeedbackForm(false);
               } catch (err) {
                 setFbNotice(err instanceof Error ? err.message : 'Erro ao enviar feedback.');
               } finally {
@@ -752,6 +801,8 @@ export function ProfileCustomizerView({
             {fbSending ? 'Enviando...' : 'Enviar Feedback'}
           </button>
         </div>
+        </div>
+        )}
 
         {myFeedbacks.length > 0 && (
           <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>

@@ -291,26 +291,45 @@ export function mapExpressionToMouth(expr?: AvatarConfig['expression']): AvatarM
   return 'smile';
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+function validHex(val: unknown, fallback: string): string {
+  return typeof val === 'string' && HEX_COLOR_RE.test(val.trim()) ? val.trim() : fallback;
+}
+function validEnum<T extends string>(val: unknown, allowed: ReadonlyArray<{ id: T }>, fallback: T): T {
+  return typeof val === 'string' && allowed.some((item) => item.id === val) ? (val as T) : fallback;
+}
+
 export function normalizeAvatarConfig(raw?: Partial<AvatarConfig> | null): AvatarConfig {
   const merged = { ...DEFAULT_AVATAR, ...(raw || {}) };
+  const resolvedMouth = raw?.mouthStyle
+    ? validEnum(raw.mouthStyle, MOUTH_STYLE_OPTIONS, DEFAULT_AVATAR.mouthStyle ?? 'smile')
+    : raw?.expression
+      ? mapExpressionToMouth(raw.expression)
+      : (DEFAULT_AVATAR.mouthStyle ?? 'smile');
+  const accessory = validEnum(merged.accessory, ACCESSORY_OPTIONS, 'none');
+  const rawAccessory2 = validEnum(merged.accessory2, SECONDARY_ACCESSORY_OPTIONS, 'none');
   return {
     ...merged,
     gender: merged.gender === 'female' ? 'female' : 'male',
     avatarScale: clampAvatarScale(merged.avatarScale),
-    faceShape: merged.faceShape || 'round',
-    eyeStyle: merged.eyeStyle || 'sparkle',
-    eyeColor: merged.eyeColor || '#1E293B',
-    eyebrowStyle: merged.eyebrowStyle || 'soft',
-    noseStyle: merged.noseStyle || 'button',
-    earStyle: merged.earStyle || 'round',
-    mouthStyle: raw?.mouthStyle || mapExpressionToMouth(raw?.expression ?? merged.expression),
-    expressionLines: merged.expressionLines || 'blush',
-    pantsColor: merged.pantsColor || '#1E293B',
-    shoeStyle: merged.shoeStyle || 'sneakers',
-    shoeColor: raw?.shoeColor || raw?.outfitColor || merged.shoeColor || '#D97706',
-    accessoryColor: merged.accessoryColor || '#F59E0B',
-    accessory2: merged.accessory2 || 'none',
-    accessory2Color: merged.accessory2Color || '#EC4899',
+    skinTone: validHex(merged.skinTone, DEFAULT_AVATAR.skinTone),
+    faceShape: validEnum(merged.faceShape, FACE_SHAPE_OPTIONS, 'round'),
+    eyeStyle: validEnum(merged.eyeStyle, EYE_STYLE_OPTIONS, 'sparkle'),
+    eyeColor: validHex(merged.eyeColor, '#1E293B'),
+    eyebrowStyle: validEnum(merged.eyebrowStyle, EYEBROW_STYLE_OPTIONS, 'soft'),
+    noseStyle: validEnum(merged.noseStyle, NOSE_STYLE_OPTIONS, 'button'),
+    earStyle: validEnum(merged.earStyle, EAR_STYLE_OPTIONS, 'round'),
+    mouthStyle: resolvedMouth,
+    expressionLines: validEnum(merged.expressionLines, EXPRESSION_LINE_OPTIONS, 'blush'),
+    hairColor: validHex(merged.hairColor, DEFAULT_AVATAR.hairColor),
+    outfitColor: validHex(merged.outfitColor, DEFAULT_AVATAR.outfitColor),
+    pantsColor: validHex(merged.pantsColor, '#1E293B'),
+    shoeStyle: validEnum(merged.shoeStyle, SHOE_STYLE_OPTIONS, 'sneakers'),
+    shoeColor: validHex(raw?.shoeColor || raw?.outfitColor || merged.shoeColor, '#D97706'),
+    accessory,
+    accessoryColor: validHex(merged.accessoryColor, '#F59E0B'),
+    accessory2: rawAccessory2 === accessory ? 'none' : rawAccessory2,
+    accessory2Color: validHex(merged.accessory2Color, '#EC4899'),
   };
 }
 
@@ -331,6 +350,10 @@ export function randomizeAvatarConfig(genderOverride?: AvatarGender): AvatarConf
   );
 
   const outfitColor = pickRandom(AVATAR_OUTFIT_COLORS).hex;
+  const chosenAccessory = pickRandom(accPool).id;
+  const secondaryPool = SECONDARY_ACCESSORY_OPTIONS.filter(
+    (s) => s.id !== 'none' && s.id !== chosenAccessory
+  );
   return {
     gender,
     bodyType: pickRandom(BODY_TYPE_OPTIONS).id,
@@ -356,11 +379,11 @@ export function randomizeAvatarConfig(genderOverride?: AvatarGender): AvatarConf
     pantsColor: pickRandom(AVATAR_PANTS_COLORS).hex,
     shoeStyle: pickRandom(SHOE_STYLE_OPTIONS.filter((s) => s.id !== 'barefoot')).id,
     shoeColor: Math.random() > 0.4 ? outfitColor : pickRandom(AVATAR_SHOE_COLORS).hex,
-    accessory: pickRandom(accPool).id,
+    accessory: chosenAccessory,
     accessoryColor: pickRandom(AVATAR_ACCESSORY_COLORS).hex,
     accessory2:
-      Math.random() > 0.45
-        ? pickRandom(SECONDARY_ACCESSORY_OPTIONS.filter((s) => s.id !== 'none')).id
+      Math.random() > 0.45 && secondaryPool.length > 0
+        ? pickRandom(secondaryPool).id
         : 'none',
     accessory2Color: pickRandom(AVATAR_ACCESSORY_COLORS).hex,
     aura: pickRandom(AURA_OPTIONS).id,

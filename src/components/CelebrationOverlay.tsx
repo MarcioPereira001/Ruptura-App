@@ -44,19 +44,28 @@ function CelebrationConfettiCanvas({ burstKey }: { burstKey: string | null }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
     const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      viewW = window.innerWidth;
+      viewH = window.innerHeight;
+      canvas.width = Math.round(viewW * dpr);
+      canvas.height = Math.round(viewH * dpr);
+      canvas.style.width = `${viewW}px`;
+      canvas.style.height = `${viewH}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
+    window.addEventListener('resize', resize);
 
     const particles: ConfettiParticle[] = [];
-    const count = Math.min(72, Math.max(36, Math.round(window.innerWidth / 16)));
-    const originX = canvas.width * 0.5;
-    const originY = canvas.height * 0.28;
+    const count = Math.min(72, Math.max(36, Math.round(viewW / 16)));
+    const originX = viewW * 0.5;
+    const originY = viewH * 0.28;
 
     for (let i = 0; i < count; i++) {
-      const angle = (Math.random() * Math.PI * 2);
+      const angle = Math.random() * Math.PI * 2;
       const speed = 3 + Math.random() * 9;
       particles.push({
         x: originX + (Math.random() - 0.5) * 180,
@@ -74,24 +83,27 @@ function CelebrationConfettiCanvas({ burstKey }: { burstKey: string | null }) {
 
     let rafId = 0;
     const startTime = performance.now();
+    let lastTime = startTime;
     const maxDurationMs = 2600;
 
     const render = (now: number) => {
       const elapsed = now - startTime;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const dtScale = Math.min(2.5, Math.max(0.25, (now - lastTime) / 16.6667));
+      lastTime = now;
+      ctx.clearRect(0, 0, viewW, viewH);
 
       let alive = false;
       for (const p of particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += 0.24; // gentle gravity
-        p.vx *= 0.99;
-        p.rotation += p.vRot;
+        p.x += p.vx * dtScale;
+        p.y += p.vy * dtScale;
+        p.vy += 0.24 * dtScale; // gentle gravity normalized for 60Hz/120Hz
+        p.vx *= Math.pow(0.99, dtScale);
+        p.rotation += p.vRot * dtScale;
         if (elapsed > maxDurationMs * 0.55) {
           p.alpha = Math.max(0, 1 - (elapsed - maxDurationMs * 0.55) / (maxDurationMs * 0.45));
         }
 
-        if (p.alpha > 0.02 && p.y < canvas.height + 40) {
+        if (p.alpha > 0.02 && p.y < viewH + 40) {
           alive = true;
           ctx.save();
           ctx.globalAlpha = p.alpha;
@@ -112,14 +124,15 @@ function CelebrationConfettiCanvas({ burstKey }: { burstKey: string | null }) {
       if (alive && elapsed < maxDurationMs) {
         rafId = window.requestAnimationFrame(render);
       } else {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, viewW, viewH);
       }
     };
 
     rafId = window.requestAnimationFrame(render);
     return () => {
+      window.removeEventListener('resize', resize);
       window.cancelAnimationFrame(rafId);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.clearRect(0, 0, viewW, viewH);
     };
   }, [burstKey, prefersReducedMotion]);
 

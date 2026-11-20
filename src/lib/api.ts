@@ -1,4 +1,3 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AccountabilityGroup,
   AchievementMedal,
@@ -22,6 +21,15 @@ import type {
   ValidatedReleaseInfo,
 } from '../types/miracle';
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 const TOKEN_STORAGE_KEY = 'ruptura_session_token';
 const ADMIN_TOKEN_STORAGE_KEY = 'ruptura_admin_session_token';
 
@@ -43,26 +51,6 @@ export function setStoredToken(token: string | null): void {
   } catch {
     // Ignore storage quota errors
   }
-}
-
-function normalizeSupabaseUrl(raw?: string): string | null {
-  if (!raw) return null;
-  try {
-    return new URL(raw.trim()).origin;
-  } catch {
-    return null;
-  }
-}
-
-let browserSupabase: SupabaseClient | null = null;
-export function getBrowserSupabase(): SupabaseClient | null {
-  const url = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  if (!browserSupabase) {
-    browserSupabase = createClient(url, key);
-  }
-  return browserSupabase;
 }
 
 export interface LeaderboardEntry {
@@ -115,7 +103,7 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Erro na requisição (${res.status}).`);
+    throw new ApiError(data.error || `Erro na requisição (${res.status}).`, res.status);
   }
   return data;
 }
@@ -235,7 +223,7 @@ export async function adminFetch<T>(url: string, options: RequestInit = {}): Pro
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Erro administrativo (${res.status}).`);
+    throw new ApiError(data.error || `Erro administrativo (${res.status}).`, res.status);
   }
   return data;
 }

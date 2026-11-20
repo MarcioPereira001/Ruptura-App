@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { FeedPost, InAppNotificationToast, ValidatedReleaseInfo } from '../types/miracle';
-import { getStoredToken, type LeaderboardEntry } from '../lib/api';
+import type { LeaderboardEntry } from '../lib/api';
 
 interface RealtimeHandlers {
   enabled: boolean;
@@ -51,9 +51,8 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
     const connect = () => {
       if (closedByCleanup) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getStoredToken();
-      const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-      const wsUrl = `${protocol}//${window.location.host}/ws${qs}`;
+      // Autenticação via cookie HttpOnly no handshake same-origin (evita vazar token na URL/logs)
+      const wsUrl = `${protocol}//${window.location.host}/ws`;
       socket = new WebSocket(wsUrl);
 
       socket.onmessage = (event) => {

@@ -358,7 +358,7 @@ export async function generateAiCareNotification(
           .slice(0, 3)
           .map(
             (j) =>
-              `- [${j.date}] sentimento: ${j.dominantFeeling || 'não informado'}, humor: ${j.moodScore ?? '?'}/10, energia: ${j.energyScore ?? '?'}/10, gratidão: "${(j.gratitude || '').slice(0, 120)}", diário íntimo: "${(j.privateDiaryText || '').slice(0, 180)}"`
+              `- [${j.date}] sentimento: ${j.dominantFeeling || 'não informado'}, humor: ${j.moodScore ?? '?'}/10, energia: ${j.energyScore ?? '?'}/10, gratidão: "${(j.gratitude || '').slice(0, 120)}"`
           )
           .join('\n')
       : 'Sem entradas recentes no diário.';

@@ -26,7 +26,7 @@ import type {
   ValidatedReleaseInfo,
 } from './types/miracle';
 import type { WorkspacePayload } from './lib/api';
-import { apiFetch, fetchHistoryRange, fetchMoreCommunityFeed, setStoredToken } from './lib/api';
+import { ApiError, apiFetch, fetchHistoryRange, fetchMoreCommunityFeed, setStoredToken } from './lib/api';
 import { ensurePushSubscriptionSynced, showNativeNotification } from './lib/pushClient';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
@@ -215,7 +215,7 @@ export default function App() {
       if (found) {
         setActiveAlarmModal({
           alarm: found,
-          startInAngryMode: params.get('snooze') === '1' || true,
+          startInAngryMode: params.get('snooze') === '1',
         });
       }
       window.history.replaceState({}, '', window.location.pathname);
@@ -293,9 +293,11 @@ export default function App() {
       if (typeof data.onlineCount === 'number') {
         setOnlineCount(data.onlineCount);
       }
-    } catch {
-      setStoredToken(null);
-      setWorkspace(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setStoredToken(null);
+        setWorkspace(null);
+      }
     } finally {
       setBootLoading(false);
     }
@@ -318,10 +320,12 @@ export default function App() {
           setStoredToken(null);
           setWorkspace(null);
         }
-      } catch {
+      } catch (err) {
         if (!active) return;
-        setStoredToken(null);
-        setWorkspace(null);
+        if (err instanceof ApiError && err.status === 401) {
+          setStoredToken(null);
+          setWorkspace(null);
+        }
       } finally {
         if (active) setBootLoading(false);
       }
@@ -445,13 +449,26 @@ export default function App() {
       if (!workspace) return;
       const care = normalizeCareProfile(workspace.user.preferences.careProfile);
       const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
-      if (found) {
-        setActiveAlarmModal({
+      if (!found) return;
+      const now = new Date();
+      const iso = getLocalIsoDate(now);
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const key = `ruptura_alarm_fired:${workspace.user.id}:${found.id}:${iso}:${hhmm}`;
+      try {
+        window.localStorage.setItem(key, '1');
+      } catch {
+        // ignore storage errors
+      }
+      setActiveAlarmModal((prev) => {
+        if (prev && prev.alarm.id === found.id) {
+          return prev;
+        }
+        return {
           alarm: found,
           startInAngryMode: false,
           customAngryPhrase: angryPhrase,
-        });
-      }
+        };
+      });
     },
     onAppUpdateAvailable: (release) => {
       setPendingRelease(release);
@@ -808,7 +825,7 @@ export default function App() {
       newlyUnlockedMedals?: string[];
     }>('/api/community/posts', {
       method: 'POST',
-      body: JSON.stringify({ achievementKey }),
+      body: JSON.stringify({ achievementKey, clientDate: getLocalIsoDate() }),
     });
     setWorkspace((prev) =>
       prev
@@ -1193,7 +1210,7 @@ export default function App() {
     );
   }
 
-  const needsCareOnboarding = user.preferences.careProfile?.careSetupDone === false;
+  const needsCareOnboarding = user.preferences.careProfile?.careSetupDone !== true;
   if (needsCareOnboarding) {
     return (
       <div className="relative min-h-[100dvh] pb-10">
@@ -1230,22 +1247,15 @@ export default function App() {
             onboardingMode
             preferences={user.preferences}
             userFullName={user.fullName}
+            tasks={tasks}
+            goals={goals}
+            onCreateTask={handleCreateTask}
+            onUpdateTask={handleUpdateTask}
+            onCreateGoal={handleCreateGoal}
             onSavePreferences={async (nextPrefs) => {
               await handleSaveProfile({ preferences: nextPrefs });
               setActiveTab('today');
               window.scrollTo({ top: 0, behavior: 'auto' });
-            }}
-            onSkipOnboarding={async () => {
-              await handleSaveProfile({
-                preferences: {
-                  ...user.preferences,
-                  careProfile: {
-                    ...normalizeCareProfile(user.preferences.careProfile),
-                    careSetupDone: true,
-                  },
-                },
-              });
-              setActiveTab('today');
             }}
             onTestAlarm={(alarm, startAngry) =>
               setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
@@ -1746,7 +1756,11 @@ export default function App() {
                 '/api/care/alarm-complete',
                 {
                   method: 'POST',
-                  body: JSON.stringify({ alarmId: doneAlarm.id, label: doneAlarm.label }),
+                  body: JSON.stringify({
+                    alarmId: doneAlarm.id,
+                    label: doneAlarm.label,
+                    clientDate: getLocalIsoDate(),
+                  }),
                 }
               );
               if (res.user) {

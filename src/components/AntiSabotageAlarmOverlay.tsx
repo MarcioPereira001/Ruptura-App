@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { AlarmClock, CheckCircle2, Flame, Volume2 } from 'lucide-react';
 import type { AvatarConfig, SmartAlarm } from '../types/miracle';
 import { Avatar2D3D } from './Avatar2D3D';
-import { startAlarmLoop, stopActiveAlarmSound } from '../utils/soundEngine';
+import { startAlarmLoop, stopActiveAlarmSound, isAudioContextRunning, unlockAudioContext } from '../utils/soundEngine';
 
 interface AntiSabotageAlarmOverlayProps {
   alarm: SmartAlarm;
@@ -32,23 +32,56 @@ export function AntiSabotageAlarmOverlay({
   const [stage, setStage] = useState<'ringing' | 'angry'>(startInAngryMode ? 'angry' : 'ringing');
   const [snoozeAttempts, setSnoozeAttempts] = useState(0);
   const [completing, setCompleting] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const [clockText, setClockText] = useState(() => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   });
 
   useEffect(() => {
+    setStage(startInAngryMode ? 'angry' : 'ringing');
+    setSnoozeAttempts(0);
+    setConfirmError(null);
+  }, [alarm.id, startInAngryMode]);
+
+  useEffect(() => {
     const stopLoop = startAlarmLoop(alarm.sound);
+    const checkAudioTimer = window.setTimeout(() => {
+      setAudioBlocked(!isAudioContextRunning());
+    }, 350);
+
+    let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+    const navWake = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    if (navWake?.request) {
+      void navWake
+        .request('screen')
+        .then((s) => {
+          wakeLockSentinel = s;
+        })
+        .catch(() => {});
+    }
+
     const clockInterval = window.setInterval(() => {
       const d = new Date();
       setClockText(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
     }, 1000);
 
     return () => {
+      window.clearTimeout(checkAudioTimer);
       stopLoop();
       window.clearInterval(clockInterval);
+      void wakeLockSentinel?.release().catch(() => {});
     };
   }, [alarm.sound]);
+
+  async function handleUnlockAudio() {
+    const ok = await unlockAudioContext();
+    if (ok) {
+      setAudioBlocked(false);
+      startAlarmLoop(alarm.sound);
+    }
+  }
 
   const firstName = userName.split(' ')[0] || 'você';
   const basePhrase =
@@ -78,9 +111,12 @@ export function AntiSabotageAlarmOverlay({
 
   async function handleConfirmNotSabotaged() {
     setCompleting(true);
-    stopActiveAlarmSound();
+    setConfirmError(null);
     try {
+      stopActiveAlarmSound();
       await onConfirmDone();
+    } catch (err) {
+      setConfirmError(err instanceof Error ? err.message : 'Erro ao registrar vitória. Tente novamente.');
     } finally {
       setCompleting(false);
     }
@@ -91,7 +127,7 @@ export function AntiSabotageAlarmOverlay({
       role="alertdialog"
       aria-modal="true"
       aria-label={`Alarme ${alarm.label}`}
-      className="safe-fullscreen-overlay fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto text-white"
+      className="safe-fullscreen-overlay fixed inset-0 z-[100] flex flex-col items-center overflow-y-auto text-white"
       style={{
         background:
           stage === 'angry'
@@ -99,7 +135,22 @@ export function AntiSabotageAlarmOverlay({
             : 'radial-gradient(circle at 50% 22%, rgba(217, 119, 6, 0.94), rgba(15, 23, 42, 0.99) 74%)',
       }}
     >
-      <div className="mx-auto flex w-full max-w-md flex-col items-center text-center sm:max-w-lg">
+      <div className="mx-auto my-auto flex w-full max-w-md flex-col items-center py-4 text-center sm:max-w-lg">
+        {audioBlocked && (
+          <button
+            type="button"
+            onClick={() => void handleUnlockAudio()}
+            className="mb-3 inline-flex items-center gap-2 rounded-2xl border border-amber-300/70 bg-amber-400/25 px-4 py-2 text-xs font-extrabold text-amber-100 shadow-lg backdrop-blur-md transition hover:bg-amber-400/35"
+          >
+            <Volume2 className="h-4 w-4 shrink-0" />
+            Som bloqueado pelo navegador — Toque para ativar o toque do alarme
+          </button>
+        )}
+        {confirmError && (
+          <p className="mb-3 rounded-xl border border-red-300/60 bg-red-900/60 px-3 py-2 text-xs font-semibold text-red-100">
+            {confirmError}
+          </p>
+        )}
         {/* Status badge */}
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider shadow-lg backdrop-blur-md sm:text-xs">
           <Volume2 className="h-4 w-4 animate-pulse text-amber-300" />

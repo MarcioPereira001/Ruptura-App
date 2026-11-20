@@ -17,7 +17,7 @@ const ACCENT_RGB: Record<AccentPreset, string> = {
 export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dark = isDarkTheme(theme);
-  const accentRgb = ACCENT_RGB[accent];
+  const accentRgb = ACCENT_RGB[accent] ?? ACCENT_RGB.amber;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -29,14 +29,7 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
 
-    const handleResize = () => {
-      if (!canvas) return;
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
-    };
-    window.addEventListener('resize', handleResize);
-
-    const particles = Array.from({ length: 34 }, (_, i) => ({
+    const particles = Array.from({ length: 28 }, (_, i) => ({
       x: ((i * 193) % 100) / 100,
       y: ((i * 317) % 100) / 100,
       vx: ((i % 2 === 0 ? 1 : -1) * (0.04 + (i % 5) * 0.015)) / 1000,
@@ -46,7 +39,7 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
     }));
 
     let rafId = 0;
-    const render = () => {
+    const drawFrame = () => {
       ctx.clearRect(0, 0, width, height);
       for (const p of particles) {
         if (!prefersReduced) {
@@ -62,15 +55,46 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
           : `rgba(${accentRgb}, ${p.alpha * 0.7})`;
         ctx.fill();
       }
+    };
+
+    const render = () => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+      drawFrame();
       if (!prefersReduced) {
         rafId = window.requestAnimationFrame(render);
       }
     };
 
+    const handleResize = () => {
+      if (!canvas) return;
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+      if (prefersReduced) {
+        drawFrame();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!prefersReduced && !rafId) {
+        rafId = window.requestAnimationFrame(render);
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    document.addEventListener('visibilitychange', handleVisibility);
     render();
 
     return () => {
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [dark, accentRgb]);

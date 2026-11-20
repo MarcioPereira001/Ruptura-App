@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -35,7 +35,7 @@ import type {
   UserFeedbackItem,
   ValidatedReleaseInfo,
 } from '../types/miracle';
-import { adminFetch, getStoredAdminToken, setStoredAdminToken } from '../lib/api';
+import { ApiError, adminFetch, getStoredAdminToken, setStoredAdminToken } from '../lib/api';
 import { Avatar2D3D } from './Avatar2D3D';
 
 interface OverviewResponse {
@@ -101,40 +101,66 @@ export const AdminPortalView: React.FC = () => {
   const [adminNoteDrafts, setAdminNoteDrafts] = useState<Record<string, string>>({});
   const [updatingFeedbackId, setUpdatingFeedbackId] = useState<string | null>(null);
 
-  const showNotice = (type: 'ok' | 'err', text: string) => {
+  const noticeTimerRef = useRef<number | null>(null);
+  const releaseInitializedRef = useRef(false);
+  const inspectRequestIdRef = useRef(0);
+  const overviewInflightRef = useRef(false);
+  const logFilterRef = useRef({ level: logLevelFilter, search: logSearch });
+  logFilterRef.current = { level: logLevelFilter, search: logSearch };
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showNotice = useCallback((type: 'ok' | 'err', text: string) => {
     setStatusBanner({ type, text });
-    window.setTimeout(() => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
       setStatusBanner((prev) => (prev?.text === text ? null : prev));
     }, 5000);
-  };
+  }, []);
 
   const fetchOverview = useCallback(
     async (silent = false) => {
-      if (!getStoredAdminToken()) return;
+      if (!getStoredAdminToken() || overviewInflightRef.current) return;
+      overviewInflightRef.current = true;
       if (!silent) setLoadingOverview(true);
       try {
+        const { level, search } = logFilterRef.current;
         const data = await adminFetch<OverviewResponse>(
-          `/api/admin/overview?level=${encodeURIComponent(logLevelFilter)}&search=${encodeURIComponent(logSearch)}`
+          `/api/admin/overview?level=${encodeURIComponent(level)}&search=${encodeURIComponent(search)}`
         );
         setOverview(data);
-        if (!releaseVersion && data.metrics.validatedRelease?.versionTag) {
+        if (!releaseInitializedRef.current && data.metrics.validatedRelease?.versionTag) {
+          releaseInitializedRef.current = true;
           setReleaseVersion(data.metrics.validatedRelease.versionTag);
         }
       } catch (err) {
-        if (err instanceof Error && (err.message.includes('401') || err.message.includes('não autorizado'))) {
+        const isUnauth =
+          (err instanceof ApiError && err.status === 401) ||
+          (err instanceof Error && err.message.includes('não autorizado'));
+        if (isUnauth) {
           setStoredAdminToken(null);
           setAdminToken(null);
         } else if (!silent) {
           showNotice('err', err instanceof Error ? err.message : 'Falha ao carregar painel administrativo.');
         }
       } finally {
+        overviewInflightRef.current = false;
         if (!silent) setLoadingOverview(false);
       }
     },
-    [logLevelFilter, logSearch, releaseVersion]
+    [showNotice]
   );
 
-  // Check session on mount
+  // Check session ONCE on mount
   useEffect(() => {
     const token = getStoredAdminToken();
     if (!token) return;
@@ -154,11 +180,22 @@ export const AdminPortalView: React.FC = () => {
       });
   }, [fetchOverview]);
 
-  // Auto-refresh interval
+  // Debounced refresh when log filter or search changes
+  useEffect(() => {
+    if (!adminToken) return;
+    const debounce = window.setTimeout(() => {
+      void fetchOverview(true);
+    }, 320);
+    return () => window.clearTimeout(debounce);
+  }, [adminToken, logLevelFilter, logSearch, fetchOverview]);
+
+  // Auto-refresh interval (paused when tab is hidden)
   useEffect(() => {
     if (!adminToken || !autoRefresh) return;
     const timer = window.setInterval(() => {
-      void fetchOverview(true);
+      if (!document.hidden) {
+        void fetchOverview(true);
+      }
     }, 6000);
     return () => window.clearInterval(timer);
   }, [adminToken, autoRefresh, fetchOverview]);
@@ -198,25 +235,35 @@ export const AdminPortalView: React.FC = () => {
     }
     setStoredAdminToken(null);
     setAdminToken(null);
+    setAdminEmail('');
     setOverview(null);
+    setSelectedUserId(null);
     setSelectedUserDetail(null);
+    setAdminNoteDrafts({});
+    setReleaseVersion('');
+    releaseInitializedRef.current = false;
   };
 
   const inspectUser = async (userId: string) => {
+    const reqId = ++inspectRequestIdRef.current;
     setSelectedUserId(userId);
     setLoadingUserDetail(true);
     try {
       const res = await adminFetch<{ detail: AdminUserFullDetail }>(
         `/api/admin/users/${encodeURIComponent(userId)}/full`
       );
+      if (inspectRequestIdRef.current !== reqId) return;
       setSelectedUserDetail(res.detail);
       setEditFullName(res.detail.user.fullName);
       setEditEmail(res.detail.user.email);
       setEditPassword('');
     } catch (err) {
+      if (inspectRequestIdRef.current !== reqId) return;
       showNotice('err', err instanceof Error ? err.message : 'Erro ao inspecionar usuário.');
     } finally {
-      setLoadingUserDetail(false);
+      if (inspectRequestIdRef.current === reqId) {
+        setLoadingUserDetail(false);
+      }
     }
   };
 
@@ -744,7 +791,7 @@ export const AdminPortalView: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {(['TODOS', 'ERROR', 'WARN', 'ADMIN', 'AUTH', 'DEPLOY', 'INFO'] as const).map((lvl) => (
+                  {(['TODOS', 'ERROR', 'WARN', 'ADMIN', 'AUTH', 'SYNC', 'DEPLOY', 'INFO'] as const).map((lvl) => (
                     <button
                       key={lvl}
                       type="button"
@@ -986,10 +1033,11 @@ export const AdminPortalView: React.FC = () => {
                           Nova Senha (em branco = manter)
                         </label>
                         <input
-                          type="text"
+                          type="password"
+                          autoComplete="new-password"
                           value={editPassword}
                           onChange={(e) => setEditPassword(e.target.value)}
-                          placeholder="Nova senha (mín. 6 caracteres)"
+                          placeholder="Nova senha forte (mín. 8 caracteres)"
                           className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
                         />
                       </div>

@@ -167,9 +167,35 @@ function splitCsvLine(line: string, delimiter: ',' | ';'): string[] {
   return cells;
 }
 
+function splitCsvRecords(csvContent: string): string[] {
+  const records: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < csvContent.length; i++) {
+    const ch = csvContent[i];
+    if (ch === '"') {
+      if (inQuotes && csvContent[i + 1] === '"') {
+        cur += '""';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+        cur += ch;
+      }
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && csvContent[i + 1] === '\n') i += 1;
+      if (cur.trim().length > 0) records.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim().length > 0) records.push(cur);
+  return records;
+}
+
 export function parseCsvContacts(csvContent: string): ContactInputItem[] {
   if (!csvContent) return [];
-  const lines = csvContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const lines = splitCsvRecords(csvContent);
   if (lines.length === 0) return [];
 
   const firstLine = lines[0];

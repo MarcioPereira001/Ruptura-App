@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, CheckCircle2, Edit3, Plus, Share2, Sparkles, Target, Trash2 } from 'lucide-react';
+import { Check, CheckCircle2, Edit3, Plus, Share2, Sparkles, Target, Trash2, X } from 'lucide-react';
 import type {
   AffirmationItem,
   FieeDimension,
@@ -75,7 +75,8 @@ export function TasksGoalsManager({
     }
   }
 
-  // Task Form State
+  // Task Form State (collapsed behind button by default)
+  const [showTaskForm, setShowTaskForm] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
@@ -93,7 +94,8 @@ export function TasksGoalsManager({
   const [subtasksText, setSubtasksText] = useState('');
   const [savingTask, setSavingTask] = useState(false);
 
-  // Goal Form State
+  // Goal Form State (collapsed behind button by default)
+  const [showGoalForm, setShowGoalForm] = useState(false);
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
   const [goalTitle, setGoalTitle] = useState('');
   const [goalArea, setGoalArea] = useState<LifeArea>('CARREIRA');
@@ -110,7 +112,8 @@ export function TasksGoalsManager({
   const [goalProgress, setGoalProgress] = useState(20);
   const [savingGoal, setSavingGoal] = useState(false);
 
-  // Affirmation 5-step Form State
+  // Affirmation 5-step Form State (collapsed behind button by default)
+  const [showAffForm, setShowAffForm] = useState(false);
   const [editingAffId, setEditingAffId] = useState<string | null>(null);
   const [affArea, setAffArea] = useState<LifeArea>('MENTALIDADE');
   const [whatIWant, setWhatIWant] = useState('');
@@ -121,6 +124,7 @@ export function TasksGoalsManager({
   const [savingAff, setSavingAff] = useState(false);
 
   function resetTaskForm() {
+    setShowTaskForm(false);
     setEditingTaskId(null);
     setTaskTitle('');
     setTaskDesc('');
@@ -155,6 +159,8 @@ export function TasksGoalsManager({
     setDaysOfWeek(task.daysOfWeek);
     setSubtasksText(task.subtasks.map((s) => s.label).join('\n'));
     setSubTab('tasks');
+    setShowTaskForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleTaskSubmit(e: FormEvent) {
@@ -167,22 +173,26 @@ export function TasksGoalsManager({
         (existingTask?.subtasks || []).map((s) => [s.label.trim().toLowerCase(), s])
       );
 
+      const usedSubIds = new Set<string>();
       const subtasks: SubtaskItem[] = subtasksText
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
         .map((label, idx) => {
           const prev = existingSubsByLabel.get(label.toLowerCase());
+          const candidateId = prev?.id && !usedSubIds.has(prev.id) ? prev.id : `sub-${Date.now()}-${idx}`;
+          usedSubIds.add(candidateId);
           return {
-            id: prev?.id || `sub-${Date.now()}-${idx}`,
+            id: candidateId,
             label,
             done: prev?.done ?? false,
           };
         });
 
+      const safeDays = daysOfWeek.length > 0 ? daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
       const payload: Partial<MorningTask> = {
-        title: taskTitle.trim(),
-        description: taskDesc.trim(),
+        title: taskTitle.trim().slice(0, 140),
+        description: taskDesc.trim().slice(0, 1000),
         saverType,
         fiee,
         lifeArea,
@@ -191,9 +201,9 @@ export function TasksGoalsManager({
         sixMinDurationSeconds,
         scheduledTime,
         priority,
-        targetMetricLabel: targetMetricLabel.trim() || 'minutos',
+        targetMetricLabel: (targetMetricLabel.trim() || 'minutos').slice(0, 40),
         targetMetricValue,
-        daysOfWeek,
+        daysOfWeek: safeDays,
         subtasks,
       };
       if (editingTaskId) {
@@ -202,12 +212,15 @@ export function TasksGoalsManager({
         await onCreateTask(payload);
       }
       resetTaskForm();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Erro ao salvar tarefa matinal.');
     } finally {
       setSavingTask(false);
     }
   }
 
   function resetGoalForm() {
+    setShowGoalForm(false);
     setEditingGoalId(null);
     setGoalTitle('');
     setGoalArea('CARREIRA');
@@ -216,6 +229,9 @@ export function TasksGoalsManager({
     setGoalIdentity('');
     setGoalAction('');
     setGoalFreq('Diário · Antes das 08:00');
+    const dt = new Date();
+    dt.setDate(dt.getDate() + 30);
+    setGoalDate(dt.toISOString().slice(0, 10));
     setGoalProgress(20);
   }
 
@@ -230,6 +246,8 @@ export function TasksGoalsManager({
     setGoalFreq(goal.frequencyLabel);
     setGoalDate(goal.targetDate);
     setGoalProgress(goal.progressPct);
+    setShowGoalForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleGoalSubmit(e: FormEvent) {
@@ -261,6 +279,7 @@ export function TasksGoalsManager({
   }
 
   function resetAffForm() {
+    setShowAffForm(false);
     setEditingAffId(null);
     setAffArea('MENTALIDADE');
     setWhatIWant('');
@@ -278,6 +297,8 @@ export function TasksGoalsManager({
     setWhoICommitToBe(aff.whoICommitToBe);
     setWhatICommitToDo(aff.whatICommitToDo);
     setInspiringQuote(aff.inspiringQuote);
+    setShowAffForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleAffirmationSubmit(e: FormEvent) {
@@ -347,23 +368,24 @@ export function TasksGoalsManager({
       </div>
 
       {subTab === 'tasks' && (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
-          {/* Task Config Form */}
-          <form onSubmit={handleTaskSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-5">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-semibold">
-                {editingTaskId ? 'Editar Tarefa Matinal' : 'Nova Tarefa / Hábito Matinal'}
-              </h2>
-              {editingTaskId && (
+        <div className="space-y-4 sm:space-y-6">
+          {/* Task Config Form (only rendered when creating or editing) */}
+          {showTaskForm && (
+            <form onSubmit={handleTaskSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-semibold">
+                  {editingTaskId ? 'Editar Tarefa Matinal' : 'Nova Tarefa / Hábito Matinal'}
+                </h2>
                 <button
                   type="button"
                   onClick={resetTaskForm}
-                  className="text-xs font-semibold text-accent hover:underline"
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:bg-white/5 hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  Cancelar edição
+                  <X className="h-3.5 w-3.5" />
+                  Fechar
                 </button>
-              )}
-            </div>
+              </div>
 
             <div>
               <label htmlFor="task-title" className="mb-1 block text-xs font-medium opacity-80">
@@ -618,10 +640,26 @@ export function TasksGoalsManager({
               {savingTask ? 'Salvando...' : editingTaskId ? 'Salvar Alterações da Tarefa' : 'Adicionar Tarefa à Rotina'}
             </button>
           </form>
+          )}
 
           {/* Existing Tasks List */}
-          <div className="surface-card min-w-0 space-y-3 rounded-3xl p-4 sm:p-6 xl:col-span-7">
-            <h2 className="font-display text-lg font-semibold">Estrutura Atual da Rotina</h2>
+          <div className="surface-card min-w-0 space-y-3 rounded-3xl p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-semibold">Estrutura Atual da Rotina</h2>
+              {!showTaskForm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetTaskForm();
+                    setShowTaskForm(true);
+                  }}
+                  className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95"
+                >
+                  <Plus className="h-4 w-4" />
+                  Nova Tarefa / Hábito
+                </button>
+              )}
+            </div>
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             <div className="space-y-3">
               {tasks.map((task) => {
@@ -672,7 +710,11 @@ export function TasksGoalsManager({
                         {!task.isDefaultBookTask && (
                           <button
                             type="button"
-                            onClick={() => onDeleteTask(task.id)}
+                            onClick={() => {
+                              if (!window.confirm(`Excluir permanentemente a tarefa "${task.title}"?`)) return;
+                              if (editingTaskId === task.id) resetTaskForm();
+                              void onDeleteTask(task.id).catch(() => {});
+                            }}
                             aria-label={`Excluir tarefa ${task.title}`}
                             className="rounded-lg border p-1.5 text-red-400 transition hover:bg-red-500/10"
                             style={{ borderColor: 'var(--border-subtle)' }}
@@ -716,18 +758,23 @@ export function TasksGoalsManager({
       )}
 
       {subTab === 'goals' && (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
-          <form onSubmit={handleGoalSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-5">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-semibold">
-                {editingGoalId ? 'Editar Meta de Ápice' : 'Nova Meta de Ápice'}
-              </h2>
-              {editingGoalId && (
-                <button type="button" onClick={resetGoalForm} className="text-xs font-semibold text-accent">
-                  Cancelar
+        <div className="space-y-4 sm:space-y-6">
+          {showGoalForm && (
+            <form onSubmit={handleGoalSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-semibold">
+                  {editingGoalId ? 'Editar Meta de Ápice' : 'Nova Meta de Ápice'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={resetGoalForm}
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:bg-white/5 hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Fechar
                 </button>
-              )}
-            </div>
+              </div>
 
             <div>
               <label htmlFor="goal-title" className="mb-1 block text-xs font-medium opacity-80">
@@ -880,9 +927,25 @@ export function TasksGoalsManager({
               {savingGoal ? 'Salvando...' : editingGoalId ? 'Atualizar Meta de Ápice' : 'Criar Meta de Ápice'}
             </button>
           </form>
+          )}
 
-          <div className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-7">
-            <h2 className="font-display text-lg font-semibold">Suas Metas de Ápice</h2>
+          <div className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-semibold">Suas Metas de Ápice</h2>
+              {!showGoalForm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetGoalForm();
+                    setShowGoalForm(true);
+                  }}
+                  className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95"
+                >
+                  <Plus className="h-4 w-4" />
+                  Nova Meta de Ápice
+                </button>
+              )}
+            </div>
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             {goals.map((g) => {
               const shareGoal = shareableAchievements.find((a) => a.goalId === g.id);
@@ -911,7 +974,11 @@ export function TasksGoalsManager({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onDeleteGoal(g.id)}
+                        onClick={() => {
+                          if (!window.confirm(`Excluir permanentemente a meta "${g.title}"?`)) return;
+                          if (editingGoalId === g.id) resetGoalForm();
+                          void onDeleteGoal(g.id).catch(() => {});
+                        }}
                         aria-label={`Excluir meta ${g.title}`}
                         className="rounded-lg border p-1.5 text-red-400 hover:bg-red-500/10"
                         style={{ borderColor: 'var(--border-subtle)' }}
@@ -976,9 +1043,23 @@ export function TasksGoalsManager({
       )}
 
       {subTab === 'affirmations' && (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
-          <form onSubmit={handleAffirmationSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-5">
-            <h2 className="font-display text-lg font-semibold">Construtor de Afirmação (5 Passos)</h2>
+        <div className="space-y-4 sm:space-y-6">
+          {showAffForm && (
+            <form onSubmit={handleAffirmationSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-semibold">
+                  {editingAffId ? 'Editar Afirmação (5 Passos)' : 'Nova Afirmação Estruturada (5 Passos)'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={resetAffForm}
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:bg-white/5 hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Fechar
+                </button>
+              </div>
             <p className="text-xs opacity-75">
               Afirmações orientadas à ação e identidade alinham seu foco mental aos seus compromissos reais.
             </p>
@@ -1103,9 +1184,25 @@ export function TasksGoalsManager({
               )}
             </div>
           </form>
+          )}
 
-          <div className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-7">
-            <h2 className="font-display text-lg font-semibold">Biblioteca Pessoal de Afirmações</h2>
+          <div className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-semibold">Biblioteca Pessoal de Afirmações</h2>
+              {!showAffForm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetAffForm();
+                    setShowAffForm(true);
+                  }}
+                  className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95"
+                >
+                  <Plus className="h-4 w-4" />
+                  Nova Afirmação
+                </button>
+              )}
+            </div>
             {affirmations.map((a) => (
               <div
                 key={a.id}
@@ -1130,7 +1227,11 @@ export function TasksGoalsManager({
                     )}
                     <button
                       type="button"
-                      onClick={() => onDeleteAffirmation(a.id)}
+                      onClick={() => {
+                        if (!window.confirm('Excluir permanentemente esta afirmação?')) return;
+                        if (editingAffId === a.id) resetAffForm();
+                        void onDeleteAffirmation(a.id).catch(() => {});
+                      }}
                       aria-label="Excluir afirmação"
                       className="rounded-lg border p-1.5 text-red-400 hover:bg-red-500/10"
                       style={{ borderColor: 'var(--border-subtle)' }}

@@ -12,13 +12,43 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 function sameServerKey(existingKey: ArrayBuffer | null | undefined, expected: Uint8Array): boolean {
-  if (!existingKey) return true;
+  if (!existingKey) return false;
   const view = new Uint8Array(existingKey);
   if (view.byteLength !== expected.byteLength) return false;
   for (let i = 0; i < view.byteLength; i++) {
     if (view[i] !== expected[i]) return false;
   }
   return true;
+}
+
+function isIosNonStandaloneBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = (window.navigator.userAgent || '').toLowerCase();
+  const isIos =
+    /iphone|ipad|ipod/.test(ua) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+  return !isStandalone;
+}
+
+async function getReadyServiceWorkerWithTimeout(timeoutMs = 6000): Promise<ServiceWorkerRegistration> {
+  return new Promise<ServiceWorkerRegistration>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('Service Worker indisponível ou demorou para responder. Recarregue o app e tente novamente.'));
+    }, timeoutMs);
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        window.clearTimeout(timer);
+        resolve(reg);
+      })
+      .catch((err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+  });
 }
 
 export function isWebPushSupported(): boolean {
@@ -94,8 +124,9 @@ async function ensureAndRegisterSubscription(): Promise<{
   }
 
   const expectedKey = urlBase64ToUint8Array(vapidRes.publicKey);
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await getReadyServiceWorkerWithTimeout(6000);
   let sub = await reg.pushManager.getSubscription();
+  let newlyCreated = false;
 
   if (sub && !sameServerKey(sub.options?.applicationServerKey, expectedKey)) {
     await sub.unsubscribe().catch(() => {});
@@ -108,6 +139,7 @@ async function ensureAndRegisterSubscription(): Promise<{
         userVisibleOnly: true,
         applicationServerKey: expectedKey as BufferSource,
       });
+      newlyCreated = true;
     } catch {
       const stale = await reg.pushManager.getSubscription();
       if (stale) {
@@ -117,6 +149,7 @@ async function ensureAndRegisterSubscription(): Promise<{
         userVisibleOnly: true,
         applicationServerKey: expectedKey as BufferSource,
       });
+      newlyCreated = true;
     }
   }
 
@@ -125,6 +158,9 @@ async function ensureAndRegisterSubscription(): Promise<{
   const p256dh = json.keys?.p256dh;
   const auth = json.keys?.auth;
   if (!endpoint || !p256dh || !auth) {
+    if (newlyCreated) {
+      await sub.unsubscribe().catch(() => {});
+    }
     return {
       ok: false,
       permission: Notification.permission,
@@ -132,14 +168,21 @@ async function ensureAndRegisterSubscription(): Promise<{
     };
   }
 
-  await apiFetch('/api/push/subscribe', {
-    method: 'POST',
-    body: JSON.stringify({
-      endpoint,
-      keys: { p256dh, auth },
-      timezoneOffsetMinutes: new Date().getTimezoneOffset(),
-    }),
-  });
+  try {
+    await apiFetch('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        endpoint,
+        keys: { p256dh, auth },
+        timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+      }),
+    });
+  } catch (err) {
+    if (newlyCreated) {
+      await sub.unsubscribe().catch(() => {});
+    }
+    throw err;
+  }
 
   return {
     ok: true,
@@ -148,11 +191,22 @@ async function ensureAndRegisterSubscription(): Promise<{
   };
 }
 
+let lastPushSyncAt = 0;
+
 export async function subscribeToWebPush(): Promise<{
   ok: boolean;
   permission: NotificationPermission;
   message: string;
 }> {
+  if (isIosNonStandaloneBrowser()) {
+    return {
+      ok: false,
+      permission: 'default',
+      message:
+        'No iPhone/iPad, adicione o Ruptura à Tela de Início (Compartilhar → Adicionar à Tela de Início) e abra pelo ícone para ativar notificações Push.',
+    };
+  }
+
   if (!isWebPushSupported()) {
     return {
       ok: false,
@@ -161,26 +215,45 @@ export async function subscribeToWebPush(): Promise<{
     };
   }
 
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') {
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      return {
+        ok: false,
+        permission,
+        message:
+          permission === 'denied'
+            ? 'Permissão de notificação bloqueada nas configurações do navegador.'
+            : 'Permissão de notificação não concedida.',
+      };
+    }
+
+    const result = await ensureAndRegisterSubscription();
+    if (result.ok) {
+      lastPushSyncAt = Date.now();
+    }
+    return result;
+  } catch (err) {
     return {
       ok: false,
-      permission,
+      permission: typeof Notification !== 'undefined' ? Notification.permission : 'default',
       message:
-        permission === 'denied'
-          ? 'Permissão de notificação bloqueada nas configurações do navegador.'
-          : 'Permissão de notificação não concedida.',
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível ativar as notificações Push neste momento.',
     };
   }
-
-  return ensureAndRegisterSubscription();
 }
 
 export async function ensurePushSubscriptionSynced(): Promise<void> {
   if (!isWebPushSupported()) return;
   if (Notification.permission !== 'granted') return;
+  if (Date.now() - lastPushSyncAt < 5 * 60_000) return;
   try {
-    await ensureAndRegisterSubscription();
+    const res = await ensureAndRegisterSubscription();
+    if (res.ok) {
+      lastPushSyncAt = Date.now();
+    }
   } catch {
     // Non-blocking background sync
   }
@@ -188,19 +261,14 @@ export async function ensurePushSubscriptionSynced(): Promise<void> {
 
 export async function unsubscribeFromWebPush(): Promise<void> {
   const sub = await getActivePushSubscription();
-  if (sub) {
-    const endpoint = sub.endpoint;
-    await sub.unsubscribe().catch(() => {});
-    await apiFetch('/api/push/subscribe', {
-      method: 'DELETE',
-      body: JSON.stringify({ endpoint }),
-    }).catch(() => {});
-  } else {
-    await apiFetch('/api/push/subscribe', {
-      method: 'DELETE',
-      body: JSON.stringify({}),
-    }).catch(() => {});
-  }
+  if (!sub) return;
+  const endpoint = sub.endpoint;
+  await sub.unsubscribe().catch(() => {});
+  await apiFetch('/api/push/subscribe', {
+    method: 'DELETE',
+    body: JSON.stringify({ endpoint }),
+  }).catch(() => {});
+  lastPushSyncAt = 0;
 }
 
 export async function sendTestPushNotification(): Promise<{

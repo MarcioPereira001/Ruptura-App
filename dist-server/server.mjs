@@ -456,19 +456,27 @@ function buildShareableAchievements(params) {
   const refDate = params.referenceDate ?? getLocalIsoDate();
   const currentMonth = refDate.slice(0, 7);
   const lvl = computeLevelFromXp(params.user.xp);
+  const toLocalDateStr = (raw) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getLocalIsoDate(parsed);
+    }
+    return raw.slice(0, 10);
+  };
   const userMonthPosts = params.existingFeedPosts.filter(
-    (p) => p.userId === params.user.id && p.createdAt.slice(0, 7) === currentMonth
+    (p) => p.userId === params.user.id && toLocalDateStr(p.createdAt).slice(0, 7) === currentMonth
   );
   const sharedIds = new Set(userMonthPosts.map((p) => p.id));
   const sharedTitles = new Set(userMonthPosts.map((p) => p.title));
-  const isShared = (key, title) => {
+  const isShared = (key, title, matchTitle = true) => {
     const detId = deterministicAchievementUuid(params.user.id, key);
-    return sharedIds.has(detId) || sharedTitles.has(title);
+    return sharedIds.has(detId) || matchTitle && sharedTitles.has(title);
   };
   const items = [];
   for (const m of params.medals) {
     if (!m.unlockedAt) continue;
-    const achievedDate = m.unlockedAt.slice(0, 10);
+    const achievedDate = toLocalDateStr(m.unlockedAt);
     if (achievedDate.slice(0, 7) !== currentMonth) continue;
     const key = `medal:${m.code}:${currentMonth}`;
     const title = `Conquistou a medalha ${m.title}`;
@@ -544,7 +552,7 @@ function buildShareableAchievements(params) {
       badgeLabel: `Tarefa \xB7 ${dm}`,
       achievedDate: date,
       monthKey: currentMonth,
-      alreadyShared: isShared(key, title),
+      alreadyShared: isShared(key, title, false),
       taskId: task.id
     });
   }
@@ -1394,6 +1402,9 @@ function createUserStarterData(userId) {
 function seedCommunityIfEmpty() {
   const countRow = db.prepare("SELECT COUNT(*) as c FROM users").get();
   if (countRow.c > 0) return;
+  if (process.env.NODE_ENV === "production" && process.env.ENABLE_DEMO_ACCOUNT !== "true") {
+    return;
+  }
   const now = /* @__PURE__ */ new Date();
   const demoPassHash = hashPassword("ruptura123");
   const seedUsers = [
@@ -2711,6 +2722,23 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         );
       }
     }
+    if (Array.isArray(snapshot.aiCareLogs)) {
+      for (const cl of snapshot.aiCareLogs) {
+        db.prepare(`
+          INSERT OR IGNORE INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          cl.id,
+          cl.userId,
+          cl.triggerType,
+          cl.eventKey,
+          cl.title,
+          cl.body,
+          cl.source,
+          cl.createdAt
+        );
+      }
+    }
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
         if (loadedProfileIds.has(ps.userId)) {
@@ -2791,6 +2819,29 @@ function mergePublicProfileSnapshotIntoSqlite(snapshot) {
           ).run(like.postId, like.userId, like.createdAt);
         }
       }
+    }
+  });
+  tx();
+}
+function mergePagedCommunityPostsIntoSqlite(page) {
+  const tx = db.transaction(() => {
+    for (const p of page.profiles) {
+      upsertCommunityProfileRow(p);
+    }
+    for (const post of page.posts) {
+      const authorExists = db.prepare("SELECT id FROM users WHERE id = ?").get(post.userId);
+      if (!authorExists) continue;
+      db.prepare(`
+        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
+    }
+    for (const like of page.likes) {
+      const authorExists = db.prepare("SELECT id FROM users WHERE id = ?").get(like.userId);
+      if (!authorExists) continue;
+      db.prepare(
+        "INSERT OR IGNORE INTO post_likes (post_id, user_id, created_at) VALUES (?, ?, ?)"
+      ).run(like.postId, like.userId, like.createdAt);
     }
   });
   tx();
@@ -2911,18 +2962,21 @@ function getLastCareNotificationIso(userId, triggerTypes) {
   return row?.created_at ?? null;
 }
 function recordCareNotificationLog(params) {
+  const id = crypto2.randomUUID();
+  const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
     "INSERT INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).run(
-    crypto2.randomUUID(),
+    id,
     params.userId,
     params.triggerType,
     params.eventKey,
     params.title,
     params.body,
     params.source,
-    (/* @__PURE__ */ new Date()).toISOString()
+    createdAt
   );
+  return { id, createdAt };
 }
 function pruneOldCareNotificationLogs(daysToKeep = 30) {
   const cutoffIso = new Date(Date.now() - daysToKeep * 24 * 60 * 6e4).toISOString();
@@ -2960,7 +3014,7 @@ function touchUserLastActive(userId) {
       JSON.stringify(nextPrefs),
       userId
     );
-    return nowIso;
+    return { lastActiveAt: nowIso, preferences: nextPrefs };
   } catch {
     return null;
   }
@@ -3264,13 +3318,17 @@ function getAdminUserFullDetail(userId) {
   if (!ws) return null;
   const fullHistory = getUserHistoryRange(userId, "1970-01-01", "2999-12-31");
   const feedbacks = getUserFeedbacks(userId);
+  const redactedJournals = fullHistory.journals.map((j) => ({
+    ...j,
+    privateDiaryText: j.privateDiaryText ? `[Privado \xB7 ${j.privateDiaryText.length} caracteres protegidos \u2014 vis\xEDvel apenas ao usu\xE1rio]` : ""
+  }));
   return {
     user: ws.user,
     tasks: ws.tasks,
     goals: ws.goals,
     affirmations: ws.affirmations,
     logs: fullHistory.logs,
-    journals: fullHistory.journals,
+    journals: redactedJournals,
     medals: ws.medals,
     feedbacks
   };
@@ -3528,7 +3586,7 @@ async function generateAiCareNotification(ctx, trigger) {
     return `- ${l.name} (apelido: ${l.nickname || l.name}, v\xEDnculo: ${rel}${bday}${note})`;
   }).join("\n") : "Nenhum v\xEDnculo cadastrado ainda.";
   const journalSummary = ctx.recentJournals.length > 0 ? ctx.recentJournals.slice(0, 3).map(
-    (j) => `- [${j.date}] sentimento: ${j.dominantFeeling || "n\xE3o informado"}, humor: ${j.moodScore ?? "?"}/10, energia: ${j.energyScore ?? "?"}/10, gratid\xE3o: "${(j.gratitude || "").slice(0, 120)}", di\xE1rio \xEDntimo: "${(j.privateDiaryText || "").slice(0, 180)}"`
+    (j) => `- [${j.date}] sentimento: ${j.dominantFeeling || "n\xE3o informado"}, humor: ${j.moodScore ?? "?"}/10, energia: ${j.energyScore ?? "?"}/10, gratid\xE3o: "${(j.gratitude || "").slice(0, 120)}"`
   ).join("\n") : "Sem entradas recentes no di\xE1rio.";
   const locationStr = [ctx.careProfile.city, ctx.careProfile.region, ctx.careProfile.country].filter(Boolean).join(", ");
   const systemInstruction = `Voc\xEA \xE9 o motor silencioso de cuidado emocional do aplicativo Ruptura, criado para apoiar pessoas que podem estar enfrentando depress\xE3o, des\xE2nimo ou dificuldade de manter a rotina.
@@ -3908,11 +3966,12 @@ async function fetchCommunitySnapshotFromSupabase() {
       { data: challengePartRows },
       { data: feedbackRows },
       { data: activeReleaseRow },
-      { data: systemLogRows }
+      { data: systemLogRows },
+      { data: aiCareLogRows }
     ] = await Promise.all([
       admin.from("profiles").select(
         "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
-      ).order("xp", { ascending: false }).limit(60),
+      ).order("xp", { ascending: false }).limit(500),
       admin.from("accountability_groups").select("id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code"),
       admin.from("group_members").select("group_id, user_id, joined_at"),
       admin.from("group_messages").select("id, group_id, user_id, message_type, content, created_at").order("created_at", { ascending: false }).limit(300),
@@ -3923,7 +3982,8 @@ async function fetchCommunitySnapshotFromSupabase() {
       admin.from("challenge_participants").select("*"),
       admin.from("user_feedbacks").select("*").order("created_at", { ascending: false }).limit(200),
       admin.from("app_releases").select("*").eq("is_active", true).order("validated_at", { ascending: false }).limit(1).maybeSingle(),
-      admin.from("system_logs").select("*").order("created_at", { ascending: false }).limit(150)
+      admin.from("system_logs").select("*").order("created_at", { ascending: false }).limit(150),
+      admin.from("ai_care_log").select("*").gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 6e4).toISOString()).order("created_at", { ascending: false }).limit(400)
     ]);
     if (profErr || grpErr || postErr) {
       console.error(
@@ -4086,6 +4146,16 @@ async function fetchCommunitySnapshotFromSupabase() {
         message: String(sl.message || ""),
         meta: sl.meta || {},
         createdAt: String(sl.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      aiCareLogs: (aiCareLogRows || []).map((cl) => ({
+        id: String(cl.id),
+        userId: String(cl.user_id),
+        triggerType: String(cl.trigger_type || "spontaneous_care"),
+        eventKey: String(cl.event_key || ""),
+        title: String(cl.title || ""),
+        body: String(cl.body || ""),
+        source: String(cl.source || "fallback"),
+        createdAt: String(cl.created_at || (/* @__PURE__ */ new Date()).toISOString())
       })),
       fetchedFullPostList: (postRows || []).length < 50
     };
@@ -4376,6 +4446,75 @@ async function syncStarterDataToSupabase(params) {
     scheduleRetry(`starter:${params.userId}`, runOnce, 0);
   }
 }
+async function fetchMoreCommunityPostsFromSupabase(beforeIso, limit = 20) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !beforeIso) return null;
+  try {
+    const safeLimit = Math.min(50, Math.max(1, limit));
+    const { data: postRows, error } = await admin.from("community_posts").select("id, user_id, post_type, title, message, badge_label, created_at").lt("created_at", beforeIso).order("created_at", { ascending: false }).limit(safeLimit);
+    if (error || !postRows || postRows.length === 0) {
+      return { posts: [], likes: [], profiles: [] };
+    }
+    const postIds = postRows.map((p) => String(p.id));
+    const authorIds = Array.from(new Set(postRows.map((p) => String(p.user_id)).filter(isValidUuid)));
+    const [{ data: likeRows }, { data: profileRows }] = await Promise.all([
+      admin.from("post_likes").select("post_id, user_id, created_at").in("post_id", postIds),
+      authorIds.length > 0 ? admin.from("profiles").select(
+        "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
+      ).in("id", authorIds) : Promise.resolve({ data: [] })
+    ]);
+    return {
+      posts: postRows.map((p) => ({
+        id: String(p.id),
+        userId: String(p.user_id),
+        postType: p.post_type,
+        title: String(p.title),
+        message: String(p.message),
+        badgeLabel: String(p.badge_label),
+        createdAt: String(p.created_at)
+      })),
+      likes: (likeRows || []).map((l) => ({
+        postId: String(l.post_id),
+        userId: String(l.user_id),
+        createdAt: String(l.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      profiles: (profileRows || []).map((p) => ({
+        id: String(p.id),
+        username: String(p.username),
+        email: String(p.email || `${String(p.id)}@supabase.local`),
+        fullName: String(p.full_name),
+        bio: String(p.bio ?? ""),
+        xp: Number(p.xp ?? 0),
+        streak: Number(p.streak ?? 0),
+        bestStreak: Number(p.best_streak ?? 0),
+        totalCompletedDays: Number(p.total_completed_days ?? 0),
+        totalPagesRead: Number(p.total_pages_read ?? 0),
+        totalJournalEntries: Number(p.total_journal_entries ?? 0),
+        avatar: { ...DEFAULT_AVATAR, ...p.avatar_config || {} },
+        preferences: {
+          ...DEFAULT_PREFERENCES,
+          ...p.preferences || {}
+        },
+        createdAt: String(p.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      }))
+    };
+  } catch (err) {
+    console.error("[SupabaseSync] Erro ao paginar posts antigos:", err);
+    return null;
+  }
+}
+async function deactivateOtherReleasesInSupabase(activeVersionTag) {
+  const admin = getSupabaseAdmin();
+  if (!admin) return;
+  try {
+    const { error } = await admin.from("app_releases").update({ is_active: false }).neq("version_tag", activeVersionTag).eq("is_active", true);
+    if (error) {
+      console.error("[SupabaseSync] Erro ao desativar releases anteriores:", error.message);
+    }
+  } catch (err) {
+    console.error("[SupabaseSync] Exce\xE7\xE3o ao desativar releases anteriores:", err);
+  }
+}
 function subscribeToSupabaseCommunityRealtime(onChange) {
   const admin = getSupabaseAdmin();
   if (!admin) return () => {
@@ -4399,30 +4538,62 @@ function subscribeToSupabaseCommunityRealtime(onChange) {
     "user_feedbacks",
     "app_releases"
   ];
-  const channel = admin.channel("ruptura-server-realtime-bridge");
-  for (const table of tables) {
-    channel.on(
-      "postgres_changes",
-      { event: "*", schema: "public", table },
-      (payload) => {
-        onChange({
-          table,
-          eventType: payload.eventType,
-          newRow: payload.new || null,
-          oldRow: payload.old || null
-        });
-      }
-    );
-  }
-  channel.subscribe((status, err) => {
-    if (status === "SUBSCRIBED") {
-      console.log("[SupabaseRealtime] Ponte servidor inscrita em tabelas comunit\xE1rias e privadas.");
-    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-      console.error("[SupabaseRealtime] Erro/timeout na ponte servidor:", status, err?.message);
+  let activeChannel = null;
+  let reconnectTimer = null;
+  let stopped = false;
+  let reconnectAttempt = 0;
+  const connect = () => {
+    if (stopped) return;
+    if (activeChannel) {
+      void admin.removeChannel(activeChannel);
+      activeChannel = null;
     }
-  });
+    const channel = admin.channel(`ruptura-server-realtime-bridge-${Date.now()}`);
+    activeChannel = channel;
+    for (const table of tables) {
+      channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table },
+        (payload) => {
+          onChange({
+            table,
+            eventType: payload.eventType,
+            newRow: payload.new || null,
+            oldRow: payload.old || null
+          });
+        }
+      );
+    }
+    channel.subscribe((status, err) => {
+      if (stopped) return;
+      if (status === "SUBSCRIBED") {
+        reconnectAttempt = 0;
+        console.log("[SupabaseRealtime] Ponte servidor inscrita em tabelas comunit\xE1rias e privadas.");
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        console.error("[SupabaseRealtime] Queda na ponte servidor, agendando reconex\xE3o:", status, err?.message);
+        if (!reconnectTimer) {
+          const delayMs = computeRetryDelayMs(reconnectAttempt, 3e3, 3e4);
+          reconnectAttempt += 1;
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, delayMs);
+          reconnectTimer.unref?.();
+        }
+      }
+    });
+  };
+  connect();
   return () => {
-    void admin.removeChannel(channel);
+    stopped = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (activeChannel) {
+      void admin.removeChannel(activeChannel);
+      activeChannel = null;
+    }
   };
 }
 async function deleteAuthUserFromSupabase(uid) {
@@ -4500,6 +4671,106 @@ async function fetchProfilesByEmailsFromSupabase(emails, excludeUserId) {
 }
 
 // src/utils/avatarCatalog.ts
+var FACE_SHAPE_OPTIONS = [
+  { id: "round", label: "Redondinho Fofo" },
+  { id: "chubby", label: "Bochechudo Kawaii" },
+  { id: "oval", label: "Oval Suave" },
+  { id: "heart", label: "Cora\xE7\xE3o Delicado" },
+  { id: "square", label: "Marcado Jovem" },
+  { id: "diamond", label: "Diamante Fino" }
+];
+var EYE_STYLE_OPTIONS = [
+  { id: "sparkle", label: "Brilhantes" },
+  { id: "happy", label: "Sorridentes ^_^" },
+  { id: "calm", label: "Serenos" },
+  { id: "cat", label: "Gatinho Charmoso" },
+  { id: "wink", label: "Piscadinha" },
+  { id: "sleepy", label: "Sonolento Fofo" },
+  { id: "starry", label: "Estrelinhas" },
+  { id: "almond", label: "Amendoados" }
+];
+var EYEBROW_STYLE_OPTIONS = [
+  { id: "soft", label: "Suaves" },
+  { id: "arched", label: "Arqueadas" },
+  { id: "thick", label: "Cheias" },
+  { id: "straight", label: "Retas Modernas" },
+  { id: "cheerful", label: "Alegres" },
+  { id: "determined", label: "Determinadas" }
+];
+var NOSE_STYLE_OPTIONS = [
+  { id: "button", label: "Bot\xE3ozinho" },
+  { id: "round", label: "Arredondado" },
+  { id: "upturned", label: "Arrebitado" },
+  { id: "pointed", label: "Delicado" },
+  { id: "wide", label: "Larguinho" },
+  { id: "minimal", label: "Pontinho Minimal" }
+];
+var EAR_STYLE_OPTIONS = [
+  { id: "round", label: "Redondinha" },
+  { id: "small", label: "Pequena" },
+  { id: "wide", label: "Aberta Fofa" },
+  { id: "pointed", label: "Pontudinha" },
+  { id: "elf", label: "Elfo Fantasia" },
+  { id: "pierced", label: "Com Piercing" }
+];
+var MOUTH_STYLE_OPTIONS = [
+  { id: "smile", label: "Sorriso Doce" },
+  { id: "big_grin", label: "Sorridente Aberto" },
+  { id: "cat_smile", label: "Boquinha :3" },
+  { id: "gentle", label: "Leve Sereno" },
+  { id: "open_happy", label: "Alegre D" },
+  { id: "smirk", label: "Confiante" },
+  { id: "pout", label: "Biquinho Fofo" },
+  { id: "kiss", label: "Beijinho" }
+];
+var EXPRESSION_LINE_OPTIONS = [
+  { id: "blush", label: "Bochechas Rosadas" },
+  { id: "freckles", label: "Sardinhas" },
+  { id: "rosy_freckles", label: "Sardas + Rubor" },
+  { id: "dimples", label: "Covinhas" },
+  { id: "laugh_lines", label: "Linhas de Sorriso" },
+  { id: "anime_shine", label: "Brilho Kawaii" },
+  { id: "mole", label: "Pinta Charmosa" },
+  { id: "none", label: "Pele Lisa" }
+];
+var SHOE_STYLE_OPTIONS = [
+  { id: "sneakers", label: "T\xEAnis Chunky" },
+  { id: "high_tops", label: "Cano Alto" },
+  { id: "boots", label: "Botinha Fofa" },
+  { id: "loafers", label: "Mocassim" },
+  { id: "mary_jane", label: "Sapatilha Fofa" },
+  { id: "sandals", label: "Sand\xE1lia Leve" },
+  { id: "barefoot", label: "P\xE9s Descal\xE7os" }
+];
+var ACCESSORY_OPTIONS = [
+  { id: "none", label: "Nenhum", genderHint: "unisex" },
+  { id: "glasses", label: "\xD3culos Retangular", genderHint: "unisex" },
+  { id: "round_glasses", label: "\xD3culos Redondo", genderHint: "unisex" },
+  { id: "sunglasses", label: "\xD3culos de Sol", genderHint: "unisex" },
+  { id: "headphones", label: "Headphone Foco", genderHint: "unisex" },
+  { id: "headband", label: "Faixa Esportiva", genderHint: "unisex" },
+  { id: "cap", label: "Bon\xE9 Urbano", genderHint: "male" },
+  { id: "beanie", label: "Gorro Quentinho", genderHint: "unisex" },
+  { id: "bow", label: "La\xE7o Grande", genderHint: "female" },
+  { id: "flower", label: "Flor Delicada", genderHint: "female" },
+  { id: "crown", label: "Coroa de \xC1pice", genderHint: "unisex" },
+  { id: "cat_ears", label: "Tiara Gatinho", genderHint: "female" },
+  { id: "earrings", label: "Brincos Brilho", genderHint: "female" },
+  { id: "scarf", label: "Cachecol Fofo", genderHint: "unisex" },
+  { id: "watch", label: "Rel\xF3gio Smart", genderHint: "male" }
+];
+var SECONDARY_ACCESSORY_OPTIONS = [
+  { id: "none", label: "Nenhum" },
+  { id: "earrings", label: "Brincos" },
+  { id: "watch", label: "Rel\xF3gio" },
+  { id: "scarf", label: "Cachecol" },
+  { id: "bow", label: "La\xE7o" },
+  { id: "flower", label: "Flor" },
+  { id: "glasses", label: "\xD3culos" },
+  { id: "round_glasses", label: "Redondo" },
+  { id: "sunglasses", label: "Sol" },
+  { id: "headphones", label: "Fones" }
+];
 function clampAvatarScale(scale) {
   if (typeof scale !== "number" || Number.isNaN(scale)) return 1;
   return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
@@ -4510,26 +4781,40 @@ function mapExpressionToMouth(expr) {
   if (expr === "focused") return "gentle";
   return "smile";
 }
+var HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+function validHex(val, fallback) {
+  return typeof val === "string" && HEX_COLOR_RE.test(val.trim()) ? val.trim() : fallback;
+}
+function validEnum(val, allowed, fallback) {
+  return typeof val === "string" && allowed.some((item) => item.id === val) ? val : fallback;
+}
 function normalizeAvatarConfig(raw) {
   const merged = { ...DEFAULT_AVATAR, ...raw || {} };
+  const resolvedMouth = raw?.mouthStyle ? validEnum(raw.mouthStyle, MOUTH_STYLE_OPTIONS, DEFAULT_AVATAR.mouthStyle ?? "smile") : raw?.expression ? mapExpressionToMouth(raw.expression) : DEFAULT_AVATAR.mouthStyle ?? "smile";
+  const accessory = validEnum(merged.accessory, ACCESSORY_OPTIONS, "none");
+  const rawAccessory2 = validEnum(merged.accessory2, SECONDARY_ACCESSORY_OPTIONS, "none");
   return {
     ...merged,
     gender: merged.gender === "female" ? "female" : "male",
     avatarScale: clampAvatarScale(merged.avatarScale),
-    faceShape: merged.faceShape || "round",
-    eyeStyle: merged.eyeStyle || "sparkle",
-    eyeColor: merged.eyeColor || "#1E293B",
-    eyebrowStyle: merged.eyebrowStyle || "soft",
-    noseStyle: merged.noseStyle || "button",
-    earStyle: merged.earStyle || "round",
-    mouthStyle: raw?.mouthStyle || mapExpressionToMouth(raw?.expression ?? merged.expression),
-    expressionLines: merged.expressionLines || "blush",
-    pantsColor: merged.pantsColor || "#1E293B",
-    shoeStyle: merged.shoeStyle || "sneakers",
-    shoeColor: raw?.shoeColor || raw?.outfitColor || merged.shoeColor || "#D97706",
-    accessoryColor: merged.accessoryColor || "#F59E0B",
-    accessory2: merged.accessory2 || "none",
-    accessory2Color: merged.accessory2Color || "#EC4899"
+    skinTone: validHex(merged.skinTone, DEFAULT_AVATAR.skinTone),
+    faceShape: validEnum(merged.faceShape, FACE_SHAPE_OPTIONS, "round"),
+    eyeStyle: validEnum(merged.eyeStyle, EYE_STYLE_OPTIONS, "sparkle"),
+    eyeColor: validHex(merged.eyeColor, "#1E293B"),
+    eyebrowStyle: validEnum(merged.eyebrowStyle, EYEBROW_STYLE_OPTIONS, "soft"),
+    noseStyle: validEnum(merged.noseStyle, NOSE_STYLE_OPTIONS, "button"),
+    earStyle: validEnum(merged.earStyle, EAR_STYLE_OPTIONS, "round"),
+    mouthStyle: resolvedMouth,
+    expressionLines: validEnum(merged.expressionLines, EXPRESSION_LINE_OPTIONS, "blush"),
+    hairColor: validHex(merged.hairColor, DEFAULT_AVATAR.hairColor),
+    outfitColor: validHex(merged.outfitColor, DEFAULT_AVATAR.outfitColor),
+    pantsColor: validHex(merged.pantsColor, "#1E293B"),
+    shoeStyle: validEnum(merged.shoeStyle, SHOE_STYLE_OPTIONS, "sneakers"),
+    shoeColor: validHex(raw?.shoeColor || raw?.outfitColor || merged.shoeColor, "#D97706"),
+    accessory,
+    accessoryColor: validHex(merged.accessoryColor, "#F59E0B"),
+    accessory2: rawAccessory2 === accessory ? "none" : rawAccessory2,
+    accessory2Color: validHex(merged.accessory2Color, "#EC4899")
   };
 }
 
@@ -4615,6 +4900,7 @@ function isCommonOrWeakPassword(password) {
 }
 function evaluatePasswordPolicy(password, _context) {
   const value = typeof password === "string" ? password : "";
+  const maxLengthOk = value.length <= 128;
   const minLength = value.length >= 8;
   const hasUppercase = /\p{Lu}/u.test(value);
   const hasLowercase = /\p{Ll}/u.test(value);
@@ -4623,9 +4909,11 @@ function evaluatePasswordPolicy(password, _context) {
   const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value);
   const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
   const score = checks.filter(Boolean).length;
-  const isValid = minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
+  const isValid = maxLengthOk && minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
   let firstError = null;
-  if (!minLength) {
+  if (!maxLengthOk) {
+    firstError = "A senha deve ter no m\xE1ximo 128 caracteres.";
+  } else if (!minLength) {
     firstError = "A senha deve ter no m\xEDnimo 8 caracteres.";
   } else if (!hasUppercase) {
     firstError = "Inclua pelo menos 1 letra mai\xFAscula na senha.";
@@ -4680,7 +4968,79 @@ try {
 }
 var app = express();
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (process.env.NODE_ENV === "production") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  next();
+});
 app.use(express.json({ limit: "2mb" }));
+var ALLOWED_SAVER_TYPES = /* @__PURE__ */ new Set([
+  "SILENCE",
+  "AFFIRMATIONS",
+  "VISUALIZATION",
+  "EXERCISE",
+  "READING",
+  "SCRIBING",
+  "CUSTOM"
+]);
+var ALLOWED_FIEE = /* @__PURE__ */ new Set(["FISICA", "INTELECTUAL", "EMOCIONAL", "ESPIRITUAL"]);
+var ALLOWED_LIFE_AREAS = /* @__PURE__ */ new Set([
+  "SAUDE",
+  "FINANCAS",
+  "CARREIRA",
+  "RELACIONAMENTOS",
+  "MENTALIDADE",
+  "ESPIRITUALIDADE"
+]);
+var ALLOWED_PRIORITIES = /* @__PURE__ */ new Set(["essencial", "alta", "media"]);
+var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function sanitizeIsoDate(raw) {
+  if (typeof raw === "string" && ISO_DATE_RE.test(raw.trim())) {
+    return raw.trim();
+  }
+  return getLocalIsoDate();
+}
+function recordCareLogAndSync(params) {
+  const saved = recordCareNotificationLog(params);
+  if (isValidUuid(params.userId)) {
+    void syncRecordToSupabase("ai_care_log", {
+      id: saved.id,
+      user_id: params.userId,
+      trigger_type: params.triggerType,
+      event_key: params.eventKey,
+      title: params.title,
+      body: params.body,
+      source: params.source,
+      created_at: saved.createdAt
+    });
+  }
+}
+var lastActiveSyncMap = /* @__PURE__ */ new Map();
+function syncLastActiveThrottled(userId, preferences) {
+  if (!isValidUuid(userId)) return;
+  const now = Date.now();
+  const prev = lastActiveSyncMap.get(userId) ?? 0;
+  if (now - prev < 15 * 6e4) return;
+  lastActiveSyncMap.set(userId, now);
+  if (lastActiveSyncMap.size > 2e3) {
+    const oldest = lastActiveSyncMap.keys().next().value;
+    if (oldest) lastActiveSyncMap.delete(oldest);
+  }
+  void syncRecordToSupabase("profiles", {
+    id: userId,
+    preferences,
+    updated_at: new Date(now).toISOString()
+  });
+}
+var inviteCodeLimiter = createRateLimiter({ windowMs: 10 * 60 * 1e3, maxRequests: 12 });
+var feedbackRateLimiter = createRateLimiter({ windowMs: 10 * 60 * 1e3, maxRequests: 5 });
+var challengeProgressLimiter = createRateLimiter({ windowMs: 10 * 60 * 1e3, maxRequests: 25 });
 var SERVER_BUILD_ID = process.env.RENDER_GIT_COMMIT?.slice(0, 7) || `v10-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "")}`;
 var latencyWindow = [];
 var totalHttpRequests = 0;
@@ -5345,6 +5705,10 @@ app.post("/api/tasks", requireAuth, (req, res) => {
   const id = crypto3.randomUUID();
   const daysOfWeek = Array.isArray(body.daysOfWeek) ? body.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
   const subtasks = Array.isArray(body.subtasks) ? body.subtasks : [];
+  const saverType = ALLOWED_SAVER_TYPES.has(String(body.saverType)) ? String(body.saverType) : "CUSTOM";
+  const fiee = ALLOWED_FIEE.has(String(body.fiee)) ? String(body.fiee) : "INTELECTUAL";
+  const lifeArea = ALLOWED_LIFE_AREAS.has(String(body.lifeArea)) ? String(body.lifeArea) : "MENTALIDADE";
+  const priority = ALLOWED_PRIORITIES.has(String(body.priority)) ? String(body.priority) : "alta";
   db.prepare(`
     INSERT INTO morning_tasks (
       id, user_id, goal_id, title, description, saver_type, fiee, life_area,
@@ -5356,16 +5720,16 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     id,
     userId,
     body.goalId ? String(body.goalId) : null,
-    title,
-    String(body.description || ""),
-    String(body.saverType || "CUSTOM"),
-    String(body.fiee || "INTELECTUAL"),
-    String(body.lifeArea || "MENTALIDADE"),
+    title.slice(0, 140),
+    String(body.description || "").slice(0, 1e3),
+    saverType,
+    fiee,
+    lifeArea,
     Math.max(1, Number(body.durationMinutes ?? 10)),
     Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
-    String(body.scheduledTime || "06:35"),
-    String(body.priority || "alta"),
-    String(body.targetMetricLabel || "minutos"),
+    String(body.scheduledTime || "06:35").slice(0, 10),
+    priority,
+    String(body.targetMetricLabel || "minutos").slice(0, 40),
     Math.max(1, Number(body.targetMetricValue ?? 10)),
     JSON.stringify(daysOfWeek),
     JSON.stringify(subtasks),
@@ -5375,16 +5739,16 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     id,
     user_id: userId,
     goal_id: body.goalId ? String(body.goalId) : null,
-    title,
-    description: String(body.description || ""),
-    saver_type: String(body.saverType || "CUSTOM"),
-    fiee: String(body.fiee || "INTELECTUAL"),
-    life_area: String(body.lifeArea || "MENTALIDADE"),
+    title: title.slice(0, 140),
+    description: String(body.description || "").slice(0, 1e3),
+    saver_type: saverType,
+    fiee,
+    life_area: lifeArea,
     duration_minutes: Math.max(1, Number(body.durationMinutes ?? 10)),
     six_min_duration_seconds: Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
-    scheduled_time: String(body.scheduledTime || "06:35"),
-    priority: String(body.priority || "alta"),
-    target_metric_label: String(body.targetMetricLabel || "minutos"),
+    scheduled_time: String(body.scheduledTime || "06:35").slice(0, 10),
+    priority,
+    target_metric_label: String(body.targetMetricLabel || "minutos").slice(0, 40),
     target_metric_value: Math.max(1, Number(body.targetMetricValue ?? 10)),
     days_of_week: daysOfWeek,
     subtasks,
@@ -5406,15 +5770,15 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   }
   const b = req.body;
   const updatedGoalId = b.goalId !== void 0 ? b.goalId ? String(b.goalId) : null : existing.goal_id;
-  const updatedTitle = b.title !== void 0 ? String(b.title).trim() : String(existing.title);
-  const updatedDesc = b.description !== void 0 ? String(b.description) : String(existing.description);
-  const updatedSaver = b.saverType !== void 0 ? String(b.saverType) : String(existing.saver_type);
-  const updatedFiee = b.fiee !== void 0 ? String(b.fiee) : String(existing.fiee);
-  const updatedArea = b.lifeArea !== void 0 ? String(b.lifeArea) : String(existing.life_area);
+  const updatedTitle = b.title !== void 0 ? String(b.title).trim().slice(0, 140) : String(existing.title);
+  const updatedDesc = b.description !== void 0 ? String(b.description).slice(0, 1e3) : String(existing.description);
+  const updatedSaver = b.saverType !== void 0 && ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : String(existing.saver_type);
+  const updatedFiee = b.fiee !== void 0 && ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : String(existing.fiee);
+  const updatedArea = b.lifeArea !== void 0 && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
   const updatedDur = b.durationMinutes !== void 0 ? Math.max(1, Number(b.durationMinutes)) : Number(existing.duration_minutes);
   const updated6Min = b.sixMinDurationSeconds !== void 0 ? Math.max(15, Number(b.sixMinDurationSeconds)) : Number(existing.six_min_duration_seconds);
-  const updatedTime = b.scheduledTime !== void 0 ? String(b.scheduledTime) : String(existing.scheduled_time);
-  const updatedPrio = b.priority !== void 0 ? String(b.priority) : String(existing.priority);
+  const updatedTime = b.scheduledTime !== void 0 ? String(b.scheduledTime).slice(0, 10) : String(existing.scheduled_time);
+  const updatedPrio = b.priority !== void 0 && ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : String(existing.priority);
   const updatedMetricLbl = b.targetMetricLabel !== void 0 ? String(b.targetMetricLabel) : String(existing.target_metric_label);
   const updatedMetricVal = b.targetMetricValue !== void 0 ? Math.max(1, Number(b.targetMetricValue)) : Number(existing.target_metric_value);
   const updatedDays = b.daysOfWeek !== void 0 ? b.daysOfWeek : JSON.parse(String(existing.days_of_week_json || "[0,1,2,3,4,5,6]"));
@@ -5489,11 +5853,12 @@ app.post("/api/goals", requireAuth, (req, res) => {
     return;
   }
   const id = crypto3.randomUUID();
+  const lifeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : "CARREIRA";
   const currentScore = Math.min(10, Math.max(1, Number(b.currentScore ?? 5)));
   const targetScore = Math.min(10, Math.max(1, Number(b.targetScore ?? 10)));
   const progressPct = Math.min(100, Math.max(0, Number(b.progressPct ?? Math.round(currentScore / targetScore * 100))));
   const status = progressPct >= 100 ? "achieved" : "active";
-  const targetDate = String(b.targetDate || getLocalIsoDate());
+  const targetDate = sanitizeIsoDate(b.targetDate);
   db.prepare(`
     INSERT INTO goals_level10 (
       id, user_id, title, life_area, current_score, target_score, deep_why,
@@ -5502,14 +5867,14 @@ app.post("/api/goals", requireAuth, (req, res) => {
   `).run(
     id,
     userId,
-    title,
-    String(b.lifeArea || "CARREIRA"),
+    title.slice(0, 160),
+    lifeArea,
     currentScore,
     targetScore,
-    String(b.deepWhy || ""),
-    String(b.identityCommitment || ""),
-    String(b.committedAction || ""),
-    String(b.frequencyLabel || "Di\xE1rio"),
+    String(b.deepWhy || "").slice(0, 1e3),
+    String(b.identityCommitment || "").slice(0, 1e3),
+    String(b.committedAction || "").slice(0, 1e3),
+    String(b.frequencyLabel || "Di\xE1rio").slice(0, 60),
     targetDate,
     progressPct,
     status
@@ -5517,14 +5882,14 @@ app.post("/api/goals", requireAuth, (req, res) => {
   void syncRecordToSupabase("goals_level10", {
     id,
     user_id: userId,
-    title,
-    life_area: String(b.lifeArea || "CARREIRA"),
+    title: title.slice(0, 160),
+    life_area: lifeArea,
     current_score: currentScore,
     target_score: targetScore,
-    deep_why: String(b.deepWhy || ""),
-    identity_commitment: String(b.identityCommitment || ""),
-    committed_action: String(b.committedAction || ""),
-    frequency_label: String(b.frequencyLabel || "Di\xE1rio"),
+    deep_why: String(b.deepWhy || "").slice(0, 1e3),
+    identity_commitment: String(b.identityCommitment || "").slice(0, 1e3),
+    committed_action: String(b.committedAction || "").slice(0, 1e3),
+    frequency_label: String(b.frequencyLabel || "Di\xE1rio").slice(0, 60),
     target_date: targetDate,
     progress_pct: progressPct,
     status
@@ -5541,17 +5906,18 @@ app.patch("/api/goals/:id", requireAuth, (req, res) => {
     return;
   }
   const b = req.body;
-  const nextTitle = b.title !== void 0 ? String(b.title).trim() : String(existing.title);
-  const nextArea = b.lifeArea !== void 0 ? String(b.lifeArea) : String(existing.life_area);
-  const nextCurrent = b.currentScore !== void 0 ? Number(b.currentScore) : Number(existing.current_score);
-  const nextTarget = b.targetScore !== void 0 ? Number(b.targetScore) : Number(existing.target_score);
-  const nextWhy = b.deepWhy !== void 0 ? String(b.deepWhy) : String(existing.deep_why);
-  const nextIdentity = b.identityCommitment !== void 0 ? String(b.identityCommitment) : String(existing.identity_commitment);
-  const nextAction = b.committedAction !== void 0 ? String(b.committedAction) : String(existing.committed_action);
-  const nextFreq = b.frequencyLabel !== void 0 ? String(b.frequencyLabel) : String(existing.frequency_label);
-  const nextDate = b.targetDate !== void 0 ? String(b.targetDate) : String(existing.target_date);
+  const nextTitle = b.title !== void 0 ? String(b.title).trim().slice(0, 160) : String(existing.title);
+  const nextArea = b.lifeArea !== void 0 && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
+  const nextCurrent = b.currentScore !== void 0 ? Math.min(10, Math.max(1, Number(b.currentScore))) : Number(existing.current_score);
+  const nextTarget = b.targetScore !== void 0 ? Math.min(10, Math.max(1, Number(b.targetScore))) : Number(existing.target_score);
+  const nextWhy = b.deepWhy !== void 0 ? String(b.deepWhy).slice(0, 1e3) : String(existing.deep_why);
+  const nextIdentity = b.identityCommitment !== void 0 ? String(b.identityCommitment).slice(0, 1e3) : String(existing.identity_commitment);
+  const nextAction = b.committedAction !== void 0 ? String(b.committedAction).slice(0, 1e3) : String(existing.committed_action);
+  const nextFreq = b.frequencyLabel !== void 0 ? String(b.frequencyLabel).slice(0, 60) : String(existing.frequency_label);
+  const nextDate = b.targetDate !== void 0 ? sanitizeIsoDate(b.targetDate) : String(existing.target_date);
   const nextProgress = b.progressPct !== void 0 ? Math.min(100, Math.max(0, Number(b.progressPct))) : Number(existing.progress_pct);
-  const nextStatus = b.status !== void 0 ? String(b.status) : nextProgress >= 100 ? "achieved" : String(existing.status);
+  const rawStatus = b.status !== void 0 ? String(b.status) : nextProgress >= 100 ? "achieved" : String(existing.status);
+  const nextStatus = rawStatus === "achieved" ? "achieved" : "active";
   db.prepare(`
     UPDATE goals_level10 SET
       title = ?, life_area = ?, current_score = ?, target_score = ?, deep_why = ?,
@@ -5688,7 +6054,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     res.status(400).json({ error: "taskId obrigat\xF3rio." });
     return;
   }
-  const targetDate = date || getLocalIsoDate();
+  const targetDate = sanitizeIsoDate(date);
   const taskRow = db.prepare("SELECT id, duration_minutes, saver_type, target_metric_label, target_metric_value FROM morning_tasks WHERE id = ? AND user_id = ?").get(taskId, userId);
   if (!taskRow) {
     res.status(404).json({ error: "Tarefa n\xE3o pertence ao usu\xE1rio." });
@@ -5790,7 +6156,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
     res.status(400).json({ error: "Passo IDA inv\xE1lido (1 a 5)." });
     return;
   }
-  const targetDate = date || getLocalIsoDate();
+  const targetDate = sanitizeIsoDate(date);
   let logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
   if (!logRow) {
     const newId = crypto3.randomUUID();
@@ -5849,7 +6215,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
 app.post("/api/journal", requireAuth, (req, res) => {
   const userId = req.userId;
   const b = req.body;
-  const targetDate = b.date || getLocalIsoDate();
+  const targetDate = sanitizeIsoDate(b.date);
   const existing = db.prepare("SELECT * FROM journal_entries WHERE user_id = ? AND entry_date = ?").get(userId, targetDate);
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const pagesRead = Math.max(0, Number(b.pagesRead ?? 0));
@@ -6017,7 +6383,7 @@ app.post("/api/community/posts", requireAuth, (req, res) => {
     res.status(403).json({ error: "Ative o compartilhamento de vit\xF3rias no seu Perfil para publicar no Hub." });
     return;
   }
-  const { achievementKey } = req.body;
+  const { achievementKey, clientDate } = req.body;
   const cleanKey = typeof achievementKey === "string" ? achievementKey.trim() : "";
   if (!cleanKey) {
     res.status(400).json({ error: "Selecione uma conquista realizada do seu perfil ou tarefas para compartilhar." });
@@ -6028,7 +6394,7 @@ app.post("/api/community/posts", requireAuth, (req, res) => {
     res.status(404).json({ error: "Workspace n\xE3o encontrado." });
     return;
   }
-  const todayIso = getLocalIsoDate();
+  const todayIso = sanitizeIsoDate(clientDate);
   const currentMonth = todayIso.slice(0, 7);
   const existingFeed = getCommunityFeed(userId);
   const shareables = buildShareableAchievements({
@@ -6178,6 +6544,14 @@ app.post("/api/community/groups/:id/join", requireAuth, (req, res) => {
 });
 app.post("/api/community/groups/join-by-code", requireAuth, (req, res) => {
   const userId = req.userId;
+  const rl = inviteCodeLimiter.check(`invite:${userId}`);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitas tentativas de c\xF3digo de convite. Aguarde ${rl.retryAfterSeconds}s e tente novamente.`
+    });
+    return;
+  }
   const b = req.body;
   const rawCode = String(b.inviteCode || "").trim();
   if (rawCode.length < 4) {
@@ -6607,6 +6981,14 @@ app.post("/api/community/challenges/:id/join", requireAuth, (req, res) => {
 });
 app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
   const userId = req.userId;
+  const rl = challengeProgressLimiter.check(`ch-prog:${userId}`);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitas contribui\xE7\xF5es seguidas. Aguarde ${rl.retryAfterSeconds}s e tente novamente.`
+    });
+    return;
+  }
   const challengeId = String(req.params.id || "").trim();
   const b = req.body;
   const delta = Math.min(500, Math.max(1, Math.round(Number(b.delta ?? 1))));
@@ -6637,7 +7019,19 @@ app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
       contribution_value = excluded.contribution_value,
       updated_at = excluded.updated_at
   `).run(challengeId, userId, nextValue, joinedAt, nowIso);
-  db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+  const xpEventKey = `challenge-xp:${challengeId}:${getLocalIsoDate()}`;
+  const alreadyAwardedXpToday = hasCareNotificationSentRecently(userId, xpEventKey, 24 * 60);
+  if (!alreadyAwardedXpToday) {
+    db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+    recordCareLogAndSync({
+      userId,
+      triggerType: "challenge_xp",
+      eventKey: xpEventKey,
+      title: "Avan\xE7o em meta coletiva",
+      body: "+10 XP",
+      source: "user"
+    });
+  }
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const updatedUser = mapUserRow(userRow);
   void syncRecordToSupabase(
@@ -6702,7 +7096,14 @@ app.get("/api/community/feed", requireAuth, async (req, res) => {
   if (isSupabaseConfigured() && !before) {
     await syncCommunityFromSupabase();
   }
-  const rows = getCommunityFeed(userId, limit + 1, before || void 0);
+  let rows = getCommunityFeed(userId, limit + 1, before || void 0);
+  if (isSupabaseConfigured() && before && rows.length <= limit) {
+    const remotePage = await fetchMoreCommunityPostsFromSupabase(before, limit + 1);
+    if (remotePage && remotePage.posts.length > 0) {
+      mergePagedCommunityPostsIntoSqlite(remotePage);
+      rows = getCommunityFeed(userId, limit + 1, before || void 0);
+    }
+  }
   res.json({
     posts: rows.slice(0, limit),
     hasMore: rows.length > limit
@@ -6857,8 +7258,11 @@ app.get("/api/care/status", requireAuth, (_req, res) => {
 });
 app.post("/api/care/ping", requireAuth, (req, res) => {
   const userId = req.userId;
-  const lastActiveAt = touchUserLastActive(userId);
-  res.json({ ok: true, lastActiveAt });
+  const touched = touchUserLastActive(userId);
+  if (touched) {
+    syncLastActiveThrottled(userId, touched.preferences);
+  }
+  res.json({ ok: true, lastActiveAt: touched?.lastActiveAt ?? null });
 });
 var aiPreviewRateLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1e3,
@@ -6899,22 +7303,31 @@ app.post("/api/care/preview-nudge", requireAuth, async (req, res) => {
 app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
   const userId = req.userId;
   const body = req.body || {};
-  const result = grantAlarmAntiSabotageXp(userId, 15);
-  if (!result) {
+  const dateKey = sanitizeIsoDate(body.clientDate);
+  const eventKey = `alarm-done:${body.alarmId || "manual"}:${dateKey}`;
+  const alreadyRewarded = hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
+  const xpGain = alreadyRewarded ? 0 : 15;
+  const result = xpGain > 0 ? grantAlarmAntiSabotageXp(userId, xpGain) : null;
+  const touched = touchUserLastActive(userId);
+  if (touched) {
+    syncLastActiveThrottled(userId, touched.preferences);
+  }
+  if (!alreadyRewarded) {
+    recordCareLogAndSync({
+      userId,
+      triggerType: "alarm_completed",
+      eventKey,
+      title: body.label || "Alarme vencido",
+      body: "Fiz e n\xE3o me sabotei! (+15 XP)",
+      source: "user"
+    });
+  }
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!userRow) {
     res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
     return;
   }
-  touchUserLastActive(userId);
-  recordCareNotificationLog({
-    userId,
-    triggerType: "alarm_completed",
-    eventKey: `alarm-done:${body.alarmId || "manual"}:${getLocalIsoDate()}`,
-    title: body.label || "Alarme vencido",
-    body: "Fiz e n\xE3o me sabotei! (+15 XP)",
-    source: "user"
-  });
-  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
-  if (userRow && isValidUuid(userId)) {
+  if (result && isValidUuid(userId)) {
     void syncRecordToSupabase("profiles", {
       id: userId,
       xp: result.xp,
@@ -6923,8 +7336,8 @@ app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
   }
   res.json({
     ok: true,
-    xpGain: 15,
-    user: userRow ? mapUserRow(userRow) : null
+    xpGain,
+    user: mapUserRow(userRow)
   });
 });
 app.get("/api/account/export", requireAuth, (req, res) => {
@@ -6939,6 +7352,10 @@ app.get("/api/account/export", requireAuth, (req, res) => {
 });
 app.delete("/api/account", requireAuth, async (req, res) => {
   const userId = req.userId;
+  if (userId === "seed-demo") {
+    res.status(403).json({ error: "A conta de demonstra\xE7\xE3o n\xE3o pode ser exclu\xEDda." });
+    return;
+  }
   deleteUserAccountLocal(userId);
   if (isSupabaseConfigured() && isValidUuid(userId)) {
     await deleteAuthUserFromSupabase(userId);
@@ -6958,6 +7375,14 @@ app.get("/api/feedback", requireAuth, (req, res) => {
 });
 app.post("/api/feedback", requireAuth, (req, res) => {
   const userId = req.userId;
+  const rl = feedbackRateLimiter.check(`feedback:${userId}`);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Muitos envios seguidos. Aguarde ${rl.retryAfterSeconds}s antes de enviar outro feedback.`
+    });
+    return;
+  }
   const b = req.body;
   const cleanMessage = String(b.message || "").trim();
   if (cleanMessage.length < 3) {
@@ -7088,6 +7513,10 @@ app.post("/api/admin/login", rateLimitAuth, (req, res) => {
   });
 });
 app.get("/api/admin/session", (req, res) => {
+  if (isExplicitMobileUserAgent(req)) {
+    res.json({ authenticated: false });
+    return;
+  }
   const token = extractAdminTokenFromRequest(req);
   const payload = verifyAdminToken(token);
   if (!payload) {
@@ -7143,7 +7572,18 @@ app.patch("/api/admin/users/:id/credentials", requireAdmin, async (req, res) => 
   }
   const nextEmail = typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : String(userRow.email);
   const nextName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim() : String(userRow.full_name);
-  const hasNewPassword = typeof password === "string" && password.length >= 6;
+  const hasNewPassword = typeof password === "string" && password.trim().length > 0;
+  if (hasNewPassword) {
+    const passEval = evaluatePasswordPolicy(password, {
+      email: nextEmail,
+      username: String(userRow.username),
+      fullName: nextName
+    });
+    if (!passEval.isValid) {
+      res.status(400).json({ error: passEval.firstError || "A nova senha n\xE3o atende \xE0 pol\xEDtica de seguran\xE7a (m\xEDn. 8 caracteres fortes)." });
+      return;
+    }
+  }
   const nextPassHash = hasNewPassword ? hashPassword(password) : String(userRow.password_hash);
   const emailConflict = db.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?").get(nextEmail, targetUserId);
   if (emailConflict) {
@@ -7235,17 +7675,19 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
     notes,
     validatedBy: "admin@ruptura.app"
   });
-  void syncRecordToSupabase(
-    "app_releases",
-    {
-      id: release.id,
-      version_tag: release.versionTag,
-      notes: release.notes,
-      validated_by: release.validatedBy,
-      is_active: true,
-      validated_at: release.validatedAt
-    },
-    "version_tag"
+  void deactivateOtherReleasesInSupabase(release.versionTag).then(
+    () => syncRecordToSupabase(
+      "app_releases",
+      {
+        id: release.id,
+        version_tag: release.versionTag,
+        notes: release.notes,
+        validated_by: release.validatedBy,
+        is_active: true,
+        validated_at: release.validatedAt
+      },
+      "version_tag"
+    )
   );
   logSystemEvent({
     level: "DEPLOY",
@@ -7329,7 +7771,7 @@ function startPushReminderScheduler() {
             const aiMsg = await generateAiCareNotification(aiCtx, "scheduled_reminder");
             headline = aiMsg.title;
             enrichedBody = aiMsg.body;
-            recordCareNotificationLog({
+            recordCareLogAndSync({
               userId: sub.userId,
               triggerType: "scheduled_reminder",
               eventKey: `daily-reminder:${isoDate}`,
@@ -7428,7 +7870,7 @@ function startPushReminderScheduler() {
               source: "fallback",
               trigger: "alarm"
             };
-            recordCareNotificationLog({
+            recordCareLogAndSync({
               userId: u.userId,
               triggerType: "alarm",
               eventKey: alarmEventKey,
@@ -7456,7 +7898,7 @@ function startPushReminderScheduler() {
             const specialKey = `special:${isoDate}`;
             if (!hasCareNotificationSentRecently(u.userId, specialKey, 24 * 60)) {
               const specialMsg = await generateAiCareNotification(ctx, "birthday_or_seasonal");
-              recordCareNotificationLog({
+              recordCareLogAndSync({
                 userId: u.userId,
                 triggerType: "birthday_or_seasonal",
                 eventKey: specialKey,
@@ -7487,7 +7929,7 @@ function startPushReminderScheduler() {
             const rescueKey = `absence:${isoDate}:${Math.floor(ctx.hoursSinceLastActive / 12)}`;
             if (!hasCareNotificationSentRecently(u.userId, rescueKey, cooldownHours * 60)) {
               const rescueMsg = await generateAiCareNotification(ctx, "absence_rescue");
-              recordCareNotificationLog({
+              recordCareLogAndSync({
                 userId: u.userId,
                 triggerType: "absence_rescue",
                 eventKey: rescueKey,
@@ -7509,7 +7951,7 @@ function startPushReminderScheduler() {
           const spontaneousKey = `spontaneous:${isoDate}:${Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours)}`;
           if (!hasCareNotificationSentRecently(u.userId, spontaneousKey, cooldownHours * 60)) {
             const careMsg = await generateAiCareNotification(ctx, "spontaneous_care");
-            recordCareNotificationLog({
+            recordCareLogAndSync({
               userId: u.userId,
               triggerType: "spontaneous_care",
               eventKey: spontaneousKey,

@@ -428,8 +428,25 @@ revoke select on public.profiles from anon, authenticated;
 grant select (
   id, username, full_name, bio, xp, streak, best_streak,
   total_completed_days, total_pages_read, total_journal_entries,
-  avatar_config, preferences, share_achievements, created_at, updated_at
+  avatar_config, share_achievements, created_at, updated_at
 ) on public.profiles to authenticated;
+
+-- Helper SECURITY DEFINER para checar filiação em grupo sem recursão infinita em RLS
+create or replace function public.is_group_member(p_group_id uuid, p_user_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.group_members gm
+    where gm.group_id = p_group_id and gm.user_id = p_user_id
+  );
+$$;
+
+revoke all on function public.is_group_member(uuid, uuid) from public, anon;
+grant execute on function public.is_group_member(uuid, uuid) to authenticated, service_role;
 
 -- ============================================================================
 -- RPC ATÔMICA DE CURTIDA ("Incentivar")
@@ -612,12 +629,33 @@ create policy "Groups: authenticated insert" on public.accountability_groups
 drop policy if exists "Group members: readable" on public.group_members;
 create policy "Group members: readable" on public.group_members
   for select to authenticated
-  using (true);
+  using (
+    user_id = (select auth.uid())
+    or exists (
+      select 1 from public.accountability_groups g
+      where g.id = group_id
+        and (
+          g.visibility = 'open'
+          or g.creator_id = (select auth.uid())
+          or public.is_group_member(g.id, (select auth.uid()))
+        )
+    )
+  );
 
 drop policy if exists "Group members: insert own" on public.group_members;
 create policy "Group members: insert own" on public.group_members
   for insert to authenticated
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.accountability_groups g
+      where g.id = group_id
+        and (
+          g.visibility = 'open'
+          or g.creator_id = (select auth.uid())
+        )
+    )
+  );
 
 drop policy if exists "Group members: delete own" on public.group_members;
 create policy "Group members: delete own" on public.group_members
@@ -670,7 +708,25 @@ create policy "Challenges: authenticated insert" on public.community_challenges
 drop policy if exists "Challenge participants: readable" on public.challenge_participants;
 create policy "Challenge participants: readable" on public.challenge_participants
   for select to authenticated
-  using (true);
+  using (
+    user_id = (select auth.uid())
+    or exists (
+      select 1 from public.community_challenges cc
+      where cc.id = challenge_id
+        and (
+          cc.group_id is null
+          or exists (
+            select 1 from public.accountability_groups g
+            where g.id = cc.group_id
+              and (
+                g.visibility = 'open'
+                or g.creator_id = (select auth.uid())
+                or public.is_group_member(g.id, (select auth.uid()))
+              )
+          )
+        )
+    )
+  );
 
 drop policy if exists "Challenge participants: insert own" on public.challenge_participants;
 create policy "Challenge participants: insert own" on public.challenge_participants
@@ -880,6 +936,44 @@ create policy "System logs: service role only" on public.system_logs
   for all to service_role
   using (true)
   with check (true);
+
+-- ============================================================================
+-- 19. HISTÓRICO DE DEDUPLICAÇÃO DE ALARMES E CUIDADO IA (ai_care_log)
+-- ============================================================================
+create table if not exists public.ai_care_log (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  trigger_type text not null,
+  event_key text not null,
+  title text not null default '',
+  body text not null default '',
+  source text not null default 'fallback',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_ai_care_log_user_event
+  on public.ai_care_log(user_id, event_key, created_at desc);
+create index if not exists idx_ai_care_log_created_at
+  on public.ai_care_log(created_at desc);
+
+alter table public.ai_care_log enable row level security;
+
+drop policy if exists "AI care log: service role only" on public.ai_care_log;
+create policy "AI care log: service role only" on public.ai_care_log
+  for all to service_role
+  using (true)
+  with check (true);
+
+-- Triggers updated_at para tabelas adicionais
+drop trigger if exists trg_challenge_participants_updated_at on public.challenge_participants;
+create trigger trg_challenge_participants_updated_at
+  before update on public.challenge_participants
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_user_feedbacks_updated_at on public.user_feedbacks;
+create trigger trg_user_feedbacks_updated_at
+  before update on public.user_feedbacks
+  for each row execute function public.set_updated_at();
 
 alter table public.user_feedbacks replica identity full;
 alter table public.app_releases replica identity full;

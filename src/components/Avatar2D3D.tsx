@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import type { AvatarAccessory, AvatarConfig } from '../types/miracle';
 import { clampAvatarScale, normalizeAvatarConfig } from '../utils/avatarCatalog';
 
@@ -123,7 +123,7 @@ function getFocusViewBox(focusPart: AvatarFocusPart, cfg: AvatarConfig): string 
   }
 }
 
-export function Avatar2D3D({
+const Avatar2D3DInner = ({
   config: rawConfig,
   size = 'lg',
   pose = 'idle',
@@ -132,7 +132,7 @@ export function Avatar2D3D({
   lowerBodySwingDeg = 0,
   focusPart = 'full',
   className = '',
-}: Avatar2D3DProps) {
+}: Avatar2D3DProps) => {
   const uid = useId().replace(/:/g, '');
   const config = normalizeAvatarConfig(rawConfig);
   const dims = SIZE_PX[size];
@@ -494,7 +494,7 @@ export function Avatar2D3D({
           </radialGradient>
         )}
 
-        {!isTile && (
+        {!isTile && size !== 'xs' && size !== 'sm' && (
           <filter id={`drop3d-${uid}`} x="-25%" y="-15%" width="150%" height="140%">
             <feDropShadow dx="3" dy="7" stdDeviation="5" floodColor="#000000" floodOpacity="0.28" />
           </filter>
@@ -530,7 +530,7 @@ export function Avatar2D3D({
 
       <g
         transform={`translate(${cx}, 263) scale(${svgScale}) translate(${-cx}, -263)`}
-        filter={!isTile ? `url(#drop3d-${uid})` : undefined}
+        filter={!isTile && size !== 'xs' && size !== 'sm' ? `url(#drop3d-${uid})` : undefined}
       >
         <g className={bodyMotionClass}>
         {/* BACK HAIR VOLUMES */}
@@ -1395,4 +1395,6 @@ export function Avatar2D3D({
       </g>
     </svg>
   );
-}
+};
+
+export const Avatar2D3D = memo(Avatar2D3DInner);
