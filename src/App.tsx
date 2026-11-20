@@ -1095,18 +1095,23 @@ export default function App() {
 
   if (bootLoading) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center">
+      <div className="safe-fullscreen-overlay relative flex items-center justify-center">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
-        <p className="relative z-10 font-display text-lg font-medium opacity-80">
-          Sincronizando seu amanhecer...
-        </p>
+        <div className="relative z-10 flex flex-col items-center gap-3 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft shadow-lg">
+            <Sunrise className="h-6 w-6 animate-pulse text-accent" />
+          </span>
+          <p className="font-display text-lg font-semibold opacity-85">
+            Sincronizando seu amanhecer...
+          </p>
+        </div>
       </div>
     );
   }
 
   if (!workspace) {
     return (
-      <div className="relative min-h-screen overflow-x-hidden">
+      <div className="relative min-h-[100dvh] overflow-x-clip">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
         <PWAFloatingInstallPrompt isAuthenticated={false} />
         <AuthView onAuthenticated={(ws) => setWorkspace(ws)} />
@@ -1121,18 +1126,18 @@ export default function App() {
   if (needsAvatarOnboarding) {
     const onboardingLevel = computeLevelFromXp(user.xp).level;
     return (
-      <div className="relative min-h-screen pb-10">
+      <div className="relative min-h-[100dvh] pb-10">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
         <PWAFloatingInstallPrompt isAuthenticated />
 
         <header
-          className="sticky top-0 z-30 border-b backdrop-blur-xl"
+          className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-2xl"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 px-3.5 sm:h-16 sm:px-6">
+          <div className="safe-x-pad mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 sm:h-16">
             <div className="flex items-center gap-2 whitespace-nowrap">
               <Sunrise className="h-5 w-5 shrink-0 text-accent" />
               <span className="font-display text-base font-bold tracking-tight sm:text-lg">
@@ -1191,17 +1196,17 @@ export default function App() {
   const needsCareOnboarding = user.preferences.careProfile?.careSetupDone === false;
   if (needsCareOnboarding) {
     return (
-      <div className="relative min-h-screen pb-10">
+      <div className="relative min-h-[100dvh] pb-10">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
         <PWAFloatingInstallPrompt isAuthenticated />
         <header
-          className="sticky top-0 z-30 border-b backdrop-blur-xl"
+          className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-2xl"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 px-3.5 sm:h-16 sm:px-6">
+          <div className="safe-x-pad mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 sm:h-16">
             <div className="flex items-center gap-2 whitespace-nowrap">
               <Sunrise className="h-5 w-5 shrink-0 text-accent" />
               <span className="font-display text-base font-bold tracking-tight sm:text-lg">
@@ -1275,41 +1280,51 @@ export default function App() {
     routineCompleted: false,
   };
 
+  const armedAlarmsCount = normalizeCareProfile(user.preferences.careProfile).alarms.filter(
+    (a) => a.enabled
+  ).length;
+
   return (
-    <div className="relative min-h-screen pb-28 md:pb-10">
+    <div className="relative min-h-[100dvh] pb-28 md:pb-12">
       <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
 
-      {/* Top Navigation Bar (Strict 3-Zone Header Contract, compact on mobile) */}
+      {/* Top Navigation Bar (Strict 3-Zone Header Contract, edge-to-edge safe-area on iOS/Android) */}
       <header
-        className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-xl"
+        className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-2xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="mx-auto flex h-[60px] max-w-7xl items-center justify-between gap-3 px-3.5 sm:h-16 sm:gap-4 sm:px-6">
+        <div className="safe-x-pad mx-auto flex h-[60px] max-w-7xl items-center justify-between gap-2.5 sm:h-16 sm:gap-4">
           <button
             type="button"
             onClick={() => {
               setActiveTab('today');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
-            className="flex min-w-0 shrink-0 items-center gap-2 text-left whitespace-nowrap sm:gap-2.5"
+            className="group flex min-w-0 shrink-0 items-center gap-2 text-left whitespace-nowrap sm:gap-2.5"
           >
-            <Sunrise className="h-5 w-5 shrink-0 text-accent" />
-            <span className="font-display text-base font-bold tracking-tight sm:text-lg">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft transition group-hover:scale-105">
+              <Sunrise className="h-4.5 w-4.5 shrink-0 text-accent" />
+            </span>
+            <span className="font-display text-base font-extrabold tracking-tight sm:text-lg">
               Ruptura
             </span>
           </button>
 
-          <nav aria-label="Navegação principal" className="hidden items-center gap-1.5 md:flex">
+          <nav
+            aria-label="Navegação principal"
+            className="no-scrollbar hidden min-w-0 items-center gap-1 overflow-x-auto rounded-2xl border p-1 md:flex"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          >
             {(
               [
-                { id: 'today', label: 'Hoje' },
-                { id: 'tasks', label: 'Rotina & Metas' },
-                { id: 'care', label: 'Cuidado & Alarmes' },
-                { id: 'journal', label: 'Diário Pessoal' },
-                { id: 'community', label: 'Comunidade' },
+                { id: 'today', label: 'Hoje', shortLabel: 'Hoje' },
+                { id: 'tasks', label: 'Rotina & Metas', shortLabel: 'Rotina' },
+                { id: 'care', label: 'Cuidado & Alarmes', shortLabel: 'Cuidado' },
+                { id: 'journal', label: 'Diário Pessoal', shortLabel: 'Diário' },
+                { id: 'community', label: 'Comunidade', shortLabel: 'Hub' },
               ] as const
             ).map((item) => {
               const active = activeTab === item.id;
@@ -1321,17 +1336,24 @@ export default function App() {
                     setActiveTab(item.id);
                     window.scrollTo({ top: 0, behavior: 'auto' });
                   }}
-                  className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
-                    active ? 'accent-glow-btn' : 'opacity-80 hover:bg-white/5 hover:opacity-100'
+                  className={`relative shrink-0 rounded-xl px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition lg:px-3.5 ${
+                    active ? 'accent-glow-btn' : 'opacity-75 hover:bg-white/5 hover:opacity-100'
                   }`}
                 >
-                  {item.label}
+                  <span className="xl:hidden">{item.shortLabel}</span>
+                  <span className="hidden xl:inline">{item.label}</span>
+                  {item.id === 'care' && armedAlarmsCount > 0 && !active && (
+                    <span
+                      aria-hidden="true"
+                      className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-rose-400 align-middle"
+                    />
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => {
@@ -1340,15 +1362,20 @@ export default function App() {
               }}
               aria-label="Abrir Cuidado, Vínculos e Alarmes Anti-Sabotagem"
               title="Cuidado, Vínculos & Alarmes"
-              className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition md:hidden ${
+              className={`relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 md:hidden ${
                 activeTab === 'care'
-                  ? 'border-rose-400/60 bg-rose-500/15 text-rose-300'
-                  : 'opacity-80 hover:bg-white/5 hover:opacity-100'
+                  ? 'border-rose-400/60 bg-rose-500/15 text-rose-300 shadow-sm'
+                  : 'opacity-85 hover:bg-white/5 hover:opacity-100'
               }`}
               style={activeTab !== 'care' ? { borderColor: 'var(--border-subtle)' } : undefined}
             >
               <AlarmClock className="h-4 w-4 text-rose-400" />
               <Heart className="h-3.5 w-3.5 text-amber-400" />
+              {armedAlarmsCount > 0 && (
+                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-tabular text-[10px] font-bold text-white">
+                  {armedAlarmsCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1357,7 +1384,7 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'auto' });
               }}
               aria-label="Abrir Perfil e Personalização"
-              className={`flex shrink-0 items-center gap-2 rounded-xl border px-2 py-0.5 text-xs font-semibold whitespace-nowrap transition sm:px-3 sm:py-1 ${
+              className={`flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl border px-2 py-0.5 text-xs font-semibold whitespace-nowrap transition active:scale-95 sm:px-3 sm:py-1 ${
                 activeTab === 'profile' ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/5'
               }`}
               style={activeTab !== 'profile' ? { borderColor: 'var(--border-subtle)' } : undefined}
@@ -1369,7 +1396,7 @@ export default function App() {
               type="button"
               onClick={handleLogout}
               aria-label="Sair da conta"
-              className="rounded-xl border p-2 opacity-75 transition hover:opacity-100"
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border p-2 opacity-75 transition hover:bg-white/5 hover:opacity-100 active:scale-95"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <LogOut className="h-4 w-4" />
@@ -1507,7 +1534,7 @@ export default function App() {
       <CelebrationOverlay events={celebrations} onDismiss={dismissCelebration} />
 
       {/* Main Content Workspace with Smooth Animated Tab Transitions */}
-      <main className="relative mx-auto max-w-7xl px-3.5 py-4 sm:px-6 sm:py-8">
+      <main className="safe-x-pad relative mx-auto max-w-7xl py-4 sm:py-7 lg:py-8">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -1635,15 +1662,16 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {/* Fixed Mobile App Bottom Tab Bar (Mobile-First Dock) */}
+      {/* Fixed Mobile App Bottom Tab Bar (Mobile-First Dock with iOS/Android safe-area) */}
       <nav
         aria-label="Navegação móvel"
-        className="mobile-bottom-dock fixed right-0 bottom-0 left-0 z-40 grid grid-cols-5 items-stretch border-t px-1.5 pt-1.5 shadow-[0_-10px_32px_rgba(0,0,0,0.18)] backdrop-blur-2xl md:hidden"
+        className="mobile-bottom-dock fixed right-0 bottom-0 left-0 z-40 border-t pt-1.5 shadow-[0_-12px_36px_rgba(0,0,0,0.24)] backdrop-blur-2xl md:hidden"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
         }}
       >
+        <div className="mx-auto grid max-w-lg grid-cols-5 items-stretch gap-0.5">
         {(
           [
             { id: 'today', label: 'Hoje', Icon: Sunrise },
@@ -1676,7 +1704,7 @@ export default function App() {
               )}
               <span
                 className={`flex h-7 w-11 items-center justify-center rounded-xl transition ${
-                  active ? 'bg-accent-soft' : ''
+                  active ? 'bg-accent-soft shadow-sm' : ''
                 }`}
               >
                 <Icon className="h-[18px] w-[18px]" />
@@ -1685,6 +1713,7 @@ export default function App() {
             </button>
           );
         })}
+        </div>
       </nav>
 
       {/* Interactive Morning Guided Runner Modal */}

@@ -103,7 +103,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
   return (
     <div
-      className="safe-top-header relative z-10 mx-auto flex min-h-screen w-full max-w-6xl items-center px-3.5 pt-6 sm:px-8 sm:pt-10"
+      className="safe-top-header safe-x-pad relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-6xl items-center pt-6 sm:pt-10"
       style={{ paddingBottom: 'max(1.75rem, env(safe-area-inset-bottom))' }}
     >
       <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center lg:gap-x-10 lg:gap-y-6">

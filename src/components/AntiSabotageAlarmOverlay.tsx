@@ -88,28 +88,34 @@ export function AntiSabotageAlarmOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto px-4 py-8 text-white"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label={`Alarme ${alarm.label}`}
+      className="safe-fullscreen-overlay fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto text-white"
       style={{
         background:
           stage === 'angry'
-            ? 'radial-gradient(circle at 50% 25%, rgba(185, 28, 28, 0.96), rgba(15, 23, 42, 0.98) 72%)'
-            : 'radial-gradient(circle at 50% 25%, rgba(217, 119, 6, 0.94), rgba(15, 23, 42, 0.98) 72%)',
+            ? 'radial-gradient(circle at 50% 22%, rgba(185, 28, 28, 0.96), rgba(15, 23, 42, 0.99) 74%)'
+            : 'radial-gradient(circle at 50% 22%, rgba(217, 119, 6, 0.94), rgba(15, 23, 42, 0.99) 74%)',
       }}
     >
-      <div className="mx-auto flex w-full max-w-md flex-col items-center text-center">
+      <div className="mx-auto flex w-full max-w-md flex-col items-center text-center sm:max-w-lg">
         {/* Status badge */}
-        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-4 py-1.5 text-xs font-bold uppercase tracking-wider backdrop-blur-md">
+        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider shadow-lg backdrop-blur-md sm:text-xs">
           <Volume2 className="h-4 w-4 animate-pulse text-amber-300" />
           {stage === 'angry' ? 'Modo Anti-Sabotagem Ativo' : 'Alarme Tocando'}
         </div>
 
-        {/* Big phone-style clock */}
-        <div className="font-mono text-6xl font-black tracking-tight tabular-nums drop-shadow-lg sm:text-7xl">
+        {/* Fluid phone-style clock */}
+        <div
+          className="font-mono-tabular font-black leading-none tracking-tight drop-shadow-lg"
+          style={{ fontSize: 'clamp(3.25rem, 14vw, 5.25rem)' }}
+        >
           {clockText}
         </div>
-        <div className="mt-1.5 flex items-center gap-2 text-lg font-bold text-white/95">
-          <AlarmClock className="h-5 w-5 text-amber-300" />
-          <span>{alarm.label}</span>
+        <div className="mt-2 flex items-center justify-center gap-2 text-base font-bold text-white/95 sm:text-lg">
+          <AlarmClock className="h-5 w-5 shrink-0 text-amber-300" />
+          <span className="truncate">{alarm.label}</span>
         </div>
 
         {stage === 'ringing' ? (

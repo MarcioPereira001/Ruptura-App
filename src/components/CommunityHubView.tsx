@@ -601,9 +601,9 @@ export function CommunityHubView({
 
       {/* SECTION 1: FEED & RANKING */}
       {section === 'feed' && (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
           {/* Feed Column */}
-          <div className="space-y-4 sm:space-y-5 lg:col-span-7">
+          <div className="min-w-0 space-y-4 sm:space-y-5 xl:col-span-7">
             {feed.length === 0 && (
               <div className="surface-card rounded-3xl p-6 text-center space-y-2">
                 <p className="text-sm font-semibold">Mural 100% Real da Comunidade</p>
@@ -740,7 +740,7 @@ export function CommunityHubView({
           </div>
 
           {/* Right Column: Leaderboard + Quick Shared Streak Preview */}
-          <div className="space-y-6 lg:col-span-5">
+          <div className="min-w-0 space-y-6 xl:col-span-5">
             <section className="surface-card rounded-3xl p-5 sm:p-6">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

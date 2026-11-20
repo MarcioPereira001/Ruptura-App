@@ -851,17 +851,14 @@ export function CareAndAlarmsPanel({
     ];
 
     return (
-      <div className="mx-auto max-w-3xl px-4 py-6 sm:py-10">
-        <div
-          className="rounded-3xl border p-5 shadow-2xl backdrop-blur-2xl sm:p-7"
-          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-        >
+      <div className="safe-x-pad mx-auto max-w-3xl py-5 sm:py-10">
+        <div className="surface-card rounded-3xl p-4 sm:p-7">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-300">
                 <Heart className="h-3.5 w-3.5" /> Configuração de Acolhimento · Passo {step + 1} de {steps.length}
               </span>
-              <h2 className="mt-2 font-display text-2xl font-extrabold">
+              <h2 className="mt-2 font-display text-xl font-extrabold tracking-tight sm:text-2xl">
                 Vamos personalizar seu cuidado diário
               </h2>
             </div>
@@ -869,42 +866,42 @@ export function CareAndAlarmsPanel({
               <button
                 type="button"
                 onClick={() => void onSkipOnboarding()}
-                className="text-xs font-semibold opacity-65 hover:opacity-100"
+                className="rounded-xl px-2.5 py-1.5 text-xs font-semibold opacity-70 transition hover:bg-white/5 hover:opacity-100"
               >
                 Configurar depois
               </button>
             )}
           </div>
 
-          {/* Progress pills */}
-          <div className="mb-6 grid grid-cols-4 gap-2">
+          {/* Responsive Progress pills (2x2 on small phones, 4 cols on sm+) */}
+          <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {steps.map((s, idx) => (
               <button
                 key={s.title}
                 type="button"
                 onClick={() => setStep(idx)}
-                className={`rounded-xl px-2 py-2 text-center text-[11px] font-bold transition ${
+                className={`min-h-[40px] rounded-xl px-2.5 py-2 text-center text-[11px] font-bold transition active:scale-95 ${
                   idx === step
-                    ? 'bg-accent text-slate-950'
+                    ? 'accent-glow-btn'
                     : idx < step
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'border opacity-55'
+                      ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                      : 'border opacity-60 hover:opacity-90'
                 }`}
-                style={{ borderColor: 'var(--border-subtle)' }}
+                style={idx > step ? { borderColor: 'var(--border-subtle)' } : undefined}
               >
                 {idx + 1}. {s.title}
               </button>
             ))}
           </div>
 
-          <div className="min-h-[280px]">{steps[step].content}</div>
+          <div className="min-h-[260px] sm:min-h-[290px]">{steps[step].content}</div>
 
           <div className="mt-6 flex items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
             <button
               type="button"
               disabled={step === 0}
               onClick={() => setStep((s) => Math.max(0, s - 1))}
-              className="inline-flex items-center gap-1 rounded-xl border px-4 py-2.5 text-xs font-bold disabled:opacity-35"
+              className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border px-4 py-2 text-xs font-bold transition hover:bg-white/5 active:scale-95 disabled:opacity-35"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <ChevronLeft className="h-4 w-4" /> Anterior
@@ -914,7 +911,7 @@ export function CareAndAlarmsPanel({
               <button
                 type="button"
                 onClick={() => setStep((s) => Math.min(steps.length - 1, s + 1))}
-                className="inline-flex items-center gap-1 rounded-xl bg-accent px-5 py-2.5 text-xs font-extrabold text-slate-950"
+                className="accent-glow-btn inline-flex min-h-[42px] items-center gap-1 rounded-xl px-5 py-2 text-xs font-extrabold transition active:scale-95"
               >
                 Próximo <ChevronRight className="h-4 w-4" />
               </button>
@@ -923,7 +920,7 @@ export function CareAndAlarmsPanel({
                 type="button"
                 disabled={saving}
                 onClick={() => void persistAll(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg disabled:opacity-50"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 active:scale-95 disabled:opacity-50 sm:text-sm"
               >
                 <Check className="h-4 w-4" />
                 {saving ? 'Salvando...' : 'Concluir & Entrar no App'}
@@ -935,28 +932,28 @@ export function CareAndAlarmsPanel({
     );
   }
 
-  // Full Management Panel
+  const activeAlarmsCount = care.alarms.filter((a) => a.enabled).length;
+
+  // Full Management Panel — Responsive Bento Architecture (Mobile 1-col -> Desktop 12-col)
   return (
-    <div className="space-y-6">
-      <div
-        className="rounded-3xl border p-5 backdrop-blur-xl sm:p-6"
-        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 font-display text-xl font-extrabold">
-              <Heart className="h-5 w-5 text-rose-400" />
-              Acolhimento, Vínculos, IA & Alarmes Anti-Sabotagem
+    <div className="space-y-5">
+      {/* Header + Save Action + Quick Status KPIs */}
+      <div className="surface-card rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 font-display text-lg font-extrabold tracking-tight sm:text-2xl">
+              <Heart className="h-5 w-5 shrink-0 text-rose-400 sm:h-6 sm:w-6" />
+              <span>Acolhimento, Vínculos &amp; Alarmes</span>
             </h2>
-            <p className="mt-1 text-xs opacity-75">
-              Tudo que a IA silenciosa usa para cuidar de você e os alarmes estilo celular que não deixam você se sabotar.
+            <p className="mt-1 text-xs leading-relaxed opacity-75 sm:text-sm">
+              Sua central de apoio emocional, IA silenciosa personalizada e alarmes anti-sabotagem estilo celular.
             </p>
           </div>
           <button
             type="button"
             disabled={saving}
             onClick={() => void persistAll(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 disabled:opacity-50"
+            className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-50 sm:w-auto sm:text-sm"
           >
             <Check className="h-4 w-4" />
             {saving ? 'Salvando...' : 'Salvar Alterações'}
@@ -964,19 +961,50 @@ export function CareAndAlarmsPanel({
         </div>
 
         {savedToast && (
-          <div className="mb-4 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300">
-            {savedToast}
+          <div className="mt-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-semibold text-emerald-300">
+            ✓ {savedToast}
           </div>
         )}
 
-        <div className="space-y-8">
-          {sectionAlarmsAndSounds}
-          <hr style={{ borderColor: 'var(--border-subtle)' }} />
-          {sectionLovedOnes}
-          <hr style={{ borderColor: 'var(--border-subtle)' }} />
-          {sectionWakeAndAi}
-          <hr style={{ borderColor: 'var(--border-subtle)' }} />
-          {sectionAboutYou}
+        {/* 4 Responsive Status Tiles */}
+        <div className="mt-5 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+          <div className="surface-interactive rounded-2xl p-3 sm:p-3.5">
+            <p className="text-[11px] font-semibold opacity-65">Alarmes Ativos</p>
+            <p className="font-mono-tabular mt-1 text-lg font-extrabold text-rose-400 sm:text-xl">
+              {activeAlarmsCount} <span className="text-xs font-medium opacity-60">/ {care.alarms.length}</span>
+            </p>
+          </div>
+          <div className="surface-interactive rounded-2xl p-3 sm:p-3.5">
+            <p className="text-[11px] font-semibold opacity-65">Quem Você Ama</p>
+            <p className="font-mono-tabular mt-1 text-lg font-extrabold text-amber-400 sm:text-xl">
+              {care.lovedOnes.length} <span className="text-xs font-medium opacity-60">vínculo(s)</span>
+            </p>
+          </div>
+          <div className="surface-interactive rounded-2xl p-3 sm:p-3.5">
+            <p className="text-[11px] font-semibold opacity-65">Meta de Despertar</p>
+            <p className="font-mono-tabular mt-1 text-sm font-extrabold sm:text-base">
+              {care.wakeUpStartTime} <span className="text-accent">→</span> {care.wakeUpGoalTime}
+            </p>
+          </div>
+          <div className="surface-interactive rounded-2xl p-3 sm:p-3.5">
+            <p className="text-[11px] font-semibold opacity-65">IA Silenciosa</p>
+            <p className={`mt-1 text-xs font-extrabold sm:text-sm ${geminiActive ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {geminiActive === null ? 'Verificando...' : geminiActive ? 'Gemini Conectado' : 'Modo Local Ativo'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Bento 2-Column Layout on Wide Desktop (xl+), Clean 1-Column Stack on Square Monitors/Tablet/Mobile */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <div className="min-w-0 space-y-5 xl:col-span-7">
+          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionAlarmsAndSounds}</section>
+          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionLovedOnes}</section>
+        </div>
+
+        <div className="min-w-0 space-y-5 xl:col-span-5">
+          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionWakeAndAi}</section>
+          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionAboutYou}</section>
         </div>
       </div>
     </div>

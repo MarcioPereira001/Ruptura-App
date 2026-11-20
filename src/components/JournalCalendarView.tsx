@@ -270,11 +270,11 @@ export function JournalCalendarView({
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-        {/* Structured Morning Questions + Personal Intimate Diary (FIRST on mobile!) */}
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
+        {/* Structured Morning Questions + Personal Intimate Diary (FIRST on mobile & square screens!) */}
         <form
           onSubmit={handleSubmit}
-          className="surface-card order-1 space-y-6 rounded-3xl p-4 sm:p-6 lg:order-2 lg:col-span-7"
+          className="surface-card order-1 min-w-0 space-y-6 rounded-3xl p-4 sm:p-6 xl:order-2 xl:col-span-7"
         >
           <div
             className="flex flex-wrap items-center justify-between gap-2 border-b pb-4"
@@ -297,7 +297,7 @@ export function JournalCalendarView({
                 onClick={() =>
                   calendarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                 }
-                className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5 lg:hidden"
+                className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5 xl:hidden"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
                 <CalendarIcon className="h-3.5 w-3.5 text-accent" />
@@ -644,10 +644,10 @@ export function JournalCalendarView({
           </div>
         </form>
 
-        {/* Calendar + 21-day Consistency Chart (SECOND on mobile, left rail on desktop) */}
+        {/* Calendar + 21-day Consistency Chart (SECOND on mobile/square, left rail on wide desktop) */}
         <div
           ref={calendarSectionRef}
-          className="order-2 space-y-4 sm:space-y-6 lg:order-1 lg:col-span-5"
+          className="order-2 min-w-0 space-y-4 sm:space-y-6 xl:order-1 xl:col-span-5"
         >
           <section className="surface-card rounded-3xl p-4 sm:p-6">
             <div className="flex items-center justify-between">

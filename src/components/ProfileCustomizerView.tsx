@@ -268,9 +268,9 @@ export function ProfileCustomizerView({
         />
       </section>
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
         {/* Bio, Themes, Widgets & Privacy */}
-        <div className="space-y-4 sm:space-y-6 lg:col-span-6">
+        <div className="min-w-0 space-y-4 sm:space-y-6 xl:col-span-6">
           <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
             <div className="flex items-center gap-2">
               <UserCheck className="h-5 w-5 text-accent" />
@@ -443,7 +443,7 @@ export function ProfileCustomizerView({
         </div>
 
         {/* Themes & Widgets (Right Column) */}
-        <div className="space-y-4 sm:space-y-6 lg:col-span-6">
+        <div className="min-w-0 space-y-4 sm:space-y-6 xl:col-span-6">
           {/* Theme & Accent Personalization */}
           <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
             <div className="flex items-center gap-2">

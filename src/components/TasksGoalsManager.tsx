@@ -347,9 +347,9 @@ export function TasksGoalsManager({
       </div>
 
       {subTab === 'tasks' && (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
           {/* Task Config Form */}
-          <form onSubmit={handleTaskSubmit} className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-5">
+          <form onSubmit={handleTaskSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-5">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold">
                 {editingTaskId ? 'Editar Tarefa Matinal' : 'Nova Tarefa / Hábito Matinal'}
@@ -620,7 +620,7 @@ export function TasksGoalsManager({
           </form>
 
           {/* Existing Tasks List */}
-          <div className="surface-card space-y-3 rounded-3xl p-4 sm:p-6 lg:col-span-7">
+          <div className="surface-card min-w-0 space-y-3 rounded-3xl p-4 sm:p-6 xl:col-span-7">
             <h2 className="font-display text-lg font-semibold">Estrutura Atual da Rotina</h2>
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             <div className="space-y-3">
@@ -716,8 +716,8 @@ export function TasksGoalsManager({
       )}
 
       {subTab === 'goals' && (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-          <form onSubmit={handleGoalSubmit} className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-5">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
+          <form onSubmit={handleGoalSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-5">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold">
                 {editingGoalId ? 'Editar Meta de Ápice' : 'Nova Meta de Ápice'}
@@ -881,7 +881,7 @@ export function TasksGoalsManager({
             </button>
           </form>
 
-          <div className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-7">
+          <div className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-7">
             <h2 className="font-display text-lg font-semibold">Suas Metas de Ápice</h2>
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             {goals.map((g) => {
@@ -976,8 +976,8 @@ export function TasksGoalsManager({
       )}
 
       {subTab === 'affirmations' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <form onSubmit={handleAffirmationSubmit} className="surface-card space-y-4 rounded-3xl p-6 lg:col-span-5">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
+          <form onSubmit={handleAffirmationSubmit} className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-5">
             <h2 className="font-display text-lg font-semibold">Construtor de Afirmação (5 Passos)</h2>
             <p className="text-xs opacity-75">
               Afirmações orientadas à ação e identidade alinham seu foco mental aos seus compromissos reais.
@@ -1104,7 +1104,7 @@ export function TasksGoalsManager({
             </div>
           </form>
 
-          <div className="surface-card space-y-4 rounded-3xl p-6 lg:col-span-7">
+          <div className="surface-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-6 xl:col-span-7">
             <h2 className="font-display text-lg font-semibold">Biblioteca Pessoal de Afirmações</h2>
             {affirmations.map((a) => (
               <div
