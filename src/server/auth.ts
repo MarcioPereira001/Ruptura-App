@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request } from 'express';
 
-const DEV_FALLBACK_SECRET = 'aurora-nivel-10-dev-secret-change-in-prod';
+const DEV_FALLBACK_SECRET = 'ruptura-ritual-matinal-dev-secret-change-in-prod';
 
 function resolveAuthSecret(): string {
   const configured = process.env.AUTH_SECRET?.trim();
@@ -82,16 +82,13 @@ export function extractTokenFromRequest(req: Request): string | null {
   if (cookieHeader) {
     const cookies = cookieHeader.split(';').map((c) => c.trim());
     for (const c of cookies) {
-      if (c.startsWith('an10_token=')) {
-        return decodeURIComponent(c.slice('an10_token='.length));
+      if (c.startsWith('ruptura_token=')) {
+        return decodeURIComponent(c.slice('ruptura_token='.length));
       }
     }
   }
   return null;
 }
-
-const DEFAULT_ADMIN_EMAIL = 'auroran10miracle@gmail.com';
-const DEFAULT_ADMIN_PASS = 'AdMarcio27$$';
 
 function safeStringEqual(a: string, b: string): boolean {
   const ha = crypto.createHash('sha256').update(a).digest();
@@ -99,9 +96,19 @@ function safeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+export function isAdminConfigured(): boolean {
+  const email = (process.env.ADMIN_EMAIL || '').trim();
+  const pass = process.env.ADMIN_PASSWORD || '';
+  return email.length > 3 && pass.length >= 8;
+}
+
 export function verifyAdminCredentials(email: string, password: string): boolean {
-  const targetEmail = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
-  const targetPass = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASS;
+  const targetEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const targetPass = process.env.ADMIN_PASSWORD || '';
+  if (!targetEmail || targetPass.length < 8) {
+    // Fail-closed: login /admin permanece bloqueado se ADMIN_EMAIL ou ADMIN_PASSWORD não estiverem no ambiente
+    return false;
+  }
   const cleanEmail = (email || '').trim().toLowerCase();
   const emailOk = safeStringEqual(cleanEmail, targetEmail);
   const passOk = safeStringEqual(password || '', targetPass);
@@ -162,8 +169,8 @@ export function extractAdminTokenFromRequest(req: Request): string | null {
   if (cookieHeader) {
     const cookies = cookieHeader.split(';').map((c) => c.trim());
     for (const c of cookies) {
-      if (c.startsWith('an10_admin_token=')) {
-        return decodeURIComponent(c.slice('an10_admin_token='.length));
+      if (c.startsWith('ruptura_admin_token=')) {
+        return decodeURIComponent(c.slice('ruptura_admin_token='.length));
       }
     }
   }

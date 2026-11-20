@@ -12,6 +12,7 @@ interface RealtimeHandlers {
   onPresenceCount: (onlineCount: number) => void;
   onSocialNotification?: (toast: InAppNotificationToast) => void;
   onAppUpdateAvailable?: (release: ValidatedReleaseInfo) => void;
+  onAlarmTrigger?: (payload: { alarmId: string; title?: string; body?: string; angryPhrase?: string }) => void;
 }
 
 export function useRealtimeSync(handlers: RealtimeHandlers): void {
@@ -66,6 +67,10 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
             onlineCount?: number;
             notification?: InAppNotificationToast;
             release?: ValidatedReleaseInfo;
+            alarmId?: string;
+            title?: string;
+            body?: string;
+            angryPhrase?: string;
           };
           if (msg.type === 'feed:new' && msg.post) {
             handlersRef.current.onFeedNew(msg.post);
@@ -83,6 +88,13 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
             handlersRef.current.onSocialNotification?.(msg.notification);
           } else if (msg.type === 'app:update-available' && msg.release) {
             handlersRef.current.onAppUpdateAvailable?.(msg.release);
+          } else if (msg.type === 'alarm:trigger' && msg.alarmId) {
+            handlersRef.current.onAlarmTrigger?.({
+              alarmId: msg.alarmId,
+              title: msg.title,
+              body: msg.body,
+              angryPhrase: msg.angryPhrase,
+            });
           }
         } catch {
           // Ignore malformed frame

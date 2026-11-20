@@ -9,7 +9,7 @@ import { WebSocket, WebSocketServer } from "ws";
 
 // src/server/auth.ts
 import crypto from "node:crypto";
-var DEV_FALLBACK_SECRET = "aurora-nivel-10-dev-secret-change-in-prod";
+var DEV_FALLBACK_SECRET = "ruptura-ritual-matinal-dev-secret-change-in-prod";
 function resolveAuthSecret() {
   const configured = process.env.AUTH_SECRET?.trim();
   if (process.env.NODE_ENV === "production") {
@@ -78,23 +78,29 @@ function extractTokenFromRequest(req) {
   if (cookieHeader) {
     const cookies = cookieHeader.split(";").map((c) => c.trim());
     for (const c of cookies) {
-      if (c.startsWith("an10_token=")) {
-        return decodeURIComponent(c.slice("an10_token=".length));
+      if (c.startsWith("ruptura_token=")) {
+        return decodeURIComponent(c.slice("ruptura_token=".length));
       }
     }
   }
   return null;
 }
-var DEFAULT_ADMIN_EMAIL = "auroran10miracle@gmail.com";
-var DEFAULT_ADMIN_PASS = "AdMarcio27$$";
 function safeStringEqual(a, b) {
   const ha = crypto.createHash("sha256").update(a).digest();
   const hb = crypto.createHash("sha256").update(b).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
+function isAdminConfigured() {
+  const email = (process.env.ADMIN_EMAIL || "").trim();
+  const pass = process.env.ADMIN_PASSWORD || "";
+  return email.length > 3 && pass.length >= 8;
+}
 function verifyAdminCredentials(email, password) {
-  const targetEmail = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
-  const targetPass = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASS;
+  const targetEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const targetPass = process.env.ADMIN_PASSWORD || "";
+  if (!targetEmail || targetPass.length < 8) {
+    return false;
+  }
   const cleanEmail = (email || "").trim().toLowerCase();
   const emailOk = safeStringEqual(cleanEmail, targetEmail);
   const passOk = safeStringEqual(password || "", targetPass);
@@ -141,8 +147,8 @@ function extractAdminTokenFromRequest(req) {
   if (cookieHeader) {
     const cookies = cookieHeader.split(";").map((c) => c.trim());
     for (const c of cookies) {
-      if (c.startsWith("an10_admin_token=")) {
-        return decodeURIComponent(c.slice("an10_admin_token=".length));
+      if (c.startsWith("ruptura_admin_token=")) {
+        return decodeURIComponent(c.slice("ruptura_admin_token=".length));
       }
     }
   }
@@ -184,6 +190,80 @@ var DEFAULT_AVATAR = {
   accessory2Color: "#38BDF8",
   aura: "dawn"
 };
+var DEFAULT_SMART_ALARMS = [
+  {
+    id: "alarm-wake-default",
+    label: "Hora de levantar!",
+    time: "07:00",
+    daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    enabled: true,
+    sound: "despertar_suave",
+    angryPhrase: "Hey, vamos levantar! Nada de soneca hoje \u2014 voc\xEA merece um dia inteiro pela frente!",
+    category: "wake",
+    antiSnoozeEnabled: true
+  },
+  {
+    id: "alarm-meds-default",
+    label: "Cuidado & Rem\xE9dio",
+    time: "08:00",
+    daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    enabled: false,
+    sound: "pulso_matinal",
+    angryPhrase: "Bora tomar o rem\xE9dio agora! Cuidar de voc\xEA n\xE3o \xE9 opcional, \xE9 amor pr\xF3prio!",
+    category: "medication",
+    antiSnoozeEnabled: true
+  }
+];
+var DEFAULT_CARE_PROFILE = {
+  careSetupDone: false,
+  userNickname: "",
+  userBirthday: "",
+  city: "",
+  region: "",
+  country: "Brasil",
+  lovedOnes: [],
+  wakeUpStartTime: "07:00",
+  wakeUpGoalTime: "05:30",
+  notificationSound: "brisa_suave",
+  alarmSound: "despertar_suave",
+  aiNudgesEnabled: true,
+  aiCheckInFrequency: "equilibrado",
+  quietHoursStart: "23:00",
+  quietHoursEnd: "05:30",
+  alarms: DEFAULT_SMART_ALARMS
+};
+function normalizeCareProfile(raw) {
+  if (!raw) {
+    return {
+      ...DEFAULT_CARE_PROFILE,
+      lovedOnes: [],
+      alarms: DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] }))
+    };
+  }
+  return {
+    careSetupDone: Boolean(raw.careSetupDone),
+    userNickname: typeof raw.userNickname === "string" ? raw.userNickname.trim() : "",
+    userBirthday: typeof raw.userBirthday === "string" ? raw.userBirthday.trim() : "",
+    city: typeof raw.city === "string" ? raw.city.trim() : "",
+    region: typeof raw.region === "string" ? raw.region.trim() : "",
+    country: typeof raw.country === "string" && raw.country.trim() ? raw.country.trim() : "Brasil",
+    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.slice(0, 20) : [],
+    wakeUpStartTime: typeof raw.wakeUpStartTime === "string" && /^\d{2}:\d{2}$/.test(raw.wakeUpStartTime) ? raw.wakeUpStartTime : "07:00",
+    wakeUpGoalTime: typeof raw.wakeUpGoalTime === "string" && /^\d{2}:\d{2}$/.test(raw.wakeUpGoalTime) ? raw.wakeUpGoalTime : "05:30",
+    notificationSound: raw.notificationSound || "brisa_suave",
+    alarmSound: raw.alarmSound || "despertar_suave",
+    aiNudgesEnabled: raw.aiNudgesEnabled !== false,
+    aiCheckInFrequency: raw.aiCheckInFrequency || "equilibrado",
+    quietHoursStart: raw.quietHoursStart || "23:00",
+    quietHoursEnd: raw.quietHoursEnd || "05:30",
+    alarms: Array.isArray(raw.alarms) && raw.alarms.length > 0 ? raw.alarms.slice(0, 15).map((a) => ({
+      ...a,
+      antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
+      daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6]
+    })) : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
+    lastActiveAt: raw.lastActiveAt
+  };
+}
 var DEFAULT_PREFERENCES = {
   theme: "auroral-dark",
   accent: "amber",
@@ -200,46 +280,47 @@ var DEFAULT_PREFERENCES = {
   reminderEnabled: true,
   reminderTime: "05:35",
   shareAchievements: true,
-  avatarSetupDone: true
+  avatarSetupDone: true,
+  careProfile: DEFAULT_CARE_PROFILE
 };
 var MEDAL_CATALOG = [
   {
     id: "medal-first-dawn",
     code: "FIRST_DAWN",
-    title: "Primeiro Amanhecer",
-    description: "Concluiu 100% dos Salvadores de Vida em um dia.",
+    title: "Primeira Ruptura",
+    description: "Concluiu 100% do Protocolo de Ativa\xE7\xE3o (Mente e Corpo) em um dia.",
     tier: "bronze",
     iconName: "Sunrise"
   },
   {
     id: "medal-no-snooze",
     code: "NO_SNOOZE",
-    title: "\xC0 Prova de Soneca",
-    description: "Alcan\xE7ou NMA N\xEDvel 6 completando os 5 passos ao despertar.",
+    title: "Igni\xE7\xE3o M\xE1xima",
+    description: "Alcan\xE7ou IDA N\xEDvel 6 completando os 5 passos do Protocolo de Igni\xE7\xE3o ao despertar.",
     tier: "bronze",
     iconName: "AlarmClockCheck"
   },
   {
     id: "medal-phase-1",
     code: "PHASE_1_10D",
-    title: "Insuport\xE1vel Superado",
-    description: "Completou 10 dias consistentes vencendo a Fase 1 do Desafio de 30 Dias.",
+    title: "In\xE9rcia Rompida",
+    description: "Completou 10 dias consistentes vencendo a Fase 1 da Jornada de 30 Dias.",
     tier: "prata",
     iconName: "Flame"
   },
   {
     id: "medal-phase-2",
     code: "PHASE_2_20D",
-    title: "For\xE7a no Desconforto",
-    description: "Completou 20 dias de consist\xEAncia vencendo a Fase 2.",
+    title: "Tra\xE7\xE3o Neural",
+    description: "Completou 20 dias de consist\xEAncia consolidando a Fase 2.",
     tier: "ouro",
     iconName: "ShieldCheck"
   },
   {
     id: "medal-phase-3",
     code: "UNSTOPPABLE_30D",
-    title: "Irrefre\xE1vel N\xEDvel 10",
-    description: "Completou os 30 dias do Desafio de Transforma\xE7\xE3o de Vida.",
+    title: "\xC1pice Consolidado",
+    description: "Completou os 30 dias da Jornada de Consolida\xE7\xE3o de H\xE1bitos.",
     tier: "platina",
     iconName: "Crown"
   },
@@ -247,14 +328,14 @@ var MEDAL_CATALOG = [
     id: "medal-reader-100",
     code: "READER_100P",
     title: "Mente Expansiva",
-    description: "Acumulou 100+ p\xE1ginas lidas durante as manh\xE3s.",
+    description: "Acumulou 100+ p\xE1ginas lidas durante o Ritual Matinal.",
     tier: "prata",
     iconName: "BookOpen"
   },
   {
     id: "medal-scribe-7",
     code: "SCRIBE_7",
-    title: "Gratid\xE3o 2.0",
+    title: "Clareza & Registro",
     description: "Registrou 7 ou mais entradas estruturadas no Di\xE1rio Matinal.",
     tier: "ouro",
     iconName: "Feather"
@@ -263,7 +344,7 @@ var MEDAL_CATALOG = [
     id: "medal-tribe-mentor",
     code: "TRIBE_MENTOR",
     title: "Pilar da Comunidade",
-    description: "Compartilhou conquistas e participa ativamente de um grupo de responsabiliza\xE7\xE3o.",
+    description: "Compartilhou conquistas e participa ativamente de um grupo de evolu\xE7\xE3o.",
     tier: "ouro",
     iconName: "Users"
   }
@@ -273,12 +354,12 @@ var LEVEL_TITLES = [
   "Consistente",
   "Disciplinado",
   "Alinhado",
-  "Construtor F.I.E.E.",
+  "Equil\xEDbrio Vital",
   "Catalisador",
-  "Irrefre\xE1vel",
+  "Inabal\xE1vel",
   "Alta Performance",
   "Arquiteto do Dia",
-  "Mestre N\xEDvel 10"
+  "Mestre do \xC1pice"
 ];
 function computeLevelFromXp(xp) {
   const safeXp = Math.max(0, Math.floor(xp));
@@ -301,23 +382,23 @@ function evaluateContextualReminder(params) {
   const ratio = params.totalCount > 0 ? params.completedCount / params.totalCount : 0;
   if (params.totalCount > 0 && params.completedCount >= params.totalCount) {
     return {
-      headline: `Manh\xE3 N\xEDvel 10 conclu\xEDda, ${firstName}.`,
-      body: `Voc\xEA completou ${params.completedCount} de ${params.totalCount} pr\xE1ticas e sustenta ${params.streak} dia(s) de ofensiva. Seu mundo interior acabou de elevar o seu dia inteiro.`,
+      headline: `Ritual Matinal conclu\xEDdo, ${firstName}.`,
+      body: `Voc\xEA completou ${params.completedCount} de ${params.totalCount} pr\xE1ticas e sustenta ${params.streak} dia(s) de ofensiva. Sua prepara\xE7\xE3o matinal j\xE1 elevou sua performance de hoje.`,
       tone: "victory"
     };
   }
   if (params.completedCount === 0) {
     return {
-      headline: `Comece pela primeira vit\xF3ria, ${firstName}.`,
-      body: params.nmaScore < 4 ? "Eleve seu NMA com os 5 passos \xE0 prova de soneca (\xE1gua e movimento primeiro) e inicie pelo Sil\xEAncio intencional." : `Seu NMA j\xE1 est\xE1 em ${params.nmaScore}/6. D\xEA o primeiro passo em "${params.nextPendingTitle ?? "Sil\xEAncio"}" \u2014 mesmo a vers\xE3o de 6 minutos transforma o dia.`,
+      headline: `Comece pela primeira conquista, ${firstName}.`,
+      body: params.nmaScore < 4 ? "Eleve seu IDA com os 5 passos de Igni\xE7\xE3o Matinal (\xE1gua e movimento primeiro) e inicie pelo Sil\xEAncio intencional." : `Seu IDA j\xE1 est\xE1 em ${params.nmaScore}/6. D\xEA o primeiro passo em "${params.nextPendingTitle ?? "Sil\xEAncio"}" \u2014 mesmo o Modo Express de 6 minutos transforma o dia.`,
       tone: "calm"
     };
   }
   const remaining = Math.max(0, params.totalCount - params.completedCount);
   const pct = Math.round(ratio * 100);
   return {
-    headline: `${pct}% da rotina conclu\xEDda \xB7 Faltam ${remaining} etapa(s).`,
-    body: `Excelente tra\xE7\xE3o! Pr\xF3xima pr\xE1tica recomendada: "${params.nextPendingTitle ?? "Continuar Salvadores"}". Quem voc\xEA est\xE1 se tornando vale mais do que a velocidade.`,
+    headline: `${pct}% do ritual conclu\xEDdo \xB7 Faltam ${remaining} etapa(s).`,
+    body: `Excelente tra\xE7\xE3o! Pr\xF3xima pr\xE1tica recomendada: "${params.nextPendingTitle ?? "Continuar Protocolo"}". Consist\xEAncia di\xE1ria supera velocidade.`,
     tone: "momentum"
   };
 }
@@ -425,14 +506,14 @@ function buildShareableAchievements(params) {
   for (const log of completedMonthLogs.slice(0, 5)) {
     const dm = formatDayMonth(log.date);
     const key = `routine:${log.date}`;
-    const title = `Concluiu os Salvadores de Vida (${dm})`;
+    const title = `Concluiu o Protocolo de Ativa\xE7\xE3o (${dm})`;
     items.push({
       key,
       source: "tasks",
       postType: "routine_completed",
       title,
-      message: `Rotina matinal 100% realizada com ${log.minutesFocused} min de foco e NMA ${log.nmaScore}/6.`,
-      badgeLabel: `Rotina 100% \xB7 ${dm}`,
+      message: `Ritual Matinal 100% realizado com ${log.minutesFocused} min de foco e IDA ${log.nmaScore}/6.`,
+      badgeLabel: `Ritual 100% \xB7 ${dm}`,
       achievedDate: log.date,
       monthKey: currentMonth,
       alreadyShared: isShared(key, title)
@@ -472,14 +553,14 @@ function buildShareableAchievements(params) {
     const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
     if (goalMonth !== currentMonth) continue;
     const key = `goal:${goal.id}:${currentMonth}`;
-    const title = `Atingiu a Meta N\xEDvel 10: ${goal.title}`;
+    const title = `Atingiu a Meta de \xC1pice: ${goal.title}`;
     items.push({
       key,
       source: "tasks",
       postType: "goal_achieved",
       title,
       message: `Meta de ${goal.lifeArea} conclu\xEDda em 100%${goal.committedAction ? ` (${goal.committedAction})` : ""}.`,
-      badgeLabel: "Meta N\xEDvel 10",
+      badgeLabel: "Meta de \xC1pice",
       achievedDate: goal.targetDate || refDate,
       monthKey: currentMonth,
       alreadyShared: isShared(key, title),
@@ -618,8 +699,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
     {
       userId,
       goalId: null,
-      title: "Sil\xEAncio Intencional",
-      description: "Medita\xE7\xE3o, respira\xE7\xE3o profunda (inspire 3s, segure 3s, expire 3s), ora\xE7\xE3o e gratid\xE3o fora da cama para acalmar a mente antes do ru\xEDdo do dia.",
+      title: "Sil\xEAncio & Foco Interior",
+      description: "Medita\xE7\xE3o, respira\xE7\xE3o cadenciada (inspire 3s, segure 3s, expire 3s), aten\xE7\xE3o plena e gratid\xE3o fora da cama para centrar a mente antes das demandas do dia.",
       saverType: "SILENCE",
       fiee: "ESPIRITUAL",
       lifeArea: "ESPIRITUALIDADE",
@@ -642,7 +723,7 @@ function buildDefaultBookTasks(userId, starterGoalId) {
       userId,
       goalId: starterGoalId,
       title: "Afirma\xE7\xF5es de Identidade",
-      description: "Leia em voz alta com emo\xE7\xE3o aut\xEAntica quem voc\xEA est\xE1 comprometido a ser, o que deseja e as a\xE7\xF5es di\xE1rias que sustentam seu N\xEDvel 10.",
+      description: "Declare em voz alta com convic\xE7\xE3o quem voc\xEA escolheu se tornar, seus objetivos priorit\xE1rios e as a\xE7\xF5es di\xE1rias que sustentam sua alta performance.",
       saverType: "AFFIRMATIONS",
       fiee: "EMOCIONAL",
       lifeArea: "MENTALIDADE",
@@ -664,8 +745,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
     {
       userId,
       goalId: starterGoalId,
-      title: "Visualiza\xE7\xE3o Criativa",
-      description: "Ensaio mental multissensorial: feche os olhos, veja e sinta a execu\xE7\xE3o fluida das suas metas e do seu dia ideal.",
+      title: "Visualiza\xE7\xE3o Estrat\xE9gica",
+      description: "Simula\xE7\xE3o mental multissensorial: feche os olhos, veja e sinta a execu\xE7\xE3o disciplinada das suas Metas de \xC1pice e do seu dia produtivo.",
       saverType: "VISUALIZATION",
       fiee: "EMOCIONAL",
       lifeArea: "CARREIRA",
@@ -677,8 +758,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
       targetMetricValue: 5,
       daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
       subtasks: [
-        { id: "st-vis-1", label: "Visualizar metas N\xEDvel 10 realizadas", done: false },
-        { id: "st-vis-2", label: "Ensaiar execu\xE7\xE3o da tarefa mais dif\xEDcil do dia", done: false }
+        { id: "st-vis-1", label: "Visualizar Metas de \xC1pice realizadas", done: false },
+        { id: "st-vis-2", label: "Simular execu\xE7\xE3o da tarefa priorit\xE1ria do dia", done: false }
       ],
       sortOrder: 3,
       isDefaultBookTask: true,
@@ -687,8 +768,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
     {
       userId,
       goalId: null,
-      title: "Exerc\xEDcios Matinais",
-      description: "Acelere seus batimentos card\xEDacos logo cedo (yoga, polichinelos, corrida ou flex\xF5es) para oxigenar o c\xE9rebro antes que as desculpas apare\xE7am.",
+      title: "Ativa\xE7\xE3o Corporal (Exerc\xEDcios)",
+      description: "Eleve sua frequ\xEAncia card\xEDaca logo cedo (mobilidade, corrida, calistenia ou treino r\xE1pido) para liberar neurotransmissores de foco e energia.",
       saverType: "EXERCISE",
       fiee: "FISICA",
       lifeArea: "SAUDE",
@@ -710,8 +791,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
     {
       userId,
       goalId: null,
-      title: "Leitura Estrat\xE9gica",
-      description: "Leia pelo menos 10 p\xE1ginas por dia de um livro de desenvolvimento pessoal ou t\xE9cnico (3.650 p\xE1ginas/ano = ~18 livros).",
+      title: "Leitura de Alta Absor\xE7\xE3o",
+      description: "Leia pelo menos 10 p\xE1ginas por dia de uma obra t\xE9cnica, filos\xF3fica ou de desenvolvimento (3.650 p\xE1ginas/ano = ~18 livros).",
       saverType: "READING",
       fiee: "INTELECTUAL",
       lifeArea: "MENTALIDADE",
@@ -733,8 +814,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
     {
       userId,
       goalId: null,
-      title: "Escrever no Di\xE1rio (Gratid\xE3o & Foco)",
-      description: "Tire pensamentos da cabe\xE7a: registre gratid\xE3o, vit\xF3rias, \xE1reas de melhoria e compromissos claros para evitar o foco negativo na lacuna.",
+      title: "Registro no Di\xE1rio (Clareza & Foco)",
+      description: "Organize a mente no papel: registre motivos de gratid\xE3o, avan\xE7os reais, pontos de ajuste e o compromisso inegoci\xE1vel do dia.",
       saverType: "SCRIBING",
       fiee: "INTELECTUAL",
       lifeArea: "MENTALIDADE",
@@ -761,13 +842,13 @@ function buildDefaultGoal(userId) {
   const isoDate = futureDate.toISOString().slice(0, 10);
   return {
     userId,
-    title: "Consolidar o Desafio de 30 Dias e Energia N\xEDvel 10",
+    title: "Consolidar a Jornada de 30 Dias e Performance de \xC1pice",
     lifeArea: "SAUDE",
     currentScore: 5,
     targetScore: 10,
-    deepWhy: "Despertar com clareza e vitalidade antes das 8h para liderar meus projetos com foco e presen\xE7a real.",
-    identityCommitment: "Sou algu\xE9m que cumpre o combinado consigo mesmo, mesmo quando n\xE3o tem vontade.",
-    committedAction: "Completar os 6 Salvadores de Vida diariamente e registrar no di\xE1rio.",
+    deepWhy: "Iniciar o dia com clareza mental e energia f\xEDsica antes das 8h para conduzir meus projetos com foco e presen\xE7a real.",
+    identityCommitment: "Sou algu\xE9m que honra seus compromissos di\xE1rios, acima das desculpas moment\xE2neas.",
+    committedAction: "Completar o Protocolo de Ativa\xE7\xE3o (Mente e Corpo) diariamente e registrar no di\xE1rio.",
     frequencyLabel: "Di\xE1rio \xB7 05:30 \xE0s 06:35",
     targetDate: isoDate,
     progressPct: 15,
@@ -778,11 +859,11 @@ function buildDefaultAffirmation(userId) {
   return {
     userId,
     lifeArea: "MENTALIDADE",
-    whatIWant: "Construir clareza mental, disciplina inabal\xE1vel e equil\xEDbrio em todas as \xE1reas da vida.",
-    whyIWantIt: "Porque meu mundo exterior sempre reflete quem eu estou me tornando no meu mundo interior.",
-    whoICommitToBe: "Uma pessoa N\xEDvel 10 que escolhe fazer o que \xE9 certo, e n\xE3o apenas o que \xE9 f\xE1cil.",
-    whatICommitToDo: "Levantar ao primeiro toque, hidratar-me e concluir os Salvadores de Vida antes das 8h.",
-    inspiringQuote: "Onde voc\xEA est\xE1 \xE9 resultado de quem voc\xEA era, mas para onde voc\xEA vai depende inteiramente de quem escolhe ser.",
+    whatIWant: "Construir clareza mental, disciplina consistente e alta performance sustent\xE1vel.",
+    whyIWantIt: "Porque a qualidade da minha primeira hora define a dire\xE7\xE3o, a energia e os resultados do meu dia.",
+    whoICommitToBe: "Uma pessoa comprometida com a excel\xEAncia que age com inten\xE7\xE3o, foco e const\xE2ncia.",
+    whatICommitToDo: "Despertar no primeiro alarme, hidratar o corpo e executar meu Protocolo de Ativa\xE7\xE3o antes das 8h.",
+    inspiringQuote: "A disciplina que voc\xEA pratica em sil\xEAncio pela manh\xE3 constr\xF3i a liberdade que voc\xEA vive ao longo do dia.",
     active: true
   };
 }
@@ -1034,7 +1115,7 @@ function initDatabase() {
       id TEXT PRIMARY KEY,
       version_tag TEXT UNIQUE NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
-      validated_by TEXT NOT NULL DEFAULT 'auroran10miracle@gmail.com',
+      validated_by TEXT NOT NULL DEFAULT 'admin@ruptura.app',
       is_active INTEGER NOT NULL DEFAULT 1,
       validated_at TEXT NOT NULL
     );
@@ -1051,6 +1132,20 @@ function initDatabase() {
       meta_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS ai_care_log (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      trigger_type TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'fallback',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_care_log_user_event
+      ON ai_care_log(user_id, event_key, created_at DESC);
   `);
   seedCommunityIfEmpty();
   ensureSeedGenderAndUuidConsistency();
@@ -1146,19 +1241,19 @@ function ensureSeedGenderAndUuidConsistency() {
       id: "00000000-0000-4000-a000-000000000001",
       name: "Clube das 5h \xB7 Foco & Carreira",
       focusArea: "CARREIRA",
-      description: "Parceiros de responsabiliza\xE7\xE3o comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.",
+      description: "Parceiros de evolu\xE7\xE3o comprometidos com o Protocolo de Ativa\xE7\xE3o (Mente e Corpo) entre 05:00 e 06:30 antes de abrir e-mails.",
       wakeUpWindow: "05:00 - 06:30"
     },
     {
       id: "00000000-0000-4000-a000-000000000002",
-      name: "Desafio 30 Dias \xB7 N\xEDvel 10",
+      name: "Jornada 30 Dias \xB7 Alta Performance",
       focusArea: "SAUDE",
-      description: "Apoio m\xFAtuo para atravessar as 3 fases (Insuport\xE1vel, Desconfort\xE1vel e Irrefre\xE1vel) sem pular dois dias seguidos.",
+      description: "Apoio m\xFAtuo para atravessar as 3 fases (Ruptura de In\xE9rcia, Tra\xE7\xE3o Neural e Identidade Consolidada) sem falhar dois dias seguidos.",
       wakeUpWindow: "05:30 - 07:30"
     },
     {
       id: "00000000-0000-4000-a000-000000000003",
-      name: "Leitores & Milagre de 6 Minutos",
+      name: "Leitores & Ritual Express (6 Min)",
       focusArea: "MENTALIDADE",
       description: "Para profissionais com rotinas intensas que mant\xEAm consist\xEAncia inabal\xE1vel de leitura e di\xE1rio estruturado.",
       wakeUpWindow: "06:00 - 08:00"
@@ -1168,6 +1263,14 @@ function ensureSeedGenderAndUuidConsistency() {
     db.prepare(
       "INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window, visibility) VALUES (?, ?, ?, ?, ?, 'open')"
     ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+  }
+  const existingDemo = db.prepare("SELECT email FROM users WHERE id = ?").get("seed-demo");
+  if (existingDemo && existingDemo.email !== "alex@ruptura.app") {
+    db.prepare("UPDATE users SET email = ?, password_hash = ? WHERE id = ?").run(
+      "alex@ruptura.app",
+      hashPassword("ruptura123"),
+      "seed-demo"
+    );
   }
 }
 function seedSocialChallengesIfEmpty() {
@@ -1180,8 +1283,8 @@ function seedSocialChallengesIfEmpty() {
   const initialChallenges = [
     {
       id: "00000000-0000-4000-b000-000000000001",
-      title: "Esquadr\xE3o 30 Dias Irrefre\xE1veis",
-      description: "Somar 30 dias de ofensiva coletiva concluindo os 6 Salvadores antes das 07h.",
+      title: "Esquadr\xE3o 30 Dias de Ruptura",
+      description: "Somar 30 dias de ofensiva coletiva concluindo o Protocolo de Ativa\xE7\xE3o antes das 07h.",
       challengeType: "streak_squad",
       lifeArea: "SAUDE",
       targetValue: 30,
@@ -1190,7 +1293,7 @@ function seedSocialChallengesIfEmpty() {
     },
     {
       id: "00000000-0000-4000-b000-000000000002",
-      title: "Meta Coletiva N\xEDvel 10 \xB7 500 P\xE1ginas",
+      title: "Meta Coletiva de \xC1pice \xB7 500 P\xE1ginas",
       description: "Ler 10+ p\xE1ginas por manh\xE3 em equipe para acelerar nossa evolu\xE7\xE3o intelectual.",
       challengeType: "reading_sprint",
       lifeArea: "MENTALIDADE",
@@ -1200,12 +1303,12 @@ function seedSocialChallengesIfEmpty() {
     },
     {
       id: "00000000-0000-4000-b000-000000000003",
-      title: "Pacto Zero Soneca \xB7 NMA 6 em Dupla/Grupo",
-      description: "Acumular 50 despertares sem tocar no bot\xE3o soneca entre os parceiros da meta.",
+      title: "Pacto Igni\xE7\xE3o M\xE1xima \xB7 IDA 6 em Dupla/Grupo",
+      description: "Acumular 50 despertares com protocolo completo entre os parceiros da meta.",
       challengeType: "shared_goal",
       lifeArea: "CARREIRA",
       targetValue: 50,
-      metricLabel: "manh\xE3s sem soneca",
+      metricLabel: "manh\xE3s com igni\xE7\xE3o total",
       targetDate: targetDateIso
     }
   ];
@@ -1292,14 +1395,14 @@ function seedCommunityIfEmpty() {
   const countRow = db.prepare("SELECT COUNT(*) as c FROM users").get();
   if (countRow.c > 0) return;
   const now = /* @__PURE__ */ new Date();
-  const demoPassHash = hashPassword("aurora123");
+  const demoPassHash = hashPassword("ruptura123");
   const seedUsers = [
     {
       id: "seed-demo",
       username: "alex.despertar",
-      email: "alex@auroranivel10.app",
+      email: "alex@ruptura.app",
       fullName: "Alexandro Costa",
-      bio: "Empreendedor \xB7 Construindo meu h\xE1bito matinal de 30 dias com os 6 Salvadores de Vida antes das 8h.",
+      bio: "Empreendedor \xB7 Construindo meu Ritual Matinal de 30 dias com o Protocolo de Ativa\xE7\xE3o (Mente e Corpo) antes das 8h.",
       xp: 480,
       streak: 5,
       bestStreak: 7,
@@ -1382,7 +1485,7 @@ function seedCommunityIfEmpty() {
         "Revisar minhas afirma\xE7\xF5es em voz alta com postura ereta e foco total.",
         `Dia ${7 - offset} do desafio: energia elevada e mente centrada desde o primeiro copo de \xE1gua.`,
         "Sereno",
-        "Realizei os 6 Salvadores logo cedo, foquei no trabalho profundo pela manh\xE3 e caminhei no fim da tarde.",
+        "Realizei o Protocolo de Ativa\xE7\xE3o logo cedo, foquei no trabalho profundo pela manh\xE3 e caminhei no fim da tarde.",
         "Ler 10 p\xE1ginas em sil\xEAncio tomando caf\xE9 sem olhar o celular.",
         "Me distra\xED por alguns minutos com notifica\xE7\xF5es ap\xF3s o almo\xE7o.",
         "Senti paz e firmeza nas decis\xF5es importantes do dia.",
@@ -1390,7 +1493,7 @@ function seedCommunityIfEmpty() {
         8,
         9,
         10,
-        "O Milagre da Manh\xE3 \u2014 Hal Elrod",
+        "Leitura de Alta Performance & Foco",
         0,
         dt.toISOString()
       );
@@ -1401,19 +1504,19 @@ function seedCommunityIfEmpty() {
       id: "00000000-0000-4000-a000-000000000001",
       name: "Clube das 5h \xB7 Foco & Carreira",
       focusArea: "CARREIRA",
-      description: "Parceiros de responsabiliza\xE7\xE3o comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.",
+      description: "Parceiros de evolu\xE7\xE3o comprometidos com o Protocolo de Ativa\xE7\xE3o (Mente e Corpo) entre 05:00 e 06:30 antes de abrir e-mails.",
       wakeUpWindow: "05:00 - 06:30"
     },
     {
       id: "00000000-0000-4000-a000-000000000002",
-      name: "Desafio 30 Dias \xB7 N\xEDvel 10",
+      name: "Jornada 30 Dias \xB7 Alta Performance",
       focusArea: "SAUDE",
-      description: "Apoio m\xFAtuo para atravessar as 3 fases (Insuport\xE1vel, Desconfort\xE1vel e Irrefre\xE1vel) sem pular dois dias seguidos.",
+      description: "Apoio m\xFAtuo para atravessar as 3 fases (Ruptura de In\xE9rcia, Tra\xE7\xE3o Neural e Identidade Consolidada) sem falhar dois dias seguidos.",
       wakeUpWindow: "05:30 - 07:30"
     },
     {
       id: "00000000-0000-4000-a000-000000000003",
-      name: "Leitores & Milagre de 6 Minutos",
+      name: "Leitores & Ritual Express (6 Min)",
       focusArea: "MENTALIDADE",
       description: "Para profissionais com rotinas intensas que mant\xEAm consist\xEAncia inabal\xE1vel de leitura e di\xE1rio estruturado.",
       wakeUpWindow: "06:00 - 08:00"
@@ -2792,13 +2895,103 @@ function markPushSubscriptionSentDate(id, isoDate) {
     id
   );
 }
+function hasCareNotificationSentRecently(userId, eventKey, withinMinutes) {
+  const cutoffIso = new Date(Date.now() - withinMinutes * 6e4).toISOString();
+  const row = db.prepare(
+    "SELECT id FROM ai_care_log WHERE user_id = ? AND event_key = ? AND created_at >= ? LIMIT 1"
+  ).get(userId, eventKey, cutoffIso);
+  return Boolean(row);
+}
+function getLastCareNotificationIso(userId, triggerTypes) {
+  if (triggerTypes.length === 0) return null;
+  const placeholders = triggerTypes.map(() => "?").join(", ");
+  const row = db.prepare(
+    `SELECT created_at FROM ai_care_log WHERE user_id = ? AND trigger_type IN (${placeholders}) ORDER BY created_at DESC LIMIT 1`
+  ).get(userId, ...triggerTypes);
+  return row?.created_at ?? null;
+}
+function recordCareNotificationLog(params) {
+  db.prepare(
+    "INSERT INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).run(
+    crypto2.randomUUID(),
+    params.userId,
+    params.triggerType,
+    params.eventKey,
+    params.title,
+    params.body,
+    params.source,
+    (/* @__PURE__ */ new Date()).toISOString()
+  );
+}
+function pruneOldCareNotificationLogs(daysToKeep = 30) {
+  const cutoffIso = new Date(Date.now() - daysToKeep * 24 * 60 * 6e4).toISOString();
+  db.prepare("DELETE FROM ai_care_log WHERE created_at < ?").run(cutoffIso);
+}
+function getUserRecentJournalsForAi(userId, limit = 3) {
+  const rows = db.prepare(
+    "SELECT entry_date, dominant_feeling, mood_score, energy_score, gratitude, private_diary_text FROM journal_entries WHERE user_id = ? ORDER BY entry_date DESC LIMIT ?"
+  ).all(userId, limit);
+  return rows.map((r) => ({
+    date: String(r.entry_date || ""),
+    dominantFeeling: String(r.dominant_feeling || ""),
+    moodScore: Number(r.mood_score ?? 7),
+    energyScore: Number(r.energy_score ?? 7),
+    gratitude: String(r.gratitude || ""),
+    privateDiaryText: String(r.private_diary_text || "")
+  }));
+}
+function touchUserLastActive(userId) {
+  const row = db.prepare("SELECT preferences_json FROM users WHERE id = ?").get(userId);
+  if (!row) return null;
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    const parsed = JSON.parse(String(row.preferences_json || "{}"));
+    const nextPrefs = {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+      careProfile: {
+        ...DEFAULT_PREFERENCES.careProfile,
+        ...parsed.careProfile || {},
+        lastActiveAt: nowIso
+      }
+    };
+    db.prepare("UPDATE users SET preferences_json = ? WHERE id = ?").run(
+      JSON.stringify(nextPrefs),
+      userId
+    );
+    return nowIso;
+  } catch {
+    return null;
+  }
+}
+function grantAlarmAntiSabotageXp(userId, xpGain = 15) {
+  const row = db.prepare("SELECT xp FROM users WHERE id = ?").get(userId);
+  if (!row) return null;
+  const nextXp = Number(row.xp || 0) + xpGain;
+  db.prepare("UPDATE users SET xp = ? WHERE id = ?").run(nextXp, userId);
+  return { xp: nextXp };
+}
+function getAllUsersForCareScheduler() {
+  const rows = db.prepare("SELECT id, full_name, streak, created_at, preferences_json FROM users").all();
+  return rows.map((r) => ({
+    userId: String(r.id),
+    fullName: String(r.full_name || "Praticante"),
+    streak: Number(r.streak ?? 0),
+    createdAt: String(r.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...JSON.parse(String(r.preferences_json || "{}"))
+    }
+  }));
+}
 function exportUserArchive(userId) {
   const ws = getUserWorkspace(userId);
   if (!ws) return null;
   const allRange = getUserHistoryRange(userId, "1970-01-01", "2999-12-31");
   return {
     exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    service: "Aurora N\xEDvel 10 \u2014 O Milagre da Manh\xE3",
+    service: "Ruptura \u2014 Ritual Matinal, H\xE1bitos & Performance",
     user: ws.user,
     tasks: ws.tasks,
     goals: ws.goals,
@@ -3002,7 +3195,7 @@ function getActiveValidatedRelease() {
   return {
     versionTag: String(row.version_tag),
     notes: String(row.notes ?? ""),
-    validatedBy: String(row.validated_by ?? "auroran10miracle@gmail.com"),
+    validatedBy: String(row.validated_by ?? "admin@ruptura.app"),
     validatedAt: String(row.validated_at)
   };
 }
@@ -3081,6 +3274,337 @@ function getAdminUserFullDetail(userId) {
     medals: ws.medals,
     feedbacks
   };
+}
+
+// src/server/aiCareEngine.ts
+import { GoogleGenAI } from "@google/genai";
+var RELATIONSHIP_LABELS = {
+  filha: "filha",
+  filho: "filho",
+  mae: "m\xE3e",
+  pai: "pai",
+  parceiro: "parceiro(a)",
+  irmao: "irm\xE3o/irm\xE3",
+  amigo: "amigo(a)",
+  pet: "pet",
+  outro: "pessoa querida"
+};
+function isGeminiCareConfigured() {
+  return Boolean((process.env.GEMINI_API_KEY || "").trim());
+}
+function isWithinQuietHours(hhmm, quietStart, quietEnd) {
+  if (!quietStart || !quietEnd || !/^\d{2}:\d{2}$/.test(quietStart) || !/^\d{2}:\d{2}$/.test(quietEnd)) {
+    return false;
+  }
+  const toMinutes = (t) => {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + m;
+  };
+  const current = toMinutes(hhmm);
+  const start = toMinutes(quietStart);
+  const end = toMinutes(quietEnd);
+  if (start === end) return false;
+  if (start < end) {
+    return current >= start && current < end;
+  }
+  return current >= start || current < end;
+}
+function extractMonthDay(dateStr) {
+  if (!dateStr) return null;
+  const clean = dateStr.trim();
+  const full = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (full) return `${full[2]}-${full[3]}`;
+  const md = /^(\d{2})-(\d{2})$/.exec(clean);
+  if (md) return `${md[1]}-${md[2]}`;
+  return null;
+}
+function isNthWeekdayOfMonth(year, month1Based, day, weekday, nth) {
+  const dt = new Date(Date.UTC(year, month1Based - 1, day));
+  if (dt.getUTCDay() !== weekday) return false;
+  const occurrence = Math.floor((day - 1) / 7) + 1;
+  return occurrence === nth;
+}
+function detectContextualEvents(ctx) {
+  const events = [];
+  const [yearStr, monthStr, dayStr] = ctx.localIsoDate.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const mmdd = `${monthStr}-${dayStr}`;
+  let isUserBirthday = false;
+  if (extractMonthDay(ctx.careProfile.userBirthday) === mmdd) {
+    isUserBirthday = true;
+    events.push("Hoje \xE9 o ANIVERS\xC1RIO do pr\xF3prio usu\xE1rio! Parabenize com carinho genu\xEDno e celebre a vida dele(a).");
+  }
+  let birthdayLovedOne;
+  for (const loved of ctx.careProfile.lovedOnes) {
+    if (extractMonthDay(loved.birthday) === mmdd) {
+      birthdayLovedOne = loved;
+      const callName = loved.nickname || loved.name;
+      const rel = RELATIONSHIP_LABELS[loved.relationship] || "pessoa querida";
+      events.push(`Hoje \xE9 ANIVERS\xC1RIO de ${callName} (${rel} do usu\xE1rio)!`);
+    }
+  }
+  const isFriday13 = ctx.localDayOfWeek === 5 && day === 13;
+  if (isFriday13) {
+    events.push("Hoje \xE9 Sexta-feira 13! Use isso de forma leve e corajosa (ex.: quem assusta o medo hoje \xE9 o usu\xE1rio).");
+  }
+  const countryLower = (ctx.careProfile.country || "Brasil").toLowerCase();
+  const isBrazil = countryLower.includes("brasil") || countryLower.includes("brazil") || countryLower === "br";
+  if (mmdd === "01-01") events.push("Ano Novo \u2014 recome\xE7o gentil sem press\xE3o.");
+  if (mmdd === "03-08") events.push("Dia Internacional da Mulher.");
+  if (isBrazil && mmdd === "06-12") events.push("Dia dos Namorados no Brasil.");
+  if (!isBrazil && mmdd === "02-14") events.push("Valentine's Day (Dia dos Namorados).");
+  if (mmdd === "07-20") events.push("Dia do Amigo.");
+  if (mmdd === "10-12" && isBrazil) events.push("Dia das Crian\xE7as no Brasil.");
+  if (mmdd === "12-24" || mmdd === "12-25") events.push("Natal \u2014 tempo de acolhimento e presen\xE7a.");
+  if (mmdd === "12-31") events.push("V\xE9spera de Ano Novo \u2014 celebrar cada sobreviv\xEAncia e vit\xF3ria do ano.");
+  if (month === 9 && isBrazil) events.push("Setembro Amarelo \u2014 m\xEAs de valoriza\xE7\xE3o da vida e cuidado emocional.");
+  if (isNthWeekdayOfMonth(year, 5, day, 0, 2)) events.push("Dia das M\xE3es.");
+  if (isBrazil && isNthWeekdayOfMonth(year, 8, day, 0, 2)) events.push("Dia dos Pais no Brasil.");
+  if (ctx.localDayOfWeek === 1) {
+    events.push("Segunda-feira \u2014 come\xE7ar com um passo pequeno j\xE1 \xE9 vit\xF3ria.");
+  } else if (ctx.localDayOfWeek === 5 && !isFriday13) {
+    events.push("Sexta-feira \u2014 celebrar que atravessou mais uma semana.");
+  } else if (ctx.localDayOfWeek === 0) {
+    events.push("Domingo \u2014 desacelerar com gentileza e preparar a semana sem cobran\xE7a pesada.");
+  }
+  return {
+    events,
+    hasBirthday: isUserBirthday || Boolean(birthdayLovedOne),
+    birthdayLovedOne,
+    isUserBirthday,
+    isFriday13
+  };
+}
+function pickRandom(arr, seedOffset = 0) {
+  const idx = Math.abs(Math.floor(Date.now() / 6e4) + seedOffset) % arr.length;
+  return arr[idx];
+}
+function buildFallbackNotification(ctx, trigger) {
+  const callUser = ctx.careProfile.userNickname || ctx.fullName.split(" ")[0] || "voc\xEA";
+  const detected = detectContextualEvents(ctx);
+  const lovedOnes = ctx.careProfile.lovedOnes || [];
+  const pets = lovedOnes.filter((l) => l.relationship === "pet");
+  const humans = lovedOnes.filter((l) => l.relationship !== "pet");
+  const randomLoved = lovedOnes.length > 0 ? pickRandom(lovedOnes) : void 0;
+  const randomPet = pets.length > 0 ? pickRandom(pets, 3) : void 0;
+  const randomHuman = humans.length > 0 ? pickRandom(humans, 5) : void 0;
+  if (trigger === "alarm" && ctx.alarm) {
+    const anchor = randomLoved ? randomLoved.nickname || randomLoved.name : null;
+    const baseAngry = ctx.alarm.angryPhrase?.trim() || (ctx.alarm.category === "medication" ? `Bora tomar o rem\xE9dio agora, ${callUser}! Cuidar de voc\xEA n\xE3o pode ficar pra depois!` : `Hey ${callUser}, vamos levantar! Nada de soneca hoje!`);
+    const enrichedAngry = anchor && !baseAngry.toLowerCase().includes(anchor.toLowerCase()) ? `${baseAngry} ${anchor} torce por voc\xEA!` : baseAngry;
+    return {
+      title: `\u23F0 ${ctx.alarm.label}`,
+      body: enrichedAngry,
+      angryPhrase: enrichedAngry,
+      source: "fallback",
+      trigger,
+      eventTag: `alarm:${ctx.alarm.id}`
+    };
+  }
+  if (detected.isUserBirthday) {
+    return {
+      title: `\u{1F382} Feliz anivers\xE1rio, ${callUser}!`,
+      body: `Que bom que voc\xEA chegou at\xE9 hoje, ${callUser}. O mundo tem mais cor com voc\xEA aqui \u2014 d\xEA a si mesmo(a) um gesto de carinho hoje.`,
+      source: "fallback",
+      trigger: "birthday_or_seasonal",
+      eventTag: "user-birthday"
+    };
+  }
+  if (detected.birthdayLovedOne) {
+    const lName = detected.birthdayLovedOne.nickname || detected.birthdayLovedOne.name;
+    return {
+      title: `\u{1F389} Hoje \xE9 dia de ${lName}!`,
+      body: `${callUser}, hoje \xE9 anivers\xE1rio de ${lName}. Cuidar da sua energia hoje \xE9 o melhor presente que voc\xEA pode dar para quem voc\xEA ama.`,
+      source: "fallback",
+      trigger: "birthday_or_seasonal",
+      eventTag: `loved-birthday:${detected.birthdayLovedOne.id}`
+    };
+  }
+  if (detected.isFriday13) {
+    return {
+      title: `\u2728 Sexta-feira 13, ${callUser}`,
+      body: `Sexta-feira 13, mas quem vai assustar o medo hoje \xE9 voc\xEA, ${callUser}! Coragem \u2014 um passo pequeno j\xE1 muda o dia.`,
+      source: "fallback",
+      trigger: "birthday_or_seasonal",
+      eventTag: "friday-13"
+    };
+  }
+  if (trigger === "absence_rescue") {
+    if (randomHuman) {
+      const lName = randomHuman.nickname || randomHuman.name;
+      return {
+        title: `\u{1F49B} Sentimos sua falta, ${callUser}`,
+        body: `Volte pra sua rotina, ${callUser} \u2014 ${lName} agradece ver voc\xEA se cuidando. Sem culpa pelo tempo fora, s\xF3 um passinho hoje.`,
+        source: "fallback",
+        trigger,
+        eventTag: "absence-human"
+      };
+    }
+    if (randomPet) {
+      const pName = randomPet.nickname || randomPet.name;
+      return {
+        title: `\u{1F43E} ${pName} est\xE1 esperando voc\xEA bem`,
+        body: `Se voc\xEA est\xE1 bem, ${pName} tamb\xE9m! Aproveite o amor incondicional do seu pet e volte devagar pra sua rotina, ${callUser}.`,
+        source: "fallback",
+        trigger,
+        eventTag: "absence-pet"
+      };
+    }
+    return {
+      title: `\u{1F305} Sem culpa, s\xF3 recome\xE7o, ${callUser}`,
+      body: `Voc\xEA sumiu um pouquinho, mas a porta est\xE1 sempre aberta. Entre por 2 minutinhos hoje e fa\xE7a s\xF3 uma pequena a\xE7\xE3o por voc\xEA.`,
+      source: "fallback",
+      trigger,
+      eventTag: "absence-generic"
+    };
+  }
+  if (trigger === "spontaneous_care") {
+    const options = [];
+    if (randomPet) {
+      const pName = randomPet.nickname || randomPet.name;
+      options.push({
+        title: `\u{1F43E} Um lembrete cheio de carinho`,
+        body: `Se voc\xEA est\xE1 bem, ${pName} tamb\xE9m! Aproveite o amor incondicional do seu pet e viva mais leve hoje, ${callUser}.`,
+        tag: "spontaneous-pet"
+      });
+    }
+    if (randomHuman) {
+      const lName = randomHuman.nickname || randomHuman.name;
+      options.push({
+        title: `\u{1F49B} Por voc\xEA e por ${lName}`,
+        body: `${callUser}, mesmo nos dias pesados, cada pequeno cuidado seu reflete em ${lName}. Respire fundo e fa\xE7a 1 passo agora.`,
+        tag: "spontaneous-loved"
+      });
+    }
+    options.push({
+      title: `\u{1F33F} Pausa gentil para voc\xEA, ${callUser}`,
+      body: ctx.nextPendingTaskTitle ? `Que tal tirar 2 minutinhos s\xF3 para "${ctx.nextPendingTaskTitle}"? Voc\xEA n\xE3o precisa fazer tudo perfeito, s\xF3 estar presente.` : `Beba um copo de \xE1gua, olhe pela janela e lembre: voc\xEA j\xE1 venceu 100% dos seus dias dif\xEDceis at\xE9 aqui.`,
+      tag: "spontaneous-gentle"
+    });
+    const chosen = pickRandom(options, ctx.streak);
+    return {
+      title: chosen.title,
+      body: chosen.body,
+      source: "fallback",
+      trigger,
+      eventTag: chosen.tag
+    };
+  }
+  const anchorText = randomLoved ? `Lembre-se de ${randomLoved.nickname || randomLoved.name} e do carinho que merece sentir por si mesmo(a).` : `Seu objetivo de acordar \xE0s ${ctx.careProfile.wakeUpGoalTime} come\xE7a com gentileza \xE0s ${ctx.careProfile.wakeUpStartTime}.`;
+  return {
+    title: `\u2600\uFE0F Bom dia, ${callUser}!`,
+    body: ctx.nextPendingTaskTitle ? `Comece leve por "${ctx.nextPendingTaskTitle}". ${anchorText}` : `Seu Ritual Matinal est\xE1 pronto para acolher o seu dia. ${anchorText}`,
+    source: "fallback",
+    trigger,
+    eventTag: "scheduled-daily"
+  };
+}
+var cachedAiClient = null;
+var cachedApiKey = "";
+function getGeminiClient() {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  if (!cachedAiClient || cachedApiKey !== apiKey) {
+    cachedAiClient = new GoogleGenAI({ apiKey });
+    cachedApiKey = apiKey;
+  }
+  return cachedAiClient;
+}
+async function generateAiCareNotification(ctx, trigger) {
+  const fallback = buildFallbackNotification(ctx, trigger);
+  const client = getGeminiClient();
+  if (!client) {
+    return fallback;
+  }
+  const detected = detectContextualEvents(ctx);
+  const callUser = ctx.careProfile.userNickname || ctx.fullName.split(" ")[0];
+  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  const lovedSummary = ctx.careProfile.lovedOnes.length > 0 ? ctx.careProfile.lovedOnes.map((l) => {
+    const rel = RELATIONSHIP_LABELS[l.relationship] || "querido(a)";
+    const bday = l.birthday ? `, anivers\xE1rio ${l.birthday}` : "";
+    const note = l.note ? `, nota: "${l.note}"` : "";
+    return `- ${l.name} (apelido: ${l.nickname || l.name}, v\xEDnculo: ${rel}${bday}${note})`;
+  }).join("\n") : "Nenhum v\xEDnculo cadastrado ainda.";
+  const journalSummary = ctx.recentJournals.length > 0 ? ctx.recentJournals.slice(0, 3).map(
+    (j) => `- [${j.date}] sentimento: ${j.dominantFeeling || "n\xE3o informado"}, humor: ${j.moodScore ?? "?"}/10, energia: ${j.energyScore ?? "?"}/10, gratid\xE3o: "${(j.gratitude || "").slice(0, 120)}", di\xE1rio \xEDntimo: "${(j.privateDiaryText || "").slice(0, 180)}"`
+  ).join("\n") : "Sem entradas recentes no di\xE1rio.";
+  const locationStr = [ctx.careProfile.city, ctx.careProfile.region, ctx.careProfile.country].filter(Boolean).join(", ");
+  const systemInstruction = `Voc\xEA \xE9 o motor silencioso de cuidado emocional do aplicativo Ruptura, criado para apoiar pessoas que podem estar enfrentando depress\xE3o, des\xE2nimo ou dificuldade de manter a rotina.
+REGRAS ABSOLUTAS:
+1. Escreva sempre em Portugu\xEAs do Brasil (pt-BR), com tom humano, caloroso, acolhedor, natural e sem parecer rob\xF3tico ou clich\xEA.
+2. NUNCA d\xEA serm\xE3o pesado, NUNCA gere culpa por atrasos ou aus\xEAncias, e NUNCA fa\xE7a diagn\xF3stico m\xE9dico.
+3. Use naturalmente os nomes/apelidos reais de quem o usu\xE1rio ama (filhos, pets, fam\xEDlia, amigos), a data sazonal local ou o contexto recente do di\xE1rio quando fizer sentido \u2014 sem for\xE7ar tudo de uma vez (escolha 1 gancho emocional forte por mensagem).
+4. Mantenha curto para notifica\xE7\xE3o push de celular:
+   - "title": m\xE1ximo 52 caracteres (pode usar 1 emoji suave).
+   - "body": m\xE1ximo 155 caracteres, direto ao cora\xE7\xE3o.
+   - Se o gatilho for "alarm", inclua tamb\xE9m "angryPhrase": uma frase bem-humorada, firme e carinhosa do avatar bravo impedindo o soneca (m\xE1x. 130 caracteres, ex: "Hey Maria, vamos levantar! A Julinha conta com voc\xEA hoje!" ou "Bora tomar o rem\xE9dio agora! Cuide de voc\xEA!").
+5. Responda ESTRITAMENTE em JSON v\xE1lido com as chaves: {"title":"...","body":"...","angryPhrase":"..."} (sem markdown, sem blocos \`\`\`).`;
+  const triggerInstructions = {
+    scheduled_reminder: "Gere uma notifica\xE7\xE3o acolhedora para o hor\xE1rio de rotina matinal do usu\xE1rio.",
+    alarm: `Gere uma notifica\xE7\xE3o de ALARME para "${ctx.alarm?.label || "Alarme"}" (categoria: ${ctx.alarm?.category || "wake"}, frase base: "${ctx.alarm?.angryPhrase || ""}"). Inclua "angryPhrase" personalizada para o avatar bravo anti-soneca.`,
+    spontaneous_care: "Gere uma notifica\xE7\xE3o ESPONT\xC2NEA fora de hora para dar um abra\xE7o em forma de texto, lembrar algu\xE9m/pet que o usu\xE1rio ama ou celebrar uma data sazonal.",
+    absence_rescue: `O usu\xE1rio est\xE1 h\xE1 ~${Math.round(ctx.hoursSinceLastActive)} horas sem entrar no app. Chame-o de volta com carinho genu\xEDno, zero culpa, usando uma \xE2ncora emocional (quem ama ou pet).`,
+    birthday_or_seasonal: "H\xE1 um evento especial hoje (anivers\xE1rio ou data sazonal). Crie uma mensagem marcante, corajosa e afetiva usando esse evento."
+  };
+  const userPrompt = `GATILHO: ${trigger}
+INSTRU\xC7\xC3O: ${triggerInstructions[trigger]}
+
+CONTEXTO DO USU\xC1RIO:
+- Nome/Apelido: ${callUser} (completo: ${ctx.fullName})
+- Anivers\xE1rio do usu\xE1rio: ${ctx.careProfile.userBirthday || "n\xE3o informado"}
+- Localiza\xE7\xE3o: ${locationStr || "Brasil"}
+- Data e hora local agora: ${ctx.localIsoDate} \xE0s ${ctx.localHHMM}
+- Hor\xE1rio inicial desejado de acordar: ${ctx.careProfile.wakeUpStartTime} | Objetivo futuro: ${ctx.careProfile.wakeUpGoalTime}
+- Progresso hoje: ${ctx.completedTodayCount}/${ctx.totalTasksCount} pr\xE1ticas (pr\xF3xima pendente: ${ctx.nextPendingTaskTitle || "nenhuma"})
+- Ofensiva atual: ${ctx.streak} dias | Meta ativa: ${ctx.topGoalTitle ? `${ctx.topGoalTitle} (${ctx.topGoalProgressPct ?? 0}%)` : "nenhuma"}
+- Horas desde o \xFAltimo acesso: ${Math.round(ctx.hoursSinceLastActive)}h
+
+PESSOAS E PETS QUE AMA:
+${lovedSummary}
+
+DATAS ESPECIAIS / SAZONAIS HOJE:
+${detected.events.length > 0 ? detected.events.join("\n") : "Dia comum."}
+
+\xDALTIMOS DI\xC1RIOS (CONFIDENCIAL \u2014 use apenas a sensibilidade emocional, sem citar detalhes invasivos demais na tela bloqueada):
+${journalSummary}`;
+  try {
+    let timeoutHandle = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error("Gemini request timeout (8000ms)")), 8e3);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({
+        model,
+        system_instruction: systemInstruction,
+        input: userPrompt,
+        store: false
+      }),
+      timeoutPromise
+    ]).finally(() => {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    });
+    const rawText = (interaction.output_text || "").trim();
+    if (!rawText) return fallback;
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return fallback;
+    const parsed = JSON.parse(jsonMatch[0]);
+    const title = typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim().slice(0, 72) : fallback.title;
+    const body = typeof parsed.body === "string" && parsed.body.trim() ? parsed.body.trim().slice(0, 220) : fallback.body;
+    const angryPhrase = typeof parsed.angryPhrase === "string" && parsed.angryPhrase.trim() ? parsed.angryPhrase.trim().slice(0, 180) : fallback.angryPhrase;
+    return {
+      title,
+      body,
+      angryPhrase,
+      source: "gemini",
+      trigger,
+      eventTag: fallback.eventTag
+    };
+  } catch (err) {
+    console.warn("[AI Care Engine] Gemini fallback activated:", err instanceof Error ? err.message : String(err));
+    return fallback;
+  }
 }
 
 // src/server/supabaseAdapter.ts
@@ -3548,7 +4072,7 @@ async function fetchCommunitySnapshotFromSupabase() {
         id: String(activeReleaseRow.id),
         versionTag: String(activeReleaseRow.version_tag),
         notes: String(activeReleaseRow.notes ?? ""),
-        validatedBy: String(activeReleaseRow.validated_by ?? "auroran10miracle@gmail.com"),
+        validatedBy: String(activeReleaseRow.validated_by ?? "admin@ruptura.app"),
         validatedAt: String(activeReleaseRow.validated_at || (/* @__PURE__ */ new Date()).toISOString())
       } : null,
       systemLogs: (systemLogRows || []).map((sl) => ({
@@ -3875,7 +4399,7 @@ function subscribeToSupabaseCommunityRealtime(onChange) {
     "user_feedbacks",
     "app_releases"
   ];
-  const channel = admin.channel("aurora-server-realtime-bridge");
+  const channel = admin.channel("ruptura-server-realtime-bridge");
   for (const table of tables) {
     channel.on(
       "postgres_changes",
@@ -4071,10 +4595,10 @@ var COMMON_WEAK_PASSWORDS = /* @__PURE__ */ new Set([
   "senha1234",
   "senhaforte",
   "minhasenha",
-  "aurora10",
-  "aurora123",
-  "auroran10",
-  "milagre10",
+  "ruptura10",
+  "ruptura123",
+  "ritual10",
+  "ritual123",
   "test1234"
 ]);
 function isCommonOrWeakPassword(password) {
@@ -4132,7 +4656,7 @@ initDatabase();
 function resolveVapidConfig() {
   const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
   const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
-  const rawSubject = process.env.VAPID_SUBJECT?.trim() || "mailto:auroran10miracle@gmail.com";
+  const rawSubject = process.env.VAPID_SUBJECT?.trim() || "mailto:admin@ruptura.app";
   const subject = rawSubject.startsWith("mailto:") || rawSubject.startsWith("https://") ? rawSubject : `mailto:${rawSubject}`;
   if (envPublic && envPrivate) {
     return { publicKey: envPublic, privateKey: envPrivate, subject };
@@ -4252,23 +4776,37 @@ function broadcastToUser(userId, payload) {
 }
 async function notifyUserInAppAndPush(params) {
   if (!params.targetUserId) return;
-  broadcastToUser(params.targetUserId, {
-    type: "social:notification",
-    notification: {
-      id: crypto3.randomUUID(),
+  if (params.alarmId) {
+    broadcastToUser(params.targetUserId, {
+      type: "alarm:trigger",
+      alarmId: params.alarmId,
       title: params.title,
       body: params.body,
-      category: params.category,
-      createdAt: (/* @__PURE__ */ new Date()).toISOString()
-    }
-  });
+      angryPhrase: params.angryPhrase || params.body
+    });
+  } else {
+    broadcastToUser(params.targetUserId, {
+      type: "social:notification",
+      notification: {
+        id: crypto3.randomUUID(),
+        title: params.title,
+        body: params.body,
+        category: params.category,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+        alarmId: params.alarmId
+      }
+    });
+  }
   const subs = getUserPushSubscriptions(params.targetUserId);
   if (subs.length === 0) return;
   const pushPayload = JSON.stringify({
     title: params.title,
     body: params.body,
-    url: "/",
-    tag: params.tag || `aurora-${params.category}-${Date.now()}`
+    url: params.alarmId ? `/?alarmId=${encodeURIComponent(params.alarmId)}&snooze=1` : "/",
+    tag: params.tag || `ruptura-${params.category}-${Date.now()}`,
+    alarmId: params.alarmId || null,
+    angryPhrase: params.angryPhrase || null,
+    soundPreset: params.soundPreset || "brisa_suave"
   });
   for (const sub of subs) {
     try {
@@ -4361,7 +4899,7 @@ async function syncCommunityFromSupabase(force = false) {
   return inflightCommunitySync;
 }
 function setAuthCookie(res, token) {
-  res.cookie("an10_token", token, {
+  res.cookie("ruptura_token", token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -4535,7 +5073,7 @@ function handleKeepAlive(_req, res) {
   res.status(200).json({
     status: "ok",
     alive: true,
-    service: "aurora-nivel-10",
+    service: "ruptura-ritual-matinal",
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
     memoryRssMb: Math.round(process.memoryUsage().rss / 1024 / 1024 * 10) / 10,
@@ -4633,7 +5171,7 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       res.status(409).json({ error: "E-mail ou nome de usu\xE1rio j\xE1 est\xE1 em uso." });
       return;
     }
-    const defaultBio = "Em jornada no Desafio de 30 Dias \xB7 O Milagre da Manh\xE3.";
+    const defaultBio = "Em jornada de 30 dias \xB7 Ritual Matinal & Protocolo de Ativa\xE7\xE3o.";
     const initialPreferences = { ...DEFAULT_PREFERENCES, avatarSetupDone: false };
     const sbResult = await syncRegisterToSupabase({
       email: cleanEmail,
@@ -4720,7 +5258,7 @@ app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
   }
 });
 app.post("/api/auth/logout", (_req, res) => {
-  res.clearCookie("an10_token", {
+  res.clearCookie("ruptura_token", {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
@@ -4947,7 +5485,7 @@ app.post("/api/goals", requireAuth, (req, res) => {
   const b = req.body;
   const title = String(b.title || "").trim();
   if (!title) {
-    res.status(400).json({ error: "Informe o t\xEDtulo da Meta N\xEDvel 10." });
+    res.status(400).json({ error: "Informe o t\xEDtulo da Meta de \xC1pice." });
     return;
   }
   const id = crypto3.randomUUID();
@@ -5249,7 +5787,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
   const userId = req.userId;
   const { step, date } = req.body;
   if (!step || step < 1 || step > 5) {
-    res.status(400).json({ error: "Passo NMA inv\xE1lido (1 a 5)." });
+    res.status(400).json({ error: "Passo IDA inv\xE1lido (1 a 5)." });
     return;
   }
   const targetDate = date || getLocalIsoDate();
@@ -5753,7 +6291,7 @@ app.post("/api/community/groups", requireAuth, (req, res) => {
     return;
   }
   const focusArea = String(b.focusArea || "MENTALIDADE").trim();
-  const description = String(b.description || "").trim().slice(0, 280) || "Tribo matinal comprometida com consist\xEAncia di\xE1ria e evolu\xE7\xE3o N\xEDvel 10.";
+  const description = String(b.description || "").trim().slice(0, 280) || "Tribo matinal comprometida com consist\xEAncia di\xE1ria, h\xE1bitos e alta performance.";
   const wakeUpWindow = String(b.wakeUpWindow || "05:30 - 07:00").trim().slice(0, 40);
   const visibility = b.visibility === "private" ? "private" : "open";
   const inviteCode = visibility === "private" ? generateGroupInviteCode() : null;
@@ -5834,7 +6372,7 @@ app.post("/api/community/follows/:id/toggle", requireAuth, (req, res) => {
     void notifyUserInAppAndPush({
       targetUserId,
       title: `\u{1F91D} ${actorName} come\xE7ou a seguir voc\xEA!`,
-      body: `Voc\xEAs agora formam uma dupla de ofensiva na Comunidade Aurora N\xEDvel 10!`,
+      body: `Voc\xEAs agora formam uma dupla de ofensiva na Comunidade Ruptura!`,
       category: "social"
     });
   }
@@ -6239,10 +6777,10 @@ app.post("/api/push/test", requireAuth, async (req, res) => {
   let sent = 0;
   let failed = 0;
   const payload = JSON.stringify({
-    title: `Aurora N\xEDvel 10 \xB7 Tudo pronto, ${firstName}!`,
+    title: `Ruptura \xB7 Tudo pronto, ${firstName}!`,
     body: "Notifica\xE7\xF5es em segundo plano ativas. Seu lembrete matinal funcionar\xE1 mesmo com o app fechado.",
     url: "/",
-    tag: "aurora-push-test"
+    tag: "ruptura-push-test"
   });
   for (const sub of subs) {
     try {
@@ -6269,6 +6807,126 @@ app.post("/api/push/test", requireAuth, async (req, res) => {
     message: sent > 0 ? `Push enviado para ${sent} dispositivo(s). Confira sua central de notifica\xE7\xF5es.` : "N\xE3o foi poss\xEDvel entregar o push para a inscri\xE7\xE3o atual. Reative as notifica\xE7\xF5es."
   });
 });
+function buildUserAiCareContext(userId, timezoneOffsetMinutes = 180, alarmId) {
+  const userRow = db.prepare("SELECT id, full_name, streak, preferences_json, created_at FROM users WHERE id = ?").get(userId);
+  if (!userRow) return null;
+  const prefs = {
+    ...DEFAULT_PREFERENCES,
+    ...JSON.parse(String(userRow.preferences_json || "{}"))
+  };
+  const careProfile = normalizeCareProfile(prefs.careProfile);
+  const now = /* @__PURE__ */ new Date();
+  const { hhmm, isoDate } = computeLocalTimeAtOffset(now, timezoneOffsetMinutes);
+  const localMs = now.getTime() - timezoneOffsetMinutes * 6e4;
+  const localDayOfWeek = new Date(localMs).getUTCDay();
+  const logRow = db.prepare("SELECT completed_task_ids_json FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, isoDate);
+  const activeTasks = db.prepare("SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(userId);
+  const completedIds = new Set(
+    logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
+  );
+  const completedTodayCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
+  const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
+  const topGoal = db.prepare("SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1").get(userId, "active");
+  const recentJournals = getUserRecentJournalsForAi(userId, 3);
+  const lastActiveMs = careProfile.lastActiveAt ? new Date(careProfile.lastActiveAt).getTime() : new Date(userRow.created_at).getTime();
+  const hoursSinceLastActive = Math.max(0, (Date.now() - lastActiveMs) / 36e5);
+  const alarm = alarmId ? careProfile.alarms.find((a) => a.id === alarmId) : void 0;
+  return {
+    userId,
+    fullName: String(userRow.full_name || "Praticante"),
+    careProfile,
+    streak: Number(userRow.streak ?? 0),
+    completedTodayCount,
+    totalTasksCount: activeTasks.length,
+    nextPendingTaskTitle: nextPending?.title,
+    topGoalTitle: topGoal?.title,
+    topGoalProgressPct: topGoal?.progress_pct,
+    recentJournals,
+    localIsoDate: isoDate,
+    localHHMM: hhmm,
+    localDayOfWeek,
+    hoursSinceLastActive,
+    alarm
+  };
+}
+app.get("/api/care/status", requireAuth, (_req, res) => {
+  res.json({
+    geminiConfigured: isGeminiCareConfigured(),
+    model: (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim()
+  });
+});
+app.post("/api/care/ping", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const lastActiveAt = touchUserLastActive(userId);
+  res.json({ ok: true, lastActiveAt });
+});
+var aiPreviewRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1e3,
+  maxRequests: 8
+});
+app.post("/api/care/preview-nudge", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const limitCheck = aiPreviewRateLimiter.check(`ai-preview:${userId}`);
+  if (!limitCheck.allowed) {
+    res.setHeader("Retry-After", String(limitCheck.retryAfterSeconds));
+    res.status(429).json({
+      error: `Aguarde ${limitCheck.retryAfterSeconds}s antes de gerar outro teste de notifica\xE7\xE3o da IA.`
+    });
+    return;
+  }
+  const body = req.body || {};
+  const trigger = body.trigger || "spontaneous_care";
+  const tz = typeof body.timezoneOffsetMinutes === "number" ? body.timezoneOffsetMinutes : 180;
+  const ctx = buildUserAiCareContext(userId, tz, body.alarmId);
+  if (!ctx) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const generated = await generateAiCareNotification(ctx, trigger);
+  if (body.sendPush) {
+    await notifyUserInAppAndPush({
+      targetUserId: userId,
+      title: generated.title,
+      body: generated.body,
+      category: "care",
+      alarmId: body.alarmId,
+      angryPhrase: generated.angryPhrase,
+      soundPreset: ctx.careProfile.notificationSound
+    });
+  }
+  res.json(generated);
+});
+app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const body = req.body || {};
+  const result = grantAlarmAntiSabotageXp(userId, 15);
+  if (!result) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  touchUserLastActive(userId);
+  recordCareNotificationLog({
+    userId,
+    triggerType: "alarm_completed",
+    eventKey: `alarm-done:${body.alarmId || "manual"}:${getLocalIsoDate()}`,
+    title: body.label || "Alarme vencido",
+    body: "Fiz e n\xE3o me sabotei! (+15 XP)",
+    source: "user"
+  });
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (userRow && isValidUuid(userId)) {
+    void syncRecordToSupabase("profiles", {
+      id: userId,
+      xp: result.xp,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  res.json({
+    ok: true,
+    xpGain: 15,
+    user: userRow ? mapUserRow(userRow) : null
+  });
+});
 app.get("/api/account/export", requireAuth, (req, res) => {
   const userId = req.userId;
   const archive = exportUserArchive(userId);
@@ -6276,7 +6934,7 @@ app.get("/api/account/export", requireAuth, (req, res) => {
     res.status(404).json({ error: "Conta n\xE3o encontrada para exporta\xE7\xE3o." });
     return;
   }
-  res.setHeader("Content-Disposition", `attachment; filename="aurora-nivel10-dados-${getLocalIsoDate()}.json"`);
+  res.setHeader("Content-Disposition", `attachment; filename="ruptura-dados-${getLocalIsoDate()}.json"`);
   res.json(archive);
 });
 app.delete("/api/account", requireAuth, async (req, res) => {
@@ -6285,7 +6943,7 @@ app.delete("/api/account", requireAuth, async (req, res) => {
   if (isSupabaseConfigured() && isValidUuid(userId)) {
     await deleteAuthUserFromSupabase(userId);
   }
-  res.clearCookie("an10_token", {
+  res.clearCookie("ruptura_token", {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
@@ -6387,6 +7045,12 @@ app.post("/api/admin/login", rateLimitAuth, (req, res) => {
     res.status(403).json({ error: "Modo Administrador dispon\xEDvel exclusivamente no Desktop." });
     return;
   }
+  if (!isAdminConfigured()) {
+    res.status(503).json({
+      error: "Console Administrativo desativado: configure ADMIN_EMAIL e ADMIN_PASSWORD nas vari\xE1veis de ambiente."
+    });
+    return;
+  }
   const { email, password } = req.body;
   if (!verifyAdminCredentials(email || "", password || "")) {
     logSystemEvent({
@@ -6400,9 +7064,9 @@ app.post("/api/admin/login", rateLimitAuth, (req, res) => {
     res.status(401).json({ error: "Credenciais de administrador inv\xE1lidas." });
     return;
   }
-  const cleanEmail = (email || "auroran10miracle@gmail.com").trim().toLowerCase();
+  const cleanEmail = String(email || "").trim().toLowerCase();
   const adminToken = signAdminToken(cleanEmail);
-  res.cookie("an10_admin_token", adminToken, {
+  res.cookie("ruptura_admin_token", adminToken, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -6433,7 +7097,7 @@ app.get("/api/admin/session", (req, res) => {
   res.json({ authenticated: true, email: payload.email });
 });
 app.post("/api/admin/logout", (_req, res) => {
-  res.clearCookie("an10_admin_token", {
+  res.clearCookie("ruptura_admin_token", {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
@@ -6569,7 +7233,7 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
   const release = setActiveValidatedRelease({
     versionTag,
     notes,
-    validatedBy: "auroran10miracle@gmail.com"
+    validatedBy: "admin@ruptura.app"
   });
   void syncRecordToSupabase(
     "app_releases",
@@ -6606,7 +7270,7 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
     title: `\u{1F680} Nova Vers\xE3o Validada (${release.versionTag})`,
     body: release.notes,
     url: "/",
-    tag: `aurora-release-${release.versionTag}`
+    tag: `ruptura-release-${release.versionTag}`
   });
   for (const sub of allSubs) {
     try {
@@ -6626,99 +7290,261 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
   });
 });
 function startPushReminderScheduler() {
+  let isSchedulerTickRunning = false;
+  try {
+    pruneOldCareNotificationLogs(30);
+  } catch {
+  }
   const runTick = async () => {
-    const subs = getAllPushSubscriptionsForScheduler();
-    if (subs.length === 0) return;
-    const now = /* @__PURE__ */ new Date();
-    for (const sub of subs) {
-      const { hhmm, isoDate } = computeLocalTimeAtOffset(now, sub.timezoneOffsetMinutes);
-      const logRow = db.prepare("SELECT completed_task_ids_json, nma_score, routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?").get(sub.userId, isoDate);
-      const routineCompleted = Boolean(logRow?.routine_completed);
-      if (!shouldFireScheduledReminder({
-        reminderEnabled: sub.preferences.reminderEnabled,
-        reminderTime: sub.preferences.reminderTime || "05:35",
-        currentTimeHHMM: hhmm,
-        todayIso: isoDate,
-        lastFiredDate: sub.lastSentDate,
-        routineCompleted
-      })) {
-        continue;
+    if (isSchedulerTickRunning) return;
+    isSchedulerTickRunning = true;
+    try {
+      const subs = getAllPushSubscriptionsForScheduler();
+      const subsByUser = /* @__PURE__ */ new Map();
+      for (const s of subs) {
+        const list = subsByUser.get(s.userId) || [];
+        list.push(s);
+        subsByUser.set(s.userId, list);
       }
-      const activeTasks = db.prepare("SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(sub.userId);
-      const completedIds = new Set(
-        logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
-      );
-      const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
-      const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
-      const msg = evaluateContextualReminder({
-        userName: sub.fullName,
-        completedCount,
-        totalCount: activeTasks.length,
-        nmaScore: Number(logRow?.nma_score ?? 1),
-        streak: sub.streak,
-        nextPendingTitle: nextPending?.title
-      });
-      const topGoal = db.prepare("SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1").get(sub.userId, "active");
-      const buddyRow = db.prepare(`
-          SELECT u.full_name, u.streak
-          FROM user_follows uf
-          JOIN users u ON u.id = uf.following_id
-          WHERE uf.follower_id = ?
-          ORDER BY u.streak DESC
-          LIMIT 1
-        `).get(sub.userId);
-      const extraParts = [];
-      if (topGoal) {
-        extraParts.push(`Meta N10: "${topGoal.title}" (${topGoal.progress_pct}%)`);
-      }
-      if (buddyRow) {
-        extraParts.push(
-          `Parceiro ${buddyRow.full_name.split(" ")[0]} est\xE1 com ${buddyRow.streak}d de ofensiva!`
-        );
-      }
-      const enrichedBody = extraParts.length > 0 ? `${msg.body} \xB7 ${extraParts.join(" \xB7 ")}` : msg.body;
-      markPushSubscriptionSentDate(sub.id, isoDate);
-      void syncRecordToSupabase(
-        "push_subscriptions",
-        {
-          id: sub.id,
-          user_id: sub.userId,
-          endpoint: sub.endpoint,
-          p256dh: sub.p256dh,
-          auth: sub.auth,
-          timezone_offset_minutes: sub.timezoneOffsetMinutes,
-          last_sent_date: isoDate,
-          created_at: sub.createdAt,
-          updated_at: (/* @__PURE__ */ new Date()).toISOString()
-        },
-        "endpoint"
-      );
-      try {
-        await webpush.sendNotification(
-          {
-            endpoint: sub.endpoint,
-            keys: { p256dh: sub.p256dh, auth: sub.auth }
-          },
-          JSON.stringify({
-            title: msg.headline,
-            body: enrichedBody,
-            url: "/",
-            tag: `aurora-daily-${isoDate}`
-          })
-        );
-      } catch (err) {
-        const statusCode = err?.statusCode;
-        if (statusCode === 404 || statusCode === 410) {
-          deletePushSubscriptionByEndpoint(sub.endpoint);
-          void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+      const now = /* @__PURE__ */ new Date();
+      for (const sub of subs) {
+        try {
+          const { hhmm, isoDate } = computeLocalTimeAtOffset(now, sub.timezoneOffsetMinutes);
+          const logRow = db.prepare("SELECT completed_task_ids_json, nma_score, routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?").get(sub.userId, isoDate);
+          const routineCompleted = Boolean(logRow?.routine_completed);
+          if (!shouldFireScheduledReminder({
+            reminderEnabled: sub.preferences.reminderEnabled,
+            reminderTime: sub.preferences.reminderTime || "05:35",
+            currentTimeHHMM: hhmm,
+            todayIso: isoDate,
+            lastFiredDate: sub.lastSentDate,
+            routineCompleted
+          })) {
+            continue;
+          }
+          const aiCtx = buildUserAiCareContext(sub.userId, sub.timezoneOffsetMinutes);
+          let headline = "Ruptura \u2014 Hora do seu Ritual Matinal";
+          let enrichedBody = "Seu Protocolo de Ativa\xE7\xE3o est\xE1 pronto para acolher seu dia.";
+          if (aiCtx && aiCtx.careProfile.aiNudgesEnabled) {
+            const aiMsg = await generateAiCareNotification(aiCtx, "scheduled_reminder");
+            headline = aiMsg.title;
+            enrichedBody = aiMsg.body;
+            recordCareNotificationLog({
+              userId: sub.userId,
+              triggerType: "scheduled_reminder",
+              eventKey: `daily-reminder:${isoDate}`,
+              title: headline,
+              body: enrichedBody,
+              source: aiMsg.source
+            });
+          } else {
+            const activeTasks = db.prepare("SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(sub.userId);
+            const completedIds = new Set(
+              logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
+            );
+            const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
+            const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
+            const msg = evaluateContextualReminder({
+              userName: sub.fullName,
+              completedCount,
+              totalCount: activeTasks.length,
+              nmaScore: Number(logRow?.nma_score ?? 1),
+              streak: sub.streak,
+              nextPendingTitle: nextPending?.title
+            });
+            headline = msg.headline;
+            enrichedBody = msg.body;
+          }
+          markPushSubscriptionSentDate(sub.id, isoDate);
+          void syncRecordToSupabase(
+            "push_subscriptions",
+            {
+              id: sub.id,
+              user_id: sub.userId,
+              endpoint: sub.endpoint,
+              p256dh: sub.p256dh,
+              auth: sub.auth,
+              timezone_offset_minutes: sub.timezoneOffsetMinutes,
+              last_sent_date: isoDate,
+              created_at: sub.createdAt,
+              updated_at: (/* @__PURE__ */ new Date()).toISOString()
+            },
+            "endpoint"
+          );
+          try {
+            await webpush.sendNotification(
+              {
+                endpoint: sub.endpoint,
+                keys: { p256dh: sub.p256dh, auth: sub.auth }
+              },
+              JSON.stringify({
+                title: headline,
+                body: enrichedBody,
+                url: "/",
+                tag: `ruptura-daily-${isoDate}`,
+                soundPreset: aiCtx?.careProfile.notificationSound || "brisa_suave"
+              })
+            );
+          } catch (err) {
+            const statusCode = err?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              deletePushSubscriptionByEndpoint(sub.endpoint);
+              void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+            }
+          }
+        } catch (subErr) {
+          console.warn("[Scheduler] Daily reminder error for user:", sub.userId, subErr instanceof Error ? subErr.message : String(subErr));
         }
       }
+      const onlineUserIds = /* @__PURE__ */ new Set();
+      for (const client of wss.clients) {
+        const hb = client;
+        if (hb.readyState === WebSocket.OPEN && hb.userId) {
+          onlineUserIds.add(hb.userId);
+        }
+      }
+      const allUsers = getAllUsersForCareScheduler();
+      for (const u of allUsers) {
+        try {
+          const userSubs = subsByUser.get(u.userId) || [];
+          const isOnline = onlineUserIds.has(u.userId);
+          if (userSubs.length === 0 && !isOnline) continue;
+          const tz = userSubs[0]?.timezoneOffsetMinutes ?? 180;
+          const careProfile = normalizeCareProfile(u.preferences.careProfile);
+          const { hhmm, isoDate } = computeLocalTimeAtOffset(now, tz);
+          const localDayOfWeek = new Date(now.getTime() - tz * 6e4).getUTCDay();
+          for (const alarm of careProfile.alarms) {
+            if (!alarm.enabled) continue;
+            if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
+            if (alarm.time !== hhmm) continue;
+            const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
+            if (hasCareNotificationSentRecently(u.userId, alarmEventKey, 2)) continue;
+            const ctx2 = buildUserAiCareContext(u.userId, tz, alarm.id);
+            if (!ctx2) continue;
+            const aiAlarm = careProfile.aiNudgesEnabled ? await generateAiCareNotification(ctx2, "alarm") : {
+              title: `\u23F0 ${alarm.label}`,
+              body: alarm.angryPhrase,
+              angryPhrase: alarm.angryPhrase,
+              source: "fallback",
+              trigger: "alarm"
+            };
+            recordCareNotificationLog({
+              userId: u.userId,
+              triggerType: "alarm",
+              eventKey: alarmEventKey,
+              title: aiAlarm.title,
+              body: aiAlarm.body,
+              source: aiAlarm.source
+            });
+            await notifyUserInAppAndPush({
+              targetUserId: u.userId,
+              title: aiAlarm.title,
+              body: aiAlarm.body,
+              category: "care",
+              tag: `ruptura-alarm-${alarm.id}-${isoDate}`,
+              alarmId: alarm.id,
+              angryPhrase: aiAlarm.angryPhrase || alarm.angryPhrase,
+              soundPreset: alarm.sound
+            });
+          }
+          if (!careProfile.aiNudgesEnabled) continue;
+          if (isWithinQuietHours(hhmm, careProfile.quietHoursStart, careProfile.quietHoursEnd)) continue;
+          const ctx = buildUserAiCareContext(u.userId, tz);
+          if (!ctx) continue;
+          const detected = detectContextualEvents(ctx);
+          if (detected.hasBirthday || detected.isFriday13) {
+            const specialKey = `special:${isoDate}`;
+            if (!hasCareNotificationSentRecently(u.userId, specialKey, 24 * 60)) {
+              const specialMsg = await generateAiCareNotification(ctx, "birthday_or_seasonal");
+              recordCareNotificationLog({
+                userId: u.userId,
+                triggerType: "birthday_or_seasonal",
+                eventKey: specialKey,
+                title: specialMsg.title,
+                body: specialMsg.body,
+                source: specialMsg.source
+              });
+              await notifyUserInAppAndPush({
+                targetUserId: u.userId,
+                title: specialMsg.title,
+                body: specialMsg.body,
+                category: "care",
+                tag: `ruptura-special-${isoDate}`,
+                soundPreset: careProfile.notificationSound
+              });
+              continue;
+            }
+          }
+          const cooldownHours = careProfile.aiCheckInFrequency === "ativo" ? 3 : careProfile.aiCheckInFrequency === "suave" ? 8 : 5;
+          const lastAiIso = getLastCareNotificationIso(u.userId, [
+            "spontaneous_care",
+            "absence_rescue",
+            "birthday_or_seasonal"
+          ]);
+          const hoursSinceLastAi = lastAiIso ? (Date.now() - new Date(lastAiIso).getTime()) / 36e5 : 999;
+          if (hoursSinceLastAi < cooldownHours) continue;
+          if (ctx.hoursSinceLastActive >= 18) {
+            const rescueKey = `absence:${isoDate}:${Math.floor(ctx.hoursSinceLastActive / 12)}`;
+            if (!hasCareNotificationSentRecently(u.userId, rescueKey, cooldownHours * 60)) {
+              const rescueMsg = await generateAiCareNotification(ctx, "absence_rescue");
+              recordCareNotificationLog({
+                userId: u.userId,
+                triggerType: "absence_rescue",
+                eventKey: rescueKey,
+                title: rescueMsg.title,
+                body: rescueMsg.body,
+                source: rescueMsg.source
+              });
+              await notifyUserInAppAndPush({
+                targetUserId: u.userId,
+                title: rescueMsg.title,
+                body: rescueMsg.body,
+                category: "care",
+                tag: `ruptura-rescue-${isoDate}`,
+                soundPreset: careProfile.notificationSound
+              });
+            }
+            continue;
+          }
+          const spontaneousKey = `spontaneous:${isoDate}:${Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours)}`;
+          if (!hasCareNotificationSentRecently(u.userId, spontaneousKey, cooldownHours * 60)) {
+            const careMsg = await generateAiCareNotification(ctx, "spontaneous_care");
+            recordCareNotificationLog({
+              userId: u.userId,
+              triggerType: "spontaneous_care",
+              eventKey: spontaneousKey,
+              title: careMsg.title,
+              body: careMsg.body,
+              source: careMsg.source
+            });
+            await notifyUserInAppAndPush({
+              targetUserId: u.userId,
+              title: careMsg.title,
+              body: careMsg.body,
+              category: "care",
+              tag: `ruptura-care-${isoDate}`,
+              soundPreset: careProfile.notificationSound
+            });
+          }
+        } catch (userErr) {
+          console.warn("[Scheduler] Care tick error for user:", u.userId, userErr instanceof Error ? userErr.message : String(userErr));
+        }
+      }
+    } finally {
+      isSchedulerTickRunning = false;
     }
   };
   const timer = setInterval(() => {
     void runTick();
   }, 6e4);
   timer.unref?.();
+  const pruneTimer = setInterval(() => {
+    try {
+      pruneOldCareNotificationLogs(30);
+    } catch {
+    }
+  }, 24 * 60 * 6e4);
+  pruneTimer.unref?.();
   const externalBase = (process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || "").trim();
   if (externalBase.startsWith("https://")) {
     const keepAliveTimer = setInterval(() => {
@@ -6831,9 +7657,30 @@ async function startServer() {
       res.sendFile(path2.join(distDir, "index.html"));
     });
   }
+  app.use((err, req, res, _next) => {
+    const message = err instanceof Error ? err.message : "Erro interno do servidor.";
+    console.error("[HTTP Error]", req.method, req.originalUrl, message);
+    logSystemEvent({
+      level: "ERROR",
+      method: req.method,
+      path: req.originalUrl.split("?")[0],
+      statusCode: 500,
+      message: `Unhandled HTTP error: ${message.slice(0, 180)}`,
+      persistRemote: true
+    });
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Erro interno tempor\xE1rio. Tente novamente em instantes." });
+    }
+  });
   const port = Number(process.env.PORT) || 3e3;
   server.listen(port, "0.0.0.0", () => {
-    console.log(`Aurora N\xEDvel 10 server running on http://0.0.0.0:${port}`);
+    console.log(`Ruptura server running on http://0.0.0.0:${port}`);
   });
 }
+process.on("unhandledRejection", (reason) => {
+  console.error("[Process] Unhandled Rejection:", reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[Process] Uncaught Exception:", err);
+});
 void startServer();

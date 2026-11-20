@@ -98,7 +98,7 @@ export function MorningRunnerModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Modo Guiado dos Salvadores de Vida"
+      aria-label="Modo Guiado do Protocolo de Ativação"
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
     >
       <div className="surface-elevated mobile-sheet-pad relative max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-8">
@@ -106,7 +106,7 @@ export function MorningRunnerModal({
           <div>
             <p className="font-mono-tabular text-xs font-medium tracking-wider text-accent uppercase">
               Etapa {stepIndex + 1} de {activeTasks.length} ·{' '}
-              {mode === 'six_min' ? 'Milagre de 6 Minutos' : 'Rotina Completa'}
+              {mode === 'six_min' ? 'Ritual Express (6 Minutos)' : 'Ritual Completo'}
             </p>
             <h2 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">
               {SAVER_LABELS[currentTask.saverType].letter} — {currentTask.title}
@@ -161,7 +161,7 @@ export function MorningRunnerModal({
           </div>
         </div>
 
-        {/* Contextual Book Guidance per S.A.V.E.R. */}
+        {/* Contextual Guidance per Activation Pillar */}
         <div className="mt-5 space-y-4">
           <p className="text-sm leading-relaxed opacity-85">{currentTask.description}</p>
 
@@ -218,7 +218,7 @@ export function MorningRunnerModal({
                 <Wind className="h-5 w-5 text-accent" />
               </div>
               <div>
-                <p className="text-xs font-medium text-accent">Ritmo Respiratório 3–3–3s (Hal Elrod)</p>
+                <p className="text-xs font-medium text-accent">Ciclo Respiratório Cadenciado 3–3–3s</p>
                 <p className="text-sm font-semibold">{breathLabel}</p>
               </div>
             </div>
@@ -226,7 +226,7 @@ export function MorningRunnerModal({
 
           {currentTask.saverType === 'AFFIRMATIONS' && affirmations.length > 0 && (
             <div className="surface-card space-y-2 rounded-2xl p-4">
-              <p className="text-xs font-semibold text-accent uppercase">Leia em voz alta com emoção</p>
+              <p className="text-xs font-semibold text-accent uppercase">Leia em voz alta com convicção</p>
               <p className="text-sm font-medium">“{affirmations[0].whatIWant}”</p>
               <p className="text-xs opacity-80">
                 <strong>Compromisso de identidade:</strong> {affirmations[0].whoICommitToBe}
@@ -239,7 +239,7 @@ export function MorningRunnerModal({
 
           {currentTask.saverType === 'VISUALIZATION' && goals.length > 0 && (
             <div className="surface-card space-y-2 rounded-2xl p-4">
-              <p className="text-xs font-semibold text-accent uppercase">Meta Nível 10 em Foco</p>
+              <p className="text-xs font-semibold text-accent uppercase">Meta de Ápice em Foco</p>
               <p className="text-sm font-semibold">{goals[0].title}</p>
               <p className="text-xs opacity-80">
                 Visualize-se executando hoje com fluidez: {goals[0].committedAction}

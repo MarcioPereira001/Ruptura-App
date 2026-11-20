@@ -95,9 +95,9 @@ interface CommunityHubViewProps {
 
 const CHALLENGE_TYPE_LABELS: Record<string, string> = {
   streak_squad: 'Ofensiva em Equipe',
-  shared_goal: 'Meta Nível 10 Conjunta',
+  shared_goal: 'Meta de Ápice Conjunta',
   reading_sprint: 'Maratona de Leitura',
-  savers_30d: 'Desafio 6 Salvadores',
+  savers_30d: 'Desafio Protocolo de Ativação',
 };
 
 const GROUP_MESSAGE_TYPE_LABELS: Record<GroupMessageType, string> = {
@@ -323,7 +323,7 @@ export function CommunityHubView({
       setContactResult(response);
       setContactNotice(
         response.matches.length > 0
-          ? `${sourceLabel}: ${response.matches.length} amigo(s) encontrado(s) no Aurora Nível 10.`
+          ? `${sourceLabel}: ${response.matches.length} amigo(s) encontrado(s) no Ruptura.`
           : `${sourceLabel}: ${response.checkedCount} e-mail(s) verificado(s), nenhum ainda cadastrado.`
       );
     } catch (err) {
@@ -393,13 +393,13 @@ export function CommunityHubView({
 
   async function handleInviteContact(contact: ContactInputItem) {
     const first = contact.name?.split(' ')[0] || 'amigo(a)';
-    const appUrl = typeof window !== 'undefined' ? window.location.origin : 'https://aurora-n10.onrender.com';
-    const inviteText = `Oi ${first}! Estou no Desafio de 30 Dias do Aurora Nível 10 (O Milagre da Manhã). Crie sua conta para fazermos ofensivas juntos: ${appUrl}`;
+    const appUrl = typeof window !== 'undefined' ? window.location.origin : 'https://ruptura.app';
+    const inviteText = `Oi ${first}! Estou na Jornada de 30 Dias do Ruptura (Ritual Matinal, Hábitos & Performance). Crie sua conta para fazermos ofensivas juntos: ${appUrl}`;
 
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         await navigator.share({
-          title: 'Aurora Nível 10 — Convite',
+          title: 'Ruptura — Convite',
           text: inviteText,
           url: appUrl,
         });
@@ -529,7 +529,7 @@ export function CommunityHubView({
               Hub em Tempo Real · {Math.max(1, onlineCount)} conectado(s) agora
             </p>
             <h1 className="font-display mt-1 text-xl font-semibold sm:text-2xl">
-              Comunidade Aurora Nível 10
+              Comunidade Ruptura
             </h1>
             <p className="mt-1 text-xs opacity-75 sm:text-sm">
               Siga praticantes, faça ofensivas juntos com avatares em dupla, crie metas coletivas e participe de grupos matinais.
@@ -608,7 +608,7 @@ export function CommunityHubView({
               <div className="surface-card rounded-3xl p-6 text-center space-y-2">
                 <p className="text-sm font-semibold">Mural 100% Real da Comunidade</p>
                 <p className="text-xs leading-relaxed opacity-75">
-                  Nenhuma conquista fictícia é exibida aqui. Conclua seus Salvadores ou compartilhe sua primeira vitória real para inaugurar o mural!
+                  Nenhuma conquista fictícia é exibida aqui. Conclua seu Protocolo de Ativação ou compartilhe sua primeira vitória real para inaugurar o mural!
                 </p>
               </div>
             )}
@@ -1004,7 +1004,7 @@ export function CommunityHubView({
                 {contactResult.matches.length > 0 && (
                   <div className="space-y-2.5">
                     <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
-                      Encontrados no Aurora Nível 10 ({contactResult.matches.length})
+                      Encontrados no Ruptura ({contactResult.matches.length})
                     </p>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {contactResult.matches.map((person) => {
@@ -1177,7 +1177,7 @@ export function CommunityHubView({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-semibold sm:text-xl">
-                Desafios & Metas Nível 10 em Equipe
+                Desafios &amp; Metas de Ápice em Equipe
               </h2>
               <p className="text-xs opacity-75 sm:text-sm">
                 Crie metas conjuntas com amigos ou entre em desafios coletivos. Cada participante contribui para a barra da equipe!
@@ -1738,7 +1738,7 @@ export function CommunityHubView({
                   minLength={3}
                   value={chTitle}
                   onChange={(e) => setChTitle(e.target.value)}
-                  placeholder="Ex.: 100 Manhãs Nível 10 em Equipe"
+                  placeholder="Ex.: 100 Rituais Matinais em Equipe"
                   className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none"
                   style={{ borderColor: 'var(--border-strong)' }}
                 />

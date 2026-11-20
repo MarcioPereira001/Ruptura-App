@@ -1,0 +1,984 @@
+import { useEffect, useState } from 'react';
+import {
+  AlarmClock,
+  Bell,
+  CalendarHeart,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Heart,
+  MapPin,
+  Play,
+  Plus,
+  Sparkles,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
+import type {
+  AlarmSoundPreset,
+  CareProfile,
+  LovedOne,
+  LovedOneRelationship,
+  NotificationSoundPreset,
+  SmartAlarm,
+  SmartAlarmCategory,
+  UserPreferences,
+} from '../types/miracle';
+import { apiFetch } from '../lib/api';
+import { normalizeCareProfile } from '../utils/miracleRules';
+import {
+  ALARM_SOUND_CATALOG,
+  NOTIFICATION_SOUND_CATALOG,
+  playNotificationSound,
+  previewAlarmSound,
+} from '../utils/soundEngine';
+
+interface CareAndAlarmsPanelProps {
+  preferences: UserPreferences;
+  userFullName: string;
+  onboardingMode?: boolean;
+  onSavePreferences: (prefs: UserPreferences) => Promise<void>;
+  onTestAlarm: (alarm: SmartAlarm, startAngry?: boolean) => void;
+  onSkipOnboarding?: () => Promise<void>;
+}
+
+const RELATIONSHIP_OPTIONS: Array<{ value: LovedOneRelationship; label: string; emoji: string }> = [
+  { value: 'filha', label: 'Filha', emoji: '👧' },
+  { value: 'filho', label: 'Filho', emoji: '👦' },
+  { value: 'pet', label: 'Pet', emoji: '🐾' },
+  { value: 'mae', label: 'Mãe', emoji: '💐' },
+  { value: 'pai', label: 'Pai', emoji: '🌟' },
+  { value: 'parceiro', label: 'Parceiro(a)', emoji: '❤️' },
+  { value: 'irmao', label: 'Irmão/Irmã', emoji: '🤝' },
+  { value: 'amigo', label: 'Amigo(a)', emoji: '✨' },
+  { value: 'outro', label: 'Outro', emoji: '💛' },
+];
+
+const ALARM_CATEGORIES: Array<{ value: SmartAlarmCategory; label: string; defaultPhrase: string }> = [
+  {
+    value: 'wake',
+    label: 'Acordar / Levantar',
+    defaultPhrase: 'Hey, vamos levantar! Nada de soneca hoje — um passo de cada vez!',
+  },
+  {
+    value: 'medication',
+    label: 'Tomar Remédio',
+    defaultPhrase: 'Bora tomar o remédio agora! Cuidar de você é prioridade!',
+  },
+  {
+    value: 'routine',
+    label: 'Ritual / Hábito',
+    defaultPhrase: 'Hora da sua rotina! Nem precisa ser perfeito, só começa!',
+  },
+  {
+    value: 'hydration',
+    label: 'Água / Sol / Pausa',
+    defaultPhrase: 'Bora beber água e respirar fundo! Seu corpo precisa desse cuidado!',
+  },
+  {
+    value: 'custom',
+    label: 'Personalizado',
+    defaultPhrase: 'Hey! Você marcou esse compromisso consigo mesmo(a). Vamos lá!',
+  },
+];
+
+const DAY_LABELS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+
+export function CareAndAlarmsPanel({
+  preferences,
+  userFullName,
+  onboardingMode = false,
+  onSavePreferences,
+  onTestAlarm,
+  onSkipOnboarding,
+}: CareAndAlarmsPanelProps) {
+  const [care, setCare] = useState<CareProfile>(() => normalizeCareProfile(preferences.careProfile));
+  const [reminderEnabled, setReminderEnabled] = useState(preferences.reminderEnabled);
+  const [reminderTime, setReminderTime] = useState(preferences.reminderTime || '07:00');
+  const [step, setStep] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [geminiActive, setGeminiActive] = useState<boolean | null>(null);
+
+  // New Loved One form state
+  const [lovedName, setLovedName] = useState('');
+  const [lovedNick, setLovedNick] = useState('');
+  const [lovedRel, setLovedRel] = useState<LovedOneRelationship>('filha');
+  const [lovedBday, setLovedBday] = useState('');
+  const [lovedNote, setLovedNote] = useState('');
+
+  // New Alarm form state
+  const [showNewAlarm, setShowNewAlarm] = useState(false);
+  const [newAlarmLabel, setNewAlarmLabel] = useState('');
+  const [newAlarmTime, setNewAlarmTime] = useState('08:00');
+  const [newAlarmCat, setNewAlarmCat] = useState<SmartAlarmCategory>('medication');
+  const [newAlarmSound, setNewAlarmSound] = useState<AlarmSoundPreset>(care.alarmSound);
+  const [newAlarmPhrase, setNewAlarmPhrase] = useState(ALARM_CATEGORIES[1].defaultPhrase);
+  const [newAlarmDays, setNewAlarmDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+
+  // AI Preview state
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewResult, setPreviewResult] = useState<{
+    title: string;
+    body: string;
+    source: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setCare(normalizeCareProfile(preferences.careProfile));
+    setReminderEnabled(preferences.reminderEnabled);
+    setReminderTime(preferences.reminderTime || '07:00');
+  }, [preferences]);
+
+  useEffect(() => {
+    let mounted = true;
+    apiFetch<{ geminiConfigured: boolean }>('/api/care/status')
+      .then((res) => {
+        if (mounted) setGeminiActive(Boolean(res.geminiConfigured));
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  function addLovedOne() {
+    if (!lovedName.trim()) return;
+    const item: LovedOne = {
+      id: `loved-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: lovedName.trim(),
+      nickname: lovedNick.trim() || lovedName.trim(),
+      relationship: lovedRel,
+      birthday: lovedBday.trim() || undefined,
+      note: lovedNote.trim() || undefined,
+    };
+    setCare((prev) => ({ ...prev, lovedOnes: [...prev.lovedOnes, item] }));
+    setLovedName('');
+    setLovedNick('');
+    setLovedBday('');
+    setLovedNote('');
+  }
+
+  function removeLovedOne(id: string) {
+    setCare((prev) => ({
+      ...prev,
+      lovedOnes: prev.lovedOnes.filter((l) => l.id !== id),
+    }));
+  }
+
+  function addSmartAlarm() {
+    if (!newAlarmLabel.trim()) return;
+    const alarm: SmartAlarm = {
+      id: `alarm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: newAlarmLabel.trim(),
+      time: newAlarmTime,
+      daysOfWeek: newAlarmDays.length > 0 ? newAlarmDays : [0, 1, 2, 3, 4, 5, 6],
+      enabled: true,
+      sound: newAlarmSound,
+      angryPhrase: newAlarmPhrase.trim() || 'Hey, vamos cumprir esse combinado agora!',
+      category: newAlarmCat,
+      antiSnoozeEnabled: true,
+    };
+    setCare((prev) => ({ ...prev, alarms: [...prev.alarms, alarm] }));
+    setNewAlarmLabel('');
+    setShowNewAlarm(false);
+  }
+
+  function toggleAlarm(id: string) {
+    setCare((prev) => ({
+      ...prev,
+      alarms: prev.alarms.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a)),
+    }));
+  }
+
+  function updateAlarmField<K extends keyof SmartAlarm>(id: string, key: K, value: SmartAlarm[K]) {
+    setCare((prev) => ({
+      ...prev,
+      alarms: prev.alarms.map((a) => (a.id === id ? { ...a, [key]: value } : a)),
+    }));
+  }
+
+  function removeAlarm(id: string) {
+    setCare((prev) => ({
+      ...prev,
+      alarms: prev.alarms.filter((a) => a.id !== id),
+    }));
+  }
+
+  async function persistAll(markSetupDone = true) {
+    setSaving(true);
+    try {
+      const nextCare: CareProfile = {
+        ...care,
+        careSetupDone: markSetupDone ? true : care.careSetupDone,
+        lastActiveAt: new Date().toISOString(),
+      };
+      const nextPrefs: UserPreferences = {
+        ...preferences,
+        wakeUpTarget: nextCare.wakeUpStartTime || preferences.wakeUpTarget,
+        reminderEnabled,
+        reminderTime,
+        careProfile: nextCare,
+      };
+      await onSavePreferences(nextPrefs);
+      setSavedToast('Configurações de acolhimento e alarmes salvas!');
+      window.setTimeout(() => setSavedToast(null), 3200);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTestAiNudge() {
+    setPreviewLoading(true);
+    try {
+      // Save latest loved ones / settings first so AI sees them immediately
+      await persistAll(care.careSetupDone || !onboardingMode);
+      const res = await apiFetch<{ title: string; body: string; source: string }>(
+        '/api/care/preview-nudge',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            trigger: 'spontaneous_care',
+            timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+          }),
+        }
+      );
+      setPreviewResult(res);
+      playNotificationSound(care.notificationSound);
+    } catch {
+      setPreviewResult({
+        title: '💛 Um lembrete gentil',
+        body: 'Não foi possível gerar agora, mas suas configurações já estão salvas.',
+        source: 'fallback',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  const firstName = userFullName.split(' ')[0] || 'você';
+
+  const sectionAboutYou = (
+    <div className="space-y-4">
+      <div>
+        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+          <CalendarHeart className="h-5 w-5 text-accent" />
+          Sobre você & sua localização
+        </h3>
+        <p className="mt-1 text-xs opacity-75">
+          Usamos seu apelido, aniversário e cidade para que as mensagens silenciosas da IA cheguem
+          com acolhimento real e datas especiais da sua região (como Sexta-feira 13, feriados e seu dia).
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block space-y-1 text-xs font-semibold">
+          <span>Como prefere ser chamado(a)?</span>
+          <input
+            type="text"
+            value={care.userNickname || ''}
+            onChange={(e) => setCare((p) => ({ ...p, userNickname: e.target.value }))}
+            placeholder={`Ex.: ${firstName}`}
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+
+        <label className="block space-y-1 text-xs font-semibold">
+          <span>Seu aniversário</span>
+          <input
+            type="date"
+            value={care.userBirthday || ''}
+            onChange={(e) => setCare((p) => ({ ...p, userBirthday: e.target.value }))}
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+
+        <label className="block space-y-1 text-xs font-semibold">
+          <span className="inline-flex items-center gap-1">
+            <MapPin className="h-3.5 w-3.5 text-accent" /> Cidade
+          </span>
+          <input
+            type="text"
+            value={care.city || ''}
+            onChange={(e) => setCare((p) => ({ ...p, city: e.target.value }))}
+            placeholder="Ex.: São Paulo"
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+
+        <label className="block space-y-1 text-xs font-semibold">
+          <span>Estado / País</span>
+          <input
+            type="text"
+            value={care.region || ''}
+            onChange={(e) => setCare((p) => ({ ...p, region: e.target.value }))}
+            placeholder="Ex.: SP, Brasil"
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+
+  const sectionLovedOnes = (
+    <div className="space-y-4">
+      <div>
+        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+          <Heart className="h-5 w-5 text-rose-400" />
+          Quem você ama (Pessoas & Pets)
+        </h3>
+        <p className="mt-1 text-xs opacity-75">
+          Nos dias em que a energia estiver baixa, a IA usa esses vínculos com carinho para te lembrar
+          por quem e pelo que vale a pena dar um passo — ex.: “Volte pra sua rotina, a Julinha agradece” ou
+          “Se você está bem, a Mel também!”.
+        </p>
+      </div>
+
+      {/* Add form */}
+      <div
+        className="space-y-3 rounded-2xl border p-3.5"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <input
+            type="text"
+            value={lovedName}
+            onChange={(e) => setLovedName(e.target.value)}
+            placeholder="Nome (ex.: Júlia, Mel)"
+            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          />
+          <input
+            type="text"
+            value={lovedNick}
+            onChange={(e) => setLovedNick(e.target.value)}
+            placeholder="Apelido carinhoso (ex.: Julinha)"
+            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          />
+          <select
+            value={lovedRel}
+            onChange={(e) => setLovedRel(e.target.value as LovedOneRelationship)}
+            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          >
+            {RELATIONSHIP_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.emoji} {opt.label}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={lovedBday}
+            onChange={(e) => setLovedBday(e.target.value)}
+            title="Data de aniversário (opcional)"
+            className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          />
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="text"
+            value={lovedNote}
+            onChange={(e) => setLovedNote(e.target.value)}
+            placeholder="Nota opcional (ex.: Minha cachorrinha que adora passear)"
+            className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          />
+          <button
+            type="button"
+            onClick={addLovedOne}
+            disabled={!lovedName.trim()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-slate-950 transition hover:brightness-110 disabled:opacity-40"
+          >
+            <Plus className="h-4 w-4" /> Adicionar
+          </button>
+        </div>
+      </div>
+
+      {/* List */}
+      {care.lovedOnes.length === 0 ? (
+        <p className="rounded-xl border border-dashed p-4 text-center text-xs opacity-65" style={{ borderColor: 'var(--border-subtle)' }}>
+          Nenhuma pessoa ou pet cadastrado ainda. Adicione acima quem aquece o seu coração.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {care.lovedOnes.map((item) => {
+            const relInfo = RELATIONSHIP_OPTIONS.find((r) => r.value === item.relationship);
+            return (
+              <div
+                key={item.id}
+                className="flex items-start justify-between gap-2 rounded-2xl border p-3"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-sm font-bold">
+                    <span>{relInfo?.emoji || '💛'}</span>
+                    <span className="truncate">{item.nickname || item.name}</span>
+                    {item.nickname && item.nickname !== item.name && (
+                      <span className="text-xs font-normal opacity-60">({item.name})</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] opacity-70">
+                    {relInfo?.label}
+                    {item.birthday ? ` · 🎂 ${item.birthday.split('-').reverse().join('/')}` : ''}
+                  </p>
+                  {item.note && <p className="mt-1 text-[11px] italic opacity-75">“{item.note}”</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeLovedOne(item.id)}
+                  className="rounded-lg p-1.5 text-rose-400 transition hover:bg-rose-500/15"
+                  title="Remover"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  const sectionWakeAndAi = (
+    <div className="space-y-4">
+      <div>
+        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+          <Clock className="h-5 w-5 text-accent" />
+          Horários de Despertar & Acompanhamento Silencioso por IA
+        </h3>
+        <p className="mt-1 text-xs opacity-75">
+          Comece no horário possível hoje e caminhe sem culpa até o horário que sonha acordar no futuro.
+          Se você sumir do app, a IA vai chamando você de volta com carinho.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block space-y-1 text-xs font-semibold">
+          <span>Horário que quero começar a acordar agora</span>
+          <input
+            type="time"
+            value={care.wakeUpStartTime}
+            onChange={(e) => setCare((p) => ({ ...p, wakeUpStartTime: e.target.value }))}
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+
+        <label className="block space-y-1 text-xs font-semibold">
+          <span>Horário objetivo futuro (onde quero chegar)</span>
+          <input
+            type="time"
+            value={care.wakeUpGoalTime}
+            onChange={(e) => setCare((p) => ({ ...p, wakeUpGoalTime: e.target.value }))}
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+
+        <label className="block space-y-1 text-xs font-semibold">
+          <span>Lembrete principal da rotina</span>
+          <input
+            type="time"
+            value={reminderTime}
+            onChange={(e) => setReminderTime(e.target.value)}
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block space-y-1 text-xs font-semibold">
+            <span>Silêncio início</span>
+            <input
+              type="time"
+              value={care.quietHoursStart || '23:00'}
+              onChange={(e) => setCare((p) => ({ ...p, quietHoursStart: e.target.value }))}
+              className="w-full rounded-xl border px-2.5 py-2.5 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            />
+          </label>
+          <label className="block space-y-1 text-xs font-semibold">
+            <span>Silêncio fim</span>
+            <input
+              type="time"
+              value={care.quietHoursEnd || '05:30'}
+              onChange={(e) => setCare((p) => ({ ...p, quietHoursEnd: e.target.value }))}
+              className="w-full rounded-xl border px-2.5 py-2.5 text-sm outline-none focus:border-accent"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* AI Nudge Controls */}
+      <div
+        className="space-y-3 rounded-2xl border p-4"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-sm font-bold">
+              <Sparkles className="h-4 w-4 text-accent" />
+              Notificações Inteligentes (Dentro e Fora da Rotina)
+            </p>
+            <p className="mt-0.5 text-[11px] opacity-75">
+              A IA lê silenciosamente seu contexto, diários, vínculos e datas sazonais para enviar
+              mensagens personalizadas e te chamar de volta se você sumir.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={care.aiNudgesEnabled}
+            onChange={(e) => {
+              setCare((p) => ({ ...p, aiNudgesEnabled: e.target.checked }));
+              if (e.target.checked) setReminderEnabled(true);
+            }}
+            className="h-5 w-5 accent-amber-500"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold opacity-75">Frequência dos toques da IA:</span>
+          {(['suave', 'equilibrado', 'ativo'] as const).map((freq) => (
+            <button
+              key={freq}
+              type="button"
+              onClick={() => setCare((p) => ({ ...p, aiCheckInFrequency: freq }))}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-bold capitalize transition ${
+                care.aiCheckInFrequency === freq ? 'bg-accent text-slate-950' : 'opacity-75 hover:opacity-100'
+              }`}
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              {freq === 'suave' ? 'Suave (~8h)' : freq === 'equilibrado' ? 'Equilibrado (~5h)' : 'Ativo (~3h)'}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+          <span className="text-[11px] opacity-75">
+            Motor Gemini:{' '}
+            <strong className={geminiActive ? 'text-emerald-400' : 'text-amber-400'}>
+              {geminiActive === null
+                ? 'verificando...'
+                : geminiActive
+                  ? 'Conectado (IA Ativa)'
+                  : 'Modo Local (aguardando GEMINI_API_KEY no servidor)'}
+            </strong>
+          </span>
+          <button
+            type="button"
+            disabled={previewLoading}
+            onClick={() => void handleTestAiNudge()}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition hover:border-accent"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <Bell className="h-3.5 w-3.5 text-accent" />
+            {previewLoading ? 'Gerando...' : 'Testar Notificação da IA'}
+          </button>
+        </div>
+
+        {previewResult && (
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs">
+            <p className="font-bold text-amber-300">{previewResult.title}</p>
+            <p className="mt-1 opacity-90">{previewResult.body}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const sectionAlarmsAndSounds = (
+    <div className="space-y-5">
+      {/* Gentle Notification Sounds */}
+      <div className="space-y-2.5">
+        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+          <Volume2 className="h-5 w-5 text-accent" />
+          Som Suave das Notificações
+        </h3>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {NOTIFICATION_SOUND_CATALOG.map((sound) => {
+            const active = care.notificationSound === sound.id;
+            return (
+              <div
+                key={sound.id}
+                onClick={() => {
+                  setCare((p) => ({ ...p, notificationSound: sound.id as NotificationSoundPreset }));
+                  playNotificationSound(sound.id);
+                }}
+                className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                  active ? 'ring-2 ring-amber-400/70' : 'opacity-80 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">{sound.label}</p>
+                  <p className="text-[11px] opacity-65">{sound.description}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    playNotificationSound(sound.id);
+                  }}
+                  className="shrink-0 rounded-lg border p-2 hover:border-accent"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                  title="Ouvir som"
+                >
+                  <Play className="h-3.5 w-3.5 text-accent" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Phone-Style Anti-Sabotage Alarms */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+              <AlarmClock className="h-5 w-5 text-rose-400" />
+              Alarmes Anti-Sabotagem (Estilo Celular)
+            </h3>
+            <p className="mt-0.5 text-xs opacity-75">
+              O botão <strong>Soneca nunca funciona</strong>: ao tentar adiar, seu avatar aparece bravo
+              falando sua frase personalizada e o som só para quando você clica em{' '}
+              <strong>“Fiz e não me sabotei!”</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowNewAlarm((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950"
+          >
+            <Plus className="h-4 w-4" /> Novo Alarme
+          </button>
+        </div>
+
+        {showNewAlarm && (
+          <div
+            className="space-y-3 rounded-2xl border p-4"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <input
+                type="text"
+                value={newAlarmLabel}
+                onChange={(e) => setNewAlarmLabel(e.target.value)}
+                placeholder="Nome (ex.: Tomar remédio)"
+                className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+              />
+              <input
+                type="time"
+                value={newAlarmTime}
+                onChange={(e) => setNewAlarmTime(e.target.value)}
+                className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+              />
+              <select
+                value={newAlarmCat}
+                onChange={(e) => {
+                  const cat = e.target.value as SmartAlarmCategory;
+                  setNewAlarmCat(cat);
+                  const found = ALARM_CATEGORIES.find((c) => c.value === cat);
+                  if (found) setNewAlarmPhrase(found.defaultPhrase);
+                }}
+                className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+              >
+                {ALARM_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label className="block space-y-1 text-xs font-semibold">
+                <span>Frase do seu Avatar Bravo (quando clicar em Soneca)</span>
+                <input
+                  type="text"
+                  value={newAlarmPhrase}
+                  onChange={(e) => setNewAlarmPhrase(e.target.value)}
+                  placeholder="Ex.: Bora tomar o remédio!"
+                  className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs font-semibold">
+                <span>Toque do Alarme</span>
+                <div className="flex gap-2">
+                  <select
+                    value={newAlarmSound}
+                    onChange={(e) => setNewAlarmSound(e.target.value as AlarmSoundPreset)}
+                    className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    {ALARM_SOUND_CATALOG.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => previewAlarmSound(newAlarmSound)}
+                    className="rounded-xl border px-3 py-2 text-xs font-bold hover:border-accent"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <Play className="h-4 w-4 text-accent" />
+                  </button>
+                </div>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {DAY_LABELS.map((dLabel, idx) => {
+                  const selected = newAlarmDays.includes(idx);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() =>
+                        setNewAlarmDays((prev) =>
+                          prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort()
+                        )
+                      }
+                      className={`h-7 w-7 rounded-full text-xs font-bold transition ${
+                        selected ? 'bg-accent text-slate-950' : 'border opacity-60'
+                      }`}
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      {dLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={addSmartAlarm}
+                disabled={!newAlarmLabel.trim()}
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 disabled:opacity-40"
+              >
+                Salvar Alarme na Lista
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Existing Alarms */}
+        <div className="space-y-2.5">
+          {care.alarms.map((alarm) => (
+            <div
+              key={alarm.id}
+              className="space-y-2.5 rounded-2xl border p-3.5"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <input
+                    type="time"
+                    value={alarm.time}
+                    onChange={(e) => updateAlarmField(alarm.id, 'time', e.target.value)}
+                    className="rounded-xl border px-2.5 py-1.5 font-mono text-lg font-extrabold"
+                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                  />
+                  <div>
+                    <p className="text-sm font-bold">{alarm.label}</p>
+                    <p className="text-[11px] opacity-70">
+                      Toque: {ALARM_SOUND_CATALOG.find((s) => s.id === alarm.sound)?.label || alarm.sound}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onTestAlarm(alarm, false)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-400/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 transition hover:bg-rose-500/20"
+                  >
+                    <Play className="h-3 w-3" /> Testar Alarme
+                  </button>
+                  <input
+                    type="checkbox"
+                    checked={alarm.enabled}
+                    onChange={() => toggleAlarm(alarm.id)}
+                    className="h-5 w-5 accent-amber-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeAlarm(alarm.id)}
+                    className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
+                    title="Excluir alarme"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                value={alarm.angryPhrase}
+                onChange={(e) => updateAlarmField(alarm.id, 'angryPhrase', e.target.value)}
+                placeholder="Frase do avatar bravo..."
+                className="w-full rounded-xl border px-3 py-1.5 text-xs outline-none focus:border-accent"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (onboardingMode) {
+    const steps = [
+      { title: 'Sobre Você', content: sectionAboutYou },
+      { title: 'Quem Você Ama', content: sectionLovedOnes },
+      { title: 'Horários & IA', content: sectionWakeAndAi },
+      { title: 'Alarmes & Sons', content: sectionAlarmsAndSounds },
+    ];
+
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-6 sm:py-10">
+        <div
+          className="rounded-3xl border p-5 shadow-2xl backdrop-blur-2xl sm:p-7"
+          style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-300">
+                <Heart className="h-3.5 w-3.5" /> Configuração de Acolhimento · Passo {step + 1} de {steps.length}
+              </span>
+              <h2 className="mt-2 font-display text-2xl font-extrabold">
+                Vamos personalizar seu cuidado diário
+              </h2>
+            </div>
+            {onSkipOnboarding && (
+              <button
+                type="button"
+                onClick={() => void onSkipOnboarding()}
+                className="text-xs font-semibold opacity-65 hover:opacity-100"
+              >
+                Configurar depois
+              </button>
+            )}
+          </div>
+
+          {/* Progress pills */}
+          <div className="mb-6 grid grid-cols-4 gap-2">
+            {steps.map((s, idx) => (
+              <button
+                key={s.title}
+                type="button"
+                onClick={() => setStep(idx)}
+                className={`rounded-xl px-2 py-2 text-center text-[11px] font-bold transition ${
+                  idx === step
+                    ? 'bg-accent text-slate-950'
+                    : idx < step
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'border opacity-55'
+                }`}
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                {idx + 1}. {s.title}
+              </button>
+            ))}
+          </div>
+
+          <div className="min-h-[280px]">{steps[step].content}</div>
+
+          <div className="mt-6 flex items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+            <button
+              type="button"
+              disabled={step === 0}
+              onClick={() => setStep((s) => Math.max(0, s - 1))}
+              className="inline-flex items-center gap-1 rounded-xl border px-4 py-2.5 text-xs font-bold disabled:opacity-35"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <ChevronLeft className="h-4 w-4" /> Anterior
+            </button>
+
+            {step < steps.length - 1 ? (
+              <button
+                type="button"
+                onClick={() => setStep((s) => Math.min(steps.length - 1, s + 1))}
+                className="inline-flex items-center gap-1 rounded-xl bg-accent px-5 py-2.5 text-xs font-extrabold text-slate-950"
+              >
+                Próximo <ChevronRight className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void persistAll(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                {saving ? 'Salvando...' : 'Concluir & Entrar no App'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Full Management Panel
+  return (
+    <div className="space-y-6">
+      <div
+        className="rounded-3xl border p-5 backdrop-blur-xl sm:p-6"
+        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 font-display text-xl font-extrabold">
+              <Heart className="h-5 w-5 text-rose-400" />
+              Acolhimento, Vínculos, IA & Alarmes Anti-Sabotagem
+            </h2>
+            <p className="mt-1 text-xs opacity-75">
+              Tudo que a IA silenciosa usa para cuidar de você e os alarmes estilo celular que não deixam você se sabotar.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void persistAll(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 disabled:opacity-50"
+          >
+            <Check className="h-4 w-4" />
+            {saving ? 'Salvando...' : 'Salvar Alterações'}
+          </button>
+        </div>
+
+        {savedToast && (
+          <div className="mb-4 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300">
+            {savedToast}
+          </div>
+        )}
+
+        <div className="space-y-8">
+          {sectionAlarmsAndSounds}
+          <hr style={{ borderColor: 'var(--border-subtle)' }} />
+          {sectionLovedOnes}
+          <hr style={{ borderColor: 'var(--border-subtle)' }} />
+          {sectionWakeAndAi}
+          <hr style={{ borderColor: 'var(--border-subtle)' }} />
+          {sectionAboutYou}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -38,6 +38,7 @@ interface Avatar2D3DProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'tile';
   pose?: 'idle' | 'victory' | 'hanging';
   motionMode?: AvatarMotionMode;
+  moodOverride?: 'angry';
   lowerBodySwingDeg?: number;
   focusPart?: AvatarFocusPart;
   className?: string;
@@ -127,6 +128,7 @@ export function Avatar2D3D({
   size = 'lg',
   pose = 'idle',
   motionMode = 'auto',
+  moodOverride,
   lowerBodySwingDeg = 0,
   focusPart = 'full',
   className = '',
@@ -138,6 +140,7 @@ export function Avatar2D3D({
   const isFemale = config.gender === 'female';
   const isHanging = pose === 'hanging' && !isTile;
   const isVictory = pose === 'victory' && !isTile;
+  const isAngry = moodOverride === 'angry' && !isTile;
 
   const resolvedMotion =
     isTile || motionMode === 'none'
@@ -1148,8 +1151,15 @@ export function Avatar2D3D({
           )}
         </g>
 
-        {/* EYEBROWS (6 styles) */}
-        <g fill="none" stroke={hairDark} strokeLinecap="round">
+        {/* EYEBROWS (6 styles + angry override) */}
+        <g fill="none" stroke={isAngry ? '#7f1d1d' : hairDark} strokeLinecap="round">
+          {isAngry ? (
+            <>
+              <path d="M 85 61.5 L 103.5 70" strokeWidth="3.2" />
+              <path d="M 135 61.5 L 116.5 70" strokeWidth="3.2" />
+            </>
+          ) : (
+            <>
           {config.eyebrowStyle === 'determined' && (
             <>
               <path d="M 88 65 L 102 68" strokeWidth="2.6" />
@@ -1186,7 +1196,23 @@ export function Avatar2D3D({
               <path d="M 118 65.5 Q 124 62 132 66" strokeWidth="2.3" />
             </>
           )}
+            </>
+          )}
         </g>
+
+        {/* ANGRY CHEEK BLUSH & POP MARK */}
+        {isAngry && (
+          <g>
+            <ellipse cx="86" cy="87" rx="7.5" ry="4" fill="#ef4444" opacity="0.34" />
+            <ellipse cx="134" cy="87" rx="7.5" ry="4" fill="#ef4444" opacity="0.34" />
+            <g stroke="#ef4444" strokeWidth="2.6" strokeLinecap="round" fill="none">
+              <path d="M 149 44 Q 154 49 149 54" />
+              <path d="M 161 44 Q 156 49 161 54" />
+              <path d="M 150 43 Q 155 48 160 43" />
+              <path d="M 150 55 Q 155 50 160 55" />
+            </g>
+          </g>
+        )}
 
         {/* NOSE (6 cute styles) */}
         <g>
@@ -1210,9 +1236,21 @@ export function Avatar2D3D({
           )}
         </g>
 
-        {/* MOUTH (8 cute styles + playful surprised 'O' when hanging by shirt) */}
+        {/* MOUTH (8 cute styles + playful surprised 'O' when hanging + angry shout) */}
         <g>
-          {isHanging ? (
+          {isAngry ? (
+            <g>
+              <path
+                d="M 100 100 Q 110 89.5 120 100 Q 110 106 100 100 Z"
+                fill="#991b1b"
+                stroke="#7f1d1d"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+              <path d="M 103 97.5 Q 110 93.5 117 97.5 Z" fill="#ffffff" />
+              <ellipse cx="110" cy="101.2" rx="4.2" ry="1.8" fill="#fb7185" />
+            </g>
+          ) : isHanging ? (
             <ellipse
               cx="110"
               cy="96.5"

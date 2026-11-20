@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  AlarmClock,
   Bell,
   CalendarDays,
   CheckSquare,
+  Heart,
   LogOut,
   Rocket,
   Sparkles,
@@ -19,6 +21,7 @@ import type {
   GoalLevel10,
   InAppNotificationToast,
   MorningTask,
+  SmartAlarm,
   UserPreferences,
   ValidatedReleaseInfo,
 } from './types/miracle';
@@ -33,13 +36,17 @@ import {
   evaluateContextualReminder,
   getLocalIsoDate,
   MEDAL_CATALOG,
+  normalizeCareProfile,
   shouldFireScheduledReminder,
 } from './utils/miracleRules';
+import { playNotificationSound } from './utils/soundEngine';
 import { isDarkTheme } from './utils/themes';
 import { AtmosphereBackground } from './components/AtmosphereBackground';
+import { AntiSabotageAlarmOverlay } from './components/AntiSabotageAlarmOverlay';
 import { Avatar2D3D } from './components/Avatar2D3D';
 import { AvatarBuilderStudio } from './components/AvatarBuilderStudio';
 import { AuthView } from './components/AuthView';
+import { CareAndAlarmsPanel } from './components/CareAndAlarmsPanel';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { MorningGameArena } from './components/MorningGameArena';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
@@ -52,9 +59,9 @@ import { OfflineIndicator, PWAFloatingInstallPrompt } from './components/PWACont
 import { computeLevelFromXp } from './utils/miracleRules';
 import { normalizeAvatarConfig } from './utils/avatarCatalog';
 
-type AppTab = 'today' | 'tasks' | 'journal' | 'community' | 'profile';
+type AppTab = 'today' | 'tasks' | 'care' | 'journal' | 'community' | 'profile';
 
-const INSTALLED_RELEASE_KEY = 'an10_installed_release';
+const INSTALLED_RELEASE_KEY = 'ruptura_installed_release';
 
 export default function App() {
   const prefersReducedMotion = useReducedMotion();
@@ -79,6 +86,11 @@ export default function App() {
     normalizeAvatarConfig(undefined)
   );
   const [onboardingSaving, setOnboardingSaving] = useState(false);
+  const [activeAlarmModal, setActiveAlarmModal] = useState<{
+    alarm: SmartAlarm;
+    startInAngryMode: boolean;
+    customAngryPhrase?: string;
+  } | null>(null);
 
   const dismissCelebration = useCallback((id: string) => {
     setCelebrations((prev) => prev.filter((item) => item.id !== id));
@@ -170,10 +182,103 @@ export default function App() {
     evaluateValidatedRelease,
   ]);
 
-  const fireMotivationalAlert = useCallback((title: string, body: string) => {
-    setMotivationalAlert({ title, body });
-    void showNativeNotification(title, body, 'aurora-motivational-alert');
-  }, []);
+  const fireMotivationalAlert = useCallback(
+    (title: string, body: string) => {
+      setMotivationalAlert({ title, body });
+      const soundPreset = workspace?.user.preferences.careProfile?.notificationSound ?? 'brisa_suave';
+      playNotificationSound(soundPreset);
+      void showNativeNotification(title, body, 'ruptura-motivational-alert');
+    },
+    [workspace?.user.preferences.careProfile?.notificationSound]
+  );
+
+  // Activity ping for Absence-Rescue AI + ServiceWorker / URL Alarm Listener
+  useEffect(() => {
+    if (!workspace || isAdminRoute) return;
+
+    const pingActivity = () => {
+      void apiFetch('/api/care/ping', { method: 'POST' }).catch(() => {});
+    };
+    pingActivity();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pingActivity();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // Check URL query ?alarmId=...&snooze=1 (when opened from Push Notification "Soneca" trap)
+    const params = new URLSearchParams(window.location.search);
+    const urlAlarmId = params.get('alarmId');
+    if (urlAlarmId) {
+      const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+      const found = care.alarms.find((a) => a.id === urlAlarmId) || care.alarms[0];
+      if (found) {
+        setActiveAlarmModal({
+          alarm: found,
+          startInAngryMode: params.get('snooze') === '1' || true,
+        });
+      }
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    // Listen for ServiceWorker postMessage when clicking "Soneca" on Push while tab is open
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string;
+        alarmId?: string;
+        fromSnooze?: boolean;
+        angryPhrase?: string;
+      };
+      if (data?.type === 'RUPTURA_TRIGGER_ALARM' && data.alarmId) {
+        const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+        const found = care.alarms.find((a) => a.id === data.alarmId) || care.alarms[0];
+        if (found) {
+          setActiveAlarmModal({
+            alarm: found,
+            startInAngryMode: Boolean(data.fromSnooze),
+            customAngryPhrase: data.angryPhrase || undefined,
+          });
+        }
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', onSwMessage);
+
+    // Client-side local alarm clock monitor (every 20s)
+    const checkLocalAlarms = () => {
+      const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+      const now = new Date();
+      const iso = getLocalIsoDate(now);
+      const dayOfWeek = now.getDay();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      for (const alarm of care.alarms) {
+        if (!alarm.enabled) continue;
+        if (!alarm.daysOfWeek.includes(dayOfWeek)) continue;
+        if (alarm.time !== hhmm) continue;
+
+        const key = `ruptura_alarm_fired:${workspace.user.id}:${alarm.id}:${iso}:${hhmm}`;
+        try {
+          if (window.localStorage.getItem(key)) continue;
+          window.localStorage.setItem(key, '1');
+        } catch {
+          // ignore storage errors
+        }
+        setActiveAlarmModal({
+          alarm,
+          startInAngryMode: false,
+        });
+        break;
+      }
+    };
+    checkLocalAlarms();
+    const alarmTimer = window.setInterval(checkLocalAlarms, 20_000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage);
+      window.clearInterval(alarmTimer);
+    };
+  }, [workspace?.user.id, workspace?.user.preferences.careProfile, isAdminRoute]);
 
   function openJournalForDate(date?: string) {
     setJournalTargetDate(date || getLocalIsoDate());
@@ -252,7 +357,7 @@ export default function App() {
       const hh = String(now.getHours()).padStart(2, '0');
       const mm = String(now.getMinutes()).padStart(2, '0');
       const currentTimeHHMM = `${hh}:${mm}`;
-      const storageKey = `an10_reminder_fired:${activeUser.id}`;
+      const storageKey = `ruptura_reminder_fired:${activeUser.id}`;
       let lastFiredDate: string | null = null;
       try {
         lastFiredDate = window.localStorage.getItem(storageKey);
@@ -332,14 +437,28 @@ export default function App() {
     },
     onSocialNotification: (toast) => {
       pushCornerToast(toast);
-      void showNativeNotification(toast.title, toast.body, `aurora-social-${toast.id}`);
+      const soundPreset = workspace?.user.preferences.careProfile?.notificationSound ?? 'brisa_suave';
+      playNotificationSound(soundPreset);
+      void showNativeNotification(toast.title, toast.body, `ruptura-social-${toast.id}`);
+    },
+    onAlarmTrigger: ({ alarmId, angryPhrase }) => {
+      if (!workspace) return;
+      const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+      const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+      if (found) {
+        setActiveAlarmModal({
+          alarm: found,
+          startInAngryMode: false,
+          customAngryPhrase: angryPhrase,
+        });
+      }
     },
     onAppUpdateAvailable: (release) => {
       setPendingRelease(release);
       void showNativeNotification(
         `🚀 Atualização Validada (${release.versionTag})`,
         release.notes,
-        `aurora-release-${release.versionTag}`
+        `ruptura-release-${release.versionTag}`
       );
     },
   });
@@ -432,9 +551,9 @@ export default function App() {
     if (completedAllNow) {
       triggerCelebration({
         kind: 'victory_day',
-        title: 'Dia de Vitória Nível 10! 🏆',
-        subtitle: `Todos os ${activeIds.size} Salvadores concluídos! Ofensiva atual: ${updated.user.streak} dia(s).`,
-        badgeText: 'Rotina 100% Vencida',
+        title: 'Ritual Matinal Concluído! 🏆',
+        subtitle: `Todas as ${activeIds.size} práticas do Protocolo de Ativação concluídas! Ofensiva atual: ${updated.user.streak} dia(s).`,
+        badgeText: 'Ritual 100% Vencido',
         xpReward: 80,
         confetti: true,
         avatars: [
@@ -494,10 +613,10 @@ export default function App() {
       const isNmaMax = (nextLog?.nmaScore ?? 1) >= 6;
       triggerCelebration({
         kind: isNmaMax ? 'streak_milestone' : 'wake_step',
-        title: isNmaMax ? 'Zero Soneca · NMA 6/6! ⚡' : `Passo Anti-Soneca #${step}`,
+        title: isNmaMax ? 'Ignição Máxima · IDA 6/6! ⚡' : `Passo de Ignição #${step}`,
         subtitle: isNmaMax
-          ? 'Todos os 5 passos do despertar executados com disciplina máxima!'
-          : `Nível de Motivação ao Acordar subiu para ${nextLog?.nmaScore ?? 1}/6.`,
+          ? 'Todos os 5 passos do Protocolo de Ignição executados com disciplina máxima!'
+          : `Índice de Despertar Ativo subiu para ${nextLog?.nmaScore ?? 1}/6.`,
         xpReward: 10,
         confetti: isNmaMax,
       });
@@ -553,8 +672,8 @@ export default function App() {
     setWorkspace((prev) => (prev ? { ...prev, goals: res.goals } : prev));
     triggerCelebration({
       kind: 'task_done',
-      title: 'Meta Nível 10 Registrada! 🎯',
-      subtitle: payload.title ? `"${payload.title}" sincronizada com suas manhãs.` : 'Nova meta criada.',
+      title: 'Meta de Ápice Registrada! 🎯',
+      subtitle: payload.title ? `"${payload.title}" sincronizada com seu Ritual Matinal.` : 'Nova meta criada.',
     });
   }
 
@@ -575,7 +694,7 @@ export default function App() {
     ) {
       triggerCelebration({
         kind: 'goal_achieved',
-        title: 'Meta Nível 10 Cumprida! 🚀',
+        title: 'Meta de Ápice Cumprida! 🚀',
         subtitle: `Você atingiu 100% em "${updatedGoal.title}". Evolução real consolidada!`,
         badgeText: 'Meta Alcançada',
         confetti: true,
@@ -1017,7 +1136,7 @@ export default function App() {
             <div className="flex items-center gap-2 whitespace-nowrap">
               <Sunrise className="h-5 w-5 shrink-0 text-accent" />
               <span className="font-display text-base font-bold tracking-tight sm:text-lg">
-                Aurora Nível 10
+                Ruptura
               </span>
             </div>
             <button
@@ -1048,7 +1167,14 @@ export default function App() {
               try {
                 await handleSaveProfile({
                   avatar: onboardingAvatar,
-                  preferences: { ...user.preferences, avatarSetupDone: true },
+                  preferences: {
+                    ...user.preferences,
+                    avatarSetupDone: true,
+                    careProfile: {
+                      ...normalizeCareProfile(user.preferences.careProfile),
+                      careSetupDone: false,
+                    },
+                  },
                 });
                 setActiveTab('today');
                 window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1058,6 +1184,82 @@ export default function App() {
             }}
           />
         </main>
+      </div>
+    );
+  }
+
+  const needsCareOnboarding = user.preferences.careProfile?.careSetupDone === false;
+  if (needsCareOnboarding) {
+    return (
+      <div className="relative min-h-screen pb-10">
+        <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
+        <PWAFloatingInstallPrompt isAuthenticated />
+        <header
+          className="sticky top-0 z-30 border-b backdrop-blur-xl"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 px-3.5 sm:h-16 sm:px-6">
+            <div className="flex items-center gap-2 whitespace-nowrap">
+              <Sunrise className="h-5 w-5 shrink-0 text-accent" />
+              <span className="font-display text-base font-bold tracking-tight sm:text-lg">
+                Ruptura
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:opacity-100"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sair
+            </button>
+          </div>
+        </header>
+
+        <main className="relative z-10">
+          <CareAndAlarmsPanel
+            onboardingMode
+            preferences={user.preferences}
+            userFullName={user.fullName}
+            onSavePreferences={async (nextPrefs) => {
+              await handleSaveProfile({ preferences: nextPrefs });
+              setActiveTab('today');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onSkipOnboarding={async () => {
+              await handleSaveProfile({
+                preferences: {
+                  ...user.preferences,
+                  careProfile: {
+                    ...normalizeCareProfile(user.preferences.careProfile),
+                    careSetupDone: true,
+                  },
+                },
+              });
+              setActiveTab('today');
+            }}
+            onTestAlarm={(alarm, startAngry) =>
+              setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
+            }
+          />
+        </main>
+
+        {activeAlarmModal && (
+          <AntiSabotageAlarmOverlay
+            alarm={activeAlarmModal.alarm}
+            userAvatar={user.avatar}
+            userName={user.fullName}
+            customAngryPhrase={activeAlarmModal.customAngryPhrase}
+            startInAngryMode={activeAlarmModal.startInAngryMode}
+            onConfirmDone={async () => {
+              setActiveAlarmModal(null);
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -1096,7 +1298,7 @@ export default function App() {
           >
             <Sunrise className="h-5 w-5 shrink-0 text-accent" />
             <span className="font-display text-base font-bold tracking-tight sm:text-lg">
-              Aurora Nível 10
+              Ruptura
             </span>
           </button>
 
@@ -1105,6 +1307,7 @@ export default function App() {
               [
                 { id: 'today', label: 'Hoje' },
                 { id: 'tasks', label: 'Rotina & Metas' },
+                { id: 'care', label: 'Cuidado & Alarmes' },
                 { id: 'journal', label: 'Diário Pessoal' },
                 { id: 'community', label: 'Comunidade' },
               ] as const
@@ -1129,6 +1332,24 @@ export default function App() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('care');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }}
+              aria-label="Abrir Cuidado, Vínculos e Alarmes Anti-Sabotagem"
+              title="Cuidado, Vínculos & Alarmes"
+              className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition md:hidden ${
+                activeTab === 'care'
+                  ? 'border-rose-400/60 bg-rose-500/15 text-rose-300'
+                  : 'opacity-80 hover:bg-white/5 hover:opacity-100'
+              }`}
+              style={activeTab !== 'care' ? { borderColor: 'var(--border-subtle)' } : undefined}
+            >
+              <AlarmClock className="h-4 w-4 text-rose-400" />
+              <Heart className="h-3.5 w-3.5 text-amber-400" />
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1341,6 +1562,19 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'care' && (
+              <CareAndAlarmsPanel
+                preferences={user.preferences}
+                userFullName={user.fullName}
+                onSavePreferences={async (nextPrefs) => {
+                  await handleSaveProfile({ preferences: nextPrefs });
+                }}
+                onTestAlarm={(alarm, startAngry) =>
+                  setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
+                }
+              />
+            )}
+
             {activeTab === 'journal' && (
               <JournalCalendarView
                 logs={logs}
@@ -1466,6 +1700,44 @@ export default function App() {
         onUpdateTask={handleUpdateTask}
         onOpenJournal={() => openJournalForDate(todayIso)}
       />
+
+      {/* Full-Screen Anti-Sabotage Phone Alarm Overlay (Angry Avatar + Unstoppable Sound) */}
+      {activeAlarmModal && (
+        <AntiSabotageAlarmOverlay
+          alarm={activeAlarmModal.alarm}
+          userAvatar={user.avatar}
+          userName={user.fullName}
+          customAngryPhrase={activeAlarmModal.customAngryPhrase}
+          startInAngryMode={activeAlarmModal.startInAngryMode}
+          onConfirmDone={async () => {
+            const doneAlarm = activeAlarmModal.alarm;
+            setActiveAlarmModal(null);
+            try {
+              const res = await apiFetch<{ ok: boolean; xpGain: number; user?: WorkspacePayload['user'] }>(
+                '/api/care/alarm-complete',
+                {
+                  method: 'POST',
+                  body: JSON.stringify({ alarmId: doneAlarm.id, label: doneAlarm.label }),
+                }
+              );
+              if (res.user) {
+                setWorkspace((prev) => (prev ? { ...prev, user: res.user! } : prev));
+              }
+            } catch {
+              // ignore network errors
+            }
+            triggerCelebration({
+              kind: 'wake_step',
+              title: 'Fiz e não me sabotei! 🔥',
+              subtitle: `Você venceu o alarme "${doneAlarm.label}" sem cair na soneca!`,
+              badgeText: 'Vitória Anti-Sabotagem',
+              xpReward: 15,
+              confetti: true,
+              avatars: [{ name: user.fullName.split(' ')[0], avatar: user.avatar, streak: user.streak }],
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

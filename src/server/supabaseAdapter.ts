@@ -752,7 +752,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
             id: String(activeReleaseRow.id),
             versionTag: String(activeReleaseRow.version_tag),
             notes: String(activeReleaseRow.notes ?? ''),
-            validatedBy: String(activeReleaseRow.validated_by ?? 'auroran10miracle@gmail.com'),
+            validatedBy: String(activeReleaseRow.validated_by ?? 'admin@ruptura.app'),
             validatedAt: String(activeReleaseRow.validated_at || new Date().toISOString()),
           }
         : null,
@@ -1172,7 +1172,7 @@ export function subscribeToSupabaseCommunityRealtime(
     'app_releases',
   ];
 
-  const channel: RealtimeChannel = admin.channel('aurora-server-realtime-bridge');
+  const channel: RealtimeChannel = admin.channel('ruptura-server-realtime-bridge');
   for (const table of tables) {
     channel.on(
       'postgres_changes',

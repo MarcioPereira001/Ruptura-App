@@ -9,6 +9,7 @@ import {
   extractAdminTokenFromRequest,
   extractTokenFromRequest,
   hashPassword,
+  isAdminConfigured,
   signAdminToken,
   signSessionToken,
   verifyAdminCredentials,
@@ -34,9 +35,11 @@ import {
   getAdminUsersSummaryList,
   getAllFeedbacksForAdmin,
   getAllPushSubscriptionsForScheduler,
+  getAllUsersForCareScheduler,
   getCommunityChallenges,
   getCommunityFeed,
   getGroupBoard,
+  getLastCareNotificationIso,
   getLeaderboard,
   getOrCreateAppSetting,
   getPublicProfile,
@@ -45,8 +48,11 @@ import {
   getUserFeedbacks,
   getUserHistoryRange,
   getUserPushSubscriptions,
+  getUserRecentJournalsForAi,
   getUserWorkspace,
   getViewerFollowSnapshot,
+  grantAlarmAntiSabotageXp,
+  hasCareNotificationSentRecently,
   initDatabase,
   insertGroupMessage,
   insertSystemLog,
@@ -56,12 +62,23 @@ import {
   mergeCommunitySnapshotIntoSqlite,
   mergePublicProfileSnapshotIntoSqlite,
   mergeUserHistoryRangeIntoSqlite,
+  pruneOldCareNotificationLogs,
+  recordCareNotificationLog,
   setActiveValidatedRelease,
   syncUserMedals,
+  touchUserLastActive,
   updateFeedbackAdmin,
   upsertHydratedUserFromSupabase,
   upsertPushSubscription,
 } from './src/server/db';
+import {
+  detectContextualEvents,
+  generateAiCareNotification,
+  isGeminiCareConfigured,
+  isWithinQuietHours,
+  type AiCareUserContext,
+  type CareNotificationTrigger,
+} from './src/server/aiCareEngine';
 import {
   buildDailyLogSupabasePayload,
   computeLocalTimeAtOffset,
@@ -94,6 +111,7 @@ import {
   deterministicAchievementUuid,
   evaluateContextualReminder,
   getLocalIsoDate,
+  normalizeCareProfile,
   shouldFireScheduledReminder,
 } from './src/utils/miracleRules';
 import { normalizeAvatarConfig } from './src/utils/avatarCatalog';
@@ -114,7 +132,7 @@ initDatabase();
 function resolveVapidConfig(): { publicKey: string; privateKey: string; subject: string } {
   const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
   const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
-  const rawSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:auroran10miracle@gmail.com';
+  const rawSubject = process.env.VAPID_SUBJECT?.trim() || 'mailto:admin@ruptura.app';
   const subject =
     rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
       ? rawSubject
@@ -287,21 +305,35 @@ async function notifyUserInAppAndPush(params: {
   targetUserId: string;
   title: string;
   body: string;
-  category: 'medal' | 'motivation' | 'social' | 'update' | 'goal';
+  category: 'medal' | 'motivation' | 'social' | 'update' | 'goal' | 'care';
   tag?: string;
+  alarmId?: string;
+  angryPhrase?: string;
+  soundPreset?: string;
 }): Promise<void> {
   if (!params.targetUserId) return;
 
-  broadcastToUser(params.targetUserId, {
-    type: 'social:notification',
-    notification: {
-      id: crypto.randomUUID(),
+  if (params.alarmId) {
+    broadcastToUser(params.targetUserId, {
+      type: 'alarm:trigger',
+      alarmId: params.alarmId,
       title: params.title,
       body: params.body,
-      category: params.category,
-      createdAt: new Date().toISOString(),
-    },
-  });
+      angryPhrase: params.angryPhrase || params.body,
+    });
+  } else {
+    broadcastToUser(params.targetUserId, {
+      type: 'social:notification',
+      notification: {
+        id: crypto.randomUUID(),
+        title: params.title,
+        body: params.body,
+        category: params.category,
+        createdAt: new Date().toISOString(),
+        alarmId: params.alarmId,
+      },
+    });
+  }
 
   const subs = getUserPushSubscriptions(params.targetUserId);
   if (subs.length === 0) return;
@@ -309,8 +341,11 @@ async function notifyUserInAppAndPush(params: {
   const pushPayload = JSON.stringify({
     title: params.title,
     body: params.body,
-    url: '/',
-    tag: params.tag || `aurora-${params.category}-${Date.now()}`,
+    url: params.alarmId ? `/?alarmId=${encodeURIComponent(params.alarmId)}&snooze=1` : '/',
+    tag: params.tag || `ruptura-${params.category}-${Date.now()}`,
+    alarmId: params.alarmId || null,
+    angryPhrase: params.angryPhrase || null,
+    soundPreset: params.soundPreset || 'brisa_suave',
   });
 
   for (const sub of subs) {
@@ -419,7 +454,7 @@ async function syncCommunityFromSupabase(force = false): Promise<void> {
 }
 
 function setAuthCookie(res: Response, token: string): void {
-  res.cookie('an10_token', token, {
+  res.cookie('ruptura_token', token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
@@ -643,7 +678,7 @@ function handleKeepAlive(_req: Request, res: Response): void {
   res.status(200).json({
     status: 'ok',
     alive: true,
-    service: 'aurora-nivel-10',
+    service: 'ruptura-ritual-matinal',
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
     memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
@@ -764,7 +799,7 @@ app.post('/api/auth/register', rateLimitAuth, async (req, res) => {
       return;
     }
 
-    const defaultBio = 'Em jornada no Desafio de 30 Dias · O Milagre da Manhã.';
+    const defaultBio = 'Em jornada de 30 dias · Ritual Matinal & Protocolo de Ativação.';
     const initialPreferences = { ...DEFAULT_PREFERENCES, avatarSetupDone: false };
     const sbResult = await syncRegisterToSupabase({
       email: cleanEmail,
@@ -873,7 +908,7 @@ app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
 });
 
 app.post('/api/auth/logout', (_req, res) => {
-  res.clearCookie('an10_token', {
+  res.clearCookie('ruptura_token', {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
@@ -1129,13 +1164,13 @@ app.delete('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
   res.json({ tasks: workspace?.tasks ?? [] });
 });
 
-// Level 10 Goals CRUD
+// Goals CRUD
 app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const b = req.body as Record<string, unknown>;
   const title = String(b.title || '').trim();
   if (!title) {
-    res.status(400).json({ error: 'Informe o título da Meta Nível 10.' });
+    res.status(400).json({ error: 'Informe o título da Meta de Ápice.' });
     return;
   }
   const id = crypto.randomUUID();
@@ -1492,12 +1527,12 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
   });
 });
 
-// Toggle one of the 5 Snooze-Proof Wake-Up Steps (NMA 1..6)
+// Toggle one of the 5 Ignition Wake-Up Steps (IDA 1..6)
 app.post('/api/daily-logs/wake-step', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const { step, date } = req.body as { step?: number; date?: string };
   if (!step || step < 1 || step > 5) {
-    res.status(400).json({ error: 'Passo NMA inválido (1 a 5).' });
+    res.status(400).json({ error: 'Passo IDA inválido (1 a 5).' });
     return;
   }
   const targetDate = date || getLocalIsoDate();
@@ -2103,7 +2138,7 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
   const focusArea = String(b.focusArea || 'MENTALIDADE').trim();
   const description =
     String(b.description || '').trim().slice(0, 280) ||
-    'Tribo matinal comprometida com consistência diária e evolução Nível 10.';
+    'Tribo matinal comprometida com consistência diária, hábitos e alta performance.';
   const wakeUpWindow = String(b.wakeUpWindow || '05:30 - 07:00').trim().slice(0, 40);
   const visibility = b.visibility === 'private' ? 'private' : 'open';
   const inviteCode = visibility === 'private' ? generateGroupInviteCode() : null;
@@ -2201,7 +2236,7 @@ app.post('/api/community/follows/:id/toggle', requireAuth, (req: AuthedRequest, 
     void notifyUserInAppAndPush({
       targetUserId,
       title: `🤝 ${actorName} começou a seguir você!`,
-      body: `Vocês agora formam uma dupla de ofensiva na Comunidade Aurora Nível 10!`,
+      body: `Vocês agora formam uma dupla de ofensiva na Comunidade Ruptura!`,
       category: 'social',
     });
   }
@@ -2713,10 +2748,10 @@ app.post('/api/push/test', requireAuth, async (req: AuthedRequest, res) => {
   let sent = 0;
   let failed = 0;
   const payload = JSON.stringify({
-    title: `Aurora Nível 10 · Tudo pronto, ${firstName}!`,
+    title: `Ruptura · Tudo pronto, ${firstName}!`,
     body: 'Notificações em segundo plano ativas. Seu lembrete matinal funcionará mesmo com o app fechado.',
     url: '/',
-    tag: 'aurora-push-test',
+    tag: 'ruptura-push-test',
   });
 
   for (const sub of subs) {
@@ -2749,6 +2784,167 @@ app.post('/api/push/test', requireAuth, async (req: AuthedRequest, res) => {
   });
 });
 
+function buildUserAiCareContext(
+  userId: string,
+  timezoneOffsetMinutes = 180,
+  alarmId?: string
+): AiCareUserContext | null {
+  const userRow = db
+    .prepare('SELECT id, full_name, streak, preferences_json, created_at FROM users WHERE id = ?')
+    .get(userId) as
+    | { id: string; full_name: string; streak: number; preferences_json: string; created_at: string }
+    | undefined;
+  if (!userRow) return null;
+
+  const prefs = {
+    ...DEFAULT_PREFERENCES,
+    ...JSON.parse(String(userRow.preferences_json || '{}')),
+  };
+  const careProfile = normalizeCareProfile(prefs.careProfile);
+
+  const now = new Date();
+  const { hhmm, isoDate } = computeLocalTimeAtOffset(now, timezoneOffsetMinutes);
+  const localMs = now.getTime() - timezoneOffsetMinutes * 60_000;
+  const localDayOfWeek = new Date(localMs).getUTCDay();
+
+  const logRow = db
+    .prepare('SELECT completed_task_ids_json FROM daily_logs WHERE user_id = ? AND log_date = ?')
+    .get(userId, isoDate) as { completed_task_ids_json?: string } | undefined;
+  const activeTasks = db
+    .prepare('SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC')
+    .all(userId) as Array<{ id: string; title: string }>;
+  const completedIds = new Set<string>(
+    logRow?.completed_task_ids_json ? (JSON.parse(logRow.completed_task_ids_json) as string[]) : []
+  );
+  const completedTodayCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
+  const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
+
+  const topGoal = db
+    .prepare('SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1')
+    .get(userId, 'active') as { title: string; progress_pct: number } | undefined;
+
+  const recentJournals = getUserRecentJournalsForAi(userId, 3);
+  const lastActiveMs = careProfile.lastActiveAt
+    ? new Date(careProfile.lastActiveAt).getTime()
+    : new Date(userRow.created_at).getTime();
+  const hoursSinceLastActive = Math.max(0, (Date.now() - lastActiveMs) / 3_600_000);
+  const alarm = alarmId ? careProfile.alarms.find((a) => a.id === alarmId) : undefined;
+
+  return {
+    userId,
+    fullName: String(userRow.full_name || 'Praticante'),
+    careProfile,
+    streak: Number(userRow.streak ?? 0),
+    completedTodayCount,
+    totalTasksCount: activeTasks.length,
+    nextPendingTaskTitle: nextPending?.title,
+    topGoalTitle: topGoal?.title,
+    topGoalProgressPct: topGoal?.progress_pct,
+    recentJournals,
+    localIsoDate: isoDate,
+    localHHMM: hhmm,
+    localDayOfWeek,
+    hoursSinceLastActive,
+    alarm,
+  };
+}
+
+// Care & Emotional AI Status (no direct AI chat; invisible background engine only)
+app.get('/api/care/status', requireAuth, (_req: AuthedRequest, res) => {
+  res.json({
+    geminiConfigured: isGeminiCareConfigured(),
+    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
+  });
+});
+
+// Touch user activity timestamp so the AI knows when the user is absent and needs a warm nudge
+app.post('/api/care/ping', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const lastActiveAt = touchUserLastActive(userId);
+  res.json({ ok: true, lastActiveAt });
+});
+
+const aiPreviewRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 8,
+});
+
+// Generate a live AI-personalized care notification / alarm phrase (used for testing sound+AI or triggering smart alarm)
+app.post('/api/care/preview-nudge', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const limitCheck = aiPreviewRateLimiter.check(`ai-preview:${userId}`);
+  if (!limitCheck.allowed) {
+    res.setHeader('Retry-After', String(limitCheck.retryAfterSeconds));
+    res.status(429).json({
+      error: `Aguarde ${limitCheck.retryAfterSeconds}s antes de gerar outro teste de notificação da IA.`,
+    });
+    return;
+  }
+  const body = (req.body || {}) as {
+    trigger?: CareNotificationTrigger;
+    alarmId?: string;
+    timezoneOffsetMinutes?: number;
+    sendPush?: boolean;
+  };
+  const trigger: CareNotificationTrigger = body.trigger || 'spontaneous_care';
+  const tz = typeof body.timezoneOffsetMinutes === 'number' ? body.timezoneOffsetMinutes : 180;
+  const ctx = buildUserAiCareContext(userId, tz, body.alarmId);
+  if (!ctx) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const generated = await generateAiCareNotification(ctx, trigger);
+  if (body.sendPush) {
+    await notifyUserInAppAndPush({
+      targetUserId: userId,
+      title: generated.title,
+      body: generated.body,
+      category: 'care',
+      alarmId: body.alarmId,
+      angryPhrase: generated.angryPhrase,
+      soundPreset: ctx.careProfile.notificationSound,
+    });
+  }
+
+  res.json(generated);
+});
+
+// Anti-Sabotage Alarm completed ("Fiz e não me sabotei!")
+app.post('/api/care/alarm-complete', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const body = (req.body || {}) as { alarmId?: string; label?: string };
+  const result = grantAlarmAntiSabotageXp(userId, 15);
+  if (!result) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+  touchUserLastActive(userId);
+  recordCareNotificationLog({
+    userId,
+    triggerType: 'alarm_completed',
+    eventKey: `alarm-done:${body.alarmId || 'manual'}:${getLocalIsoDate()}`,
+    title: body.label || 'Alarme vencido',
+    body: 'Fiz e não me sabotei! (+15 XP)',
+    source: 'user',
+  });
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+  if (userRow && isValidUuid(userId)) {
+    void syncRecordToSupabase('profiles', {
+      id: userId,
+      xp: result.xp,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  res.json({
+    ok: true,
+    xpGain: 15,
+    user: userRow ? mapUserRow(userRow) : null,
+  });
+});
+
 // LGPD: Export complete personal data archive (JSON)
 app.get('/api/account/export', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
@@ -2757,7 +2953,7 @@ app.get('/api/account/export', requireAuth, (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Conta não encontrada para exportação.' });
     return;
   }
-  res.setHeader('Content-Disposition', `attachment; filename="aurora-nivel10-dados-${getLocalIsoDate()}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="ruptura-dados-${getLocalIsoDate()}.json"`);
   res.json(archive);
 });
 
@@ -2768,7 +2964,7 @@ app.delete('/api/account', requireAuth, async (req: AuthedRequest, res) => {
   if (isSupabaseConfigured() && isValidUuid(userId)) {
     await deleteAuthUserFromSupabase(userId);
   }
-  res.clearCookie('an10_token', {
+  res.clearCookie('ruptura_token', {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
@@ -2894,6 +3090,12 @@ app.post('/api/admin/login', rateLimitAuth, (req, res) => {
     res.status(403).json({ error: 'Modo Administrador disponível exclusivamente no Desktop.' });
     return;
   }
+  if (!isAdminConfigured()) {
+    res.status(503).json({
+      error: 'Console Administrativo desativado: configure ADMIN_EMAIL e ADMIN_PASSWORD nas variáveis de ambiente.',
+    });
+    return;
+  }
   const { email, password } = req.body as { email?: string; password?: string };
   if (!verifyAdminCredentials(email || '', password || '')) {
     logSystemEvent({
@@ -2908,9 +3110,9 @@ app.post('/api/admin/login', rateLimitAuth, (req, res) => {
     return;
   }
 
-  const cleanEmail = (email || 'auroran10miracle@gmail.com').trim().toLowerCase();
+  const cleanEmail = String(email || '').trim().toLowerCase();
   const adminToken = signAdminToken(cleanEmail);
-  res.cookie('an10_admin_token', adminToken, {
+  res.cookie('ruptura_admin_token', adminToken, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
@@ -2945,7 +3147,7 @@ app.get('/api/admin/session', (req, res) => {
 });
 
 app.post('/api/admin/logout', (_req, res) => {
-  res.clearCookie('an10_admin_token', {
+  res.clearCookie('ruptura_admin_token', {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
@@ -3120,7 +3322,7 @@ app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
   const release = setActiveValidatedRelease({
     versionTag,
     notes,
-    validatedBy: 'auroran10miracle@gmail.com',
+    validatedBy: 'admin@ruptura.app',
   });
 
   void syncRecordToSupabase(
@@ -3163,7 +3365,7 @@ app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
     title: `🚀 Nova Versão Validada (${release.versionTag})`,
     body: release.notes,
     url: '/',
-    tag: `aurora-release-${release.versionTag}`,
+    tag: `ruptura-release-${release.versionTag}`,
   });
   for (const sub of allSubs) {
     try {
@@ -3186,13 +3388,31 @@ app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
 });
 
 function startPushReminderScheduler(): void {
-  const runTick = async () => {
-    const subs = getAllPushSubscriptionsForScheduler();
-    if (subs.length === 0) return;
+  let isSchedulerTickRunning = false;
 
-    const now = new Date();
-    for (const sub of subs) {
-      const { hhmm, isoDate } = computeLocalTimeAtOffset(now, sub.timezoneOffsetMinutes);
+  try {
+    pruneOldCareNotificationLogs(30);
+  } catch {
+    // ignore initial prune errors
+  }
+
+  const runTick = async () => {
+    if (isSchedulerTickRunning) return;
+    isSchedulerTickRunning = true;
+    try {
+      const subs = getAllPushSubscriptionsForScheduler();
+      const subsByUser = new Map<string, typeof subs>();
+      for (const s of subs) {
+        const list = subsByUser.get(s.userId) || [];
+        list.push(s);
+        subsByUser.set(s.userId, list);
+      }
+
+      const now = new Date();
+      // 1) Scheduled Daily Reminder (AI-personalized) for subscribed devices
+      for (const sub of subs) {
+        try {
+          const { hhmm, isoDate } = computeLocalTimeAtOffset(now, sub.timezoneOffsetMinutes);
 
       const logRow = db
         .prepare('SELECT completed_task_ids_json, nma_score, routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?')
@@ -3214,50 +3434,42 @@ function startPushReminderScheduler(): void {
         continue;
       }
 
-      const activeTasks = db
-        .prepare('SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC')
-        .all(sub.userId) as Array<{ id: string; title: string }>;
+      const aiCtx = buildUserAiCareContext(sub.userId, sub.timezoneOffsetMinutes);
+      let headline = 'Ruptura — Hora do seu Ritual Matinal';
+      let enrichedBody = 'Seu Protocolo de Ativação está pronto para acolher seu dia.';
 
-      const completedIds = new Set<string>(
-        logRow?.completed_task_ids_json ? (JSON.parse(logRow.completed_task_ids_json) as string[]) : []
-      );
-      const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
-      const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
-
-      const msg = evaluateContextualReminder({
-        userName: sub.fullName,
-        completedCount,
-        totalCount: activeTasks.length,
-        nmaScore: Number(logRow?.nma_score ?? 1),
-        streak: sub.streak,
-        nextPendingTitle: nextPending?.title,
-      });
-
-      const topGoal = db
-        .prepare('SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1')
-        .get(sub.userId, 'active') as { title: string; progress_pct: number } | undefined;
-      const buddyRow = db
-        .prepare(`
-          SELECT u.full_name, u.streak
-          FROM user_follows uf
-          JOIN users u ON u.id = uf.following_id
-          WHERE uf.follower_id = ?
-          ORDER BY u.streak DESC
-          LIMIT 1
-        `)
-        .get(sub.userId) as { full_name: string; streak: number } | undefined;
-
-      const extraParts: string[] = [];
-      if (topGoal) {
-        extraParts.push(`Meta N10: "${topGoal.title}" (${topGoal.progress_pct}%)`);
-      }
-      if (buddyRow) {
-        extraParts.push(
-          `Parceiro ${buddyRow.full_name.split(' ')[0]} está com ${buddyRow.streak}d de ofensiva!`
+      if (aiCtx && aiCtx.careProfile.aiNudgesEnabled) {
+        const aiMsg = await generateAiCareNotification(aiCtx, 'scheduled_reminder');
+        headline = aiMsg.title;
+        enrichedBody = aiMsg.body;
+        recordCareNotificationLog({
+          userId: sub.userId,
+          triggerType: 'scheduled_reminder',
+          eventKey: `daily-reminder:${isoDate}`,
+          title: headline,
+          body: enrichedBody,
+          source: aiMsg.source,
+        });
+      } else {
+        const activeTasks = db
+          .prepare('SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC')
+          .all(sub.userId) as Array<{ id: string; title: string }>;
+        const completedIds = new Set<string>(
+          logRow?.completed_task_ids_json ? (JSON.parse(logRow.completed_task_ids_json) as string[]) : []
         );
+        const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
+        const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
+        const msg = evaluateContextualReminder({
+          userName: sub.fullName,
+          completedCount,
+          totalCount: activeTasks.length,
+          nmaScore: Number(logRow?.nma_score ?? 1),
+          streak: sub.streak,
+          nextPendingTitle: nextPending?.title,
+        });
+        headline = msg.headline;
+        enrichedBody = msg.body;
       }
-      const enrichedBody =
-        extraParts.length > 0 ? `${msg.body} · ${extraParts.join(' · ')}` : msg.body;
 
       markPushSubscriptionSentDate(sub.id, isoDate);
       void syncRecordToSupabase(
@@ -3283,10 +3495,11 @@ function startPushReminderScheduler(): void {
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
           JSON.stringify({
-            title: msg.headline,
+            title: headline,
             body: enrichedBody,
             url: '/',
-            tag: `aurora-daily-${isoDate}`,
+            tag: `ruptura-daily-${isoDate}`,
+            soundPreset: aiCtx?.careProfile.notificationSound || 'brisa_suave',
           })
         );
       } catch (err: unknown) {
@@ -3296,6 +3509,178 @@ function startPushReminderScheduler(): void {
           void deleteRecordFromSupabase('push_subscriptions', { endpoint: sub.endpoint });
         }
       }
+        } catch (subErr) {
+          console.warn('[Scheduler] Daily reminder error for user:', sub.userId, subErr instanceof Error ? subErr.message : String(subErr));
+        }
+      }
+
+      // 2) Smart Alarms + Invisible Gemini Care Engine (Seasonal, Birthdays, Absence Rescue & Spontaneous Check-ins)
+      const onlineUserIds = new Set<string>();
+      for (const client of wss.clients) {
+        const hb = client as HeartbeatWebSocket;
+        if (hb.readyState === WebSocket.OPEN && hb.userId) {
+          onlineUserIds.add(hb.userId);
+        }
+      }
+
+      const allUsers = getAllUsersForCareScheduler();
+      for (const u of allUsers) {
+        try {
+          const userSubs = subsByUser.get(u.userId) || [];
+      const isOnline = onlineUserIds.has(u.userId);
+      if (userSubs.length === 0 && !isOnline) continue;
+
+      const tz = userSubs[0]?.timezoneOffsetMinutes ?? 180;
+      const careProfile = normalizeCareProfile(u.preferences.careProfile);
+      const { hhmm, isoDate } = computeLocalTimeAtOffset(now, tz);
+      const localDayOfWeek = new Date(now.getTime() - tz * 60_000).getUTCDay();
+
+      // 2A) Configured Phone-Style Smart Alarms
+      for (const alarm of careProfile.alarms) {
+        if (!alarm.enabled) continue;
+        if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
+        if (alarm.time !== hhmm) continue;
+
+        const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
+        if (hasCareNotificationSentRecently(u.userId, alarmEventKey, 2)) continue;
+
+        const ctx = buildUserAiCareContext(u.userId, tz, alarm.id);
+        if (!ctx) continue;
+
+        const aiAlarm = careProfile.aiNudgesEnabled
+          ? await generateAiCareNotification(ctx, 'alarm')
+          : {
+              title: `⏰ ${alarm.label}`,
+              body: alarm.angryPhrase,
+              angryPhrase: alarm.angryPhrase,
+              source: 'fallback' as const,
+              trigger: 'alarm' as const,
+            };
+
+        recordCareNotificationLog({
+          userId: u.userId,
+          triggerType: 'alarm',
+          eventKey: alarmEventKey,
+          title: aiAlarm.title,
+          body: aiAlarm.body,
+          source: aiAlarm.source,
+        });
+
+        await notifyUserInAppAndPush({
+          targetUserId: u.userId,
+          title: aiAlarm.title,
+          body: aiAlarm.body,
+          category: 'care',
+          tag: `ruptura-alarm-${alarm.id}-${isoDate}`,
+          alarmId: alarm.id,
+          angryPhrase: aiAlarm.angryPhrase || alarm.angryPhrase,
+          soundPreset: alarm.sound,
+        });
+      }
+
+      // 2B) Invisible AI Emotional Support (outside fixed schedules)
+      if (!careProfile.aiNudgesEnabled) continue;
+      if (isWithinQuietHours(hhmm, careProfile.quietHoursStart, careProfile.quietHoursEnd)) continue;
+
+      const ctx = buildUserAiCareContext(u.userId, tz);
+      if (!ctx) continue;
+
+      // Special Birthday or Seasonal Date (once per day)
+      const detected = detectContextualEvents(ctx);
+      if (detected.hasBirthday || detected.isFriday13) {
+        const specialKey = `special:${isoDate}`;
+        if (!hasCareNotificationSentRecently(u.userId, specialKey, 24 * 60)) {
+          const specialMsg = await generateAiCareNotification(ctx, 'birthday_or_seasonal');
+          recordCareNotificationLog({
+            userId: u.userId,
+            triggerType: 'birthday_or_seasonal',
+            eventKey: specialKey,
+            title: specialMsg.title,
+            body: specialMsg.body,
+            source: specialMsg.source,
+          });
+          await notifyUserInAppAndPush({
+            targetUserId: u.userId,
+            title: specialMsg.title,
+            body: specialMsg.body,
+            category: 'care',
+            tag: `ruptura-special-${isoDate}`,
+            soundPreset: careProfile.notificationSound,
+          });
+          continue;
+        }
+      }
+
+      // Cooldown between spontaneous / absence AI nudges
+      const cooldownHours =
+        careProfile.aiCheckInFrequency === 'ativo'
+          ? 3
+          : careProfile.aiCheckInFrequency === 'suave'
+            ? 8
+            : 5;
+      const lastAiIso = getLastCareNotificationIso(u.userId, [
+        'spontaneous_care',
+        'absence_rescue',
+        'birthday_or_seasonal',
+      ]);
+      const hoursSinceLastAi = lastAiIso
+        ? (Date.now() - new Date(lastAiIso).getTime()) / 3_600_000
+        : 999;
+
+      if (hoursSinceLastAi < cooldownHours) continue;
+
+      // Absence Rescue if user disappeared for >= 18h
+      if (ctx.hoursSinceLastActive >= 18) {
+        const rescueKey = `absence:${isoDate}:${Math.floor(ctx.hoursSinceLastActive / 12)}`;
+        if (!hasCareNotificationSentRecently(u.userId, rescueKey, cooldownHours * 60)) {
+          const rescueMsg = await generateAiCareNotification(ctx, 'absence_rescue');
+          recordCareNotificationLog({
+            userId: u.userId,
+            triggerType: 'absence_rescue',
+            eventKey: rescueKey,
+            title: rescueMsg.title,
+            body: rescueMsg.body,
+            source: rescueMsg.source,
+          });
+          await notifyUserInAppAndPush({
+            targetUserId: u.userId,
+            title: rescueMsg.title,
+            body: rescueMsg.body,
+            category: 'care',
+            tag: `ruptura-rescue-${isoDate}`,
+            soundPreset: careProfile.notificationSound,
+          });
+        }
+        continue;
+      }
+
+      // Spontaneous Care Check-in (gentle AI nudge outside configured hours)
+      const spontaneousKey = `spontaneous:${isoDate}:${Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours)}`;
+      if (!hasCareNotificationSentRecently(u.userId, spontaneousKey, cooldownHours * 60)) {
+        const careMsg = await generateAiCareNotification(ctx, 'spontaneous_care');
+        recordCareNotificationLog({
+          userId: u.userId,
+          triggerType: 'spontaneous_care',
+          eventKey: spontaneousKey,
+          title: careMsg.title,
+          body: careMsg.body,
+          source: careMsg.source,
+        });
+        await notifyUserInAppAndPush({
+          targetUserId: u.userId,
+          title: careMsg.title,
+          body: careMsg.body,
+          category: 'care',
+          tag: `ruptura-care-${isoDate}`,
+          soundPreset: careProfile.notificationSound,
+        });
+      }
+        } catch (userErr) {
+          console.warn('[Scheduler] Care tick error for user:', u.userId, userErr instanceof Error ? userErr.message : String(userErr));
+        }
+      }
+    } finally {
+      isSchedulerTickRunning = false;
     }
   };
 
@@ -3303,6 +3688,16 @@ function startPushReminderScheduler(): void {
     void runTick();
   }, 60_000);
   timer.unref?.();
+
+  // Prune old AI care logs once every 24h to keep SQLite compact
+  const pruneTimer = setInterval(() => {
+    try {
+      pruneOldCareNotificationLogs(30);
+    } catch {
+      // ignore
+    }
+  }, 24 * 60 * 60_000);
+  pruneTimer.unref?.();
 
   const externalBase = (process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || '').trim();
   if (externalBase.startsWith('https://')) {
@@ -3424,10 +3819,35 @@ async function startServer(): Promise<void> {
     });
   }
 
+  // Global Express error handler so malformed payloads or unexpected async errors never crash the server
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const message = err instanceof Error ? err.message : 'Erro interno do servidor.';
+    console.error('[HTTP Error]', req.method, req.originalUrl, message);
+    logSystemEvent({
+      level: 'ERROR',
+      method: req.method,
+      path: req.originalUrl.split('?')[0],
+      statusCode: 500,
+      message: `Unhandled HTTP error: ${message.slice(0, 180)}`,
+      persistRemote: true,
+    });
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Erro interno temporário. Tente novamente em instantes.' });
+    }
+  });
+
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, '0.0.0.0', () => {
-    console.log(`Aurora Nível 10 server running on http://0.0.0.0:${port}`);
+    console.log(`Ruptura server running on http://0.0.0.0:${port}`);
   });
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Unhandled Rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Process] Uncaught Exception:', err);
+});
 
 void startServer();

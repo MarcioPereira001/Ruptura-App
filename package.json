@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "ruptura-app",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/miracleRules.test.ts src/utils/passwordPolicy.test.ts src/utils/contactParser.test.ts src/lib/pwaInstallStore.test.ts src/server/serverUtils.test.ts"
+    "test": "tsx --test src/utils/miracleRules.test.ts src/utils/passwordPolicy.test.ts src/utils/contactParser.test.ts src/lib/pwaInstallStore.test.ts src/server/serverUtils.test.ts src/server/aiCareEngine.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

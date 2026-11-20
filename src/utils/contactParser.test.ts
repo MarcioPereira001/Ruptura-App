@@ -14,11 +14,11 @@ test('normalizeContactEmail and extractContactsFromText handle mixed formats and
   assert.equal(normalizeContactEmail('invalid-email'), null);
 
   const extracted = extractContactsFromText(
-    'João Silva <JOAO@exemplo.com>, maria@aurora.app; joao@exemplo.com\n"Carlos" <carlos@test.org>'
+    'João Silva <JOAO@exemplo.com>, maria@ruptura.app; joao@exemplo.com\n"Carlos" <carlos@test.org>'
   );
   assert.equal(extracted.length, 3);
   assert.deepEqual(extracted[0], { name: 'João Silva', email: 'joao@exemplo.com' });
-  assert.deepEqual(extracted[1], { email: 'maria@aurora.app' });
+  assert.deepEqual(extracted[1], { email: 'maria@ruptura.app' });
   assert.deepEqual(extracted[2], { name: 'Carlos', email: 'carlos@test.org' });
 });
 
@@ -48,13 +48,13 @@ test('parseVCardContacts parses Apple/Android vCard files including folded lines
 test('parseCsvContacts handles semicolon and comma CSV exports', () => {
   const csv = [
     'Nome;E-mail;Telefone',
-    'Lucas Andrade;lucas@aurora.app;11999999999',
+    'Lucas Andrade;lucas@ruptura.app;11999999999',
     '"Fernanda, Lima";fernanda.lima@outlook.com;21988887777',
   ].join('\n');
 
   const parsed = parseCsvContacts(csv);
   assert.equal(parsed.length, 2);
-  assert.deepEqual(parsed[0], { name: 'Lucas Andrade', email: 'lucas@aurora.app' });
+  assert.deepEqual(parsed[0], { name: 'Lucas Andrade', email: 'lucas@ruptura.app' });
   assert.deepEqual(parsed[1], { name: 'Fernanda, Lima', email: 'fernanda.lima@outlook.com' });
 
   const auto = parseContactImportFile('contatos.csv', csv);

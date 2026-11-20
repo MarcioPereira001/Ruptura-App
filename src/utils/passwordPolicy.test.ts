@@ -11,7 +11,7 @@ test('evaluatePasswordPolicy enforces all 5 strength criteria and rejects weak/l
   assert.equal(short.hasSpecial, true);
   assert.equal(short.isValid, false);
 
-  const missingSpecial = evaluatePasswordPolicy('AuroraForca2026');
+  const missingSpecial = evaluatePasswordPolicy('RupturaForca2026');
   assert.equal(missingSpecial.minLength, true);
   assert.equal(missingSpecial.hasUppercase, true);
   assert.equal(missingSpecial.hasLowercase, true);
@@ -35,20 +35,20 @@ test('evaluatePasswordPolicy enforces all 5 strength criteria and rejects weak/l
 test('isCommonOrWeakPassword blocks leaked/common patterns while allowing name/date when all 5 criteria pass', () => {
   assert.equal(isCommonOrWeakPassword('Password123!'), true);
   assert.equal(isCommonOrWeakPassword('Qwerty123!'), true);
-  assert.equal(isCommonOrWeakPassword('Aurora123!'), true);
+  assert.equal(isCommonOrWeakPassword('Ruptura123!'), true);
   assert.equal(isCommonOrWeakPassword('aaaaaaaa1!A'), true);
 
   // Senha com nome e data é permitida quando cumpre os 5 critérios
   const withNameAndDate = evaluatePasswordPolicy('Mariana#2026', {
     email: 'mariana@exemplo.com',
-    username: 'mariana.n10',
+    username: 'mariana.ruptura',
   });
   assert.equal(withNameAndDate.isValid, true);
   assert.equal(withNameAndDate.score, 5);
 
   const strong = evaluatePasswordPolicy('Despert@r2026!', {
     email: 'mariana@exemplo.com',
-    username: 'mariana.n10',
+    username: 'mariana.ruptura',
   });
   assert.equal(strong.minLength, true);
   assert.equal(strong.hasUppercase, true);

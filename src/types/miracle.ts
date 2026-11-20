@@ -157,6 +157,75 @@ export interface AvatarConfig {
   aura: AvatarAura;
 }
 
+export type LovedOneRelationship =
+  | 'filha'
+  | 'filho'
+  | 'mae'
+  | 'pai'
+  | 'parceiro'
+  | 'irmao'
+  | 'amigo'
+  | 'pet'
+  | 'outro';
+
+export interface LovedOne {
+  id: string;
+  name: string;
+  nickname: string;
+  relationship: LovedOneRelationship;
+  birthday?: string; // YYYY-MM-DD ou MM-DD
+  note?: string;
+}
+
+export type NotificationSoundPreset =
+  | 'brisa_suave'
+  | 'gota_cristal'
+  | 'harpa_amanhecer'
+  | 'sino_zen'
+  | 'passaros_manha'
+  | 'pulso_calmo';
+
+export type AlarmSoundPreset =
+  | 'despertar_suave'
+  | 'pulso_matinal'
+  | 'energia_crescente'
+  | 'alarme_classico'
+  | 'sino_firme';
+
+export type SmartAlarmCategory = 'wake' | 'medication' | 'routine' | 'hydration' | 'custom';
+
+export interface SmartAlarm {
+  id: string;
+  label: string;
+  time: string; // HH:MM
+  daysOfWeek: number[]; // 0=Dom..6=Sab
+  enabled: boolean;
+  sound: AlarmSoundPreset;
+  angryPhrase: string;
+  category: SmartAlarmCategory;
+  antiSnoozeEnabled: boolean;
+}
+
+export interface CareProfile {
+  careSetupDone: boolean;
+  userNickname?: string;
+  userBirthday?: string; // YYYY-MM-DD
+  city?: string;
+  region?: string;
+  country?: string;
+  lovedOnes: LovedOne[];
+  wakeUpStartTime: string; // Horário inicial que quer começar a acordar agora
+  wakeUpGoalTime: string; // Horário objetivo futuro
+  notificationSound: NotificationSoundPreset;
+  alarmSound: AlarmSoundPreset;
+  aiNudgesEnabled: boolean;
+  aiCheckInFrequency: 'suave' | 'equilibrado' | 'ativo';
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+  alarms: SmartAlarm[];
+  lastActiveAt?: string;
+}
+
 export interface UserPreferences {
   theme: ThemePreset;
   accent: AccentPreset;
@@ -167,6 +236,7 @@ export interface UserPreferences {
   reminderTime: string;
   shareAchievements: boolean;
   avatarSetupDone?: boolean;
+  careProfile?: CareProfile;
 }
 
 export interface UserProfile {
@@ -554,10 +624,11 @@ export interface InAppNotificationToast {
   id: string;
   title: string;
   body: string;
-  category: 'medal' | 'motivation' | 'social' | 'update' | 'goal';
+  category: 'medal' | 'motivation' | 'social' | 'update' | 'goal' | 'care';
   createdAt: string;
   actionLabel?: string;
   versionTag?: string;
+  alarmId?: string;
 }
 
 export type CelebrationKind =

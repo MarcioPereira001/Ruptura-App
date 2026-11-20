@@ -1,7 +1,7 @@
 -- ============================================================================
--- AURORA NÍVEL 10 — SCHEMA COMPLETO IDEMPOTENTE SUPABASE
+-- RUPTURA — SCHEMA COMPLETO IDEMPOTENTE SUPABASE
 -- PostgreSQL + Auth Trigger + RLS (InitPlan Optimized) + Segurança de E-mail + RPC + Realtime
--- Baseado em "O Milagre da Manhã" (Hal Elrod)
+-- Ritual Matinal · Protocolo de Ativação (Mente e Corpo) · Hábitos & Performance
 -- ============================================================================
 
 create extension if not exists "pgcrypto";
@@ -26,7 +26,7 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
--- 2. Metas Nível 10 (por área da vida)
+-- 2. Metas de Ápice (por área da vida)
 create table if not exists public.goals_level10 (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -45,7 +45,7 @@ create table if not exists public.goals_level10 (
   updated_at timestamptz not null default now()
 );
 
--- 3. Tarefas Matinais (6 Salvadores de Vida + Tarefas Personalizadas)
+-- 3. Tarefas Matinais (Protocolo de Ativação + Tarefas Personalizadas)
 create table if not exists public.morning_tasks (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -70,7 +70,7 @@ create table if not exists public.morning_tasks (
   updated_at timestamptz not null default now()
 );
 
--- 4. Afirmações Estruturadas (5 Passos de Hal Elrod)
+-- 4. Afirmações Estruturadas (Construtor de 5 Passos)
 create table if not exists public.affirmations (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -85,7 +85,7 @@ create table if not exists public.affirmations (
   updated_at timestamptz not null default now()
 );
 
--- 5. Registro Diário de Progresso & NMA (100% Individual)
+-- 5. Registro Diário de Progresso & IDA (100% Individual)
 create table if not exists public.daily_logs (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -225,7 +225,7 @@ create table if not exists public.user_follows (
   constraint user_follows_no_self_follow check (follower_id <> following_id)
 );
 
--- 11. Desafios Comunitários & Metas Coletivas Nível 10
+-- 11. Desafios Comunitários & Metas Coletivas de Ápice
 create table if not exists public.community_challenges (
   id uuid primary key default gen_random_uuid(),
   creator_id uuid references public.profiles(id) on delete set null,
@@ -789,16 +789,16 @@ $$;
 -- ============================================================================
 insert into public.accountability_groups (id, name, focus_area, description, wake_up_window)
 values
-  ('00000000-0000-4000-a000-000000000001', 'Clube das 5h · Foco & Carreira', 'CARREIRA', 'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.', '05:00 - 06:30'),
-  ('00000000-0000-4000-a000-000000000002', 'Desafio 30 Dias · Nível 10', 'SAUDE', 'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.', '05:30 - 07:30'),
-  ('00000000-0000-4000-a000-000000000003', 'Leitores & Milagre de 6 Minutos', 'MENTALIDADE', 'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.', '06:00 - 08:00')
+  ('00000000-0000-4000-a000-000000000001', 'Clube das 5h · Foco & Carreira', 'CARREIRA', 'Parceiros de evolução comprometidos com o Protocolo de Ativação (Mente e Corpo) entre 05:00 e 06:30 antes de abrir e-mails.', '05:00 - 06:30'),
+  ('00000000-0000-4000-a000-000000000002', 'Jornada 30 Dias · Alta Performance', 'SAUDE', 'Apoio mútuo para atravessar as 3 fases (Ruptura de Inércia, Tração Neural e Identidade Consolidada) sem falhar dois dias seguidos.', '05:30 - 07:30'),
+  ('00000000-0000-4000-a000-000000000003', 'Leitores & Ritual Express (6 Min)', 'MENTALIDADE', 'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.', '06:00 - 08:00')
 on conflict (id) do nothing;
 
 insert into public.community_challenges (id, creator_id, title, description, challenge_type, life_area, target_value, metric_label, target_date)
 values
-  ('00000000-0000-4000-b000-000000000001', null, 'Esquadrão 30 Dias Irrefreáveis', 'Somar 30 dias de ofensiva coletiva concluindo os 6 Salvadores antes das 07h.', 'streak_squad', 'SAUDE', 30, 'dias de ofensiva', (current_date + interval '30 days')::date),
-  ('00000000-0000-4000-b000-000000000002', null, 'Meta Coletiva Nível 10 · 500 Páginas', 'Ler 10+ páginas por manhã em equipe para acelerar nossa evolução intelectual.', 'reading_sprint', 'MENTALIDADE', 500, 'páginas lidas', (current_date + interval '30 days')::date),
-  ('00000000-0000-4000-b000-000000000003', null, 'Pacto Zero Soneca · NMA 6 em Dupla/Grupo', 'Acumular 50 despertares sem tocar no botão soneca entre os parceiros da meta.', 'shared_goal', 'CARREIRA', 50, 'manhãs sem soneca', (current_date + interval '30 days')::date)
+  ('00000000-0000-4000-b000-000000000001', null, 'Esquadrão 30 Dias de Ruptura', 'Somar 30 dias de ofensiva coletiva concluindo o Protocolo de Ativação antes das 07h.', 'streak_squad', 'SAUDE', 30, 'dias de ofensiva', (current_date + interval '30 days')::date),
+  ('00000000-0000-4000-b000-000000000002', null, 'Meta Coletiva de Ápice · 500 Páginas', 'Ler 10+ páginas por manhã em equipe para acelerar nossa evolução intelectual.', 'reading_sprint', 'MENTALIDADE', 500, 'páginas lidas', (current_date + interval '30 days')::date),
+  ('00000000-0000-4000-b000-000000000003', null, 'Pacto Ignição Máxima · IDA 6 em Dupla/Grupo', 'Acumular 50 despertares com protocolo completo entre os parceiros da meta.', 'shared_goal', 'CARREIRA', 50, 'manhãs com ignição total', (current_date + interval '30 days')::date)
 on conflict (id) do nothing;
 
 -- ============================================================================
@@ -828,7 +828,7 @@ create table if not exists public.app_releases (
   id uuid primary key default gen_random_uuid(),
   version_tag text not null unique,
   notes text not null default '',
-  validated_by text not null default 'auroran10miracle@gmail.com',
+  validated_by text not null default 'admin@ruptura.app',
   is_active boolean not null default true,
   validated_at timestamptz not null default now()
 );

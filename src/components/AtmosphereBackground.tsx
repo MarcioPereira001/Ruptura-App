@@ -113,10 +113,10 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
 
       {/* Tactile fine film grain SVG texture */}
       <svg className="absolute inset-0 h-full w-full opacity-[0.035]" xmlns="http://www.w3.org/2000/svg">
-        <filter id="aurora-grain">
+        <filter id="ruptura-grain">
           <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch" />
         </filter>
-        <rect width="100%" height="100%" filter="url(#aurora-grain)" />
+        <rect width="100%" height="100%" filter="url(#ruptura-grain)" />
       </svg>
     </div>
   );

@@ -302,7 +302,7 @@ export function initDatabase(): void {
       id TEXT PRIMARY KEY,
       version_tag TEXT UNIQUE NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
-      validated_by TEXT NOT NULL DEFAULT 'auroran10miracle@gmail.com',
+      validated_by TEXT NOT NULL DEFAULT 'admin@ruptura.app',
       is_active INTEGER NOT NULL DEFAULT 1,
       validated_at TEXT NOT NULL
     );
@@ -319,6 +319,20 @@ export function initDatabase(): void {
       meta_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS ai_care_log (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      trigger_type TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'fallback',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_care_log_user_event
+      ON ai_care_log(user_id, event_key, created_at DESC);
   `);
 
   seedCommunityIfEmpty();
@@ -432,20 +446,20 @@ function ensureSeedGenderAndUuidConsistency(): void {
       name: 'Clube das 5h · Foco & Carreira',
       focusArea: 'CARREIRA',
       description:
-        'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.',
+        'Parceiros de evolução comprometidos com o Protocolo de Ativação (Mente e Corpo) entre 05:00 e 06:30 antes de abrir e-mails.',
       wakeUpWindow: '05:00 - 06:30',
     },
     {
       id: '00000000-0000-4000-a000-000000000002',
-      name: 'Desafio 30 Dias · Nível 10',
+      name: 'Jornada 30 Dias · Alta Performance',
       focusArea: 'SAUDE',
       description:
-        'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.',
+        'Apoio mútuo para atravessar as 3 fases (Ruptura de Inércia, Tração Neural e Identidade Consolidada) sem falhar dois dias seguidos.',
       wakeUpWindow: '05:30 - 07:30',
     },
     {
       id: '00000000-0000-4000-a000-000000000003',
-      name: 'Leitores & Milagre de 6 Minutos',
+      name: 'Leitores & Ritual Express (6 Min)',
       focusArea: 'MENTALIDADE',
       description:
         'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.',
@@ -456,6 +470,18 @@ function ensureSeedGenderAndUuidConsistency(): void {
     db.prepare(
       "INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window, visibility) VALUES (?, ?, ?, ?, ?, 'open')"
     ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
+  }
+
+  // Ensure existing local SQLite databases have the rebranded demo account credentials
+  const existingDemo = db
+    .prepare('SELECT email FROM users WHERE id = ?')
+    .get('seed-demo') as { email: string } | undefined;
+  if (existingDemo && existingDemo.email !== 'alex@ruptura.app') {
+    db.prepare('UPDATE users SET email = ?, password_hash = ? WHERE id = ?').run(
+      'alex@ruptura.app',
+      hashPassword('ruptura123'),
+      'seed-demo'
+    );
   }
 }
 
@@ -471,8 +497,8 @@ function seedSocialChallengesIfEmpty(): void {
   const initialChallenges = [
     {
       id: '00000000-0000-4000-b000-000000000001',
-      title: 'Esquadrão 30 Dias Irrefreáveis',
-      description: 'Somar 30 dias de ofensiva coletiva concluindo os 6 Salvadores antes das 07h.',
+      title: 'Esquadrão 30 Dias de Ruptura',
+      description: 'Somar 30 dias de ofensiva coletiva concluindo o Protocolo de Ativação antes das 07h.',
       challengeType: 'streak_squad',
       lifeArea: 'SAUDE',
       targetValue: 30,
@@ -481,7 +507,7 @@ function seedSocialChallengesIfEmpty(): void {
     },
     {
       id: '00000000-0000-4000-b000-000000000002',
-      title: 'Meta Coletiva Nível 10 · 500 Páginas',
+      title: 'Meta Coletiva de Ápice · 500 Páginas',
       description: 'Ler 10+ páginas por manhã em equipe para acelerar nossa evolução intelectual.',
       challengeType: 'reading_sprint',
       lifeArea: 'MENTALIDADE',
@@ -491,12 +517,12 @@ function seedSocialChallengesIfEmpty(): void {
     },
     {
       id: '00000000-0000-4000-b000-000000000003',
-      title: 'Pacto Zero Soneca · NMA 6 em Dupla/Grupo',
-      description: 'Acumular 50 despertares sem tocar no botão soneca entre os parceiros da meta.',
+      title: 'Pacto Ignição Máxima · IDA 6 em Dupla/Grupo',
+      description: 'Acumular 50 despertares com protocolo completo entre os parceiros da meta.',
       challengeType: 'shared_goal',
       lifeArea: 'CARREIRA',
       targetValue: 50,
-      metricLabel: 'manhãs sem soneca',
+      metricLabel: 'manhãs com ignição total',
       targetDate: targetDateIso,
     },
   ];
@@ -594,7 +620,7 @@ function seedCommunityIfEmpty(): void {
   if (countRow.c > 0) return;
 
   const now = new Date();
-  const demoPassHash = hashPassword('aurora123');
+  const demoPassHash = hashPassword('ruptura123');
 
   // Keep only the isolated local demo sandbox account; zero fictional community characters or posts.
   const seedUsers: Array<{
@@ -615,9 +641,9 @@ function seedCommunityIfEmpty(): void {
     {
       id: 'seed-demo',
       username: 'alex.despertar',
-      email: 'alex@auroranivel10.app',
+      email: 'alex@ruptura.app',
       fullName: 'Alexandro Costa',
-      bio: 'Empreendedor · Construindo meu hábito matinal de 30 dias com os 6 Salvadores de Vida antes das 8h.',
+      bio: 'Empreendedor · Construindo meu Ritual Matinal de 30 dias com o Protocolo de Ativação (Mente e Corpo) antes das 8h.',
       xp: 480,
       streak: 5,
       bestStreak: 7,
@@ -662,7 +688,7 @@ function seedCommunityIfEmpty(): void {
     }
   }
 
-  // Seed 6 days of history for demo account alex@auroranivel10.app so charts & calendar feel alive immediately
+  // Seed 6 days of history for demo account alex@ruptura.app so charts & calendar feel alive immediately
   const demoTasks = db
     .prepare('SELECT id FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC')
     .all('seed-demo') as Array<{ id: string }>;
@@ -708,7 +734,7 @@ function seedCommunityIfEmpty(): void {
         'Revisar minhas afirmações em voz alta com postura ereta e foco total.',
         `Dia ${7 - offset} do desafio: energia elevada e mente centrada desde o primeiro copo de água.`,
         'Sereno',
-        'Realizei os 6 Salvadores logo cedo, foquei no trabalho profundo pela manhã e caminhei no fim da tarde.',
+        'Realizei o Protocolo de Ativação logo cedo, foquei no trabalho profundo pela manhã e caminhei no fim da tarde.',
         'Ler 10 páginas em silêncio tomando café sem olhar o celular.',
         'Me distraí por alguns minutos com notificações após o almoço.',
         'Senti paz e firmeza nas decisões importantes do dia.',
@@ -716,7 +742,7 @@ function seedCommunityIfEmpty(): void {
         8,
         9,
         10,
-        'O Milagre da Manhã — Hal Elrod',
+        'Leitura de Alta Performance & Foco',
         0,
         dt.toISOString()
       );
@@ -730,20 +756,20 @@ function seedCommunityIfEmpty(): void {
       name: 'Clube das 5h · Foco & Carreira',
       focusArea: 'CARREIRA',
       description:
-        'Parceiros de responsabilização comprometidos com os 6 Salvadores de Vida entre 05:00 e 06:30 antes de abrir e-mails.',
+        'Parceiros de evolução comprometidos com o Protocolo de Ativação (Mente e Corpo) entre 05:00 e 06:30 antes de abrir e-mails.',
       wakeUpWindow: '05:00 - 06:30',
     },
     {
       id: '00000000-0000-4000-a000-000000000002',
-      name: 'Desafio 30 Dias · Nível 10',
+      name: 'Jornada 30 Dias · Alta Performance',
       focusArea: 'SAUDE',
       description:
-        'Apoio mútuo para atravessar as 3 fases (Insuportável, Desconfortável e Irrefreável) sem pular dois dias seguidos.',
+        'Apoio mútuo para atravessar as 3 fases (Ruptura de Inércia, Tração Neural e Identidade Consolidada) sem falhar dois dias seguidos.',
       wakeUpWindow: '05:30 - 07:30',
     },
     {
       id: '00000000-0000-4000-a000-000000000003',
-      name: 'Leitores & Milagre de 6 Minutos',
+      name: 'Leitores & Ritual Express (6 Min)',
       focusArea: 'MENTALIDADE',
       description:
         'Para profissionais com rotinas intensas que mantêm consistência inabalável de leitura e diário estruturado.',
@@ -2499,13 +2525,148 @@ export function markPushSubscriptionSentDate(id: string, isoDate: string): void 
   );
 }
 
+export function hasCareNotificationSentRecently(
+  userId: string,
+  eventKey: string,
+  withinMinutes: number
+): boolean {
+  const cutoffIso = new Date(Date.now() - withinMinutes * 60_000).toISOString();
+  const row = db
+    .prepare(
+      'SELECT id FROM ai_care_log WHERE user_id = ? AND event_key = ? AND created_at >= ? LIMIT 1'
+    )
+    .get(userId, eventKey, cutoffIso);
+  return Boolean(row);
+}
+
+export function getLastCareNotificationIso(userId: string, triggerTypes: string[]): string | null {
+  if (triggerTypes.length === 0) return null;
+  const placeholders = triggerTypes.map(() => '?').join(', ');
+  const row = db
+    .prepare(
+      `SELECT created_at FROM ai_care_log WHERE user_id = ? AND trigger_type IN (${placeholders}) ORDER BY created_at DESC LIMIT 1`
+    )
+    .get(userId, ...triggerTypes) as { created_at: string } | undefined;
+  return row?.created_at ?? null;
+}
+
+export function recordCareNotificationLog(params: {
+  userId: string;
+  triggerType: string;
+  eventKey: string;
+  title: string;
+  body: string;
+  source: string;
+}): void {
+  db.prepare(
+    'INSERT INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    crypto.randomUUID(),
+    params.userId,
+    params.triggerType,
+    params.eventKey,
+    params.title,
+    params.body,
+    params.source,
+    new Date().toISOString()
+  );
+}
+
+export function pruneOldCareNotificationLogs(daysToKeep = 30): void {
+  const cutoffIso = new Date(Date.now() - daysToKeep * 24 * 60 * 60_000).toISOString();
+  db.prepare('DELETE FROM ai_care_log WHERE created_at < ?').run(cutoffIso);
+}
+
+export function getUserRecentJournalsForAi(
+  userId: string,
+  limit = 3
+): Array<{
+  date: string;
+  dominantFeeling: string;
+  moodScore: number;
+  energyScore: number;
+  gratitude: string;
+  privateDiaryText: string;
+}> {
+  const rows = db
+    .prepare(
+      'SELECT entry_date, dominant_feeling, mood_score, energy_score, gratitude, private_diary_text FROM journal_entries WHERE user_id = ? ORDER BY entry_date DESC LIMIT ?'
+    )
+    .all(userId, limit) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    date: String(r.entry_date || ''),
+    dominantFeeling: String(r.dominant_feeling || ''),
+    moodScore: Number(r.mood_score ?? 7),
+    energyScore: Number(r.energy_score ?? 7),
+    gratitude: String(r.gratitude || ''),
+    privateDiaryText: String(r.private_diary_text || ''),
+  }));
+}
+
+export function touchUserLastActive(userId: string): string | null {
+  const row = db
+    .prepare('SELECT preferences_json FROM users WHERE id = ?')
+    .get(userId) as { preferences_json?: string } | undefined;
+  if (!row) return null;
+  const nowIso = new Date().toISOString();
+  try {
+    const parsed = JSON.parse(String(row.preferences_json || '{}')) as UserPreferences;
+    const nextPrefs: UserPreferences = {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+      careProfile: {
+        ...(DEFAULT_PREFERENCES.careProfile!),
+        ...(parsed.careProfile || {}),
+        lastActiveAt: nowIso,
+      },
+    };
+    db.prepare('UPDATE users SET preferences_json = ? WHERE id = ?').run(
+      JSON.stringify(nextPrefs),
+      userId
+    );
+    return nowIso;
+  } catch {
+    return null;
+  }
+}
+
+export function grantAlarmAntiSabotageXp(userId: string, xpGain = 15): { xp: number } | null {
+  const row = db.prepare('SELECT xp FROM users WHERE id = ?').get(userId) as { xp: number } | undefined;
+  if (!row) return null;
+  const nextXp = Number(row.xp || 0) + xpGain;
+  db.prepare('UPDATE users SET xp = ? WHERE id = ?').run(nextXp, userId);
+  return { xp: nextXp };
+}
+
+export function getAllUsersForCareScheduler(): Array<{
+  userId: string;
+  fullName: string;
+  streak: number;
+  createdAt: string;
+  preferences: UserPreferences;
+}> {
+  const rows = db
+    .prepare('SELECT id, full_name, streak, created_at, preferences_json FROM users')
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    userId: String(r.id),
+    fullName: String(r.full_name || 'Praticante'),
+    streak: Number(r.streak ?? 0),
+    createdAt: String(r.created_at || new Date().toISOString()),
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...JSON.parse(String(r.preferences_json || '{}')),
+    },
+  }));
+}
+
 export function exportUserArchive(userId: string): Record<string, unknown> | null {
   const ws = getUserWorkspace(userId);
   if (!ws) return null;
   const allRange = getUserHistoryRange(userId, '1970-01-01', '2999-12-31');
   return {
     exportedAt: new Date().toISOString(),
-    service: 'Aurora Nível 10 — O Milagre da Manhã',
+    service: 'Ruptura — Ritual Matinal, Hábitos & Performance',
     user: ws.user,
     tasks: ws.tasks,
     goals: ws.goals,
@@ -2769,7 +2930,7 @@ export function getActiveValidatedRelease(): ValidatedReleaseInfo | null {
   return {
     versionTag: String(row.version_tag),
     notes: String(row.notes ?? ''),
-    validatedBy: String(row.validated_by ?? 'auroran10miracle@gmail.com'),
+    validatedBy: String(row.validated_by ?? 'admin@ruptura.app'),
     validatedAt: String(row.validated_at),
   };
 }

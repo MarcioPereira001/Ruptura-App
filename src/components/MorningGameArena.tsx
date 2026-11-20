@@ -258,8 +258,8 @@ export function MorningGameArena({
       const wakeNode: ArenaNode = {
         id: 'node-wake',
         kind: 'wake',
-        shortLabel: 'Despertar',
-        title: `Despertar Anti-Soneca (NMA ${todayLog.nmaScore}/6)`,
+        shortLabel: 'Ignição',
+        title: `Protocolo de Ignição Matinal (IDA ${todayLog.nmaScore}/6)`,
         subtitle: `${todayLog.wakeStepsCompleted.length}/5 passos ao acordar`,
         completed: todayLog.wakeStepsCompleted.length >= 3,
       };
@@ -289,8 +289,8 @@ export function MorningGameArena({
       const summitNode: ArenaNode = {
         id: 'node-summit',
         kind: 'summit',
-        shortLabel: 'Nível 10',
-        title: `Vitória Matinal · Fase ${phaseInfo.phaseNumber}`,
+        shortLabel: 'Ápice',
+        title: `Ritual Concluído · Fase ${phaseInfo.phaseNumber}`,
         subtitle: allTasksDone
           ? `${user.totalCompletedDays}/30 dias concluídos`
           : `${completedCount}/${activeTasks.length} práticas concluídas hoje`,
@@ -1001,9 +1001,9 @@ export function MorningGameArena({
     if (Notification.permission === 'granted') {
       await subscribeToWebPush().catch(() => {});
       await showNativeNotification(
-        `Aurora Nível 10 · ${reminder.headline}`,
+        `Ruptura · ${reminder.headline}`,
         reminder.body,
-        'aurora-arena-reminder'
+        'ruptura-arena-reminder'
       );
       setNotifFeedback('Lembrete motivacional enviado e Push em segundo plano sincronizado!');
       return;
@@ -1011,9 +1011,9 @@ export function MorningGameArena({
     const pushRes = await subscribeToWebPush();
     if (pushRes.permission === 'granted') {
       await showNativeNotification(
-        `Aurora Nível 10 · ${reminder.headline}`,
+        `Ruptura · ${reminder.headline}`,
         reminder.body,
-        'aurora-arena-reminder'
+        'ruptura-arena-reminder'
       );
       setNotifFeedback('Notificações em segundo plano autorizadas e lembrete disparado!');
     } else {
@@ -1052,14 +1052,14 @@ export function MorningGameArena({
   }> = [
     {
       id: 'savers_progress',
-      label: 'Tarefas Diárias',
+      label: 'Protocolo Diário',
       metric: `${completedCount}/${activeTasks.length}`,
-      sub: `${completionPct}% S.A.V.E.R.S.`,
+      sub: `${completionPct}% Ativação`,
       Icon: ListChecks,
     },
     {
       id: 'nma_wake',
-      label: 'Anti-Soneca (NMA)',
+      label: 'Ignição (IDA)',
       metric: `Nível ${todayLog.nmaScore}/6`,
       sub: `${todayLog.wakeStepsCompleted.length}/5 passos`,
       Icon: AlarmClock,
@@ -1080,7 +1080,7 @@ export function MorningGameArena({
     },
     {
       id: 'challenge_30d',
-      label: 'Desafio 30 Dias',
+      label: 'Jornada 30 Dias',
       metric: `${user.totalCompletedDays}/30`,
       sub: `Fase ${phaseInfo.phaseNumber}`,
       Icon: Trophy,
@@ -1089,7 +1089,7 @@ export function MorningGameArena({
       id: 'reading_pace',
       label: 'Leitura & Metas',
       metric: `${user.totalPagesRead} págs`,
-      sub: `${goals.length} metas Nível 10`,
+      sub: `${goals.length} Metas de Ápice`,
       Icon: BookOpen,
     },
   ];
@@ -1109,12 +1109,12 @@ export function MorningGameArena({
       {/* 1. Top Greeting & Today's Intention (Clean, Centered, Frameless) */}
       <section aria-label="Saudação e Intenção Matinal" className="pt-1 text-center">
         <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
-          Sua Escalada Matinal, {firstName}!
+          Seu Ritual Matinal, {firstName}!
         </h1>
         <p className="mx-auto mt-1.5 max-w-2xl text-xs leading-relaxed opacity-80 sm:text-sm">
           {affirmations[0]?.whatIWant
             ? `Intenção de hoje: “${affirmations[0].whatIWant}”`
-            : 'Transforme cada manhã em uma escalada real de propósito, foco e vida.'}
+            : 'Transforme cada manhã em um protocolo real de foco, disciplina e performance.'}
         </p>
       </section>
 
@@ -1583,7 +1583,7 @@ export function MorningGameArena({
                         />
                       </svg>
 
-                      {/* Cabine Panorâmica do Elevador Nível 10 com o Avatar dentro */}
+                      {/* Cabine Panorâmica do Elevador Express com o Avatar dentro */}
                       <div className="relative z-10 w-max -translate-x-1/2 -translate-y-full">
                         <motion.div
                           initial={isArriving ? { opacity: 0, scale: 0.72, y: -22 } : false}
@@ -1596,7 +1596,7 @@ export function MorningGameArena({
                           className="surface-elevated border-accent-glow relative flex flex-col items-center rounded-2xl border-2 px-2.5 pt-2.5 pb-1 shadow-2xl backdrop-blur-md"
                         >
                           <span className="mb-0.5 rounded-full bg-[var(--accent)] px-2 py-0.5 font-mono-tabular text-[8px] font-extrabold tracking-wider text-[var(--accent-contrast)] uppercase">
-                            Elevador N10
+                            Elevador Express
                           </span>
                           <div className="relative flex items-end justify-center rounded-xl border border-white/15 bg-black/25 px-1.5 pt-1">
                             <Avatar2D3D
@@ -1653,7 +1653,7 @@ export function MorningGameArena({
                       style={{ touchAction: 'none' }}
                     >
                       <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
-                        {horizon === 'day' && allTasksDone ? '🏆 Topo Nível 10' : firstName}
+                        {horizon === 'day' && allTasksDone ? '🏆 Ápice Concluído' : firstName}
                       </span>
                       <motion.div
                         animate={{
@@ -1910,18 +1910,18 @@ export function MorningGameArena({
                   </span>
                   <div>
                     <h2 className="font-display text-lg font-semibold sm:text-xl">
-                      {activePanel === 'savers_progress' && 'Salvadores de Vida de Hoje'}
-                      {activePanel === 'nma_wake' && 'Estratégia Anti-Soneca (NMA)'}
+                      {activePanel === 'savers_progress' && 'Protocolo de Ativação de Hoje'}
+                      {activePanel === 'nma_wake' && 'Protocolo de Ignição Matinal (IDA)'}
                       {activePanel === 'motivational_coach' && 'Lembrete Motivacional Adaptativo'}
                       {activePanel === 'weekly_consistency' && 'Consistência dos Últimos 14 Dias'}
-                      {activePanel === 'challenge_30d' && 'Desafio de 30 Dias'}
-                      {activePanel === 'reading_pace' && 'Leitura & Metas Nível 10'}
+                      {activePanel === 'challenge_30d' && 'Jornada de 30 Dias'}
+                      {activePanel === 'reading_pace' && 'Leitura & Metas de Ápice'}
                     </h2>
                     <p className="font-mono-tabular text-[11px] opacity-70">
                       {activePanel === 'savers_progress' &&
                         `${completedCount} de ${activeTasks.length} práticas concluídas · ${user.xp} XP`}
                       {activePanel === 'nma_wake' &&
-                        `Nível de Motivação ao Acordar: ${todayLog.nmaScore}/6`}
+                        `Índice de Despertar Ativo: ${todayLog.nmaScore}/6`}
                       {activePanel === 'motivational_coach' &&
                         `Alarme diário: ${user.preferences.reminderTime} · ${user.streak}d ofensiva`}
                       {activePanel === 'weekly_consistency' &&
@@ -2147,7 +2147,7 @@ export function MorningGameArena({
               {activePanel === 'nma_wake' && (
                 <div className="mt-4 space-y-2.5">
                   <p className="text-xs leading-relaxed opacity-80">
-                    5 passos práticos ao despertar (Hal Elrod) para sair da inércia do sono antes dos Salvadores de Vida.
+                    5 passos práticos de ignição ao despertar para romper a inércia do sono antes do Protocolo de Ativação.
                   </p>
                   {WAKE_UP_STEPS.map((item) => {
                     const checked = todayLog.wakeStepsCompleted.includes(item.step);
@@ -2282,9 +2282,9 @@ export function MorningGameArena({
                   <p className="text-sm leading-relaxed opacity-85">{phaseInfo.guidance}</p>
                   <div className="grid grid-cols-3 gap-2.5 text-center">
                     {[
-                      { num: 1, label: 'Dias 1–10', sub: 'Insuportável' },
-                      { num: 2, label: 'Dias 11–20', sub: 'Desconfortável' },
-                      { num: 3, label: 'Dias 21–30', sub: 'Irrefreável' },
+                      { num: 1, label: 'Dias 1–10', sub: 'Ruptura de Inércia' },
+                      { num: 2, label: 'Dias 11–20', sub: 'Tração Neural' },
+                      { num: 3, label: 'Dias 21–30', sub: 'Identidade Consolidada' },
                     ].map((ph) => {
                       const active = phaseInfo.phaseNumber >= ph.num;
                       return (
@@ -2319,7 +2319,7 @@ export function MorningGameArena({
               {activePanel === 'reading_pace' && (
                 <div className="mt-4 space-y-4">
                   <p className="text-xs leading-relaxed opacity-80 sm:text-sm">
-                    Ritmo sugerido pelo livro: 10 páginas/dia = 3.650 páginas por ano (~18 livros transformadores).
+                    Ritmo recomendado: 10 páginas/dia = 3.650 páginas por ano (~18 livros de desenvolvimento e alta performance).
                   </p>
                   <div className="space-y-3">
                     {goals.map((g) => (

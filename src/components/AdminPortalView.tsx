@@ -145,7 +145,7 @@ export const AdminPortalView: React.FC = () => {
           setAdminToken(null);
           return;
         }
-        setAdminEmail(res.email || 'auroran10miracle@gmail.com');
+        setAdminEmail(res.email || '');
         void fetchOverview();
       })
       .catch(() => {
@@ -376,7 +376,7 @@ export const AdminPortalView: React.FC = () => {
               <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
                 Acesso Restrito • Root Console
               </span>
-              <h1 className="text-xl font-black text-white">Aurora N10 • Admin</h1>
+              <h1 className="text-xl font-black text-white">Ruptura • Admin</h1>
             </div>
           </div>
 
@@ -474,14 +474,14 @@ export const AdminPortalView: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm sm:text-base font-black text-white">
-                  Aurora N10 • Admin Command Center
+                  Ruptura • Admin Command Center
                 </h1>
                 <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   ROOT ATIVO
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">{adminEmail || 'auroran10miracle@gmail.com'}</p>
+              <p className="text-[11px] text-slate-400">{adminEmail || 'Administrador'}</p>
             </div>
           </div>
 
@@ -922,7 +922,7 @@ export const AdminPortalView: React.FC = () => {
                     Selecione um usuário à esquerda para inspecionar
                   </p>
                   <p className="text-xs text-slate-500">
-                    Visualize todas as tarefas, metas Nível 10, diários completos, afirmações, progressos e altere e-mail ou senha.
+                    Visualize todas as tarefas, Metas de Ápice, diários completos, afirmações, progressos e altere e-mail ou senha.
                   </p>
                 </div>
               ) : (
@@ -1011,9 +1011,9 @@ export const AdminPortalView: React.FC = () => {
                       [
                         ['overview', 'Resumo & Perfil'],
                         ['tasks', `Tarefas (${selectedUserDetail.tasks.length})`],
-                        ['goals', `Metas N10 (${selectedUserDetail.goals.length})`],
+                        ['goals', `Metas (${selectedUserDetail.goals.length})`],
                         ['journals', `Diários (${selectedUserDetail.journals.length})`],
-                        ['logs', `Progressos S.A.V.E.R.S. (${selectedUserDetail.logs.length})`],
+                        ['logs', `Protocolo Diário (${selectedUserDetail.logs.length})`],
                         ['affirmations', `Afirmações (${selectedUserDetail.affirmations.length})`],
                       ] as const
                     ).map(([key, label]) => (
@@ -1108,7 +1108,7 @@ export const AdminPortalView: React.FC = () => {
 
                     {userInspectorTab === 'goals' &&
                       (selectedUserDetail.goals.length === 0 ? (
-                        <p className="text-xs text-slate-500 py-6 text-center">Nenhuma meta Nível 10 cadastrada.</p>
+                        <p className="text-xs text-slate-500 py-6 text-center">Nenhuma Meta de Ápice cadastrada.</p>
                       ) : (
                         selectedUserDetail.goals.map((g) => (
                           <div
@@ -1203,8 +1203,8 @@ export const AdminPortalView: React.FC = () => {
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-white">{l.date}</span>
                               <span className="text-emerald-400 font-bold">
-                                {l.completedTaskIds.length} tarefas concluídas • NMA {l.nmaScore}/5 •{' '}
-                                {l.routineCompleted ? 'Rotina 100%' : 'Em progresso'}
+                                {l.completedTaskIds.length} tarefas concluídas • IDA {l.nmaScore}/6 •{' '}
+                                {l.routineCompleted ? 'Ritual 100%' : 'Em progresso'}
                               </span>
                             </div>
                             <p className="text-[11px] text-slate-400">

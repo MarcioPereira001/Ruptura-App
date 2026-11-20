@@ -158,7 +158,7 @@ export function ProfileCustomizerView({
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `aurora-nivel10-dados-${user.username}.json`;
+      link.download = `ruptura-dados-${user.username}.json`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -294,14 +294,14 @@ export function ProfileCustomizerView({
 
             <div>
               <label htmlFor="prof-bio" className="mb-1 block text-xs font-medium opacity-80">
-                Biografia & Propósito Matinal
+                Biografia &amp; Propósito Matinal
               </label>
               <textarea
                 id="prof-bio"
                 rows={3}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                placeholder="Conte sua meta de 30 dias, profissão ou horário em que realiza seus Salvadores..."
+                placeholder="Conte sua meta de 30 dias, profissão ou horário em que realiza seu Protocolo de Ativação..."
                 className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
                 style={{ borderColor: 'var(--border-strong)' }}
               />
@@ -367,7 +367,7 @@ export function ProfileCustomizerView({
               <div>
                 <p className="text-xs font-semibold">Ativar lembretes motivacionais inteligentes</p>
                 <p className="text-[11px] opacity-75">
-                  Envia incentivo no horário escolhido e celebra automaticamente marcos de 50%, 100% e Metas Nível 10.
+                  Envia incentivo no horário escolhido e celebra automaticamente marcos de 50%, 100% e Metas de Ápice.
                 </p>
               </div>
               <input

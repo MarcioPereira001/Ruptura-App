@@ -8,9 +8,9 @@ export function buildDefaultBookTasks(
     {
       userId,
       goalId: null,
-      title: 'Silêncio Intencional',
+      title: 'Silêncio & Foco Interior',
       description:
-        'Meditação, respiração profunda (inspire 3s, segure 3s, expire 3s), oração e gratidão fora da cama para acalmar a mente antes do ruído do dia.',
+        'Meditação, respiração cadenciada (inspire 3s, segure 3s, expire 3s), atenção plena e gratidão fora da cama para centrar a mente antes das demandas do dia.',
       saverType: 'SILENCE',
       fiee: 'ESPIRITUAL',
       lifeArea: 'ESPIRITUALIDADE',
@@ -34,7 +34,7 @@ export function buildDefaultBookTasks(
       goalId: starterGoalId,
       title: 'Afirmações de Identidade',
       description:
-        'Leia em voz alta com emoção autêntica quem você está comprometido a ser, o que deseja e as ações diárias que sustentam seu Nível 10.',
+        'Declare em voz alta com convicção quem você escolheu se tornar, seus objetivos prioritários e as ações diárias que sustentam sua alta performance.',
       saverType: 'AFFIRMATIONS',
       fiee: 'EMOCIONAL',
       lifeArea: 'MENTALIDADE',
@@ -56,9 +56,9 @@ export function buildDefaultBookTasks(
     {
       userId,
       goalId: starterGoalId,
-      title: 'Visualização Criativa',
+      title: 'Visualização Estratégica',
       description:
-        'Ensaio mental multissensorial: feche os olhos, veja e sinta a execução fluida das suas metas e do seu dia ideal.',
+        'Simulação mental multissensorial: feche os olhos, veja e sinta a execução disciplinada das suas Metas de Ápice e do seu dia produtivo.',
       saverType: 'VISUALIZATION',
       fiee: 'EMOCIONAL',
       lifeArea: 'CARREIRA',
@@ -70,8 +70,8 @@ export function buildDefaultBookTasks(
       targetMetricValue: 5,
       daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
       subtasks: [
-        { id: 'st-vis-1', label: 'Visualizar metas Nível 10 realizadas', done: false },
-        { id: 'st-vis-2', label: 'Ensaiar execução da tarefa mais difícil do dia', done: false },
+        { id: 'st-vis-1', label: 'Visualizar Metas de Ápice realizadas', done: false },
+        { id: 'st-vis-2', label: 'Simular execução da tarefa prioritária do dia', done: false },
       ],
       sortOrder: 3,
       isDefaultBookTask: true,
@@ -80,9 +80,9 @@ export function buildDefaultBookTasks(
     {
       userId,
       goalId: null,
-      title: 'Exercícios Matinais',
+      title: 'Ativação Corporal (Exercícios)',
       description:
-        'Acelere seus batimentos cardíacos logo cedo (yoga, polichinelos, corrida ou flexões) para oxigenar o cérebro antes que as desculpas apareçam.',
+        'Eleve sua frequência cardíaca logo cedo (mobilidade, corrida, calistenia ou treino rápido) para liberar neurotransmissores de foco e energia.',
       saverType: 'EXERCISE',
       fiee: 'FISICA',
       lifeArea: 'SAUDE',
@@ -104,9 +104,9 @@ export function buildDefaultBookTasks(
     {
       userId,
       goalId: null,
-      title: 'Leitura Estratégica',
+      title: 'Leitura de Alta Absorção',
       description:
-        'Leia pelo menos 10 páginas por dia de um livro de desenvolvimento pessoal ou técnico (3.650 páginas/ano = ~18 livros).',
+        'Leia pelo menos 10 páginas por dia de uma obra técnica, filosófica ou de desenvolvimento (3.650 páginas/ano = ~18 livros).',
       saverType: 'READING',
       fiee: 'INTELECTUAL',
       lifeArea: 'MENTALIDADE',
@@ -128,9 +128,9 @@ export function buildDefaultBookTasks(
     {
       userId,
       goalId: null,
-      title: 'Escrever no Diário (Gratidão & Foco)',
+      title: 'Registro no Diário (Clareza & Foco)',
       description:
-        'Tire pensamentos da cabeça: registre gratidão, vitórias, áreas de melhoria e compromissos claros para evitar o foco negativo na lacuna.',
+        'Organize a mente no papel: registre motivos de gratidão, avanços reais, pontos de ajuste e o compromisso inegociável do dia.',
       saverType: 'SCRIBING',
       fiee: 'INTELECTUAL',
       lifeArea: 'MENTALIDADE',
@@ -158,14 +158,14 @@ export function buildDefaultGoal(userId: string): Omit<GoalLevel10, 'id'> {
   const isoDate = futureDate.toISOString().slice(0, 10);
   return {
     userId,
-    title: 'Consolidar o Desafio de 30 Dias e Energia Nível 10',
+    title: 'Consolidar a Jornada de 30 Dias e Performance de Ápice',
     lifeArea: 'SAUDE',
     currentScore: 5,
     targetScore: 10,
     deepWhy:
-      'Despertar com clareza e vitalidade antes das 8h para liderar meus projetos com foco e presença real.',
-    identityCommitment: 'Sou alguém que cumpre o combinado consigo mesmo, mesmo quando não tem vontade.',
-    committedAction: 'Completar os 6 Salvadores de Vida diariamente e registrar no diário.',
+      'Iniciar o dia com clareza mental e energia física antes das 8h para conduzir meus projetos com foco e presença real.',
+    identityCommitment: 'Sou alguém que honra seus compromissos diários, acima das desculpas momentâneas.',
+    committedAction: 'Completar o Protocolo de Ativação (Mente e Corpo) diariamente e registrar no diário.',
     frequencyLabel: 'Diário · 05:30 às 06:35',
     targetDate: isoDate,
     progressPct: 15,
@@ -177,12 +177,12 @@ export function buildDefaultAffirmation(userId: string): Omit<AffirmationItem, '
   return {
     userId,
     lifeArea: 'MENTALIDADE',
-    whatIWant: 'Construir clareza mental, disciplina inabalável e equilíbrio em todas as áreas da vida.',
-    whyIWantIt: 'Porque meu mundo exterior sempre reflete quem eu estou me tornando no meu mundo interior.',
-    whoICommitToBe: 'Uma pessoa Nível 10 que escolhe fazer o que é certo, e não apenas o que é fácil.',
-    whatICommitToDo: 'Levantar ao primeiro toque, hidratar-me e concluir os Salvadores de Vida antes das 8h.',
+    whatIWant: 'Construir clareza mental, disciplina consistente e alta performance sustentável.',
+    whyIWantIt: 'Porque a qualidade da minha primeira hora define a direção, a energia e os resultados do meu dia.',
+    whoICommitToBe: 'Uma pessoa comprometida com a excelência que age com intenção, foco e constância.',
+    whatICommitToDo: 'Despertar no primeiro alarme, hidratar o corpo e executar meu Protocolo de Ativação antes das 8h.',
     inspiringQuote:
-      'Onde você está é resultado de quem você era, mas para onde você vai depende inteiramente de quem escolhe ser.',
+      'A disciplina que você pratica em silêncio pela manhã constrói a liberdade que você vive ao longo do dia.',
     active: true,
   };
 }

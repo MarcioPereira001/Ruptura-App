@@ -1,15 +1,15 @@
-# README Técnico Avançado — Aurora Nível 10 (*O Milagre da Manhã*)
+# README Técnico Avançado — Ruptura (*Ritual Matinal, Hábitos & Performance*)
 
-Documento oficial de arquitetura, engenharia de dados, segurança, notificações Web Push, PWA mobile-first e implantação em produção do sistema **Aurora Nível 10**, desenvolvido a partir dos fundamentos do livro *O Milagre da Manhã* (Hal Elrod) para operação em nuvem com **Render** + **Supabase (PostgreSQL, Auth, Realtime & RLS)** + **WebSockets (`ws`)** + **Web Push (VAPID)**.
+Documento oficial de arquitetura, engenharia de dados, segurança, notificações Web Push, PWA mobile-first e implantação em produção do sistema **Ruptura**, desenvolvido com metodologia autoral de **Ritual Matinal e Protocolo de Ativação (Mente e Corpo)** para operação em nuvem com **Render** + **Supabase (PostgreSQL, Auth, Realtime & RLS)** + **WebSockets (`ws`)** + **Web Push (VAPID)**.
 
 ---
 
 ## 1. Visão Geral & Objetivos da Arquitetura
 
-O sistema integra **diário matinal estruturado + diário íntimo 100% privado**, **arena interativa estilo jogo com linha do tempo ascendente**, **guia cronometrado dos 6 Salvadores de Vida (S.A.V.E.R.S.)**, **gestão avançada de tarefas e metas Nível 10**, **motor de notificações motivacionais em tempo real e em segundo plano (Web Push)**, **App Instalável (PWA)** e **Hub Comunitário em tempo real**.
+O sistema integra **diário matinal estruturado + diário íntimo 100% privado**, **arena interativa estilo jogo com linha do tempo ascendente**, **guia cronometrado do Protocolo de Ativação (Mente e Corpo)**, **gestão avançada de tarefas e Metas de Ápice**, **motor de notificações motivacionais em tempo real e em segundo plano (Web Push)**, **App Instalável (PWA)** e **Hub Comunitário em tempo real**.
 
 ### Pilares Não Negociáveis
-1. **Privacidade Estrita & Conformidade LGPD**: Tarefas matinais, metas Nível 10, afirmações íntimas, inscrições push (`push_subscriptions`) e anotações confidenciais do diário pertencem exclusivamente ao usuário autenticado (isolamento por `user_id` e Row-Level Security no PostgreSQL). O usuário pode **exportar seu arquivo JSON completo (`GET /api/account/export`)** ou **excluir definitivamente sua conta (`DELETE /api/account`)** a qualquer momento.
+1. **Privacidade Estrita & Conformidade LGPD**: Tarefas matinais, Metas de Ápice, afirmações íntimas, inscrições push (`push_subscriptions`) e anotações confidenciais do diário pertencem exclusivamente ao usuário autenticado (isolamento por `user_id` e Row-Level Security no PostgreSQL). O usuário pode **exportar seu arquivo JSON completo (`GET /api/account/export`)** ou **excluir definitivamente sua conta (`DELETE /api/account`)** a qualquer momento.
 2. **Compartilhamento Opt-in & Conquistas Reais (`shareAchievements`)**: Apenas vitórias reais conquistadas no **mês corrente (`YYYY-MM`)** e explicitamente autorizadas pelo usuário chegam ao Hub Comunitário, com deduplicação por UUID determinístico (`deterministicAchievementUuid`).
 3. **Acesso Imediato sem Atrito & Rate-Limiting**: Cadastro e login instantâneos sem bloqueio de confirmação por e-mail (`email_confirm: true` via Supabase Auth Admin API), protegidos por limitador de taxa em `/api/auth/register` e `/api/auth/login` (25 req / 15 min por IP com header `Retry-After`).
 4. **Sincronização Multi-Dispositivo em Tempo Real (`workspace:sync` + `/ws`)**: Alterações em tarefas, diário, metas, afirmações, logs, perfil, feed, curtidas e grupos propagam instantaneamente entre abas e dispositivos do mesmo usuário e entre participantes da comunidade via WebSocket (`/ws?token=...`) e `supabase_realtime`.
@@ -29,8 +29,8 @@ O sistema integra **diário matinal estruturado + diário íntimo 100% privado**
 | **Web Push** | `web-push` (VAPID P-256 / RFC 8291) | Envio criptografado de lembretes matinais em segundo plano e limpeza automática de inscrições expiradas (`404`/`410`) |
 | **Persistência Local / Edge** | `better-sqlite3` (`^13.2.0`, modo WAL) | Cache operacional zero-latência (`data/miracle.db`), proteção contra sidecars `-wal`/`-shm` órfãos + fallback offline resiliente |
 | **Persistência Cloud & Auth** | `@supabase/supabase-js` (`^2.119.0`) + PostgreSQL 15+ (`supabase/schema.sql`) | Banco relacional escalável (18 tabelas + view segura `public_profiles`), Auth Admin instantânea, Realtime (`16 tabelas`) e RLS otimizada com `InitPlan` |
-| **Infraestrutura & MCP** | Render (`render.yaml`) + Supabase (`kjjykcppvsvdmrihrztn`) + MCP `supabase-aurora-n10` | Build (`vite build && esbuild server.ts ...`), `npm start` (`node dist-server/server.mjs`), health-check `/api/health`, auto-keep-alive e gestão via MCP |
-| **Testes Automatizados** | Node Test Runner (`npm test` / `tsx --test`) + Playwright CLI | 22 testes unitários em `src/utils/miracleRules.test.ts` e `src/server/serverUtils.test.ts` + verificação E2E |
+| **Infraestrutura & MCP** | Render (`render.yaml`) + Supabase (`kjjykcppvsvdmrihrztn`) + MCP Supabase | Build (`vite build && esbuild server.ts ...`), `npm start` (`node dist-server/server.mjs`), health-check `/api/health`, auto-keep-alive e gestão via MCP |
+| **Testes Automatizados** | Node Test Runner (`npm test` / `tsx --test`) + Playwright CLI | 29 testes unitários em `src/utils/miracleRules.test.ts`, `src/server/serverUtils.test.ts`, `src/utils/passwordPolicy.test.ts` e `src/utils/contactParser.test.ts` + verificação E2E |
 
 ---
 
@@ -41,7 +41,7 @@ O sistema integra **diário matinal estruturado + diário íntimo 100% privado**
 │               CLIENTE PWA / MOBILE-FIRST (React 19 + Workbox SW)           │
 │  ┌──────────────┐  ┌──────────────────┐  ┌───────────────┐  ┌───────────┐ │
 │  │ Auth & Token │  │ Arena Hoje +     │  │ Diário + Cal. │  │ Hub +     │ │
-│  │ (Cookie/JWT) │  │ Guia S.A.V.E.R.S.│  │ 21d/30d/90d   │  │ Perfil/SW │ │
+│  │ (Cookie/JWT) │  │ Guia Protocolo   │  │ 21d/30d/90d   │  │ Perfil/SW │ │
 │  └──────┬───────┘  └────────┬─────────┘  └───────┬───────┘  └─────┬─────┘ │
 │         │ REST (/api/*)     │ WebSocket (/ws?token=...)           │ Push API│
 └─────────┼───────────────────┼─────────────────────────────────────┼────────┘
@@ -97,7 +97,7 @@ O sistema integra **diário matinal estruturado + diário íntimo 100% privado**
 ## 4. Mapa Completo da Estrutura de Diretórios e Arquivos
 
 ```text
-Aurora-N10/
+Ruptura/
 ├── .env.example                       # Template de variáveis (Auth, Supabase, Vite e Web Push VAPID)
 ├── .gitignore                         # Exclusão de node_modules, dist, dist-server, dev-dist, .env e data/*.db*
 ├── index.html                         # Shell HTML pt-BR, manifesto PWA, meta tags mobile/iOS e fontes Google
@@ -108,14 +108,14 @@ Aurora-N10/
 ├── tsconfig.json                      # Configuração TypeScript estrita (ES2022, bundler, paths @/*)
 ├── vite.config.ts                     # Bundler React + Tailwind v4 + VitePWA (Workbox + importScripts push-sw.js)
 ├── public/
-│   ├── icon.svg                       # Ícone vetorial matriz (Aurora Nível 10)
+│   ├── icon.svg                       # Ícone vetorial matriz (Ruptura)
 │   ├── apple-touch-icon.png           # Ícone 180x180 para tela de início iOS
 │   ├── pwa-192x192.png                # Ícone PWA 192x192
 │   ├── pwa-512x512.png                # Ícone PWA 512x512
 │   ├── pwa-maskable-512x512.png       # Ícone PWA Maskable 512x512 (Android adaptive icon)
 │   └── push-sw.js                     # Listener Service Worker para eventos 'push' e 'notificationclick'
 ├── supabase/
-│   └── schema.sql                     # Schema PostgreSQL idempotente (12 tabelas, RLS InitPlan, triggers, RPC e Realtime)
+│   └── schema.sql                     # Schema PostgreSQL idempotente (18 tabelas, RLS InitPlan, triggers, RPC e Realtime)
 └── src/
     ├── main.tsx                       # Entrypoint React 19 (StrictMode + root mount)
     ├── App.tsx                        # Orquestrador de sessão, estado global, navegação, onboarding, WS e alertas
@@ -132,12 +132,12 @@ Aurora-N10/
     ├── utils/
     │   ├── themes.ts                  # Definição e aplicação no DOM dos 4 temas visuais e 4 cores de destaque
     │   ├── avatarCatalog.ts           # Catálogo completo do Avatar 2D/3D, paletas, normalização e sorteio ("Surpresa Fofa")
-    │   ├── miracleRules.ts            # Motor puro de regras de negócio (XP, níveis, fases, NMA, medalhas, gráficos e linha do tempo)
+    │   ├── miracleRules.ts            # Motor puro de regras de negócio (XP, níveis, fases, IDA, medalhas, gráficos e linha do tempo)
     │   └── miracleRules.test.ts       # Suíte de testes unitários de domínio e avatar (Node Test Runner)
     ├── server/
     │   ├── auth.ts                    # Hash de senha scrypt (timingSafeEqual) e tokens HMAC-SHA256 stateless (30 dias)
     │   ├── db.ts                      # Camada SQLite WAL (data/miracle.db), migrações, seeds e queries transacionais
-    │   ├── seedDefaults.ts            # Seeds padrão dos 6 Salvadores (S.A.V.E.R.S.), 2 Metas Nível 10 e 2 Afirmações
+    │   ├── seedDefaults.ts            # Seeds padrão das 6 práticas do Protocolo de Ativação, 2 Metas de Ápice e 2 Afirmações
     │   ├── serverUtils.ts             # Utilitários puros de backend (UUID check, payload builder, fuso horário, backoff, rate-limit)
     │   ├── serverUtils.test.ts        # Suíte de testes unitários de infraestrutura de servidor
     │   └── supabaseAdapter.ts         # Ponte completa Supabase (Auth Admin, hidratação stateless, retry queue e Realtime)
@@ -150,11 +150,11 @@ Aurora-N10/
         ├── CommunityHubView.tsx       # Hub Comunitário (Feed paginado, publicar conquista, curtidas, Ranking Top 20, Grupos e Modal de Perfil)
         ├── JournalCalendarView.tsx    # Diário Estruturado + Íntimo privado, Calendário mensal navegável e Gráfico 21d/30d/90d
         ├── MorningGameArena.tsx       # Arena principal com escalada SVG arrastável (Dia/Semana/Mês), HUD e 6 painéis modais animados
-        ├── MorningRunnerModal.tsx     # Guia cronometrado sequencial dos Salvadores (Completa em min ou 6 Minutos em seg + áudio WebAudio)
+        ├── MorningRunnerModal.tsx     # Guia cronometrado sequencial do Protocolo de Ativação (Completa em min ou Express 6 Min em seg + áudio WebAudio)
         ├── ProfileCustomizerView.tsx  # Gestão de Perfil, Estúdio de Avatar, Temas, Alarme & Web Push, Feedbacks, Medalhas e LGPD
         ├── AdminPortalView.tsx        # Console Secreto do Administrador (/admin): Logs, Latência, Deploy Render, Inspeção 360° e Senhas
         ├── PWAControls.tsx            # Componentes de cabeçalho para instalação PWA (Android/Desktop/iOS modal) e badge Offline
-        └── TasksGoalsManager.tsx      # Gerenciador CRUD de Tarefas Matinais (com subtarefas e filtro S.A.V.E.R.S.), Metas N10 e Afirmações
+        └── TasksGoalsManager.tsx      # Gerenciador CRUD de Tarefas Matinais (com subtarefas e filtro por prática), Metas de Ápice e Afirmações
 ```
 
 ---
@@ -164,11 +164,11 @@ Aurora-N10/
 O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase PostgreSQL na nuvem)** com chaves primárias `uuid`, `ON DELETE CASCADE` e políticas Row-Level Security (RLS) configuradas de forma idempotente:
 
 ### 5.1. Tabelas Privadas no PostgreSQL (`(select auth.uid()) = user_id` / `owner only`)
-1. **`morning_tasks`**: 6 Salvadores padrão + tarefas customizadas (`saver_type`, `fiee`, `life_area`, `goal_id`, `duration_minutes`, `six_min_duration_seconds`, `scheduled_time`, `priority`, `target_metric_label`, `target_metric_value`, `days_of_week`, `subtasks`, `sort_order`, `is_default_book_task`, `active`), com índices `idx_tasks_user_sort` e `idx_morning_tasks_goal_id`.
-2. **`goals_level10`**: Metas estruturadas (`life_area`, `current_score`, `target_score`, `deep_why`, `identity_commitment`, `committed_action`, `frequency_label`, `target_date`, `progress_pct`, `status`).
-3. **`affirmations`**: Construtor de 5 passos do Capítulo 6 (`what_i_want`, `why_i_want_it`, `who_i_commit_to_be`, `what_i_commit_to_do`, `inspiring_quote`, `active`).
-4. **`daily_logs`**: Registro único por `(user_id, log_date)` com `completed_task_ids`, `wake_steps_completed` (`1..5`), `nma_score` (`1..6`), `minutes_focused`, `pages_read_today` e `routine_completed`.
-5. **`journal_entries`**: Diário guiado do livro + campos livres íntimos 100% privados (`gratitude`, `accomplishments`, `improvements`, `commitments`, `daily_synopsis`, `dominant_feeling`, `what_i_did`, `liked_most`, `disliked_most`, `feelings_notes`, `private_diary_text`, `mood_score`, `energy_score`, `pages_read`, `book_title`, `shared_to_feed`).
+1. **`morning_tasks`**: 6 práticas padrão do Protocolo de Ativação + tarefas customizadas (`saver_type`, `fiee`, `life_area`, `goal_id`, `duration_minutes`, `six_min_duration_seconds`, `scheduled_time`, `priority`, `target_metric_label`, `target_metric_value`, `days_of_week`, `subtasks`, `sort_order`, `is_default_book_task`, `active`), com índices `idx_tasks_user_sort` e `idx_morning_tasks_goal_id`.
+2. **`goals_level10`**: Metas de Ápice estruturadas (`life_area`, `current_score`, `target_score`, `deep_why`, `identity_commitment`, `committed_action`, `frequency_label`, `target_date`, `progress_pct`, `status`).
+3. **`affirmations`**: Construtor de afirmações em 5 passos (`what_i_want`, `why_i_want_it`, `who_i_commit_to_be`, `what_i_commit_to_do`, `inspiring_quote`, `active`).
+4. **`daily_logs`**: Registro único por `(user_id, log_date)` com `completed_task_ids`, `wake_steps_completed` (`1..5`), `nma_score` (`1..6`, IDA), `minutes_focused`, `pages_read_today` e `routine_completed`.
+5. **`journal_entries`**: Diário estruturado + campos livres íntimos 100% privados (`gratitude`, `accomplishments`, `improvements`, `commitments`, `daily_synopsis`, `dominant_feeling`, `what_i_did`, `liked_most`, `disliked_most`, `feelings_notes`, `private_diary_text`, `mood_score`, `energy_score`, `pages_read`, `book_title`, `shared_to_feed`).
 6. **`push_subscriptions`**: Inscrições Web Push por dispositivo (`id`, `user_id`, `endpoint` único, `p256dh`, `auth`, `timezone_offset_minutes`, `last_sent_date`, `created_at`, `updated_at`), com índice `idx_push_subs_user` e RLS estrita de proprietário (`TO authenticated`).
 
 ### 5.2. Tabelas Comunitárias, Amizades, Desafios, Gamificação & Admin no PostgreSQL (Total: 18 tabelas no schema `public`)
@@ -179,7 +179,7 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 11. **`accountability_groups`**: Grupos matinais pré-semeados (`00000000-0000-4000-a000-000000000001..0003`) + grupos customizados criados pelos usuários (`creator_id`, `name`, `focus_area`, `description`, `wake_up_window`).
 12. **`group_members`**: Membros vinculados aos grupos (`(group_id, user_id)`), exibindo o avatar e a ofensiva de cada participante e somando a `collectiveStreak` da tribo.
 13. **`user_follows`**: Conexões entre praticantes (`(follower_id, following_id)` com constraint `follower_id <> following_id`), habilitando seguir colegas, amizades mútuas e **Ofensivas Juntos (`sharedStreak` & `combinedStreak`)** com avatares lado a lado.
-14. **`community_challenges`**: Desafios comunitários e Metas Nível 10 coletivas (`id`, `creator_id`, `title`, `description`, `challenge_type`, `life_area`, `target_value`, `metric_label`, `target_date`, `created_at`), com 3 desafios iniciais semeados (`00000000-0000-4000-b000-000000000001..0003`) e criação livre pelos usuários.
+14. **`community_challenges`**: Desafios comunitários e Metas de Ápice coletivas (`id`, `creator_id`, `title`, `description`, `challenge_type`, `life_area`, `target_value`, `metric_label`, `target_date`, `created_at`), com 3 desafios iniciais semeados (`00000000-0000-4000-b000-000000000001..0003`) e criação livre pelos usuários.
 15. **`challenge_participants`**: Participantes de cada desafio/meta coletiva (`(challenge_id, user_id)`, `contribution_value`, `joined_at`, `updated_at`), exibindo o avatar e a contribuição individual na barra de progresso conjunta.
 16. **`user_feedbacks`**: Feedbacks, sugestões, relatos de bugs e avaliações (`1..5★`) enviados pelos usuários (`id`, `user_id`, `category`, `rating`, `message`, `status`, `admin_notes`, `created_at`, `updated_at`), com leitura/inserção do próprio titular via RLS e gestão completa pelo Administrador em `/admin`.
 17. **`app_releases`**: Versões e deploys validados pelo Administrador (`id`, `version_tag`, `notes`, `validated_by`, `is_active`, `validated_at`), controlando a exibição do pop-up de atualização pós-deploy nos clientes conectados.
@@ -198,7 +198,7 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 - Na inicialização, remove automaticamente arquivos sidecar órfãos (`miracle.db-wal` / `miracle.db-shm`) caso `miracle.db` não exista ou tenha 0 bytes, prevenindo corrupção em novos containers.
 - Hidrata automaticamente `push_subscriptions` do Supabase para o SQLite tanto no login/sessão quanto no snapshot inicial do servidor, garantindo que o scheduler de Web Push continue disparando lembretes mesmo após reinícios efêmeros no Render.
 - Contas sincronizadas via Supabase Auth recebem o marcador `SUPABASE_MANAGED_PASSWORD_SENTINEL` (`!supabase-auth-managed!`) em `users.password_hash`, impedindo login por senha local obsoleta caso a senha tenha sido gerenciada pela nuvem.
-- Executa na inicialização a migração idempotente `ensureSeedGenderAndUuidConsistency()` e semeia 4 perfis iniciais (`seed-marina`, `seed-rafael`, `seed-camila` e a conta de demonstração `seed-demo` / `demo@miraclemorning.app`).
+- Executa na inicialização a migração idempotente `ensureSeedGenderAndUuidConsistency()` e semeia a conta de demonstração `seed-demo` (`alex@ruptura.app`).
 
 ---
 
@@ -206,7 +206,7 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 
 1. **Estética Editorial Adulta & Temas Personalizáveis (`src/index.css`, `src/utils/themes.ts`)**:
    - Tipografia: `Bricolage Grotesque` (display), `Plus Jakarta Sans` (leitura/formulários) e `JetBrains Mono` (`tabular-nums` para cronômetros, XP e métricas).
-   - 4 Temas (*Aurora Noturna*, *Obsidiana Foco*, *Alvorada Clara*, *Sândalo Mineral*) + 4 Cores de Destaque (*Âmbar Solar*, *Esmeralda Vital*, *Cobalto Foco*, *Terracota Brasa*) com contraste WCAG AA.
+   - 4 Temas (*Noite Profunda*, *Obsidiana Foco*, *Alvorada Clara*, *Sândalo Mineral*) + 4 Cores de Destaque (*Âmbar Solar*, *Esmeralda Vital*, *Cobalto Foco*, *Terracota Brasa*) com contraste WCAG AA.
    - Fundo atmosférico animado (`AtmosphereBackground.tsx`) com gradientes volumétricos e partículas em `<canvas>` respeitando `prefers-reduced-motion`.
 2. **Estúdio Visual de Avatar Fofo 2D/3D (`Avatar2D3D.tsx`, `AvatarBuilderStudio.tsx`, `src/utils/avatarCatalog.ts`)**:
    - **Catálogo completo e estilo fofo**: 6 formatos de rosto, 8 olhos + 8 cores de íris, 6 sobrancelhas, 6 narizes, 6 orelhas, 8 bocas, 8 linhas de expressão/bochechas (rubor, sardas, covinhas, brilho kawaii, etc.), 14 cabelos (com filtro *Todos / Fem / Masc* + 12 cores), 7 barbas/bigodes, 6 biotipos, 10 roupas + cores independentes de blusa e calça, 7 sapatos + cores, 15 acessórios principais + 10 acessórios combináveis (femininos e masculinos) com paleta de cores independente para cada acessório, 6 auras e ajuste contínuo de **Tamanho do Avatar** (`82%` a `118%`) ancorado nos pés.
@@ -224,49 +224,49 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
    - **Grupos Matinais Personalizados (`accountability_groups` + `group_members`)**: Permite criar novos grupos matinais e exibe todos os integrantes com seus avatares 2D/3D e a ofensiva coletiva da tribo (`collectiveStreak`).
 5. **Arena Inicial Estilo Jogo (`MorningGameArena.tsx`) & Modo Guiado (`MorningRunnerModal.tsx`)**:
    - **Topo limpo e centralizado**: saudação personalizada (`Sua Escalada Matinal, <Nome>!`) e intenção diária extraída das afirmações do usuário.
-   - **Escalada centralizada sem barra de rolagem (`no-scrollbar`)**: mapa ascendente arrastável por toque no celular ou arraste com o mouse no desktop (`PointerEvent`), equipado no canto superior direito com um **botão compacto de filtro** para alternar **Dia**, **Semana atual** ou **Mês atual**, **Completa** ou **6 Minutos**, ocultar etapas concluídas e centralizar no avatar.
-   - **Controles, Subtarefas Interativas e Métricas Reais**: botão principal **Concluir Etapa** e botão menor **Iniciar Guia Matinal**, seguidos da linha real de progresso (`Fase · Nível · Ofensiva · XP`) e dos cartões de acesso rápido (*Diário Pessoal*, *Tarefas Diárias*, *NMA*, *Lembrete & Coach*, *Avanço 14 Dias*, *Desafio 30 Dias* e *Leitura & Metas*), que abrem painéis modais animados (`motion/react` spring) e permitem visibilidade individual em `preferences.widgets`.
-   - **Checklist de Subtarefas em Tempo Real (`subtasks`)**: Tanto no painel *Salvadores de Vida de Hoje* da Arena quanto durante o cronômetro do *Modo Guiado*, o usuário pode visualizar e marcar/desmarcar cada subtarefa (`SubtaskItem.label` / `done`), sincronizando instantaneamente via `PATCH /api/tasks/:id`.
+   - **Escalada centralizada sem barra de rolagem (`no-scrollbar`)**: mapa ascendente arrastável por toque no celular ou arraste com o mouse no desktop (`PointerEvent`), equipado no canto superior direito com um **botão compacto de filtro** para alternar **Dia**, **Semana atual** ou **Mês atual**, **Completa** ou **Express (6 Min)**, ocultar etapas concluídas e centralizar no avatar.
+   - **Controles, Subtarefas Interativas e Métricas Reais**: botão principal **Concluir Etapa** e botão menor **Iniciar Guia Matinal**, seguidos da linha real de progresso (`Fase · Nível · Ofensiva · XP`) e dos cartões de acesso rápido (*Diário Pessoal*, *Tarefas Diárias*, *IDA*, *Lembrete & Coach*, *Avanço 14 Dias*, *Desafio 30 Dias* e *Leitura & Metas*), que abrem painéis modais animados (`motion/react` spring) e permitem visibilidade individual em `preferences.widgets`.
+   - **Checklist de Subtarefas em Tempo Real (`subtasks`)**: Tanto no painel *Protocolo de Ativação de Hoje* da Arena quanto durante o cronômetro do *Modo Guiado*, o usuário pode visualizar e marcar/desmarcar cada subtarefa (`SubtaskItem.label` / `done`), sincronizando instantaneamente via `PATCH /api/tasks/:id`.
 6. **Notificações Flutuantes no Canto (*Zero Layout Shift*) & Web Push Rico em Segundo Plano (`App.tsx` + `server.ts`)**:
    - **Sobreposição no Canto (`Floating Corner Overlay Stack`)**: Todos os pop-ups de notificações, medalhas desbloqueadas, alertas motivacionais, interações da comunidade (`social:notification`) e avisos de nova versão validada (`app:update-available`) abrem empilhados no canto superior direito (`fixed top-16 right-3 sm:top-20 sm:right-6 z-50 pointer-events-none`) com `backdrop-blur-2xl`, sem jamais deslocar ou interferir na estrutura e no layout do aplicativo.
-   - **Notificações Ricas em Segundo Plano**: O agendador VAPID (`startPushReminderScheduler`) e os disparadores em tempo real (`notifyUserInAppAndPush` / `notifyFollowersOfUser`) enviam notificações mesmo com o app fechado contendo: incentivo motivacional, próxima tarefa matinal pendente, evolução da Meta Nível 10 ativa, status da ofensiva em dupla/amigos, conquistas publicadas por quem o usuário segue, curtidas (*"Incentivar"*), novos seguidores e avanços dos parceiros em desafios/metas coletivas.
+   - **Notificações Ricas em Segundo Plano**: O agendador VAPID (`startPushReminderScheduler`) e os disparadores em tempo real (`notifyUserInAppAndPush` / `notifyFollowersOfUser`) enviam notificações mesmo com o app fechado contendo: incentivo motivacional, próxima tarefa matinal pendente, evolução da Meta de Ápice ativa, status da ofensiva em dupla/amigos, conquistas publicadas por quem o usuário segue, curtidas (*"Incentivar"*), novos seguidores e avanços dos parceiros em desafios/metas coletivas.
 7. **App Sempre Online, Deploy Validado pelo Admin & Console Secreto (`/admin` — `AdminPortalView.tsx`)**:
    - **Auto-Keep-Alive + Cron**: Além das rotas públicas `GET | HEAD /api/cron/keep-alive`, `/api/ping` e `/api/health`, o servidor executa auto-ping interno a cada 9 minutos quando `RENDER_EXTERNAL_URL` ou `APP_URL` está configurado no Render.
-   - **Fluxo de Atualização Validada Pós-Deploy**: Uma nova versão do deploy só exibe o cartão flutuante *"Nova Versão Validada Disponível — Baixar & Atualizar Agora"* para os usuários após o Administrador validá-la manualmente em `/admin` (`POST /api/admin/releases/validate`), disparando evento WebSocket `app:update-available` e Web Push em segundo plano. Ao clicar em atualizar, o cliente envia `SKIP_WAITING` ao Service Worker, limpa os caches Workbox, grava `an10_installed_release` e recarrega a aplicação.
-   - **Console Secreto `/admin` — Exclusivo Desktop (`AdminPortalView.tsx` + `server.ts`)**: Acessível exclusivamente navegando para `/admin` em dispositivos **Desktop (`>= 1024px`, com bloqueio automático de User-Agent mobile tanto na UI quanto nas rotas `/api/admin/*` retornando HTTP `403`)**, protegido por login administrativo (`auroran10miracle@gmail.com` e chave master verificada com `timingSafeEqual` SHA-256 + token `an10_admin_token`). Oferece:
+   - **Fluxo de Atualização Validada Pós-Deploy**: Uma nova versão do deploy só exibe o cartão flutuante *"Nova Versão Validada Disponível — Baixar & Atualizar Agora"* para os usuários após o Administrador validá-la manualmente em `/admin` (`POST /api/admin/releases/validate`), disparando evento WebSocket `app:update-available` e Web Push em segundo plano. Ao clicar em atualizar, o cliente envia `SKIP_WAITING` ao Service Worker, limpa os caches Workbox, grava `ruptura_installed_release` e recarrega a aplicação.
+   - **Console Secreto `/admin` — Exclusivo Desktop (`AdminPortalView.tsx` + `server.ts`)**: Acessível exclusivamente navegando para `/admin` em dispositivos **Desktop (`>= 1024px`, com bloqueio automático de User-Agent mobile tanto na UI quanto nas rotas `/api/admin/*` retornando HTTP `403`)**, protegido por login administrativo (`admin@ruptura.app` e chave master verificada com `timingSafeEqual` SHA-256 + token `ruptura_admin_token`). Oferece:
      1. **Observabilidade, Telemetria & Logs Completos**: Quadros ao vivo de acessos online (`onlineClients`), latência média (`avgLatencyMs`), latência P95 (`p95LatencyMs`), última latência (`lastLatencyMs`), total de requisições, contagem de erros, uso de memória e painel completo de `system_logs` (hidratado do Supabase após reinícios) filtrável por nível (`TODOS`, `ERROR`, `WARN`, `ADMIN`, `AUTH`, `DEPLOY`, `INFO`) e busca textual.
-     2. **Inspeção 360° de Cada Usuário & Alteração de E-mail/Senha**: Lista pesquisável de todos os usuários com visualização integral de progressos S.A.V.E.R.S. (`logs`), tarefas e subtarefas (`tasks`), Metas Nível 10 (`goals`), afirmações (`affirmations`), medalhas (`medals`) e diários completos (`journals`, incluindo `privateDiaryText`), além de formulário direto para alterar nome, e-mail e/ou senha de qualquer usuário (`PATCH /api/admin/users/:id/credentials`) sincronizado com SQLite + Supabase Auth Admin (`auth.admin.updateUserById`).
+     2. **Inspeção 360° de Cada Usuário & Alteração de E-mail/Senha**: Lista pesquisável de todos os usuários com visualização integral de progressos do Protocolo de Ativação (`logs`), tarefas e subtarefas (`tasks`), Metas de Ápice (`goals`), afirmações (`affirmations`), medalhas (`medals`) e diários completos (`journals`, incluindo `privateDiaryText`), além de formulário direto para alterar nome, e-mail e/ou senha de qualquer usuário (`PATCH /api/admin/users/:id/credentials`) sincronizado com SQLite + Supabase Auth Admin (`auth.admin.updateUserById`).
      3. **Central de Feedbacks dos Usuários**: Recebimento em tempo real dos feedbacks enviados pelos usuários na aba Perfil (`POST /api/feedback`), com avaliação por estrelas, filtro por status (`novo`, `lido`, `resolvido`), resposta oficial do Administrador (`PATCH /api/admin/feedbacks/:id`) e disparo automático de notificação em tempo real + Web Push para o autor.
 8. **Blindagem Mobile Avançada — Android & iOS Safari (`index.css`, `usePWAInstall.ts`, `push-sw.js`)**:
    - Prevenção de auto-zoom em inputs no iOS Safari (`font-size: 16px` em `<= 768px`), detecção de iPadOS desktop-UA em `usePWAInstall.ts`, `.safe-top-header` + `.mobile-bottom-dock` com `env(safe-area-inset-top/bottom)`, `renotify: true` em `public/push-sw.js` e orientação contextual para instalação na Tela de Início (iOS 16.4+) para habilitar Web Push nativo.
 9. **Motor Global de Animações, Avatar Vivo & Pop-ups de Celebração (`CelebrationOverlay.tsx`, `Avatar2D3D.tsx`, `MorningGameArena.tsx`, `App.tsx`, `index.css`)**:
    - **Animações GPU Leves (`index.css`)**: Keyframes baseados exclusivamente em `transform` e `opacity` (`avatarFloat`, `avatarCelebrate`, `avatarClimbHop`, `shadowBreathe`, `auraPulse`, `nodePulseRing`, `medalShineSweep`, `flameFlicker`, `toastProgressShrink`), desativados automaticamente quando `prefers-reduced-motion: reduce` está ativo.
    - **Avatar em Movimento na Tela (`Avatar2D3D` + `MorningGameArena`)**: Suporte a `motionMode` (`float`, `climb`, `celebrate`). Na Arena da Manhã, ao concluir uma etapa, o Avatar salta (`climb`) e desliza com física `spring` até o próximo marco da trilha ascendente, executando salto comemorativo (`celebrate`) ao atingir o Cume 100%, com anel pulsante (`.node-pulse-ring`) no nó atual.
-   - **Transições Globais & Pop-ups de Conquistas (`CelebrationOverlay.tsx` + `App.tsx`)**: Transições suaves `<AnimatePresence mode="wait">` entre todas as abas (`Hoje`, `Rotina & Metas`, `Diário`, `Comunidade`, `Perfil`) e pop-ups não-bloqueantes em canto com barra regressiva e `<canvas>` leve de confetes para: conclusão de etapa/tarefa, **Dia de Vitória 100%**, **Medalhas desbloqueadas** (com selo de brilho diagonal), **Meta Nível 10 cumprida**, **Marcos de Ofensiva**, **Conquistas em Dupla** (exibindo os 2 avatares lado a lado com chama animada) e **Conquistas em Grupo / Desafios Coletivos** (com avatares da equipe comemorando).
+   - **Transições Globais & Pop-ups de Conquistas (`CelebrationOverlay.tsx` + `App.tsx`)**: Transições suaves `<AnimatePresence mode="wait">` entre todas as abas (`Hoje`, `Rotina & Metas`, `Diário`, `Comunidade`, `Perfil`) e pop-ups não-bloqueantes em canto com barra regressiva e `<canvas>` leve de confetes para: conclusão de etapa/tarefa, **Dia de Vitória 100%**, **Medalhas desbloqueadas** (com selo de brilho diagonal), **Meta de Ápice cumprida**, **Marcos de Ofensiva**, **Conquistas em Dupla** (exibindo os 2 avatares lado a lado com chama animada) e **Conquistas em Grupo / Desafios Coletivos** (com avatares da equipe comemorando).
 
 ---
 
 ## 7. Módulos, Regras de Domínio, Gamificação & Endpoints da API
 
-### 7.1. Regras de Gamificação, XP, Níveis, Fases, NMA e Medalhas (`src/utils/miracleRules.ts` + `server.ts`)
+### 7.1. Regras de Gamificação, XP, Níveis, Fases, IDA e Medalhas (`src/utils/miracleRules.ts` + `server.ts`)
 - **Progressão de XP e Níveis (`computeLevelFromXp`)**: Cada nível exige **250 XP** (`XP_PER_LEVEL = 250`), distribuídos em 10 títulos:
-  1. *Despertar Inicial* · 2. *Guardião da Alvorada* · 3. *Arquiteto do Hábito* · 4. *Disciplina Inabalável* · 5. *Mente Lúcida* · 6. *Ritmo de Alta Energia* · 7. *Estrategista Nível 9* · 8. *Mestre dos Salvadores* · 9. *Consciência Plena* · 10+. *Vida Nível 10*.
+  1. *Despertar Inicial* · 2. *Guardião da Alvorada* · 3. *Arquiteto do Hábito* · 4. *Disciplina Inabalável* · 5. *Mente Lúcida* · 6. *Ritmo de Alta Energia* · 7. *Estrategista de Alta Performance* · 8. *Mestre do Protocolo* · 9. *Consciência Plena* · 10+. *Performance de Ápice*.
 - **Eventos de Ganho de XP (`server.ts`)**:
   - Marcar/desmarcar prática matinal (`POST /api/daily-logs/toggle-task`): **`+20 XP`** por prática (`-20 XP` ao desmarcar).
   - Concluir 100% das práticas ativas do dia (`routineCompleted: true`): bônus adicional de **`+60 XP`** (`-60 XP` se voltar a ficar incompleto).
-  - Marcar/desmarcar passo anti-soneca (`POST /api/daily-logs/wake-step`): **`+10 XP`** por passo (`-10 XP` ao desmarcar).
+  - Marcar/desmarcar passo do Protocolo de Ignição Matinal (`POST /api/daily-logs/wake-step`): **`+10 XP`** por passo (`-10 XP` ao desmarcar).
   - Criar novo registro no Diário (`POST /api/journal`, primeira gravação da data): **`+25 XP`**.
   - Compartilhar nova conquista real no Hub Comunitário (`POST /api/community/posts`): **`+15 XP`**.
   - Desbloquear qualquer uma das 8 medalhas (`evaluateUnlockedMedals`): soma automática do `xpReward` da medalha.
-- **Estratégia Anti-Soneca & Cálculo de NMA (`WAKE_UP_STEPS` & `calculateNmaScore`)**:
-  - 5 passos ao despertar: (1) *Definir intenção antes de dormir*, (2) *Deixar o despertador longe da cama*, (3) *Escovar os dentes imediatamente*, (4) *Beber um copo cheio de água*, (5) *Vestir roupa de treino ou entrar no banho*.
-  - Fórmula do Nível de Motivação ao Acordar: `NMA = min(6, max(1, 1 + passosUnicosConcluidos))` (0 passos = `1/6`; todos os 5 passos = `6/6`).
-- **3 Fases do Desafio de 30 Dias (`getChallengePhase`)**:
-  - **Fase 1 (Dias 1–10 · *Insuportável*)**: Vencer a gravidade da inércia inicial.
-  - **Fase 2 (Dias 11–20 · *Desconfortável*)**: Consolidação neural e disciplina consciente.
-  - **Fase 3 (Dias 21–30 · *Irrefreável*)**: Identidade consolidada e hábito automático.
+- **Protocolo de Ignição Matinal & Cálculo de IDA (`WAKE_UP_STEPS` & `calculateNmaScore`)**:
+  - 5 passos ao despertar: (1) *Definir intenção clara antes de dormir*, (2) *Posicionar o alarme fora do alcance da cama*, (3) *Higienizar o rosto e escovar os dentes imediatamente*, (4) *Hidratar o corpo com um copo cheio de água*, (5) *Ativar o corpo com roupa de treino ou ducha revigorante*.
+  - Fórmula do Índice de Despertar Ativo: `IDA = min(6, max(1, 1 + passosUnicosConcluidos))` (0 passos = `1/6`; todos os 5 passos = `6/6`).
+- **3 Fases do Ciclo de 30 Dias (`getChallengePhase`)**:
+  - **Fase 1 (Dias 1–10 · *Ruptura de Inércia*)**: Vencer a gravidade da inércia inicial.
+  - **Fase 2 (Dias 11–20 · *Tração Neural*)**: Consolidação neural e disciplina consciente.
+  - **Fase 3 (Dias 21–30 · *Identidade Consolidada*)**: Identidade consolidada e hábito automático.
 - **Catálogo de 8 Medalhas (`MEDAL_CATALOG`)**:
-  - `FIRST_DAWN` (*Primeira Alvorada*, 1º dia completo, `+50 XP`), `NO_SNOOZE` (*Zero Soneca (NMA 6)*, 5 passos anti-soneca no mesmo dia, `+40 XP`), `PHASE_1_10D` (*Fase 1 Superada (10 Dias)*, `+150 XP`), `PHASE_2_20D` (*Fase 2 Dominada (20 Dias)*, `+300 XP`), `UNSTOPPABLE_30D` (*Irrefreável — Nível 10 (30 Dias)*, `+500 XP`), `READER_100P` (*Mente Acelerada (100 Páginas)*, `+120 XP`), `SCRIBE_7` (*Escriba da Clareza (7 Diários)*, `+100 XP`), `TRIBE_MENTOR` (*Guardião da Tribo*, entrou em grupo ou compartilhou conquista, `+80 XP`).
+  - `FIRST_DAWN` (*Primeira Alvorada*, 1º dia completo, `+50 XP`), `NO_SNOOZE` (*Ignição Máxima (IDA 6)*, 5 passos de ignição matinal no mesmo dia, `+40 XP`), `PHASE_1_10D` (*Ruptura de Inércia (10 Dias)*, `+150 XP`), `PHASE_2_20D` (*Tração Neural (20 Dias)*, `+300 XP`), `UNSTOPPABLE_30D` (*Identidade Consolidada — Ápice (30 Dias)*, `+500 XP`), `READER_100P` (*Mente Acelerada (100 Páginas)*, `+120 XP`), `SCRIBE_7` (*Escriba da Clareza (7 Diários)*, `+100 XP`), `TRIBE_MENTOR` (*Guardião da Tribo*, entrou em grupo ou compartilhou conquista, `+80 XP`).
 
 ### 7.2. Funções Puras Testadas Unitariamente
 - **`src/utils/miracleRules.ts`** (`src/utils/miracleRules.test.ts`):
@@ -278,21 +278,21 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
 
 ### 7.3. Catálogo Completo de Endpoints REST & WebSocket (`server.ts`)
 - **Infraestrutura, Keep-Alive Cron & Auth**:
-  - `GET | HEAD /api/cron/keep-alive` (aliases: `/api/ping` e `/api/health`) — Endpoint dedicado para Cron-Job externo (ex.: `cron-job.org` / `UptimeRobot` a cada 5 ou 10 min) com headers `Cache-Control: no-store` para evitar cache de CDN e manter o container do Render e o scheduler de Web Push ativos 24/7. Retorna `{ status: 'ok', alive: true, service: 'aurora-nivel-10', timestamp, uptimeSeconds, memoryRssMb, sqliteOk, onlineClients, supabaseConfigured }`.
-  - `GET /api/auth/session` — Restaura sessão via cookie HttpOnly `an10_token` ou header `Authorization: Bearer <token>`, hidratando dados e comunidade do Supabase quando configurado.
+  - `GET | HEAD /api/cron/keep-alive` (aliases: `/api/ping` e `/api/health`) — Endpoint dedicado para Cron-Job externo (ex.: `cron-job.org` / `UptimeRobot` a cada 5 ou 10 min) com headers `Cache-Control: no-store` para evitar cache de CDN e manter o container do Render e o scheduler de Web Push ativos 24/7. Retorna `{ status: 'ok', alive: true, service: 'ruptura-ritual-matinal', timestamp, uptimeSeconds, memoryRssMb, sqliteOk, onlineClients, supabaseConfigured }`.
+  - `GET /api/auth/session` — Restaura sessão via cookie HttpOnly `ruptura_token` ou header `Authorization: Bearer <token>`, hidratando dados e comunidade do Supabase quando configurado.
   - `POST /api/auth/register` — Cria conta (com rate-limit 25 req/15 min por IP), provisiona Auth Admin no Supabase (`email_confirm: true`), inicializa `avatarSetupDone: false` e semeia tarefas/metas/afirmações padrão.
-  - `POST /api/auth/login` — Autentica usuário por e-mail ou username (com rate-limit), hidrata dados do Supabase se necessário e emite cookie `an10_token` + token HMAC-SHA256 de 30 dias.
-  - `POST /api/auth/logout` — Limpa o cookie de sessão `an10_token`.
+  - `POST /api/auth/login` — Autentica usuário por e-mail ou username (com rate-limit), hidrata dados do Supabase se necessário e emite cookie `ruptura_token` + token HMAC-SHA256 de 30 dias.
+  - `POST /api/auth/logout` — Limpa o cookie de sessão `ruptura_token`.
 - **Workspace, Perfil & Histórico**:
   - `GET /api/workspace` — Sincroniza snapshot comunitário e retorna o `WorkspacePayload` completo (usuário, tarefas, metas, afirmações, logs, diários, medalhas, feed, `communityFeedHasMore`, grupos, ranking e `onlineCount`).
   - `GET /api/history/range?start=YYYY-MM-DD&end=YYYY-MM-DD` — Busca logs e diários por intervalo de datas (SQLite + Supabase).
   - `PATCH /api/profile` — Atualiza nome, bio, `shareAchievements`, `avatar` (normalizado) e `preferences` (incluindo `widgets` e `avatarSetupDone`).
 - **Rotina, Metas, Afirmações & Diário**:
   - `POST /api/tasks`, `PATCH /api/tasks/:id`, `DELETE /api/tasks/:id` — CRUD de práticas matinais e subtarefas (`subtasks`).
-  - `POST /api/goals`, `PATCH /api/goals/:id`, `DELETE /api/goals/:id` — CRUD de Metas Nível 10.
+  - `POST /api/goals`, `PATCH /api/goals/:id`, `DELETE /api/goals/:id` — CRUD de Metas de Ápice.
   - `POST /api/affirmations`, `DELETE /api/affirmations/:id` — Criação e exclusão de afirmações estruturadas em 5 passos.
   - `POST /api/daily-logs/toggle-task` — Alterna conclusão de prática matinal, recalcula XP/ofensiva (`recomputeUserConsistencyStats(userId, targetDate)` ancorado na data local do cliente) e medalhas.
-  - `POST /api/daily-logs/wake-step` — Alterna passo anti-soneca (`1..5`), recalcula `nmaScore` (`1..6`), XP e medalha `NO_SNOOZE`.
+  - `POST /api/daily-logs/wake-step` — Alterna passo do Protocolo de Ignição Matinal (`1..5`), recalcula `nmaScore` (`1..6`, IDA), XP e medalha `NO_SNOOZE`.
   - `POST /api/journal` — Salva/atualiza diário estruturado + diário íntimo privado (`privateDiaryText`) para a data informada, sincronizando `pages_read_today` e recalculando consistência ancorada em `targetDate`.
 - **Comunidade, Amizades, Desafios, Grupos & Paginação**:
   - `GET /api/community/feed?before=<ISO>&limit=20` — Paginação cursor-based do feed comunitário.
@@ -301,7 +301,7 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
   - `POST /api/community/follows/:id/toggle` — Segue ou deixa de seguir outro praticante (`user_follows`), atualizando as duplas de ofensiva (`socialConnections`) no SQLite e no Supabase.
   - `POST /api/community/groups` — Cria novo Grupo de Responsabilização Matinal (`accountability_groups`) e adiciona o criador como membro inicial (`group_members`).
   - `POST /api/community/groups/:id/join` — Entra ou sai de grupo de responsabilidade e transmite evento `group:updated`.
-  - `POST /api/community/challenges` — Cria novo Desafio ou Meta Coletiva Nível 10 (`community_challenges`) e inscreve o criador automaticamente (`challenge_participants`).
+  - `POST /api/community/challenges` — Cria novo Desafio ou Meta Coletiva de Ápice (`community_challenges`) e inscreve o criador automaticamente (`challenge_participants`).
   - `POST /api/community/challenges/:id/join` — Entra ou sai de um Desafio / Meta Coletiva (`challenge_participants`).
   - `POST /api/community/challenges/:id/progress` — Registra avanço (`+delta`) na Meta Coletiva, concede `+10 XP` ao usuário e sincroniza em tempo real no Supabase.
   - `GET /api/users/:id/public` — Hidrata e retorna `PublicProfileData` (perfil público, medalhas, seguidores, seguindo, `isFollowedByMe`, `sharedStreakWithMe` e últimas conquistas, sem expor dados privados ou e-mail).
@@ -312,27 +312,27 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
   - `POST /api/push/test` — Dispara notificação Web Push imediata para todos os dispositivos inscritos do usuário autenticado.
 - **Feedbacks & Console Secreto do Administrador (`/admin` -> `/api/admin/*`)**:
   - `GET /api/feedback` e `POST /api/feedback` — Lista os feedbacks do usuário autenticado e envia novo feedback (`category`, `rating`, `message`) sincronizado com `user_feedbacks` no SQLite e Supabase.
-  - `POST /api/admin/login`, `GET /api/admin/session`, `POST /api/admin/logout` — Autenticação administrativa exclusiva (`auroran10miracle@gmail.com`) com verificação *timing-safe* SHA-256 e cookie/token `an10_admin_token`.
+  - `POST /api/admin/login`, `GET /api/admin/session`, `POST /api/admin/logout` — Autenticação administrativa exclusiva (`admin@ruptura.app`) com verificação *timing-safe* SHA-256 e cookie/token `ruptura_admin_token`.
   - `GET /api/admin/overview` — Retorna telemetria em tempo real (`onlineClients`, `avgLatencyMs`, `p95LatencyMs`, `lastLatencyMs`, `totalRequests`, `errorCount`, `memoryRssMb`, `uptimeSeconds`, `validatedRelease`), lista filtrável de `system_logs`, resumo de todos os usuários e todos os feedbacks recebidos.
-  - `GET /api/admin/users/:id/full` — Inspeção 360° de qualquer usuário (perfil, progressos `daily_logs`, tarefas e subtarefas, Metas Nível 10, afirmações, medalhas, feedbacks e diários completos incluindo `privateDiaryText`).
+  - `GET /api/admin/users/:id/full` — Inspeção 360° de qualquer usuário (perfil, progressos `daily_logs`, tarefas e subtarefas, Metas de Ápice, afirmações, medalhas, feedbacks e diários completos incluindo `privateDiaryText`).
   - `PATCH /api/admin/users/:id/credentials` — Altera nome, e-mail e/ou senha de qualquer usuário sincronizando com SQLite e Supabase Auth Admin (`auth.admin.updateUserById`) + `public.profiles`.
   - `PATCH /api/admin/feedbacks/:id` — Atualiza status (`novo`, `lido`, `resolvido`) e resposta administrativa (`adminNotes`) de um feedback.
   - `POST /api/admin/releases/validate` — Valida uma versão de deploy (`app_releases`), transmite `app:update-available` via WebSocket e envia Web Push em segundo plano convidando os usuários a atualizar.
 - **LGPD & Conta**:
   - `GET /api/account/export` — Exporta JSON completo de portabilidade de dados do titular.
-  - `DELETE /api/account` — Exclui permanentemente conta e dados do SQLite e do Supabase (`auth.admin.deleteUser` + cascade) e limpa o cookie `an10_token`.
+  - `DELETE /api/account` — Exclui permanentemente conta e dados do SQLite e do Supabase (`auth.admin.deleteUser` + cascade) e limpa o cookie `ruptura_token`.
 - **Canal WebSocket (`/ws?token=<token>`)**:
   - Eventos emitidos pelo servidor: `presence:count`, `feed:new`, `feed:liked`, `group:updated`, `leaderboard:update`, `app:update-available`, `social:notification` e `workspace:sync` (direcionados aos sockets autenticados do próprio `userId`).
 
 ---
 
-## 8. Como Implantar em Produção (Render + Supabase + MCP `supabase-aurora-n10`)
+## 8. Como Implantar em Produção (Render + Supabase)
 
 1. **Banco de Dados no Supabase (`project_ref: kjjykcppvsvdmrihrztn`)**:
-   - Execute o conteúdo completo de `supabase/schema.sql` no SQL Editor do Supabase (ou via `apply_migration` do MCP `supabase-aurora-n10`). O script é 100% idempotente e inclui todas as 18 tabelas, a view `public_profiles`, o RPC `toggle_post_like`, triggers seguros com `set search_path = public` e as políticas RLS otimizadas com `(select auth.uid())`.
+   - Execute o conteúdo completo de `supabase/schema.sql` no SQL Editor do Supabase. O script é 100% idempotente e inclui todas as 18 tabelas, a view `public_profiles`, o RPC `toggle_post_like`, triggers seguros com `set search_path = public` e as políticas RLS otimizadas com `(select auth.uid())`.
    - Verifique em *Database → Replication* que `supabase_realtime` inclui as 16 tabelas listadas em `supabase/schema.sql`.
-2. **Servidor MCP Exclusivo (`supabase-aurora-n10`)**:
-   - Configurado em `~/.gemini/antigravity/mcp_config.json` apontando para `https://mcp.supabase.com/mcp?project_ref=kjjykcppvsvdmrihrztn&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cfeedback%2Cnotebooks%2Cstorage` com autenticação Bearer PAT (`sbp_...`), permitindo inspeção de tabelas, advisors de segurança/performance, logs e migrations em tempo real.
+2. **Servidor MCP Supabase**:
+   - Configurado apontando para `https://mcp.supabase.com/mcp?project_ref=kjjykcppvsvdmrihrztn&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cfeedback%2Cnotebooks%2Cstorage` com autenticação Bearer PAT (`sbp_...`), permitindo inspeção de tabelas, advisors de segurança/performance, logs e migrations em tempo real.
 3. **Gerar Chaves VAPID (Opcional — recomendável fixar no Render)**:
    - Execute localmente: `npx web-push generate-vapid-keys`
    - Caso omitidas em ambiente local, o backend gera e persiste automaticamente um par VAPID em `app_settings` no SQLite; em produção no Render (disco efêmero), **configure `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY` nas Environment Variables** para manter inscrições válidas após deploys.
@@ -345,8 +345,8 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
      - `AUTH_SECRET` (gerado automaticamente pelo Blueprint)
      - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
      - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
-     - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:auroran10miracle@gmail.com`)
+     - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:admin@ruptura.app`)
 5. **Checklist de Verificação Antes do Deploy**:
-   - Testes unitários (22/22): `npm test` (`npx tsx --test src/utils/miracleRules.test.ts src/server/serverUtils.test.ts`)
+   - Testes unitários (29/29): `npm test`
    - Checagem de tipos & build completo: `npm run lint && npm run build`
    - Smoke-test de produção: `NODE_ENV=production PORT=3100 npm start` e validar `GET /api/health` e `GET /api/push/vapid-public-key`.

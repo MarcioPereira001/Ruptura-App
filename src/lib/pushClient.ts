@@ -33,7 +33,7 @@ export function isWebPushSupported(): boolean {
 export async function showNativeNotification(
   title: string,
   body: string,
-  tag = 'aurora-morning-reminder'
+  tag = 'ruptura-morning-reminder'
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;

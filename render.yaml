@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: aurora-nivel-10
+    name: ruptura-app
     runtime: node
     plan: starter
     buildCommand: npm install --include=dev && npm run build
@@ -11,6 +11,8 @@ services:
         value: production
       - key: PORT
         value: 3000
+      - key: APP_URL
+        value: https://ruptura-app.onrender.com
       - key: AUTH_SECRET
         generateValue: true
       - key: SUPABASE_URL
@@ -28,4 +30,12 @@ services:
       - key: VAPID_PRIVATE_KEY
         sync: false
       - key: VAPID_SUBJECT
-        value: mailto:auroran10miracle@gmail.com
+        value: mailto:ruptura.habitos@gmail.com
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

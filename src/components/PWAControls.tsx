@@ -39,7 +39,7 @@ function PWAInstallGuideModal({
       className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Como instalar o aplicativo Aurora Nível 10"
+      aria-label="Como instalar o aplicativo Ruptura"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -103,7 +103,7 @@ function PWAInstallGuideModal({
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">3.</span>
                 <span>
-                  Confirme e abra o <strong>Aurora 10</strong> direto pelo ícone na Tela Inicial (também libera notificações em 2º plano no iOS 16.4+).
+                  Confirme e abra o <strong>Ruptura</strong> direto pelo ícone na Tela Inicial (também libera notificações em 2º plano no iOS 16.4+).
                 </span>
               </p>
             </>
@@ -160,7 +160,7 @@ function PWAInstallGuideModal({
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">2.</span>
                 <span>
-                  O <strong>Aurora 10</strong> abrirá como aplicativo independente direto no Dock do macOS.
+                  O <strong>Ruptura</strong> abrirá como aplicativo independente direto no Dock do macOS.
                 </span>
               </p>
             </>
@@ -171,7 +171,7 @@ function PWAInstallGuideModal({
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">1.</span>
                 <span>
-                  No Chrome ou Edge, clique no ícone de <strong>Instalar Aurora Nível 10</strong> no lado direito da barra de endereços.
+                  No Chrome ou Edge, clique no ícone de <strong>Instalar Ruptura</strong> no lado direito da barra de endereços.
                 </span>
               </p>
               <p className="flex items-start gap-2">
@@ -323,10 +323,10 @@ export function PWAFloatingInstallPrompt({
   const headline = isIOS
     ? 'Instalar App no iPhone / iPad (iOS)'
     : isAndroid
-      ? 'Baixar App Aurora 10 no Android'
+      ? 'Baixar App Ruptura no Android'
       : platform === 'mac-safari'
-        ? 'Adicionar Aurora 10 ao Dock do Mac'
-        : 'Baixar App Aurora 10 no Computador';
+        ? 'Adicionar Ruptura ao Dock do Mac'
+        : 'Baixar App Ruptura no Computador';
 
   const subtitle = isIOS
     ? 'Validado para Apple iOS · abra pela Tela Inicial com notificações em 2º plano.'
@@ -359,7 +359,7 @@ export function PWAFloatingInstallPrompt({
             }
             transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             role="region"
-            aria-label="Instalar aplicativo Aurora Nível 10"
+            aria-label="Instalar aplicativo Ruptura"
             className={`pointer-events-none fixed inset-x-3 z-[65] mx-auto max-w-xl ${topOffsetClass}`}
           >
             <div
@@ -424,7 +424,7 @@ export function PWAFloatingInstallPrompt({
             <button
               type="button"
               onClick={() => void handleAction()}
-              aria-label={`Baixar aplicativo Aurora 10 para ${osLabel}`}
+              aria-label={`Baixar aplicativo Ruptura para ${osLabel}`}
               title={`Baixar app para ${osLabel}`}
               className="surface-elevated border-accent-glow inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold text-accent shadow-xl backdrop-blur-xl transition hover:scale-[1.03] active:scale-[0.98]"
             >
@@ -459,7 +459,7 @@ export function PWAInstallStatusCard() {
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <div>
-        <p className="text-xs font-semibold">Aplicativo Aurora 10 ({osLabel})</p>
+        <p className="text-xs font-semibold">Aplicativo Ruptura ({osLabel})</p>
         <p className="text-[11px] opacity-75">
           {isInstalled
             ? 'Você já está utilizando pelo aplicativo instalado em modo nativo.'

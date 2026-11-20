@@ -21,10 +21,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Aurora Nível 10 — O Milagre da Manhã',
-          short_name: 'Aurora 10',
+          name: 'Ruptura — Ritual Matinal, Hábitos & Performance',
+          short_name: 'Ruptura',
           description:
-            'Guia diário dos 6 Salvadores de Vida, diário pessoal privado, metas Nível 10 e comunidade em tempo real.',
+            'Guia diário do Protocolo de Ativação (Mente e Corpo), diário pessoal privado, Metas de Ápice e comunidade em tempo real.',
           theme_color: '#0b101b',
           background_color: '#0b101b',
           display: 'standalone',

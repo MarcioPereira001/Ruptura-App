@@ -131,7 +131,7 @@ export function JournalCalendarView({
   const [privateDiaryText, setPrivateDiaryText] = useState('');
   const [dailySynopsis, setDailySynopsis] = useState('');
   const [pagesRead, setPagesRead] = useState(10);
-  const [bookTitle, setBookTitle] = useState('O Milagre da Manhã — Hal Elrod');
+  const [bookTitle, setBookTitle] = useState('Leitura de Alta Performance & Foco');
   const [sharedToFeed, setSharedToFeed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -153,7 +153,7 @@ export function JournalCalendarView({
       setPrivateDiaryText(existing.privateDiaryText || '');
       setDailySynopsis(existing.dailySynopsis);
       setPagesRead(existing.pagesRead);
-      setBookTitle(existing.bookTitle || 'O Milagre da Manhã — Hal Elrod');
+      setBookTitle(existing.bookTitle || 'Leitura de Alta Performance & Foco');
       setSharedToFeed(existing.sharedToFeed);
     } else {
       setDominantFeeling('Gratidão');
@@ -170,7 +170,7 @@ export function JournalCalendarView({
       setPrivateDiaryText('');
       setDailySynopsis('');
       setPagesRead(10);
-      setBookTitle('O Milagre da Manhã — Hal Elrod');
+      setBookTitle('Leitura de Alta Performance & Foco');
       setSharedToFeed(false);
     }
     setSavedMsg(null);
@@ -316,12 +316,12 @@ export function JournalCalendarView({
             </div>
           </div>
 
-          {/* SECTION 1: Perguntas Guiadas (O Milagre da Manhã) */}
+          {/* SECTION 1: Perguntas Guiadas (Ritual Matinal) */}
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-accent" />
               <h2 className="font-display text-base font-semibold sm:text-lg">
-                1. Perguntas Guiadas (O Milagre da Manhã)
+                1. Perguntas Guiadas (Ritual Matinal)
               </h2>
             </div>
 

@@ -106,17 +106,34 @@ test('computeLocalTimeAtOffset converts UTC timestamp into user local date and H
   assert.deepEqual(prevDay, { hhmm: '23:10', isoDate: '2026-11-14' });
 });
 
-test('verifyAdminCredentials and signAdminToken/verifyAdminToken enforce root admin security', async () => {
+test('verifyAdminCredentials and signAdminToken/verifyAdminToken enforce fail-closed root admin security', async () => {
   const { signAdminToken, verifyAdminCredentials, verifyAdminToken } = await import('./auth');
-  assert.equal(verifyAdminCredentials('auroran10miracle@gmail.com', 'AdMarcio27$$'), true);
-  assert.equal(verifyAdminCredentials('AURORAN10MIRACLE@GMAIL.COM ', 'AdMarcio27$$'), true);
-  assert.equal(verifyAdminCredentials('auroran10miracle@gmail.com', 'wrongpass'), false);
-  assert.equal(verifyAdminCredentials('other@gmail.com', 'AdMarcio27$$'), false);
+  const prevEmail = process.env.ADMIN_EMAIL;
+  const prevPass = process.env.ADMIN_PASSWORD;
 
-  const token = signAdminToken('auroran10miracle@gmail.com');
-  const verified = verifyAdminToken(token);
-  assert.ok(verified);
-  assert.equal(verified?.role, 'admin');
-  assert.equal(verified?.email, 'auroran10miracle@gmail.com');
-  assert.equal(verifyAdminToken('invalid.token'), null);
+  try {
+    // Fail-closed when env vars are unset
+    delete process.env.ADMIN_EMAIL;
+    delete process.env.ADMIN_PASSWORD;
+    assert.equal(verifyAdminCredentials('test-admin@example.test', 'TestSecret#999!'), false);
+
+    process.env.ADMIN_EMAIL = 'test-admin@example.test';
+    process.env.ADMIN_PASSWORD = 'TestSecret#999!';
+    assert.equal(verifyAdminCredentials('test-admin@example.test', 'TestSecret#999!'), true);
+    assert.equal(verifyAdminCredentials('TEST-ADMIN@EXAMPLE.TEST ', 'TestSecret#999!'), true);
+    assert.equal(verifyAdminCredentials('test-admin@example.test', 'wrongpass'), false);
+    assert.equal(verifyAdminCredentials('other@example.test', 'TestSecret#999!'), false);
+
+    const token = signAdminToken('test-admin@example.test');
+    const verified = verifyAdminToken(token);
+    assert.ok(verified);
+    assert.equal(verified?.role, 'admin');
+    assert.equal(verified?.email, 'test-admin@example.test');
+    assert.equal(verifyAdminToken('invalid.token'), null);
+  } finally {
+    if (prevEmail === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = prevEmail;
+    if (prevPass === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = prevPass;
+  }
 });

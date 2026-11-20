@@ -32,10 +32,10 @@ const COMMON_WEAK_PASSWORDS = new Set([
   'senha1234',
   'senhaforte',
   'minhasenha',
-  'aurora10',
-  'aurora123',
-  'auroran10',
-  'milagre10',
+  'ruptura10',
+  'ruptura123',
+  'ritual10',
+  'ritual123',
   'test1234',
 ]);
 

@@ -1,12 +1,14 @@
 import type {
   AchievementMedal,
   AvatarConfig,
+  CareProfile,
   DailyLog,
   FeedPost,
   GoalLevel10,
   MorningTask,
   SaverType,
   ShareableAchievement,
+  SmartAlarm,
   UserPreferences,
   UserProfile,
 } from '../types/miracle';
@@ -40,6 +42,92 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   aura: 'dawn',
 };
 
+export const DEFAULT_SMART_ALARMS: SmartAlarm[] = [
+  {
+    id: 'alarm-wake-default',
+    label: 'Hora de levantar!',
+    time: '07:00',
+    daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    enabled: true,
+    sound: 'despertar_suave',
+    angryPhrase: 'Hey, vamos levantar! Nada de soneca hoje — você merece um dia inteiro pela frente!',
+    category: 'wake',
+    antiSnoozeEnabled: true,
+  },
+  {
+    id: 'alarm-meds-default',
+    label: 'Cuidado & Remédio',
+    time: '08:00',
+    daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    enabled: false,
+    sound: 'pulso_matinal',
+    angryPhrase: 'Bora tomar o remédio agora! Cuidar de você não é opcional, é amor próprio!',
+    category: 'medication',
+    antiSnoozeEnabled: true,
+  },
+];
+
+export const DEFAULT_CARE_PROFILE: CareProfile = {
+  careSetupDone: false,
+  userNickname: '',
+  userBirthday: '',
+  city: '',
+  region: '',
+  country: 'Brasil',
+  lovedOnes: [],
+  wakeUpStartTime: '07:00',
+  wakeUpGoalTime: '05:30',
+  notificationSound: 'brisa_suave',
+  alarmSound: 'despertar_suave',
+  aiNudgesEnabled: true,
+  aiCheckInFrequency: 'equilibrado',
+  quietHoursStart: '23:00',
+  quietHoursEnd: '05:30',
+  alarms: DEFAULT_SMART_ALARMS,
+};
+
+export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CareProfile {
+  if (!raw) {
+    return {
+      ...DEFAULT_CARE_PROFILE,
+      lovedOnes: [],
+      alarms: DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
+    };
+  }
+  return {
+    careSetupDone: Boolean(raw.careSetupDone),
+    userNickname: typeof raw.userNickname === 'string' ? raw.userNickname.trim() : '',
+    userBirthday: typeof raw.userBirthday === 'string' ? raw.userBirthday.trim() : '',
+    city: typeof raw.city === 'string' ? raw.city.trim() : '',
+    region: typeof raw.region === 'string' ? raw.region.trim() : '',
+    country: typeof raw.country === 'string' && raw.country.trim() ? raw.country.trim() : 'Brasil',
+    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.slice(0, 20) : [],
+    wakeUpStartTime:
+      typeof raw.wakeUpStartTime === 'string' && /^\d{2}:\d{2}$/.test(raw.wakeUpStartTime)
+        ? raw.wakeUpStartTime
+        : '07:00',
+    wakeUpGoalTime:
+      typeof raw.wakeUpGoalTime === 'string' && /^\d{2}:\d{2}$/.test(raw.wakeUpGoalTime)
+        ? raw.wakeUpGoalTime
+        : '05:30',
+    notificationSound: raw.notificationSound || 'brisa_suave',
+    alarmSound: raw.alarmSound || 'despertar_suave',
+    aiNudgesEnabled: raw.aiNudgesEnabled !== false,
+    aiCheckInFrequency: raw.aiCheckInFrequency || 'equilibrado',
+    quietHoursStart: raw.quietHoursStart || '23:00',
+    quietHoursEnd: raw.quietHoursEnd || '05:30',
+    alarms:
+      Array.isArray(raw.alarms) && raw.alarms.length > 0
+        ? raw.alarms.slice(0, 15).map((a) => ({
+            ...a,
+            antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
+            daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6],
+          }))
+        : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
+    lastActiveAt: raw.lastActiveAt,
+  };
+}
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   theme: 'auroral-dark',
   accent: 'amber',
@@ -57,38 +145,39 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   reminderTime: '05:35',
   shareAchievements: true,
   avatarSetupDone: true,
+  careProfile: DEFAULT_CARE_PROFILE,
 };
 
 export const WAKE_UP_STEPS = [
   {
     step: 1,
-    title: 'Definir intenção antes de dormir',
-    detail: 'Seu primeiro pensamento ao acordar é o último antes de deitar. Crie expectativa positiva.',
-    nmaGain: '+1 NMA',
+    title: 'Programar intenção noturna antes de dormir',
+    detail: 'Defina um propósito claro ao deitar para despertar com direção imediata e expectativa ativa.',
+    nmaGain: '+1 IDA',
   },
   {
     step: 2,
-    title: 'Despertador longe da cama',
-    detail: 'Movimento gera energia. Levante-se fisicamente para desligar o alarme.',
-    nmaGain: '+1 NMA',
+    title: 'Alarme fora do alcance da cama',
+    detail: 'O deslocamento físico imediato interrompe a inércia postural e ativa o estado de alerta.',
+    nmaGain: '+1 IDA',
   },
   {
     step: 3,
-    title: 'Escovar os dentes e lavar o rosto',
-    detail: 'Estímulo sensorial imediato para sair do estado de inércia do sono.',
-    nmaGain: '+1 NMA',
+    title: 'Higiene bucal e estímulo térmico no rosto',
+    detail: 'Ativação sensorial rápida para reduzir a sonolência residual nos primeiros minutos.',
+    nmaGain: '+1 IDA',
   },
   {
     step: 4,
-    title: 'Beber um copo cheio de água',
-    detail: 'Reidrata o cérebro e o corpo após 6–8h sem ingestão líquida, combatendo a fadiga.',
-    nmaGain: '+1 NMA',
+    title: 'Hidratação celular imediata (copo de água)',
+    detail: 'Repõe líquidos após o jejum noturno, oxigenando o cérebro e restaurando a disposição.',
+    nmaGain: '+1 IDA',
   },
   {
     step: 5,
-    title: 'Vestir roupas de treino',
-    detail: 'Prepare-se para ativar a circulação e conquistar o seu banho matinal.',
-    nmaGain: '+1 NMA',
+    title: 'Vestir traje de movimento ou iniciar banho ativo',
+    detail: 'Sinaliza fisicamente para o sistema nervoso que o Ritual Matinal já começou.',
+    nmaGain: '+1 IDA',
   },
 ] as const;
 
@@ -96,40 +185,40 @@ export const MEDAL_CATALOG: Array<Omit<AchievementMedal, 'unlockedAt'>> = [
   {
     id: 'medal-first-dawn',
     code: 'FIRST_DAWN',
-    title: 'Primeiro Amanhecer',
-    description: 'Concluiu 100% dos Salvadores de Vida em um dia.',
+    title: 'Primeira Ruptura',
+    description: 'Concluiu 100% do Protocolo de Ativação (Mente e Corpo) em um dia.',
     tier: 'bronze',
     iconName: 'Sunrise',
   },
   {
     id: 'medal-no-snooze',
     code: 'NO_SNOOZE',
-    title: 'À Prova de Soneca',
-    description: 'Alcançou NMA Nível 6 completando os 5 passos ao despertar.',
+    title: 'Ignição Máxima',
+    description: 'Alcançou IDA Nível 6 completando os 5 passos do Protocolo de Ignição ao despertar.',
     tier: 'bronze',
     iconName: 'AlarmClockCheck',
   },
   {
     id: 'medal-phase-1',
     code: 'PHASE_1_10D',
-    title: 'Insuportável Superado',
-    description: 'Completou 10 dias consistentes vencendo a Fase 1 do Desafio de 30 Dias.',
+    title: 'Inércia Rompida',
+    description: 'Completou 10 dias consistentes vencendo a Fase 1 da Jornada de 30 Dias.',
     tier: 'prata',
     iconName: 'Flame',
   },
   {
     id: 'medal-phase-2',
     code: 'PHASE_2_20D',
-    title: 'Força no Desconforto',
-    description: 'Completou 20 dias de consistência vencendo a Fase 2.',
+    title: 'Tração Neural',
+    description: 'Completou 20 dias de consistência consolidando a Fase 2.',
     tier: 'ouro',
     iconName: 'ShieldCheck',
   },
   {
     id: 'medal-phase-3',
     code: 'UNSTOPPABLE_30D',
-    title: 'Irrefreável Nível 10',
-    description: 'Completou os 30 dias do Desafio de Transformação de Vida.',
+    title: 'Ápice Consolidado',
+    description: 'Completou os 30 dias da Jornada de Consolidação de Hábitos.',
     tier: 'platina',
     iconName: 'Crown',
   },
@@ -137,14 +226,14 @@ export const MEDAL_CATALOG: Array<Omit<AchievementMedal, 'unlockedAt'>> = [
     id: 'medal-reader-100',
     code: 'READER_100P',
     title: 'Mente Expansiva',
-    description: 'Acumulou 100+ páginas lidas durante as manhãs.',
+    description: 'Acumulou 100+ páginas lidas durante o Ritual Matinal.',
     tier: 'prata',
     iconName: 'BookOpen',
   },
   {
     id: 'medal-scribe-7',
     code: 'SCRIBE_7',
-    title: 'Gratidão 2.0',
+    title: 'Clareza & Registro',
     description: 'Registrou 7 ou mais entradas estruturadas no Diário Matinal.',
     tier: 'ouro',
     iconName: 'Feather',
@@ -153,7 +242,7 @@ export const MEDAL_CATALOG: Array<Omit<AchievementMedal, 'unlockedAt'>> = [
     id: 'medal-tribe-mentor',
     code: 'TRIBE_MENTOR',
     title: 'Pilar da Comunidade',
-    description: 'Compartilhou conquistas e participa ativamente de um grupo de responsabilização.',
+    description: 'Compartilhou conquistas e participa ativamente de um grupo de evolução.',
     tier: 'ouro',
     iconName: 'Users',
   },
@@ -164,12 +253,12 @@ const LEVEL_TITLES = [
   'Consistente',
   'Disciplinado',
   'Alinhado',
-  'Construtor F.I.E.E.',
+  'Equilíbrio Vital',
   'Catalisador',
-  'Irrefreável',
+  'Inabalável',
   'Alta Performance',
   'Arquiteto do Dia',
-  'Mestre Nível 10',
+  'Mestre do Ápice',
 ];
 
 export function computeLevelFromXp(xp: number): {
@@ -200,40 +289,40 @@ export function getChallengePhase(completedDays: number): {
   if (days <= 10) {
     return {
       phaseNumber: 1,
-      phaseName: 'Fase 1 · Insuportável (Dias 1–10)',
+      phaseName: 'Fase 1 · Ruptura de Inércia (Dias 1–10)',
       dayInCycle: Math.max(1, days),
       cycleProgressPct: Math.min(100, Math.round((days / 30) * 100)),
       guidance:
-        'Sua mente e corpo resistem à novidade. Lembre-se: essa fricção é temporária e forma sua nova identidade.',
+        'Os primeiros dias exigem esforço consciente para quebrar o padrão antigo. A repetição diária está criando novas conexões.',
     };
   }
   if (days <= 20) {
     return {
       phaseNumber: 2,
-      phaseName: 'Fase 2 · Desconfortável (Dias 11–20)',
+      phaseName: 'Fase 2 · Tração Neural (Dias 11–20)',
       dayInCycle: days,
       cycleProgressPct: Math.min(100, Math.round((days / 30) * 100)),
       guidance:
-        'A resistência diminui e você já percebe clareza mental. Não negocie com a soneca — mantenha a cadência.',
+        'O atrito inicial diminui e o foco matinal começa a fluir. Mantenha o ritmo do seu Protocolo de Ativação.',
     };
   }
   if (days < 30) {
     return {
       phaseNumber: 3,
-      phaseName: 'Fase 3 · Irrefreável (Dias 21–30)',
+      phaseName: 'Fase 3 · Identidade Consolidada (Dias 21–30)',
       dayInCycle: days,
       cycleProgressPct: Math.min(100, Math.round((days / 30) * 100)),
       guidance:
-        'O hábito já integra quem você é. Associe orgulho e prazer à sua manhã antes das 8h.',
+        'O Ritual Matinal já faz parte de quem você é. Conecte disciplina, energia e orgulho a cada manhã concluída.',
     };
   }
   return {
     phaseNumber: 4,
-    phaseName: 'Mestre Nível 10 (30+ Dias)',
+    phaseName: 'Mestre do Ápice (30+ Dias)',
     dayInCycle: days,
     cycleProgressPct: 100,
     guidance:
-      'Você superou a estatística dos 95% e transformou os Salvadores de Vida em estilo de vida.',
+      'Você consolidou o ciclo de 30 dias e transformou o Protocolo de Ativação (Mente e Corpo) em estilo de vida.',
   };
 }
 
@@ -257,19 +346,19 @@ export function evaluateContextualReminder(params: {
 
   if (params.totalCount > 0 && params.completedCount >= params.totalCount) {
     return {
-      headline: `Manhã Nível 10 concluída, ${firstName}.`,
-      body: `Você completou ${params.completedCount} de ${params.totalCount} práticas e sustenta ${params.streak} dia(s) de ofensiva. Seu mundo interior acabou de elevar o seu dia inteiro.`,
+      headline: `Ritual Matinal concluído, ${firstName}.`,
+      body: `Você completou ${params.completedCount} de ${params.totalCount} práticas e sustenta ${params.streak} dia(s) de ofensiva. Sua preparação matinal já elevou sua performance de hoje.`,
       tone: 'victory',
     };
   }
 
   if (params.completedCount === 0) {
     return {
-      headline: `Comece pela primeira vitória, ${firstName}.`,
+      headline: `Comece pela primeira conquista, ${firstName}.`,
       body:
         params.nmaScore < 4
-          ? 'Eleve seu NMA com os 5 passos à prova de soneca (água e movimento primeiro) e inicie pelo Silêncio intencional.'
-          : `Seu NMA já está em ${params.nmaScore}/6. Dê o primeiro passo em "${params.nextPendingTitle ?? 'Silêncio'}" — mesmo a versão de 6 minutos transforma o dia.`,
+          ? 'Eleve seu IDA com os 5 passos de Ignição Matinal (água e movimento primeiro) e inicie pelo Silêncio intencional.'
+          : `Seu IDA já está em ${params.nmaScore}/6. Dê o primeiro passo em "${params.nextPendingTitle ?? 'Silêncio'}" — mesmo o Modo Express de 6 minutos transforma o dia.`,
       tone: 'calm',
     };
   }
@@ -277,8 +366,8 @@ export function evaluateContextualReminder(params: {
   const remaining = Math.max(0, params.totalCount - params.completedCount);
   const pct = Math.round(ratio * 100);
   return {
-    headline: `${pct}% da rotina concluída · Faltam ${remaining} etapa(s).`,
-    body: `Excelente tração! Próxima prática recomendada: "${params.nextPendingTitle ?? 'Continuar Salvadores'}". Quem você está se tornando vale mais do que a velocidade.`,
+    headline: `${pct}% do ritual concluído · Faltam ${remaining} etapa(s).`,
+    body: `Excelente tração! Próxima prática recomendada: "${params.nextPendingTitle ?? 'Continuar Protocolo'}". Consistência diária supera velocidade.`,
     tone: 'momentum',
   };
 }
@@ -471,18 +560,18 @@ export function buildShareableAchievements(params: {
     });
   }
 
-  // 3. Tarefas: Dias com os Salvadores de Vida 100% concluídos neste mês (até 5 mais recentes)
+  // 3. Tarefas: Dias com o Protocolo de Ativação 100% concluído neste mês (até 5 mais recentes)
   for (const log of completedMonthLogs.slice(0, 5)) {
     const dm = formatDayMonth(log.date);
     const key = `routine:${log.date}`;
-    const title = `Concluiu os Salvadores de Vida (${dm})`;
+    const title = `Concluiu o Protocolo de Ativação (${dm})`;
     items.push({
       key,
       source: 'tasks',
       postType: 'routine_completed',
       title,
-      message: `Rotina matinal 100% realizada com ${log.minutesFocused} min de foco e NMA ${log.nmaScore}/6.`,
-      badgeLabel: `Rotina 100% · ${dm}`,
+      message: `Ritual Matinal 100% realizado com ${log.minutesFocused} min de foco e IDA ${log.nmaScore}/6.`,
+      badgeLabel: `Ritual 100% · ${dm}`,
       achievedDate: log.date,
       monthKey: currentMonth,
       alreadyShared: isShared(key, title),
@@ -520,20 +609,20 @@ export function buildShareableAchievements(params: {
     });
   }
 
-  // 5. Tarefas/Metas: Metas Nível 10 alcançadas dentro do mês atual
+  // 5. Tarefas/Metas: Metas de Ápice alcançadas dentro do mês atual
   for (const goal of params.goals) {
     if (goal.status !== 'achieved') continue;
     const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
     if (goalMonth !== currentMonth) continue;
     const key = `goal:${goal.id}:${currentMonth}`;
-    const title = `Atingiu a Meta Nível 10: ${goal.title}`;
+    const title = `Atingiu a Meta de Ápice: ${goal.title}`;
     items.push({
       key,
       source: 'tasks',
       postType: 'goal_achieved',
       title,
       message: `Meta de ${goal.lifeArea} concluída em 100%${goal.committedAction ? ` (${goal.committedAction})` : ''}.`,
-      badgeLabel: 'Meta Nível 10',
+      badgeLabel: 'Meta de Ápice',
       achievedDate: goal.targetDate || refDate,
       monthKey: currentMonth,
       alreadyShared: isShared(key, title),
@@ -655,7 +744,7 @@ export function buildHorizonTimelineSeries(params: {
         : `${weekday ? `${weekday}, ` : ''}${item.label} · ${statusLabel}`,
       subtitle: isFuture
         ? `Etapa futura do ${params.horizon === 'week' ? 'ciclo semanal' : 'mês atual'}`
-        : `${item.completedCount}/${item.totalCount} práticas · NMA ${nmaScore}/6 · ${minutesFocused} min${
+        : `${item.completedCount}/${item.totalCount} práticas · IDA ${nmaScore}/6 · ${minutesFocused} min${
             hasJournal ? ' · Diário registrado' : ''
           }`,
       completedCount: item.completedCount,
@@ -715,8 +804,8 @@ export function buildMilestoneMotivationalAlert(params: {
 
   if (params.goalJustAchievedTitle) {
     return {
-      title: `Meta Nível 10 Alcançada, ${firstName}!`,
-      body: `Você levou "${params.goalJustAchievedTitle}" a 100%. Que tal registrar esse marco no seu Diário ou compartilhar sua vitória?`,
+      title: `Meta de Ápice Alcançada, ${firstName}!`,
+      body: `Você levou "${params.goalJustAchievedTitle}" a 100%. Que tal registrar esse marco no seu Diário ou compartilhar sua conquista?`,
     };
   }
 
@@ -726,8 +815,8 @@ export function buildMilestoneMotivationalAlert(params: {
 
   if (params.nextCompletedCount >= params.totalTasks && params.prevCompletedCount < params.totalTasks) {
     return {
-      title: `Manhã Nível 10 completa, ${firstName}!`,
-      body: `Todos os ${params.totalTasks} Salvadores de Vida concluídos (${params.streak}d de ofensiva). Seu dia já começou em vitória.`,
+      title: `Ritual Matinal completo, ${firstName}!`,
+      body: `Todas as ${params.totalTasks} práticas do Protocolo de Ativação concluídas (${params.streak}d de ofensiva). Seu dia já começou no topo.`,
     };
   }
 
@@ -735,8 +824,8 @@ export function buildMilestoneMotivationalAlert(params: {
   const nextPct = Math.floor((params.nextCompletedCount / params.totalTasks) * 100);
   if (prevPct < 50 && nextPct >= 50) {
     return {
-      title: `Metade da escalada matinal vencida (${nextPct}%)!`,
-      body: `Excelente cadência, ${firstName}. Faltam apenas ${params.totalTasks - params.nextCompletedCount} prática(s) para fechar sua manhã.`,
+      title: `Metade do Protocolo de Ativação concluído (${nextPct}%)!`,
+      body: `Excelente cadência, ${firstName}. Faltam apenas ${params.totalTasks - params.nextCompletedCount} prática(s) para fechar seu Ritual Matinal.`,
     };
   }
 

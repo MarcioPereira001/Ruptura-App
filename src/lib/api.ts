@@ -22,8 +22,8 @@ import type {
   ValidatedReleaseInfo,
 } from '../types/miracle';
 
-const TOKEN_STORAGE_KEY = 'an10_session_token';
-const ADMIN_TOKEN_STORAGE_KEY = 'an10_admin_session_token';
+const TOKEN_STORAGE_KEY = 'ruptura_session_token';
+const ADMIN_TOKEN_STORAGE_KEY = 'ruptura_admin_session_token';
 
 export function getStoredToken(): string | null {
   try {

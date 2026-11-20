@@ -52,7 +52,7 @@ test('computeLevelFromXp calculates level, title and progress accurately', () =>
   assert.equal(lvl2.progressPct, 50);
 });
 
-test('getChallengePhase maps Hal Elrod 30-day phases accurately', () => {
+test('getChallengePhase maps 30-day behavioral consolidation phases accurately', () => {
   assert.equal(getChallengePhase(1).phaseNumber, 1);
   assert.equal(getChallengePhase(10).phaseNumber, 1);
   assert.equal(getChallengePhase(11).phaseNumber, 2);
@@ -197,8 +197,8 @@ test('buildShareableAchievements filters strictly to current month and marks alr
     {
       id: 'm1',
       code: 'FIRST_DAWN',
-      title: 'Primeiro Amanhecer',
-      description: 'Concluiu 100% dos Salvadores em um dia.',
+      title: 'Primeira Ruptura',
+      description: 'Concluiu 100% do Protocolo de Ativação em um dia.',
       tier: 'bronze',
       iconName: 'Sunrise',
       unlockedAt: '2026-11-10T06:30:00.000Z',
@@ -206,8 +206,8 @@ test('buildShareableAchievements filters strictly to current month and marks alr
     {
       id: 'm2',
       code: 'NO_SNOOZE',
-      title: 'À Prova de Soneca',
-      description: 'NMA Nível 6',
+      title: 'Ignição Máxima',
+      description: 'IDA Nível 6',
       tier: 'bronze',
       iconName: 'AlarmClockCheck',
       unlockedAt: '2026-10-28T06:30:00.000Z', // previous month — must be excluded!
@@ -296,7 +296,7 @@ test('buildShareableAchievements filters strictly to current month and marks alr
       authorLevel: 3,
       authorStreak: 4,
       postType: 'medal_unlocked',
-      title: 'Conquistou a medalha Primeiro Amanhecer',
+      title: 'Conquistou a medalha Primeira Ruptura',
       message: 'Desc',
       badgeLabel: 'Medalha · BRONZE',
       likesCount: 0,
@@ -483,7 +483,7 @@ test('buildMilestoneMotivationalAlert produces contextual alerts for 50%, 100%, 
     totalTasks: 6,
     streak: 5,
   });
-  assert.ok(full && full.title.includes('Manhã Nível 10 completa'));
+  assert.ok(full && full.title.includes('Ritual Matinal completo'));
 
   const goal = buildMilestoneMotivationalAlert({
     userName: 'Marina Silva',

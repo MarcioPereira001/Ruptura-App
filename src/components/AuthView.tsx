@@ -90,7 +90,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
     try {
       const res = await apiFetch<{ token: string; workspace: WorkspacePayload }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ identifier: 'alex@auroranivel10.app', password: 'aurora123' }),
+        body: JSON.stringify({ identifier: 'alex@ruptura.app', password: 'ruptura123' }),
       });
       setStoredToken(res.token);
       onAuthenticated(res.workspace);
@@ -111,14 +111,14 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
         <section className="space-y-4 lg:col-span-6 lg:col-start-1 lg:row-start-1 lg:space-y-5 lg:self-end">
           <div className="space-y-1.5 text-center lg:space-y-2.5 lg:text-left">
             <p className="font-mono-tabular text-[11px] font-medium tracking-[0.16em] text-accent uppercase sm:text-xs">
-              Aurora Nível 10 · O Milagre da Manhã
+              Ruptura · Ritual Matinal, Hábitos &amp; Performance
             </p>
             <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-4xl lg:text-5xl">
-              Conquiste sua manhã antes que o mundo acorde.
+              Domine a primeira hora do seu dia com método e consistência.
             </h1>
             <p className="mx-auto hidden max-w-xl text-sm leading-relaxed opacity-80 lg:mx-0 lg:block lg:text-base">
-              Um guia diário e diário estruturado baseado nos 6 Salvadores de Vida de Hal Elrod.
-              Transforme os próximos 30 dias com consistência mensurável, metas Nível 10 e comunidade em tempo real.
+              Um sistema interativo de Ritual Matinal baseado no Protocolo de Ativação (Mente e Corpo).
+              Transforme os próximos 30 dias com consistência mensurável, Metas de Ápice e comunidade em tempo real.
             </p>
           </div>
 
@@ -170,20 +170,20 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   />
                 </div>
                 <span className="mt-1 font-mono-tabular text-[11px] font-semibold text-accent">
-                  Comunidade Nível 10 em Vitória
+                  Comunidade Ruptura em Alta Performance
                 </span>
               </div>
               <div className="hidden space-y-2.5 lg:block lg:space-y-3">
                 <div className="flex items-start gap-2.5">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
                   <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
-                    <strong>6 Salvadores de Vida (S.A.V.E.R.S.)</strong> com modo completo ou expresso de 6 minutos.
+                    <strong>Protocolo de Ativação (Mente e Corpo)</strong> com modo completo ou expresso de 6 minutos.
                   </p>
                 </div>
                 <div className="flex items-start gap-2.5">
                   <Flame className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
                   <p className="text-xs leading-relaxed opacity-90 sm:text-sm">
-                    <strong>Desafio de 30 Dias</strong>, estratégia anti-soneca (NMA 1–6) e diário de Gratidão 2.0.
+                    <strong>Jornada de 30 Dias</strong>, Protocolo de Ignição Matinal (IDA 1–6) e diário estruturado.
                   </p>
                 </div>
                 <div className="flex items-start gap-2.5">
@@ -279,7 +279,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                         required
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder="ex.: mariana.nivel10"
+                        placeholder="ex.: mariana.ruptura"
                         className="min-h-[44px] w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none transition focus:border-[var(--accent)]"
                         style={{ borderColor: 'var(--border-strong)' }}
                       />
@@ -312,7 +312,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="alex@auroranivel10.app ou alex.despertar"
+                    placeholder="alex@ruptura.app ou alex.despertar"
                     className="min-h-[44px] w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none transition focus:border-[var(--accent)]"
                     style={{ borderColor: 'var(--border-strong)' }}
                   />
@@ -514,7 +514,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 {loading
                   ? 'Sincronizando...'
                   : mode === 'login'
-                    ? 'Entrar no Milagre da Manhã'
+                    ? 'Entrar no Ritual Matinal'
                     : 'Criar Conta e Acessar Agora'}
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -528,7 +528,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 className="min-h-[42px] w-full rounded-xl border px-4 py-2.5 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-60"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
-                Explorar Conta Demonstração (Alexandro · alex@auroranivel10.app)
+                Explorar Conta Demonstração (Alexandro · alex.despertar)
               </button>
             </div>
           </div>

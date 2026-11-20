@@ -309,9 +309,9 @@ export function TasksGoalsManager({
       {/* Sub-navigation bar */}
       <div className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-4 sm:p-5">
         <div>
-          <h1 className="font-display text-xl font-semibold sm:text-2xl">Rotina, Metas Nível 10 & Afirmações</h1>
+          <h1 className="font-display text-xl font-semibold sm:text-2xl">Ritual Matinal, Metas de Ápice &amp; Afirmações</h1>
           <p className="mt-1 text-xs opacity-75 sm:text-sm">
-            Personalize os 6 Salvadores de Vida, vincule hábitos personalizados às suas metas e estruture afirmações em 5 passos.
+            Personalize seu Protocolo de Ativação (Mente e Corpo), vincule hábitos às suas metas e estruture afirmações em 5 passos.
           </p>
         </div>
 
@@ -399,7 +399,7 @@ export function TasksGoalsManager({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="task-saver" className="mb-1 block text-xs font-medium opacity-80">
-                  Salvador de Vida (S.A.V.E.R.S.)
+                  Pilar do Protocolo de Ativação
                 </label>
                 <select
                   id="task-saver"
@@ -417,7 +417,7 @@ export function TasksGoalsManager({
               </div>
               <div>
                 <label htmlFor="task-fiee" className="mb-1 block text-xs font-medium opacity-80">
-                  Dimensão F.I.E.E.
+                  Eixo Vital (Mente &amp; Corpo)
                 </label>
                 <select
                   id="task-fiee"
@@ -456,7 +456,7 @@ export function TasksGoalsManager({
               </div>
               <div>
                 <label htmlFor="task-goal" className="mb-1 block text-xs font-medium opacity-80">
-                  Vincular à Meta Nível 10
+                  Vincular à Meta de Ápice
                 </label>
                 <select
                   id="task-goal"
@@ -647,7 +647,7 @@ export function TasksGoalsManager({
                         <p className="mt-1.5 text-[11px] opacity-65">
                           Meta: {task.targetMetricValue} {task.targetMetricLabel} · Área:{' '}
                           {LIFE_AREA_LABELS[task.lifeArea]}
-                          {task.isDefaultBookTask ? ' · Padrão do livro' : ' · Personalizada'}
+                          {task.isDefaultBookTask ? ' · Protocolo base' : ' · Personalizada'}
                         </p>
                       </div>
 
@@ -720,7 +720,7 @@ export function TasksGoalsManager({
           <form onSubmit={handleGoalSubmit} className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-5">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold">
-                {editingGoalId ? 'Editar Meta Nível 10' : 'Nova Meta Nível 10'}
+                {editingGoalId ? 'Editar Meta de Ápice' : 'Nova Meta de Ápice'}
               </h2>
               {editingGoalId && (
                 <button type="button" onClick={resetGoalForm} className="text-xs font-semibold text-accent">
@@ -731,7 +731,7 @@ export function TasksGoalsManager({
 
             <div>
               <label htmlFor="goal-title" className="mb-1 block text-xs font-medium opacity-80">
-                Objetivo claro (Nível 10)
+                Objetivo claro (Escala 10)
               </label>
               <input
                 id="goal-title"
@@ -790,7 +790,7 @@ export function TasksGoalsManager({
                 rows={2}
                 value={goalWhy}
                 onChange={(e) => setGoalWhy(e.target.value)}
-                placeholder="O que muda na sua vida e na de quem você ama ao atingir Nível 10..."
+                placeholder="O que muda na sua vida e na de quem você ama ao atingir seu Ápice..."
                 className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
                 style={{ borderColor: 'var(--border-strong)' }}
               />
@@ -877,12 +877,12 @@ export function TasksGoalsManager({
               className="accent-glow-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
             >
               <Target className="h-4 w-4" />
-              {savingGoal ? 'Salvando...' : editingGoalId ? 'Atualizar Meta Nível 10' : 'Criar Meta Nível 10'}
+              {savingGoal ? 'Salvando...' : editingGoalId ? 'Atualizar Meta de Ápice' : 'Criar Meta de Ápice'}
             </button>
           </form>
 
           <div className="surface-card space-y-4 rounded-3xl p-4 sm:p-6 lg:col-span-7">
-            <h2 className="font-display text-lg font-semibold">Suas Metas Nível 10</h2>
+            <h2 className="font-display text-lg font-semibold">Suas Metas de Ápice</h2>
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             {goals.map((g) => {
               const shareGoal = shareableAchievements.find((a) => a.goalId === g.id);
@@ -980,7 +980,7 @@ export function TasksGoalsManager({
           <form onSubmit={handleAffirmationSubmit} className="surface-card space-y-4 rounded-3xl p-6 lg:col-span-5">
             <h2 className="font-display text-lg font-semibold">Construtor de Afirmação (5 Passos)</h2>
             <p className="text-xs opacity-75">
-              Baseado no Capítulo 6: afirmações verdadeiras e acionáveis reprogramam seu subconsciente sem autoengano.
+              Afirmações orientadas à ação e identidade alinham seu foco mental aos seus compromissos reais.
             </p>
 
             <div>
@@ -1057,7 +1057,7 @@ export function TasksGoalsManager({
                 type="text"
                 value={whatICommitToDo}
                 onChange={(e) => setWhatICommitToDo(e.target.value)}
-                placeholder="Ex.: Acordar às 05:30 e concluir os 6 Salvadores antes de olhar o celular."
+                placeholder="Ex.: Acordar às 05:30 e concluir o Protocolo de Ativação antes de olhar o celular."
                 className="w-full rounded-xl border bg-transparent px-3.5 py-2 text-sm outline-none"
                 style={{ borderColor: 'var(--border-strong)' }}
               />

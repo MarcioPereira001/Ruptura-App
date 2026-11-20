@@ -17,7 +17,7 @@ export const THEME_PRESETS: Array<{
 }> = [
   {
     id: 'auroral-dark',
-    name: 'Aurora Noturna',
+    name: 'Noite Profunda',
     subtitle: 'Escuro profundo com brilho solar suave',
     isDark: true,
     swatchBg: '#0b0e16',
@@ -64,12 +64,12 @@ export const SAVER_LABELS: Record<SaverType, { title: string; letter: string; hi
   SILENCE: {
     title: 'Silêncio',
     letter: 'S',
-    hint: 'Meditação, respiração 3-3-3s, oração ou gratidão fora da cama.',
+    hint: 'Meditação, respiração 3-3-3s, presença ou gratidão fora da cama.',
   },
   AFFIRMATIONS: {
     title: 'Afirmações',
     letter: 'A',
-    hint: 'Identidade Nível 10 e compromisso lidos em voz alta com convicção.',
+    hint: 'Declaração de identidade e compromisso lidos em voz alta com convicção.',
   },
   VISUALIZATION: {
     title: 'Visualização',
@@ -83,26 +83,26 @@ export const SAVER_LABELS: Record<SaverType, { title: string; letter: string; hi
   },
   READING: {
     title: 'Leitura',
-    letter: 'R',
+    letter: 'L',
     hint: 'Mínimo de 10 páginas diárias para expandir clareza e repertório.',
   },
   SCRIBING: {
     title: 'Escrever',
-    letter: 'E',
-    hint: 'Diário estruturado: gratidão, vitórias, melhorias e compromissos.',
+    letter: 'R',
+    hint: 'Registro no diário: gratidão, vitórias, melhorias e compromissos.',
   },
   CUSTOM: {
     title: 'Personalizada',
     letter: '+',
-    hint: 'Hábito estratégico complementar à sua rotina matinal.',
+    hint: 'Hábito estratégico complementar ao seu Ritual Matinal.',
   },
 };
 
 export const FIEE_LABELS: Record<FieeDimension, string> = {
-  FISICA: 'Física',
-  INTELECTUAL: 'Intelectual',
-  EMOCIONAL: 'Emocional',
-  ESPIRITUAL: 'Espiritual',
+  FISICA: 'Corpo (Física)',
+  INTELECTUAL: 'Mente (Intelectual)',
+  EMOCIONAL: 'Emoção (Emocional)',
+  ESPIRITUAL: 'Essência (Espiritual)',
 };
 
 export const LIFE_AREA_LABELS: Record<LifeArea, string> = {
@@ -121,12 +121,12 @@ export const WIDGET_CATALOG: Array<{
 }> = [
   {
     id: 'savers_progress',
-    label: 'Progresso dos Salvadores',
-    description: 'Anel de conclusão diária, modo 6 minutos e checklist interativo.',
+    label: 'Progresso do Protocolo de Ativação',
+    description: 'Anel de conclusão diária, Modo Express (6 min) e checklist interativo.',
   },
   {
     id: 'nma_wake',
-    label: 'Despertar Anti-Soneca (NMA)',
+    label: 'Ignição Matinal (IDA 1–6)',
     description: 'Medidor 1 a 6 e os 5 passos imediatos ao tocar do alarme.',
   },
   {
@@ -136,8 +136,8 @@ export const WIDGET_CATALOG: Array<{
   },
   {
     id: 'challenge_30d',
-    label: 'Desafio de 30 Dias (3 Fases)',
-    description: 'Acompanhe sua travessia: Insuportável, Desconfortável e Irrefreável.',
+    label: 'Jornada de 30 Dias (3 Fases)',
+    description: 'Acompanhe sua evolução: Ruptura de Inércia, Tração Neural e Identidade Consolidada.',
   },
   {
     id: 'weekly_consistency',
@@ -146,8 +146,8 @@ export const WIDGET_CATALOG: Array<{
   },
   {
     id: 'reading_pace',
-    label: 'Ritmo de Leitura & Diário',
-    description: 'Projeção anual (10 pág/dia = 3.650/ano) e metas Nível 10 ativas.',
+    label: 'Ritmo de Leitura & Metas de Ápice',
+    description: 'Projeção anual (10 pág/dia = 3.650/ano) e Metas de Ápice ativas.',
   },
 ];
 

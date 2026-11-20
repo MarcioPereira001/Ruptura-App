@@ -250,7 +250,7 @@ export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
   { id: 'beanie', label: 'Gorro Quentinho', genderHint: 'unisex' },
   { id: 'bow', label: 'Laço Grande', genderHint: 'female' },
   { id: 'flower', label: 'Flor Delicada', genderHint: 'female' },
-  { id: 'crown', label: 'Coroa Nível 10', genderHint: 'unisex' },
+  { id: 'crown', label: 'Coroa de Ápice', genderHint: 'unisex' },
   { id: 'cat_ears', label: 'Tiara Gatinho', genderHint: 'female' },
   { id: 'earrings', label: 'Brincos Brilho', genderHint: 'female' },
   { id: 'scarf', label: 'Cachecol Fofo', genderHint: 'unisex' },
@@ -272,9 +272,9 @@ export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[]
 
 export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
   { id: 'none', label: 'Sem Aura' },
-  { id: 'dawn', label: 'Aurora Azul' },
+  { id: 'dawn', label: 'Alvorada Azul' },
   { id: 'vital', label: 'Vitalidade Verde' },
-  { id: 'master', label: 'Ouro Nível 10' },
+  { id: 'master', label: 'Ouro Supremo' },
   { id: 'sakura', label: 'Pétalas Sakura' },
   { id: 'cosmos', label: 'Cosmos Violeta' },
 ];
