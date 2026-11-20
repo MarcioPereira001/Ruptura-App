@@ -14,6 +14,7 @@ import {
   ListChecks,
   Play,
   Share2,
+  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Sunrise,
@@ -160,6 +161,7 @@ export function MorningGameArena({
   const [filterOpen, setFilterOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
+  const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -377,7 +379,8 @@ export function MorningGameArena({
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (filterOpen) setFilterOpen(false);
+        if (stageConfirmOpen) setStageConfirmOpen(false);
+        else if (filterOpen) setFilterOpen(false);
         else if (activePanel) setActivePanel(null);
       }
     }
@@ -392,7 +395,7 @@ export function MorningGameArena({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onDocPointerDown);
     };
-  }, [activePanel, filterOpen]);
+  }, [activePanel, filterOpen, stageConfirmOpen]);
 
   // Mouse drag-to-pan without visible scrollbars (touch uses native kinetic swipe)
   useEffect(() => {
@@ -903,6 +906,31 @@ export function MorningGameArena({
     onOpenJournal(selectedNode?.date ?? today);
   }
 
+  function handleConcluirButtonClick() {
+    // Se for uma etapa pendente de conclusão, exige confirmação explícita ("Sim" conclui, "Não" pula sem concluir)
+    if (primaryActionState.requiresConfirmation) {
+      setStageConfirmOpen(true);
+      return;
+    }
+    void handlePrimaryStageAction();
+  }
+
+  function handleSkipSelectedStage() {
+    setStageConfirmOpen(false);
+    if (nodes.length <= 1) return;
+    // Avança para a próxima etapa da trilha sem marcar a atual como concluída
+    let nextIdx = selectedIndex + 1;
+    if (nextIdx >= nodes.length) {
+      const anotherPending = nodes.findIndex((n, idx) => idx !== selectedIndex && !n.completed);
+      nextIdx = anotherPending >= 0 ? anotherPending : Math.max(0, nodes.length - 1);
+    }
+    setSelectedIndex(nextIdx);
+    const nextPt = points[nextIdx];
+    if (nextPt) {
+      followScrollToX(nextPt.x);
+    }
+  }
+
   const primaryActionState = useMemo(() => {
     if (horizon === 'day') {
       if (selectedNode?.kind === 'task' && selectedNode.task) {
@@ -911,6 +939,7 @@ export function MorningGameArena({
           isDone: selectedNode.completed,
           busy: busyKey === selectedNode.task.id,
           icon: 'check' as const,
+          requiresConfirmation: !selectedNode.completed,
         };
       }
       if (selectedNode?.kind === 'wake') {
@@ -923,6 +952,7 @@ export function MorningGameArena({
             isDone: false,
             busy: busyKey === `wake-${nextStep.step}`,
             icon: 'check' as const,
+            requiresConfirmation: true,
           };
         }
         if (nextPendingTask) {
@@ -931,6 +961,7 @@ export function MorningGameArena({
             isDone: false,
             busy: busyKey === nextPendingTask.id,
             icon: 'check' as const,
+            requiresConfirmation: true,
           };
         }
         return {
@@ -938,6 +969,7 @@ export function MorningGameArena({
           isDone: true,
           busy: false,
           icon: 'check' as const,
+          requiresConfirmation: false,
         };
       }
       if (!allTasksDone && nextPendingTask) {
@@ -946,6 +978,7 @@ export function MorningGameArena({
           isDone: false,
           busy: busyKey === nextPendingTask.id,
           icon: 'check' as const,
+          requiresConfirmation: true,
         };
       }
       return {
@@ -953,6 +986,7 @@ export function MorningGameArena({
         isDone: false,
         busy: false,
         icon: 'journal' as const,
+        requiresConfirmation: false,
       };
     }
 
@@ -962,6 +996,7 @@ export function MorningGameArena({
         isDone: false,
         busy: false,
         icon: 'check' as const,
+        requiresConfirmation: false,
       };
     }
 
@@ -971,6 +1006,7 @@ export function MorningGameArena({
         isDone: false,
         busy: busyKey === nextPendingTask.id,
         icon: 'check' as const,
+        requiresConfirmation: true,
       };
     }
 
@@ -982,6 +1018,7 @@ export function MorningGameArena({
       isDone: false,
       busy: false,
       icon: 'journal' as const,
+      requiresConfirmation: false,
     };
   }, [
     allTasksDone,
@@ -1706,7 +1743,7 @@ export function MorningGameArena({
           </div>
         </div>
 
-        {/* Centered Stage Context + Primary (Concluir Etapa) & Smaller (Iniciar Guia Matinal) Buttons */}
+        {/* Centered Stage Context + Primary (Iniciar Guia Matinal) & Secondary (Concluir Etapa) Buttons */}
         <div className="mt-2 flex flex-col items-center gap-3 text-center">
           {selectedNode && (
             <div className="max-w-xl space-y-0.5 px-2">
@@ -1730,33 +1767,37 @@ export function MorningGameArena({
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              disabled={primaryActionState.busy}
-              onClick={() => void handlePrimaryStageAction()}
-              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.98] ${
-                primaryActionState.isDone
-                  ? 'border border-accent-glow bg-accent-soft text-accent'
-                  : 'accent-glow-btn'
-              }`}
+              onClick={onStartRunner}
+              className="accent-glow-btn flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
             >
-              {primaryActionState.icon === 'journal' ? (
-                <Feather className="h-4 w-4" />
-              ) : (
-                <Check className="h-4 w-4 stroke-[2.5]" />
-              )}
-              {primaryActionState.label}
+              <Play className="h-4 w-4 fill-current" />
+              Iniciar Guia Matinal
             </button>
 
             <button
               type="button"
-              onClick={onStartRunner}
-              className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap backdrop-blur-md transition hover:border-[var(--accent)] hover:bg-white/5"
-              style={{
-                borderColor: 'var(--border-strong)',
-                backgroundColor: 'var(--bg-surface)',
-              }}
+              disabled={primaryActionState.busy}
+              onClick={handleConcluirButtonClick}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap backdrop-blur-md transition-transform active:scale-[0.98] sm:text-sm ${
+                primaryActionState.isDone
+                  ? 'border-accent-glow bg-accent-soft text-accent'
+                  : 'hover:border-[var(--accent)] hover:bg-white/5'
+              }`}
+              style={
+                !primaryActionState.isDone
+                  ? {
+                      borderColor: 'var(--border-strong)',
+                      backgroundColor: 'var(--bg-surface)',
+                    }
+                  : undefined
+              }
             >
-              <Play className="h-3.5 w-3.5 text-accent" />
-              Iniciar Guia Matinal
+              {primaryActionState.icon === 'journal' ? (
+                <Feather className="h-4 w-4 text-accent" />
+              ) : (
+                <Check className="h-4 w-4 stroke-[2.5] text-accent" />
+              )}
+              {primaryActionState.label}
             </button>
 
             {nodeShareable && user.preferences.shareAchievements && (
@@ -2368,6 +2409,96 @@ export function MorningGameArena({
                   </div>
                 </div>
               )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal de Confirmação de Etapa: "Você realizou a etapa?" */}
+      <AnimatePresence>
+        {stageConfirmOpen && (
+          <motion.div
+            key="stage-confirm-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setStageConfirmOpen(false)}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmação de conclusão da etapa"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="surface-elevated mobile-sheet-pad w-full max-w-md rounded-t-3xl p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-glow bg-accent-soft px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-accent uppercase">
+                    <Check className="h-3 w-3" />
+                    Check-in de Integridade
+                  </span>
+                  <h3 className="font-display mt-2 text-lg font-semibold sm:text-xl">
+                    Você realizou a etapa?
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStageConfirmOpen(false)}
+                  aria-label="Cancelar"
+                  className="rounded-xl border p-2 opacity-75 transition hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {selectedNode && (
+                <div
+                  className="mt-3 rounded-2xl border p-3.5"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  <p className="text-xs font-semibold text-accent">{selectedNode.title}</p>
+                  <p className="mt-0.5 text-xs opacity-75">{selectedNode.subtitle}</p>
+                </div>
+              )}
+
+              <p className="mt-3 text-xs leading-relaxed opacity-80">
+                Se você respondeu <strong>Sim</strong>, a etapa será marcada como concluída e somará XP.
+                Se escolher <strong>Não</strong>, pularemos para a próxima etapa deixando esta pendente.
+              </p>
+
+              <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={primaryActionState.busy}
+                  onClick={() => {
+                    setStageConfirmOpen(false);
+                    void handlePrimaryStageAction();
+                  }}
+                  className="accent-glow-btn flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-[0.98]"
+                >
+                  <Check className="h-4 w-4 stroke-[2.5]" />
+                  Sim, realizei
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSkipSelectedStage}
+                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:bg-white/5 active:scale-[0.98]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <SkipForward className="h-4 w-4 text-accent" />
+                  Não, pular etapa
+                </button>
+              </div>
             </motion.div>
           </motion.div>
         )}

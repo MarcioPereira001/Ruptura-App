@@ -184,8 +184,10 @@ export function JournalCalendarView({
       setBookTitle('Leitura de Alta Performance & Foco');
       setSharedToFeed(false);
     }
-    setSavedMsg(null);
-    setSaveError(null);
+    if (!sameDate) {
+      setSavedMsg(null);
+      setSaveError(null);
+    }
   }, [selectedDate, journals]);
 
   const calendarCells = useMemo(() => {
@@ -228,7 +230,7 @@ export function JournalCalendarView({
     return cells;
   }, [monthCursor, logs, tasks, journals, todayIso]);
 
-  const recentChartDates = useMemo(() => getRecentDates(chartDays), [chartDays]);
+  const recentChartDates = useMemo(() => getRecentDates(chartDays), [chartDays, todayIso]);
   const chartSeries = useMemo(
     () => buildConsistencySeries(logs, tasks, recentChartDates),
     [logs, tasks, recentChartDates]
@@ -852,7 +854,13 @@ export function JournalCalendarView({
                     rx={chartDays === 90 ? 1.3 : 3.5}
                     fill={color}
                     className="cursor-pointer"
-                    onClick={() => setSelectedDate(d.date)}
+                    onClick={() => {
+                      setSelectedDate(d.date);
+                      const [yy, mm] = d.date.split('-').map(Number);
+                      if (yy && mm) {
+                        setMonthCursor(new Date(yy, mm - 1, 1));
+                      }
+                    }}
                   >
                     <title>{`${d.label}: ${d.pct}% (${d.completedCount}/${d.totalCount})`}</title>
                   </rect>

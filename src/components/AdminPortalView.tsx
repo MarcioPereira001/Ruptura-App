@@ -127,15 +127,23 @@ export const AdminPortalView: React.FC = () => {
     }, 5000);
   }, []);
 
+  const pendingForceRef = useRef(false);
+  const filterMountedRef = useRef(false);
+
   const fetchOverview = useCallback(
-    async (silent = false) => {
-      if (!getStoredAdminToken() || overviewInflightRef.current) return;
+    async (silent = false, forceSync = false) => {
+      if (!getStoredAdminToken()) return;
+      if (overviewInflightRef.current) {
+        if (forceSync) pendingForceRef.current = true;
+        return;
+      }
       overviewInflightRef.current = true;
       if (!silent) setLoadingOverview(true);
       try {
         const { level, search } = logFilterRef.current;
+        const forceParam = forceSync ? '&force=1' : '';
         const data = await adminFetch<OverviewResponse>(
-          `/api/admin/overview?level=${encodeURIComponent(level)}&search=${encodeURIComponent(search)}`
+          `/api/admin/overview?level=${encodeURIComponent(level)}&search=${encodeURIComponent(search)}${forceParam}`
         );
         setOverview(data);
         if (!releaseInitializedRef.current && data.metrics.validatedRelease?.versionTag) {
@@ -155,6 +163,10 @@ export const AdminPortalView: React.FC = () => {
       } finally {
         overviewInflightRef.current = false;
         if (!silent) setLoadingOverview(false);
+        if (pendingForceRef.current) {
+          pendingForceRef.current = false;
+          void fetchOverview(false, true);
+        }
       }
     },
     [showNotice]
@@ -180,23 +192,27 @@ export const AdminPortalView: React.FC = () => {
       });
   }, [fetchOverview]);
 
-  // Debounced refresh when log filter or search changes
+  // Debounced refresh when log filter or search changes (skip initial mount duplicate)
   useEffect(() => {
     if (!adminToken) return;
+    if (!filterMountedRef.current) {
+      filterMountedRef.current = true;
+      return;
+    }
     const debounce = window.setTimeout(() => {
       void fetchOverview(true);
     }, 320);
     return () => window.clearTimeout(debounce);
   }, [adminToken, logLevelFilter, logSearch, fetchOverview]);
 
-  // Auto-refresh interval (paused when tab is hidden)
+  // Auto-refresh interval (15s, paused when tab is hidden)
   useEffect(() => {
     if (!adminToken || !autoRefresh) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) {
-        void fetchOverview(true);
+        void fetchOverview(true, false);
       }
-    }, 6000);
+    }, 15000);
     return () => window.clearInterval(timer);
   }, [adminToken, autoRefresh, fetchOverview]);
 
@@ -541,15 +557,15 @@ export const AdminPortalView: React.FC = () => {
                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                   : 'bg-slate-900 border-slate-800 text-slate-400'
               }`}
-              title="Atualização automática a cada 6 segundos"
+              title="Atualização automática a cada 15 segundos"
             >
               <Activity className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{autoRefresh ? 'Live 6s ON' : 'Live OFF'}</span>
+              <span className="hidden sm:inline">{autoRefresh ? 'Live 15s ON' : 'Live OFF'}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => fetchOverview()}
+              onClick={() => void fetchOverview(false, true)}
               disabled={loadingOverview}
               className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
             >
@@ -607,9 +623,9 @@ export const AdminPortalView: React.FC = () => {
           </div>
 
           <div className="rounded-2xl border border-amber-500/30 bg-slate-900/70 p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-              <span>Requisições</span>
-              <Server className="w-4 h-4 text-amber-400" />
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-400 mb-1">
+              <span className="truncate">Requisições</span>
+              <Server className="w-4 h-4 shrink-0 text-amber-400" />
             </div>
             <p className="text-2xl font-black text-amber-300">{metrics?.totalRequests ?? 0}</p>
             <p className="text-[10px] text-slate-500">Desde o boot</p>
@@ -650,9 +666,9 @@ export const AdminPortalView: React.FC = () => {
               <Sparkles className="w-4 h-4 text-amber-400" />
             </div>
             <div className="space-y-1 mt-1">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-slate-400">Supabase</span>
-                <span className={metrics?.supabaseConfigured ? 'text-emerald-400 font-bold' : 'text-rose-400'}>
+                <span className={metrics?.supabaseConfigured ? 'text-emerald-400 font-bold shrink-0' : 'text-rose-400 shrink-0'}>
                   {metrics?.supabaseConfigured ? 'ATIVO' : 'OFF'}
                 </span>
               </div>

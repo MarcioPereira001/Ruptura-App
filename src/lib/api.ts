@@ -205,6 +205,16 @@ export function setStoredAdminToken(token: string | null): void {
   }
 }
 
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>('/api/auth/password', {
+    method: 'PATCH',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
 export async function adminFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredAdminToken();
   const headers = new Headers(options.headers || {});

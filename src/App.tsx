@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlarmClock,
@@ -27,7 +27,12 @@ import type {
 } from './types/miracle';
 import type { WorkspacePayload } from './lib/api';
 import { ApiError, apiFetch, fetchHistoryRange, fetchMoreCommunityFeed, setStoredToken } from './lib/api';
-import { ensurePushSubscriptionSynced, showNativeNotification } from './lib/pushClient';
+import {
+  ensurePushSubscriptionSynced,
+  resetPushSyncState,
+  showNativeNotification,
+  unsubscribeFromWebPush,
+} from './lib/pushClient';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import {
@@ -192,9 +197,13 @@ export default function App() {
     [workspace?.user.preferences.careProfile?.notificationSound]
   );
 
+  const careProfileRef = useRef(workspace?.user.preferences.careProfile);
+  careProfileRef.current = workspace?.user.preferences.careProfile;
+
   // Activity ping for Absence-Rescue AI + ServiceWorker / URL Alarm Listener
   useEffect(() => {
-    if (!workspace || isAdminRoute) return;
+    const activeUserId = workspace?.user.id;
+    if (!activeUserId || isAdminRoute) return;
 
     const pingActivity = () => {
       void apiFetch('/api/care/ping', { method: 'POST' }).catch(() => {});
@@ -210,7 +219,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const urlAlarmId = params.get('alarmId');
     if (urlAlarmId) {
-      const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+      const care = normalizeCareProfile(careProfileRef.current);
       const found = care.alarms.find((a) => a.id === urlAlarmId) || care.alarms[0];
       if (found) {
         setActiveAlarmModal({
@@ -230,7 +239,7 @@ export default function App() {
         angryPhrase?: string;
       };
       if (data?.type === 'RUPTURA_TRIGGER_ALARM' && data.alarmId) {
-        const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+        const care = normalizeCareProfile(careProfileRef.current);
         const found = care.alarms.find((a) => a.id === data.alarmId) || care.alarms[0];
         if (found) {
           setActiveAlarmModal({
@@ -245,7 +254,7 @@ export default function App() {
 
     // Client-side local alarm clock monitor (every 20s)
     const checkLocalAlarms = () => {
-      const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+      const care = normalizeCareProfile(careProfileRef.current);
       const now = new Date();
       const iso = getLocalIsoDate(now);
       const dayOfWeek = now.getDay();
@@ -256,17 +265,19 @@ export default function App() {
         if (!alarm.daysOfWeek.includes(dayOfWeek)) continue;
         if (alarm.time !== hhmm) continue;
 
-        const key = `ruptura_alarm_fired:${workspace.user.id}:${alarm.id}:${iso}:${hhmm}`;
+        const key = `ruptura_alarm_fired:${activeUserId}:${alarm.id}:${iso}:${hhmm}`;
         try {
           if (window.localStorage.getItem(key)) continue;
           window.localStorage.setItem(key, '1');
         } catch {
           // ignore storage errors
         }
-        setActiveAlarmModal({
-          alarm,
-          startInAngryMode: false,
-        });
+        setActiveAlarmModal((prev) =>
+          prev ?? {
+            alarm,
+            startInAngryMode: false,
+          }
+        );
         break;
       }
     };
@@ -278,7 +289,7 @@ export default function App() {
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       window.clearInterval(alarmTimer);
     };
-  }, [workspace?.user.id, workspace?.user.preferences.careProfile, isAdminRoute]);
+  }, [workspace?.user.id, isAdminRoute]);
 
   function openJournalForDate(date?: string) {
     setJournalTargetDate(date || getLocalIsoDate());
@@ -286,10 +297,25 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
+  const OFFLINE_CACHE_KEY = 'ruptura_offline_workspace_v1';
+
+  const persistOfflineWorkspace = useCallback((data: WorkspacePayload | null) => {
+    try {
+      if (!data) {
+        window.localStorage.removeItem(OFFLINE_CACHE_KEY);
+      } else {
+        window.localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify(data));
+      }
+    } catch {
+      // Ignore quota/private mode errors
+    }
+  }, []);
+
   const loadWorkspace = useCallback(async () => {
     try {
       const data = await apiFetch<WorkspacePayload>('/api/workspace');
       setWorkspace(data);
+      persistOfflineWorkspace(data);
       if (typeof data.onlineCount === 'number') {
         setOnlineCount(data.onlineCount);
       }
@@ -297,11 +323,12 @@ export default function App() {
       if (err instanceof ApiError && err.status === 401) {
         setStoredToken(null);
         setWorkspace(null);
+        persistOfflineWorkspace(null);
       }
     } finally {
       setBootLoading(false);
     }
-  }, []);
+  }, [persistOfflineWorkspace]);
 
   useEffect(() => {
     let active = true;
@@ -313,18 +340,34 @@ export default function App() {
         if (!active) return;
         if (res.authenticated && res.workspace) {
           setWorkspace(res.workspace);
+          persistOfflineWorkspace(res.workspace);
           if (typeof res.workspace.onlineCount === 'number') {
             setOnlineCount(res.workspace.onlineCount);
           }
         } else {
           setStoredToken(null);
           setWorkspace(null);
+          persistOfflineWorkspace(null);
         }
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiError && err.status === 401) {
           setStoredToken(null);
           setWorkspace(null);
+          persistOfflineWorkspace(null);
+        } else {
+          // Offline / erro de rede: restaura último workspace em cache para leitura offline
+          try {
+            const cachedRaw = window.localStorage.getItem(OFFLINE_CACHE_KEY);
+            if (cachedRaw) {
+              const cached = JSON.parse(cachedRaw) as WorkspacePayload;
+              if (cached?.user?.id) {
+                setWorkspace(cached);
+              }
+            }
+          } catch {
+            // Ignore malformed cache
+          }
         }
       } finally {
         if (active) setBootLoading(false);
@@ -334,7 +377,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [persistOfflineWorkspace]);
 
   const currentTheme = workspace?.user.preferences.theme ?? 'auroral-dark';
   const currentAccent = workspace?.user.preferences.accent ?? 'amber';
@@ -539,9 +582,17 @@ export default function App() {
   }
 
   async function handleLogout() {
+    await unsubscribeFromWebPush().catch(() => {});
+    resetPushSyncState();
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setStoredToken(null);
+    persistOfflineWorkspace(null);
     setWorkspace(null);
+    setToastQueue([]);
+    setCelebrations([]);
+    setMotivationalAlert(null);
+    setActiveAlarmModal(null);
+    setRunnerOpen(false);
     setActiveTab('today');
   }
 
@@ -1422,7 +1473,7 @@ export default function App() {
         aria-live="polite"
         className={`pointer-events-none fixed right-3 z-50 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col gap-2.5 sm:right-6 ${
           isPwaInstalled
-            ? 'top-16 sm:top-20'
+            ? 'top-[calc(env(safe-area-inset-top,0px)+4.25rem)] sm:top-20'
             : 'top-[calc(env(safe-area-inset-top,0px)+6.85rem)] sm:top-[7.4rem]'
         }`}
       >
@@ -1659,9 +1710,20 @@ export default function App() {
                 }
                 onShareAchievement={handleShareAchievement}
                 onSaveProfile={handleSaveProfile}
+                onNavigateTab={(tab) => {
+                  setActiveTab(tab);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 onAccountDeleted={() => {
+                  resetPushSyncState();
+                  persistOfflineWorkspace(null);
                   setStoredToken(null);
                   setWorkspace(null);
+                  setToastQueue([]);
+                  setCelebrations([]);
+                  setMotivationalAlert(null);
+                  setActiveAlarmModal(null);
+                  setRunnerOpen(false);
                   setActiveTab('today');
                 }}
               />

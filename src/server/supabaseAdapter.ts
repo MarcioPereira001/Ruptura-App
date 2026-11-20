@@ -303,11 +303,22 @@ export async function syncRegisterToSupabase(params: {
   const client = getSupabaseAdmin();
   if (!client) return { uid: null };
   try {
+    // Pré-checagem de username único para evitar auth user órfão
+    const normalizedUsername = params.username.trim().toLowerCase();
+    const { data: existingUsername } = await client
+      .from('profiles')
+      .select('id')
+      .eq('username', normalizedUsername)
+      .maybeSingle();
+    if (existingUsername?.id) {
+      return { uid: null, error: 'Nome de usuário já está em uso.' };
+    }
+
     const { data, error } = await client.auth.admin.createUser({
       email: params.email,
       password: params.password,
       email_confirm: true,
-      user_metadata: { username: params.username, full_name: params.fullName },
+      user_metadata: { username: normalizedUsername, full_name: params.fullName },
     });
     if (error || !data.user) {
       return { uid: null, error: error?.message };
@@ -315,7 +326,7 @@ export async function syncRegisterToSupabase(params: {
     const uid = data.user.id;
     const { error: upsertError } = await client.from('profiles').upsert({
       id: uid,
-      username: params.username,
+      username: normalizedUsername,
       email: params.email,
       full_name: params.fullName,
       bio: params.bio,
@@ -325,7 +336,9 @@ export async function syncRegisterToSupabase(params: {
       updated_at: new Date().toISOString(),
     });
     if (upsertError) {
-      console.error('[SupabaseSync] Erro ao gravar profile pós-cadastro:', upsertError.message);
+      console.error('[SupabaseSync] Erro ao gravar profile pós-cadastro (executando rollback):', upsertError.message);
+      await client.auth.admin.deleteUser(uid).catch(() => {});
+      return { uid: null, error: upsertError.message };
     }
     return { uid };
   } catch (err) {
@@ -519,7 +532,7 @@ export async function hydrateUserFromSupabaseLogin(
       const { data: profLookup } = await admin
         .from('profiles')
         .select('email')
-        .ilike('username', identifier)
+        .eq('username', identifier.trim().toLowerCase())
         .maybeSingle();
       if (!profLookup?.email) return null;
       emailToUse = String(profLookup.email);
@@ -617,6 +630,8 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
     const profileIds = Array.from(
       new Set([
         ...(profileRows || []).map((p) => String(p.id)),
+        ...(groupRows || []).map((g) => (g.creator_id ? String(g.creator_id) : '')),
+        ...(challengeRows || []).map((c) => (c.creator_id ? String(c.creator_id) : '')),
         ...(postRows || []).map((p) => String(p.user_id)),
         ...(memberRows || []).map((m) => String(m.user_id)),
         ...(groupMessageRows || []).map((gm) => String(gm.user_id)),
@@ -624,7 +639,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         ...(followRows || []).flatMap((f) => [String(f.follower_id), String(f.following_id)]),
         ...(challengePartRows || []).map((cp) => String(cp.user_id)),
         ...(feedbackRows || []).map((fb) => String(fb.user_id)),
-      ])
+      ].filter(Boolean))
     );
 
     const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
@@ -1009,13 +1024,17 @@ export async function syncRecordToSupabase(
   if (!client) return;
 
   // Skip local demo seed accounts/posts with non-UUID identifiers cleanly
-  if (
-    hasNonUuidKeys(
-      payload,
-      ['id', 'user_id', 'post_id', 'group_id', 'follower_id', 'following_id', 'challenge_id'],
-      ['goal_id', 'creator_id']
-    )
-  ) {
+  // Note: group_id (desafios públicos) e user_id em system_logs (eventos de sistema/admin) podem ser null.
+  const requiredUuidKeys =
+    table === 'system_logs'
+      ? ['id', 'post_id', 'follower_id', 'following_id', 'challenge_id']
+      : ['id', 'user_id', 'post_id', 'follower_id', 'following_id', 'challenge_id'];
+  const optionalUuidKeys =
+    table === 'system_logs'
+      ? ['user_id', 'group_id', 'goal_id', 'creator_id']
+      : ['group_id', 'goal_id', 'creator_id'];
+
+  if (hasNonUuidKeys(payload, requiredUuidKeys, optionalUuidKeys)) {
     return;
   }
 

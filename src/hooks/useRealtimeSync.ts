@@ -48,14 +48,40 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
       }, 200);
     };
 
+    let reconnectAttempts = 0;
+
+    const detachSocket = (oldSocket: WebSocket | null) => {
+      if (!oldSocket) return;
+      oldSocket.onopen = null;
+      oldSocket.onmessage = null;
+      oldSocket.onerror = null;
+      oldSocket.onclose = null;
+      try {
+        if (oldSocket.readyState === WebSocket.OPEN || oldSocket.readyState === WebSocket.CONNECTING) {
+          oldSocket.close();
+        }
+      } catch {
+        // Ignore close errors
+      }
+    };
+
     const connect = () => {
       if (closedByCleanup) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      detachSocket(socket);
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       // Autenticação via cookie HttpOnly no handshake same-origin (evita vazar token na URL/logs)
       const wsUrl = `${protocol}//${window.location.host}/ws`;
-      socket = new WebSocket(wsUrl);
+      const currentSocket = new WebSocket(wsUrl);
+      socket = currentSocket;
 
-      socket.onmessage = (event) => {
+      currentSocket.onopen = () => {
+        reconnectAttempts = 0;
+      };
+
+      currentSocket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data) as {
             type: string;
@@ -100,10 +126,13 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
         }
       };
 
-      socket.onclose = () => {
-        if (!closedByCleanup) {
-          reconnectTimer = window.setTimeout(connect, 2800);
-        }
+      currentSocket.onclose = () => {
+        if (closedByCleanup || currentSocket !== socket) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        const delayMs = Math.min(30_000, 2000 * Math.pow(2, reconnectAttempts));
+        reconnectAttempts = Math.min(reconnectAttempts + 1, 5);
+        if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+        reconnectTimer = window.setTimeout(connect, delayMs);
       };
     };
 
@@ -111,11 +140,13 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
 
     const ensureConnectedAndSync = () => {
       if (closedByCleanup) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
         }
+        reconnectAttempts = 0;
         connect();
       }
       scheduleWorkspaceSync();

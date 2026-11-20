@@ -152,10 +152,7 @@ function scheduleTone(
   osc.stop(now + opts.duration + 0.03);
 }
 
-export function playNotificationSound(preset: NotificationSoundPreset = 'brisa_suave'): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-
+function scheduleNotificationPattern(ctx: AudioContext, preset: NotificationSoundPreset): void {
   switch (preset) {
     case 'gota_cristal':
       scheduleTone(ctx, { freq: 659.25, startOffset: 0, duration: 0.28, gainPeak: 0.08, type: 'sine' });
@@ -186,6 +183,37 @@ export function playNotificationSound(preset: NotificationSoundPreset = 'brisa_s
       scheduleTone(ctx, { freq: 659.25, startOffset: 0.18, duration: 0.72, gainPeak: 0.045, type: 'sine' });
       break;
   }
+}
+
+export function playNotificationSound(preset: NotificationSoundPreset = 'brisa_suave'): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  if (ctx.state === 'running') {
+    scheduleNotificationPattern(ctx, preset);
+    return;
+  }
+
+  void ctx
+    .resume()
+    .then(() => {
+      if (ctx.state === 'running') {
+        scheduleNotificationPattern(ctx, preset);
+      }
+    })
+    .catch(() => {});
+}
+
+// Pré-desbloqueia AudioContext no primeiro gesto do usuário (essencial no iOS Safari / Android Chrome)
+if (typeof window !== 'undefined') {
+  const primeAudioOnce = () => {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state !== 'running') {
+      void ctx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener('pointerdown', primeAudioOnce, { once: true, passive: true });
+  window.addEventListener('keydown', primeAudioOnce, { once: true, passive: true });
 }
 
 function scheduleAlarmPattern(ctx: AudioContext, preset: AlarmSoundPreset): number {
@@ -260,6 +288,7 @@ function playSingleAlarmCycle(preset: AlarmSoundPreset): number {
 }
 
 export function previewAlarmSound(preset: AlarmSoundPreset = 'despertar_suave'): void {
+  stopActiveAlarmSound();
   activeAlarmStopping = false;
   playSingleAlarmCycle(preset);
 }

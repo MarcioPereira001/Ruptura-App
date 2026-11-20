@@ -311,6 +311,18 @@ export function normalizeAvatarConfig(raw?: Partial<AvatarConfig> | null): Avata
   return {
     ...merged,
     gender: merged.gender === 'female' ? 'female' : 'male',
+    bodyType: validEnum(merged.bodyType, BODY_TYPE_OPTIONS, DEFAULT_AVATAR.bodyType),
+    hairStyle: validEnum(merged.hairStyle, HAIR_STYLE_OPTIONS, DEFAULT_AVATAR.hairStyle),
+    facialHair: validEnum(merged.facialHair, FACIAL_HAIR_OPTIONS, DEFAULT_AVATAR.facialHair),
+    outfit: validEnum(merged.outfit, OUTFIT_STYLE_OPTIONS, DEFAULT_AVATAR.outfit),
+    aura: validEnum(merged.aura, AURA_OPTIONS, DEFAULT_AVATAR.aura),
+    expression:
+      merged.expression === 'serene' ||
+      merged.expression === 'focused' ||
+      merged.expression === 'radiant' ||
+      merged.expression === 'determined'
+        ? merged.expression
+        : DEFAULT_AVATAR.expression,
     avatarScale: clampAvatarScale(merged.avatarScale),
     skinTone: validHex(merged.skinTone, DEFAULT_AVATAR.skinTone),
     faceShape: validEnum(merged.faceShape, FACE_SHAPE_OPTIONS, 'round'),

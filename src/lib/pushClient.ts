@@ -192,8 +192,14 @@ async function ensureAndRegisterSubscription(): Promise<{
 }
 
 let lastPushSyncAt = 0;
+let lastPushSyncUserId: string | null = null;
 
-export async function subscribeToWebPush(): Promise<{
+export function resetPushSyncState(): void {
+  lastPushSyncAt = 0;
+  lastPushSyncUserId = null;
+}
+
+export async function subscribeToWebPush(userId?: string): Promise<{
   ok: boolean;
   permission: NotificationPermission;
   message: string;
@@ -231,6 +237,7 @@ export async function subscribeToWebPush(): Promise<{
     const result = await ensureAndRegisterSubscription();
     if (result.ok) {
       lastPushSyncAt = Date.now();
+      if (userId) lastPushSyncUserId = userId;
     }
     return result;
   } catch (err) {
@@ -245,14 +252,16 @@ export async function subscribeToWebPush(): Promise<{
   }
 }
 
-export async function ensurePushSubscriptionSynced(): Promise<void> {
+export async function ensurePushSubscriptionSynced(userId?: string): Promise<void> {
   if (!isWebPushSupported()) return;
   if (Notification.permission !== 'granted') return;
-  if (Date.now() - lastPushSyncAt < 5 * 60_000) return;
+  const sameUser = !userId || lastPushSyncUserId === userId;
+  if (sameUser && Date.now() - lastPushSyncAt < 5 * 60_000) return;
   try {
     const res = await ensureAndRegisterSubscription();
     if (res.ok) {
       lastPushSyncAt = Date.now();
+      lastPushSyncUserId = userId ?? null;
     }
   } catch {
     // Non-blocking background sync
@@ -260,6 +269,7 @@ export async function ensurePushSubscriptionSynced(): Promise<void> {
 }
 
 export async function unsubscribeFromWebPush(): Promise<void> {
+  resetPushSyncState();
   const sub = await getActivePushSubscription();
   if (!sub) return;
   const endpoint = sub.endpoint;

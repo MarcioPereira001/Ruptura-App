@@ -1,5 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Wind, X } from 'lucide-react';
+import {
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Dumbbell,
+  Eye,
+  Feather,
+  Lock,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Target,
+  Wind,
+  X,
+} from 'lucide-react';
 import type { AffirmationItem, GoalLevel10, MorningTask } from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
 
@@ -28,13 +44,19 @@ export function MorningRunnerModal({
   onUpdateTask,
   onOpenJournal,
 }: MorningRunnerModalProps) {
-  const activeTasks = useMemo(() => tasks.filter((t) => t.active), [tasks]);
+  const activeTasks = useMemo(
+    () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
+    [tasks]
+  );
   const [stepIndex, setStepIndex] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [running, setRunning] = useState(true);
-  const [breathTick, setBreathTick] = useState(0);
+  const [timerResetKey, setTimerResetKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [subtaskBusyId, setSubtaskBusyId] = useState<string | null>(null);
   const [stepError, setStepError] = useState<string | null>(null);
+  const [affirmationIdx, setAffirmationIdx] = useState(0);
+  const [goalIdx, setGoalIdx] = useState(0);
   const endAtRef = useRef<number | null>(null);
 
   const safeStepIndex = activeTasks.length > 0 ? Math.min(stepIndex, activeTasks.length - 1) : 0;
@@ -44,6 +66,8 @@ export function MorningRunnerModal({
     if (open) {
       setStepIndex(0);
       setStepError(null);
+      setAffirmationIdx(0);
+      setGoalIdx(0);
     }
   }, [open]);
 
@@ -69,7 +93,9 @@ export function MorningRunnerModal({
       if (endAtRef.current === null) return;
       const remaining = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
       setSecondsLeft(remaining);
-      setBreathTick((prev) => prev + 1);
+      if (remaining <= 0) {
+        setRunning(false);
+      }
     };
     const timer = window.setInterval(syncRemaining, 1000);
     const onVis = () => {
@@ -93,7 +119,7 @@ export function MorningRunnerModal({
       document.removeEventListener('visibilitychange', onVis);
       void wakeLockSentinel?.release().catch(() => {});
     };
-  }, [open, running]);
+  }, [open, running, timerResetKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -119,17 +145,81 @@ export function MorningRunnerModal({
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');
 
-  // 3-3-3 breathing cycle (9 seconds total)
-  const breathPhaseIndex = breathTick % 9;
-  const breathLabel =
-    breathPhaseIndex < 3
-      ? 'Inspire profundamente (3s)'
-      : breathPhaseIndex < 6
-        ? 'Segure o ar com calma (3s)'
-        : 'Expire devagar soltando tensões (3s)';
+  // 3-3-3 breathing cycle (9 seconds total) derived deterministically from real elapsed seconds
+  const elapsedSeconds = Math.max(0, totalSeconds - secondsLeft);
+  const breathPhaseIndex = elapsedSeconds % 9;
+  const breathPhase: 'inhale' | 'hold' | 'exhale' =
+    breathPhaseIndex < 3 ? 'inhale' : breathPhaseIndex < 6 ? 'hold' : 'exhale';
+  const breathStepInPhase = breathPhaseIndex % 3; // 0, 1, 2
+  const breathCountdown = 3 - breathStepInPhase; // 3 -> 2 -> 1
+
+  const breathMeta =
+    breathPhase === 'inhale'
+      ? {
+          title: 'Inspire',
+          subtitle: 'Encha os pulmões devagar pelo nariz',
+          fillPct: ((breathStepInPhase + 1) / 3) * 100, // 33% -> 67% -> 100%
+          orbScale: 0.72 + (breathStepInPhase + 1) * 0.11, // 0.83 -> 0.94 -> 1.05
+          glowOpacity: 0.25 + (breathStepInPhase + 1) * 0.15,
+        }
+      : breathPhase === 'hold'
+        ? {
+            title: 'Segure',
+            subtitle: 'Mantenha o ar com calma e presença',
+            fillPct: 100,
+            orbScale: 1.05,
+            glowOpacity: 0.7,
+          }
+        : {
+            title: 'Expire',
+            subtitle: 'Solte o ar devagar relaxando os ombros',
+            fillPct: ((2 - breathStepInPhase) / 3) * 100, // 67% -> 33% -> 0%
+            orbScale: 1.05 - (breathStepInPhase + 1) * 0.11, // 0.94 -> 0.83 -> 0.72
+            glowOpacity: Math.max(0.15, 0.65 - (breathStepInPhase + 1) * 0.16),
+          };
+
+  const ringRadius = 54;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset = ringCircumference * (1 - breathMeta.fillPct / 100);
+
+  const activeAffirmations = affirmations.filter((a) => a.active);
+  const currentAffirmation =
+    activeAffirmations.length > 0
+      ? activeAffirmations[affirmationIdx % activeAffirmations.length]
+      : null;
+
+  const activeGoals = goals.filter((g) => g.status === 'active');
+  const displayGoals = activeGoals.length > 0 ? activeGoals : goals;
+  const currentGoal =
+    displayGoals.length > 0 ? displayGoals[goalIdx % displayGoals.length] : null;
+
+  function handleResetTimer() {
+    setSecondsLeft(totalSeconds);
+    endAtRef.current = running ? Date.now() + totalSeconds * 1000 : null;
+    setTimerResetKey((k) => k + 1);
+  }
+
+  async function handleToggleSubtask(subId: string) {
+    if (!onUpdateTask || !currentTask || subtaskBusyId) return;
+    setSubtaskBusyId(subId);
+    setStepError(null);
+    try {
+      const nextSubs = currentTask.subtasks.map((s) =>
+        s.id === subId ? { ...s, done: !s.done } : s
+      );
+      await onUpdateTask(currentTask.id, { subtasks: nextSubs });
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Erro ao atualizar subtarefa.');
+    } finally {
+      setSubtaskBusyId(null);
+    }
+  }
+
+  const canCompleteNow = isCompleted || secondsLeft <= 0;
 
   async function handleFinishCurrentStep() {
     if (!currentTask) return;
+    if (!canCompleteNow) return;
     setSaving(true);
     setStepError(null);
     try {
@@ -193,10 +283,15 @@ export function MorningRunnerModal({
         </div>
 
         {/* Timer + Controls */}
-        <div className="surface-card mt-6 flex flex-col items-center justify-between gap-4 rounded-2xl p-5 sm:flex-row">
-          <div>
-            <span className="text-xs opacity-70">Cronômetro da etapa</span>
-            <div className="font-mono-tabular text-4xl font-semibold tracking-tight sm:text-5xl">
+        <div
+          className="surface-card mt-5 flex flex-col items-center justify-between gap-4 rounded-2xl border p-4 sm:flex-row sm:p-5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="text-center sm:text-left">
+            <span className="text-[11px] font-medium tracking-wider uppercase opacity-65">
+              Cronômetro da etapa
+            </span>
+            <div className="font-mono-tabular mt-0.5 text-4xl font-semibold tracking-tight sm:text-5xl">
               {mins}:{secs}
             </div>
           </div>
@@ -204,17 +299,18 @@ export function MorningRunnerModal({
             <button
               type="button"
               onClick={() => setRunning((r) => !r)}
-              className="flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:bg-white/5"
+              className="flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
-              {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              {running ? <Pause className="h-4 w-4 text-accent" /> : <Play className="h-4 w-4 text-accent" />}
               {running ? 'Pausar' : 'Retomar'}
             </button>
             <button
               type="button"
-              onClick={() => setSecondsLeft(totalSeconds)}
+              onClick={handleResetTimer}
               aria-label="Reiniciar cronômetro"
-              className="rounded-xl border p-2.5 transition hover:bg-white/5"
+              title="Reiniciar cronômetro"
+              className="flex min-h-[42px] items-center justify-center rounded-xl border px-3 py-2 transition hover:bg-white/5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               <RotateCcw className="h-4 w-4" />
@@ -222,30 +318,462 @@ export function MorningRunnerModal({
           </div>
         </div>
 
-        {/* Contextual Guidance per Activation Pillar */}
+        {/* Dynamic Interactive Pillar Guidance (ABOVE Subtasks) */}
         <div className="mt-5 space-y-4">
-          <p className="text-sm leading-relaxed opacity-85">{currentTask.description}</p>
+          {currentTask.description && (
+            <p className="text-sm leading-relaxed opacity-85">{currentTask.description}</p>
+          )}
 
-          {currentTask.subtasks && currentTask.subtasks.length > 0 && (
-            <div className="surface-card space-y-2 rounded-2xl p-4">
-              <p className="text-xs font-semibold text-accent uppercase">
-                Subtarefas desta prática ({currentTask.subtasks.filter((s) => s.done).length}/
-                {currentTask.subtasks.length})
+          {/* 1. SILENCE — Interactive Breathing Orb with 3-2-1 Countdown */}
+          {currentTask.saverType === 'SILENCE' && (
+            <div
+              className="surface-card relative overflow-hidden rounded-3xl border p-5 sm:p-6"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                    <Wind className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-semibold tracking-wider text-accent uppercase">
+                      Ciclo Respiratório Cadenciado
+                    </p>
+                    <p className="text-[11px] opacity-70">Ritmo 3 · 3 · 3 segundos</p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-accent-glow bg-accent-soft px-3 py-1 font-mono-tabular text-[11px] font-semibold text-accent">
+                  {running ? 'Sincronizado' : 'Pausado'}
+                </span>
+              </div>
+
+              {/* Circular Animated Breathing Orb + Countdown 3, 2, 1 */}
+              <div className="mt-5 flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-7">
+                <div className="relative flex h-36 w-36 shrink-0 items-center justify-center">
+                  {/* Ambient radial aura */}
+                  <div
+                    className="pointer-events-none absolute inset-1 rounded-full blur-xl transition-all duration-700 ease-in-out"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      opacity: running ? breathMeta.glowOpacity * 0.45 : 0.14,
+                      transform: `scale(${running ? breathMeta.orbScale : 0.9})`,
+                    }}
+                  />
+
+                  {/* SVG Progress Ring (fills on Inspire, holds full on Segure, empties on Expire) */}
+                  <svg
+                    viewBox="0 0 128 128"
+                    className="absolute inset-0 h-full w-full -rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="64"
+                      cy="64"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="6"
+                      className="opacity-15"
+                    />
+                    <circle
+                      cx="64"
+                      cy="64"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringDashOffset}
+                      className="transition-all duration-700 ease-in-out"
+                    />
+                  </svg>
+
+                  {/* Inner Breathing Orb (expands / holds / shrinks) */}
+                  <div
+                    className="relative flex h-24 w-24 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-all duration-700 ease-in-out"
+                    style={{
+                      borderColor: 'var(--accent)',
+                      background:
+                        'radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 42%, transparent), color-mix(in srgb, var(--accent) 12%, var(--bg-surface)))',
+                      transform: `scale(${running ? breathMeta.orbScale : 0.92})`,
+                    }}
+                  >
+                    <span className="font-mono-tabular text-3xl font-bold leading-none text-accent">
+                      {breathCountdown}
+                    </span>
+                    <span className="mt-1 text-[10px] font-bold tracking-widest uppercase">
+                      {breathMeta.title}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Live Phase Cue + 3-Step Pill Tracker */}
+                <div className="flex-1 space-y-3 text-center sm:text-left">
+                  <div>
+                    <p className="font-display text-xl font-semibold sm:text-2xl">
+                      {breathMeta.title}{' '}
+                      <span className="font-mono-tabular text-accent">({breathCountdown}s)</span>
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed opacity-80 sm:text-sm">
+                      {breathMeta.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'inhale', label: 'Inspire', hint: 'Enche' },
+                        { id: 'hold', label: 'Segure', hint: 'Mantém' },
+                        { id: 'exhale', label: 'Expire', hint: 'Esvazia' },
+                      ] as const
+                    ).map((phase) => {
+                      const active = breathPhase === phase.id;
+                      return (
+                        <div
+                          key={phase.id}
+                          className={`rounded-xl border px-2 py-2 text-center transition-all duration-300 ${
+                            active
+                              ? 'border-accent-glow bg-accent-soft text-accent shadow-sm'
+                              : 'opacity-55'
+                          }`}
+                          style={!active ? { borderColor: 'var(--border-subtle)' } : undefined}
+                        >
+                          <p className="text-xs font-semibold">{phase.label}</p>
+                          <p className="text-[10px] opacity-80">{phase.hint}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 2. AFFIRMATIONS — Dynamic Reading Card */}
+          {currentTask.saverType === 'AFFIRMATIONS' && (
+            <div
+              className="surface-card space-y-3 rounded-3xl border p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
+                  <Sparkles className="h-4 w-4" />
+                  Leia em voz alta com convicção
+                </span>
+                {activeAffirmations.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAffirmationIdx(
+                          (idx) => (idx - 1 + activeAffirmations.length) % activeAffirmations.length
+                        )
+                      }
+                      aria-label="Afirmação anterior"
+                      className="rounded-lg border p-1 opacity-75 transition hover:opacity-100"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-mono-tabular px-1.5 text-[11px] opacity-75">
+                      {(affirmationIdx % activeAffirmations.length) + 1}/{activeAffirmations.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAffirmationIdx((idx) => (idx + 1) % activeAffirmations.length)
+                      }
+                      aria-label="Próxima afirmação"
+                      className="rounded-lg border p-1 opacity-75 transition hover:opacity-100"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {currentAffirmation ? (
+                <>
+                  <blockquote
+                    className="rounded-2xl border-l-4 px-4 py-3 text-sm font-semibold leading-relaxed sm:text-base"
+                    style={{
+                      borderColor: 'var(--accent)',
+                      backgroundColor: 'var(--accent-soft)',
+                    }}
+                  >
+                    “{currentAffirmation.whatIWant}”
+                  </blockquote>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div
+                      className="rounded-xl border p-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <p className="text-[10px] font-semibold tracking-wider text-accent uppercase">
+                        Quem eu escolho ser
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed opacity-90">
+                        {currentAffirmation.whoICommitToBe}
+                      </p>
+                    </div>
+                    <div
+                      className="rounded-xl border p-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <p className="text-[10px] font-semibold tracking-wider text-accent uppercase">
+                        Ação imediata hoje
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed opacity-90">
+                        {currentAffirmation.whatICommitToDo}
+                      </p>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="rounded-2xl border border-accent-glow bg-accent-soft p-4 text-sm font-medium">
+                  “Eu ajo com clareza, disciplina e presença hoje. Cada pequena ação executada constrói minha melhor versão.”
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 3. VISUALIZATION — Interactive Mental Rehearsal */}
+          {currentTask.saverType === 'VISUALIZATION' && (
+            <div
+              className="surface-card space-y-3.5 rounded-3xl border p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
+                  <Eye className="h-4 w-4" />
+                  Ensaio Mental em Foco
+                </span>
+                {displayGoals.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGoalIdx((idx) => (idx - 1 + displayGoals.length) % displayGoals.length)
+                      }
+                      aria-label="Meta anterior"
+                      className="rounded-lg border p-1 opacity-75 transition hover:opacity-100"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-mono-tabular px-1.5 text-[11px] opacity-75">
+                      {(goalIdx % displayGoals.length) + 1}/{displayGoals.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setGoalIdx((idx) => (idx + 1) % displayGoals.length)}
+                      aria-label="Próxima meta"
+                      className="rounded-lg border p-1 opacity-75 transition hover:opacity-100"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {currentGoal ? (
+                <div
+                  className="rounded-2xl border p-3.5"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                      <Target className="h-4 w-4 text-accent" />
+                      {currentGoal.title}
+                    </p>
+                    <span className="font-mono-tabular text-xs font-semibold text-accent">
+                      {currentGoal.progressPct}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${currentGoal.progressPct}%`,
+                        backgroundColor: 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                  {currentGoal.committedAction && (
+                    <p className="mt-2.5 text-xs leading-relaxed opacity-85">
+                      <strong>Cena de hoje:</strong> {currentGoal.committedAction}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs leading-relaxed opacity-85">
+                  Feche os olhos e visualize seu dia acontecendo com fluidez, foco e energia do início ao fim.
+                </p>
+              )}
+
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { step: '1. Ver', desc: 'Imagine a cena em detalhes' },
+                  { step: '2. Sentir', desc: 'Sinta a emoção de realizar' },
+                  { step: '3. Agir', desc: 'Visualize o primeiro passo' },
+                ].map((item) => (
+                  <div
+                    key={item.step}
+                    className="rounded-xl border border-accent-glow bg-accent-soft/60 p-2.5 text-center"
+                  >
+                    <p className="text-xs font-semibold text-accent">{item.step}</p>
+                    <p className="mt-0.5 text-[10px] leading-snug opacity-80">{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4. EXERCISE — Physical Activation Card */}
+          {currentTask.saverType === 'EXERCISE' && (
+            <div
+              className="surface-card space-y-3 rounded-3xl border p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
+                  <Dumbbell className="h-4 w-4" />
+                  Ativação Corporal Agora
+                </span>
+                <span className="rounded-full border border-accent-glow bg-accent-soft px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-accent">
+                  {currentTask.targetMetricValue} {currentTask.targetMetricLabel}
+                </span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {[
+                  { title: '1. Mobilize', desc: 'Solte ombros, pescoço e coluna' },
+                  { title: '2. Eleve o pulso', desc: 'Movimento contínuo até ativar energia' },
+                  { title: '3. Respire fundo', desc: 'Oxigene o cérebro para o resto do dia' },
+                ].map((cue) => (
+                  <div
+                    key={cue.title}
+                    className="rounded-xl border p-3"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <p className="text-xs font-semibold text-accent">{cue.title}</p>
+                    <p className="mt-1 text-[11px] leading-snug opacity-80">{cue.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 5. READING — Active Reading Focus Card */}
+          {currentTask.saverType === 'READING' && (
+            <div
+              className="surface-card space-y-3 rounded-3xl border p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
+                  <BookOpen className="h-4 w-4" />
+                  Leitura Ativa de Alta Absorção
+                </span>
+                <span className="rounded-full border border-accent-glow bg-accent-soft px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-accent">
+                  Meta: {currentTask.targetMetricValue} {currentTask.targetMetricLabel}
+                </span>
+              </div>
+              <p className="rounded-2xl border border-accent-glow bg-accent-soft/60 p-3.5 text-xs leading-relaxed sm:text-sm">
+                Leia sem distrações e identifique <strong>1 ideia prática</strong> que você pode aplicar ainda hoje.
               </p>
+            </div>
+          )}
+
+          {/* 6. SCRIBING — Journaling Prompt Card */}
+          {currentTask.saverType === 'SCRIBING' && (
+            <div
+              className="surface-card space-y-3 rounded-3xl border p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
+                  <Feather className="h-4 w-4" />
+                  Escrita & Clareza Mental
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenJournal();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-accent-glow bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition hover:opacity-90"
+                >
+                  <Feather className="h-3.5 w-3.5" />
+                  Abrir Diário Agora
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {['Gratidão', 'Avanços', 'Ajustes', 'Compromisso'].map((pillar, i) => (
+                  <div
+                    key={pillar}
+                    className="rounded-xl border p-2.5 text-center"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <p className="font-mono-tabular text-[10px] text-accent">0{i + 1}</p>
+                    <p className="mt-0.5 text-xs font-semibold">{pillar}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 7. CUSTOM — Highlighted Mission Card */}
+          {currentTask.saverType === 'CUSTOM' && (
+            <div
+              className="surface-card flex items-center justify-between gap-3 rounded-3xl border p-4 sm:p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-accent-glow bg-accent-soft text-accent">
+                  <Target className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-xs font-semibold tracking-wider text-accent uppercase">
+                    Foco na Prática Personalizada
+                  </p>
+                  <p className="mt-0.5 text-xs opacity-80">
+                    Execute com presença total até o cronômetro zerar.
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full border border-accent-glow bg-accent-soft px-2.5 py-1 font-mono-tabular text-xs font-semibold text-accent">
+                {currentTask.targetMetricValue} {currentTask.targetMetricLabel}
+              </span>
+            </div>
+          )}
+
+          {/* Subtarefas — Posicionadas ABAIXO das interações dinâmicas */}
+          {currentTask.subtasks && currentTask.subtasks.length > 0 && (
+            <div
+              className="surface-card space-y-2 rounded-2xl border p-4"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold tracking-wider text-accent uppercase">
+                  Subtarefas desta prática
+                </p>
+                <span className="font-mono-tabular text-xs font-semibold opacity-75">
+                  {currentTask.subtasks.filter((s) => s.done).length}/{currentTask.subtasks.length}
+                </span>
+              </div>
               <div className="space-y-1.5">
                 {currentTask.subtasks.map((sub) => (
                   <button
                     key={sub.id}
                     type="button"
-                    disabled={!onUpdateTask}
-                    onClick={async () => {
-                      if (!onUpdateTask) return;
-                      const nextSubs = currentTask.subtasks.map((s) =>
-                        s.id === sub.id ? { ...s, done: !s.done } : s
-                      );
-                      await onUpdateTask(currentTask.id, { subtasks: nextSubs });
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-xs transition hover:bg-white/5 sm:text-sm"
+                    disabled={!onUpdateTask || subtaskBusyId === sub.id}
+                    onClick={() => void handleToggleSubtask(sub.id)}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-white/5 disabled:opacity-60 sm:text-sm"
                   >
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
@@ -263,48 +791,6 @@ export function MorningRunnerModal({
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-
-          {currentTask.saverType === 'SILENCE' && (
-            <div className="surface-card flex items-center gap-4 rounded-2xl p-4">
-              <div
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border transition-transform duration-700"
-                style={{
-                  borderColor: 'var(--accent)',
-                  backgroundColor: 'var(--accent-soft)',
-                  transform: breathPhaseIndex < 3 ? 'scale(1.12)' : breathPhaseIndex < 6 ? 'scale(1.06)' : 'scale(0.94)',
-                }}
-              >
-                <Wind className="h-5 w-5 text-accent" />
-              </div>
-              <div>
-                <p className="text-xs font-medium text-accent">Ciclo Respiratório Cadenciado 3–3–3s</p>
-                <p className="text-sm font-semibold">{breathLabel}</p>
-              </div>
-            </div>
-          )}
-
-          {currentTask.saverType === 'AFFIRMATIONS' && affirmations.length > 0 && (
-            <div className="surface-card space-y-2 rounded-2xl p-4">
-              <p className="text-xs font-semibold text-accent uppercase">Leia em voz alta com convicção</p>
-              <p className="text-sm font-medium">“{affirmations[0].whatIWant}”</p>
-              <p className="text-xs opacity-80">
-                <strong>Compromisso de identidade:</strong> {affirmations[0].whoICommitToBe}
-              </p>
-              <p className="text-xs opacity-80">
-                <strong>Ação imediata:</strong> {affirmations[0].whatICommitToDo}
-              </p>
-            </div>
-          )}
-
-          {currentTask.saverType === 'VISUALIZATION' && goals.length > 0 && (
-            <div className="surface-card space-y-2 rounded-2xl p-4">
-              <p className="text-xs font-semibold text-accent uppercase">Meta de Ápice em Foco</p>
-              <p className="text-sm font-semibold">{goals[0].title}</p>
-              <p className="text-xs opacity-80">
-                Visualize-se executando hoje com fluidez: {goals[0].committedAction}
-              </p>
             </div>
           )}
         </div>
@@ -334,18 +820,41 @@ export function MorningRunnerModal({
 
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !canCompleteNow}
             onClick={handleFinishCurrentStep}
-            className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition sm:min-h-0 sm:w-auto"
+            title={
+              !canCompleteNow
+                ? `Aguarde o cronômetro terminar (${mins}:${secs}) para concluir esta etapa.`
+                : undefined
+            }
+            className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition sm:min-h-0 sm:w-auto ${
+              canCompleteNow
+                ? 'accent-glow-btn'
+                : 'cursor-not-allowed border opacity-55'
+            }`}
+            style={
+              !canCompleteNow
+                ? {
+                    borderColor: 'var(--border-strong)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }
+                : undefined
+            }
           >
-            <Check className="h-4 w-4" />
-            {isCompleted
-              ? stepIndex < activeTasks.length - 1
-                ? 'Próxima Etapa'
-                : 'Concluir Guia'
-              : stepIndex < activeTasks.length - 1
-                ? 'Concluir Etapa e Avançar'
-                : 'Concluir Rotina Matinal'}
+            {canCompleteNow ? (
+              <Check className="h-4 w-4" />
+            ) : (
+              <Lock className="h-4 w-4 opacity-80" />
+            )}
+            {!canCompleteNow
+              ? `Aguarde ${mins}:${secs} para concluir`
+              : isCompleted
+                ? stepIndex < activeTasks.length - 1
+                  ? 'Próxima Etapa'
+                  : 'Concluir Guia'
+                : stepIndex < activeTasks.length - 1
+                  ? 'Concluir Etapa e Avançar'
+                  : 'Concluir Rotina Matinal'}
           </button>
         </div>
       </div>

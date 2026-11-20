@@ -197,12 +197,12 @@ export function TasksGoalsManager({
         fiee,
         lifeArea,
         goalId: linkedGoalId || null,
-        durationMinutes,
-        sixMinDurationSeconds,
+        durationMinutes: Math.min(180, Math.max(1, Math.round(durationMinutes || 1))),
+        sixMinDurationSeconds: Math.min(300, Math.max(15, Math.round(sixMinDurationSeconds || 60))),
         scheduledTime,
         priority,
         targetMetricLabel: (targetMetricLabel.trim() || 'minutos').slice(0, 40),
-        targetMetricValue,
+        targetMetricValue: Math.max(1, Math.round(targetMetricValue || 1)),
         daysOfWeek: safeDays,
         subtasks,
       };
@@ -231,7 +231,7 @@ export function TasksGoalsManager({
     setGoalFreq('Diário · Antes das 08:00');
     const dt = new Date();
     dt.setDate(dt.getDate() + 30);
-    setGoalDate(dt.toISOString().slice(0, 10));
+    setGoalDate(getLocalIsoDate(dt));
     setGoalProgress(20);
   }
 
@@ -258,14 +258,14 @@ export function TasksGoalsManager({
       const payload: Partial<GoalLevel10> = {
         title: goalTitle.trim(),
         lifeArea: goalArea,
-        currentScore: goalCurrentScore,
+        currentScore: Math.min(10, Math.max(1, Math.round(goalCurrentScore || 1))),
         targetScore: 10,
         deepWhy: goalWhy.trim(),
         identityCommitment: goalIdentity.trim(),
         committedAction: goalAction.trim(),
         frequencyLabel: goalFreq.trim(),
         targetDate: goalDate,
-        progressPct: goalProgress,
+        progressPct: Math.min(100, Math.max(0, Math.round(goalProgress || 0))),
       };
       if (editingGoalId) {
         await onUpdateGoal(editingGoalId, payload);
@@ -273,6 +273,8 @@ export function TasksGoalsManager({
         await onCreateGoal(payload);
       }
       resetGoalForm();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Erro ao salvar meta.');
     } finally {
       setSavingGoal(false);
     }
@@ -320,6 +322,8 @@ export function TasksGoalsManager({
         await onCreateAffirmation(payload);
       }
       resetAffForm();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Erro ao salvar afirmação.');
     } finally {
       setSavingAff(false);
     }

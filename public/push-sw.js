@@ -57,7 +57,7 @@ self.addEventListener('message', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
-  const isSnoozeTrap = event.action === 'snooze' || Boolean(data.alarmId);
+  const isSnoozeTrap = event.action === 'snooze' || (Boolean(data.alarmId) && event.action !== 'open');
   const alarmQuery = data.alarmId
     ? `/?alarmId=${encodeURIComponent(data.alarmId)}${isSnoozeTrap ? '&snooze=1' : ''}`
     : null;

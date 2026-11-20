@@ -94,7 +94,18 @@ export function AntiSabotageAlarmOverlay({
       ? basePhrase
       : EXTRA_ANTI_SNOOZE_LINES[(snoozeAttempts - 1) % EXTRA_ANTI_SNOOZE_LINES.length];
 
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
   function handleSnoozeTrap() {
+    if (audioBlocked) {
+      void handleUnlockAudio();
+    }
     if (stage === 'ringing') {
       setStage('angry');
     } else {

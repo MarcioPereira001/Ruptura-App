@@ -97,13 +97,13 @@ test('buildDailyLogSupabasePayload always outputs complete normalized daily_logs
 
 test('computeLocalTimeAtOffset converts UTC timestamp into user local date and HH:MM', async () => {
   const { computeLocalTimeAtOffset } = await import('./serverUtils');
-  // 2026-11-15T08:35:00Z in Sao Paulo (UTC-3 => getTimezoneOffset = +180) is 05:35 on 2026-11-15
+  // 2026-11-15T08:35:00Z in Sao Paulo (UTC-3 => getTimezoneOffset = +180) is 05:35 on 2026-11-15 (Sunday = 0)
   const br = computeLocalTimeAtOffset(new Date('2026-11-15T08:35:00.000Z'), 180);
-  assert.deepEqual(br, { hhmm: '05:35', isoDate: '2026-11-15' });
+  assert.deepEqual(br, { hhmm: '05:35', isoDate: '2026-11-15', dayOfWeek: 0 });
 
-  // Crossing midnight backward (02:10 UTC at UTC-3 = 23:10 previous day)
+  // Crossing midnight backward (02:10 UTC at UTC-3 = 23:10 previous day, Saturday = 6)
   const prevDay = computeLocalTimeAtOffset(new Date('2026-11-15T02:10:00.000Z'), 180);
-  assert.deepEqual(prevDay, { hhmm: '23:10', isoDate: '2026-11-14' });
+  assert.deepEqual(prevDay, { hhmm: '23:10', isoDate: '2026-11-14', dayOfWeek: 6 });
 });
 
 test('verifyAdminCredentials and signAdminToken/verifyAdminToken enforce fail-closed root admin security', async () => {

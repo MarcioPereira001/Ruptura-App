@@ -149,7 +149,7 @@ export function hasNonUuidKeys(
 export function computeLocalTimeAtOffset(
   now: Date,
   timezoneOffsetMinutes: number
-): { hhmm: string; isoDate: string } {
+): { hhmm: string; isoDate: string; dayOfWeek: number } {
   const safeOffset = Number.isFinite(timezoneOffsetMinutes)
     ? Math.max(-840, Math.min(840, Math.round(timezoneOffsetMinutes)))
     : 180;
@@ -164,5 +164,6 @@ export function computeLocalTimeAtOffset(
   return {
     hhmm: `${hh}:${min}`,
     isoDate: `${yyyy}-${mm}-${dd}`,
+    dayOfWeek: local.getUTCDay(),
   };
 }

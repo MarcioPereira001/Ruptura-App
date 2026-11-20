@@ -333,6 +333,20 @@ export function initDatabase(): void {
 
     CREATE INDEX IF NOT EXISTS idx_ai_care_log_user_event
       ON ai_care_log(user_id, event_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS ai_pregenerated_queue (
+      cache_key TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      trigger_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      angry_phrase TEXT,
+      source TEXT NOT NULL DEFAULT 'gemini',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_pregen_created
+      ON ai_pregenerated_queue(created_at DESC);
   `);
 
   seedCommunityIfEmpty();
@@ -678,7 +692,13 @@ function seedCommunityIfEmpty(): void {
       u.totalPagesRead,
       u.totalJournalEntries,
       JSON.stringify(u.avatar),
-      JSON.stringify(DEFAULT_PREFERENCES),
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        careProfile: {
+          ...DEFAULT_PREFERENCES.careProfile,
+          careSetupDone: true,
+        },
+      }),
       now.toISOString()
     );
     createUserStarterData(u.id);
@@ -2098,13 +2118,28 @@ function upsertCommunityProfileRow(
 
 export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnapshot): void {
   const tx = db.transaction(() => {
+    const loadedProfileIds = new Set<string>();
+    for (const p of snapshot.profiles) {
+      upsertCommunityProfileRow(p);
+      loadedProfileIds.add(p.id);
+    }
+
     for (const g of snapshot.groups) {
+      const validCreator = g.creatorId && loadedProfileIds.has(g.creatorId) ? g.creatorId : null;
       db.prepare(`
-        INSERT OR REPLACE INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code)
+        INSERT INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          creator_id = excluded.creator_id,
+          name = excluded.name,
+          focus_area = excluded.focus_area,
+          description = excluded.description,
+          wake_up_window = excluded.wake_up_window,
+          visibility = excluded.visibility,
+          invite_code = excluded.invite_code
       `).run(
         g.id,
-        g.creatorId ?? null,
+        validCreator,
         g.name,
         g.focusArea,
         g.description,
@@ -2112,12 +2147,6 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
         g.visibility ?? 'open',
         g.inviteCode ?? null
       );
-    }
-
-    const loadedProfileIds = new Set<string>();
-    for (const p of snapshot.profiles) {
-      upsertCommunityProfileRow(p);
-      loadedProfileIds.add(p.id);
     }
 
     // Reconcile group memberships for Supabase UUID users
@@ -2167,8 +2196,18 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       for (const ch of snapshot.challenges) {
         const validCreator = ch.creatorId && loadedProfileIds.has(ch.creatorId) ? ch.creatorId : null;
         db.prepare(`
-          INSERT OR REPLACE INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
+          INSERT INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            creator_id = excluded.creator_id,
+            group_id = excluded.group_id,
+            title = excluded.title,
+            description = excluded.description,
+            challenge_type = excluded.challenge_type,
+            life_area = excluded.life_area,
+            target_value = excluded.target_value,
+            metric_label = excluded.metric_label,
+            target_date = excluded.target_date
         `).run(
           ch.id,
           validCreator,
@@ -2340,8 +2379,13 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       if (!loadedProfileIds.has(post.userId)) continue;
       fetchedPostIds.add(post.id);
       db.prepare(`
-        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          post_type = excluded.post_type,
+          title = excluded.title,
+          message = excluded.message,
+          badge_label = excluded.badge_label
       `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
     }
 
@@ -2382,8 +2426,13 @@ export function mergePublicProfileSnapshotIntoSqlite(snapshot: PublicProfileSnap
 
     for (const post of snapshot.posts) {
       db.prepare(`
-        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          post_type = excluded.post_type,
+          title = excluded.title,
+          message = excluded.message,
+          badge_label = excluded.badge_label
       `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
     }
 
@@ -2417,8 +2466,13 @@ export function mergePagedCommunityPostsIntoSqlite(page: {
       const authorExists = db.prepare('SELECT id FROM users WHERE id = ?').get(post.userId);
       if (!authorExists) continue;
       db.prepare(`
-        INSERT OR REPLACE INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
+        INSERT INTO community_posts (id, user_id, post_type, title, message, badge_label, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          post_type = excluded.post_type,
+          title = excluded.title,
+          message = excluded.message,
+          badge_label = excluded.badge_label
       `).run(post.id, post.userId, post.postType, post.title, post.message, post.badgeLabel, post.createdAt);
     }
     for (const like of page.likes) {
@@ -2627,6 +2681,63 @@ export function recordCareNotificationLog(params: {
 export function pruneOldCareNotificationLogs(daysToKeep = 30): void {
   const cutoffIso = new Date(Date.now() - daysToKeep * 24 * 60 * 60_000).toISOString();
   db.prepare('DELETE FROM ai_care_log WHERE created_at < ?').run(cutoffIso);
+}
+
+export interface PregeneratedAiMessage {
+  cacheKey: string;
+  userId: string;
+  triggerType: string;
+  title: string;
+  body: string;
+  angryPhrase?: string;
+  source: 'gemini' | 'fallback';
+  createdAt: string;
+}
+
+export function getPregeneratedAiMessage(cacheKey: string): PregeneratedAiMessage | null {
+  const row = db
+    .prepare('SELECT * FROM ai_pregenerated_queue WHERE cache_key = ?')
+    .get(cacheKey) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    cacheKey: String(row.cache_key),
+    userId: String(row.user_id),
+    triggerType: String(row.trigger_type),
+    title: String(row.title),
+    body: String(row.body),
+    angryPhrase: row.angry_phrase ? String(row.angry_phrase) : undefined,
+    source: String(row.source) === 'gemini' ? 'gemini' : 'fallback',
+    createdAt: String(row.created_at),
+  };
+}
+
+export function savePregeneratedAiMessage(params: {
+  cacheKey: string;
+  userId: string;
+  triggerType: string;
+  title: string;
+  body: string;
+  angryPhrase?: string;
+  source: 'gemini' | 'fallback';
+}): void {
+  db.prepare(`
+    INSERT OR REPLACE INTO ai_pregenerated_queue (cache_key, user_id, trigger_type, title, body, angry_phrase, source, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    params.cacheKey,
+    params.userId,
+    params.triggerType,
+    params.title,
+    params.body,
+    params.angryPhrase ?? null,
+    params.source,
+    new Date().toISOString()
+  );
+}
+
+export function pruneOldPregeneratedAiMessages(daysToKeep = 2): void {
+  const cutoffIso = new Date(Date.now() - daysToKeep * 24 * 60 * 60_000).toISOString();
+  db.prepare('DELETE FROM ai_pregenerated_queue WHERE created_at < ?').run(cutoffIso);
 }
 
 export function getUserRecentJournalsForAi(

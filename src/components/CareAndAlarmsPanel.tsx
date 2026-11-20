@@ -110,9 +110,21 @@ export function CareAndAlarmsPanel({
   onTestAlarm,
   onSkipOnboarding,
 }: CareAndAlarmsPanelProps) {
-  const [care, setCare] = useState<CareProfile>(() => normalizeCareProfile(preferences.careProfile));
-  const [reminderEnabled, setReminderEnabled] = useState(preferences.reminderEnabled);
-  const [reminderTime, setReminderTime] = useState(preferences.reminderTime || '07:00');
+  const [care, setCareState] = useState<CareProfile>(() => normalizeCareProfile(preferences.careProfile));
+  const setCare = (updater: CareProfile | ((prev: CareProfile) => CareProfile)) => {
+    setCareState(updater);
+    setHasUnsavedChanges(true);
+  };
+  const [reminderEnabled, setReminderEnabledState] = useState(preferences.reminderEnabled);
+  const setReminderEnabled = (val: boolean | ((prev: boolean) => boolean)) => {
+    setReminderEnabledState(val);
+    setHasUnsavedChanges(true);
+  };
+  const [reminderTime, setReminderTimeState] = useState(preferences.reminderTime || '07:00');
+  const setReminderTime = (val: string | ((prev: string) => string)) => {
+    setReminderTimeState(val);
+    setHasUnsavedChanges(true);
+  };
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
@@ -177,9 +189,9 @@ export function CareAndAlarmsPanel({
 
   useEffect(() => {
     if (hasUnsavedRef.current) return;
-    setCare(normalizeCareProfile(preferences.careProfile));
-    setReminderEnabled(preferences.reminderEnabled);
-    setReminderTime(preferences.reminderTime || '07:00');
+    setCareState(normalizeCareProfile(preferences.careProfile));
+    setReminderEnabledState(preferences.reminderEnabled);
+    setReminderTimeState(preferences.reminderTime || '07:00');
   }, [preferences]);
 
   useEffect(() => {
@@ -231,6 +243,8 @@ export function CareAndAlarmsPanel({
       });
       setQuickTaskTitle('');
       setShowQuickTask(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Erro ao criar tarefa rápida.');
     } finally {
       setSavingQuickTask(false);
     }
@@ -242,18 +256,21 @@ export function CareAndAlarmsPanel({
     try {
       const dt = new Date();
       dt.setDate(dt.getDate() + 30);
+      const localDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
       await onCreateGoal({
         title: quickGoalTitle.trim(),
         lifeArea: quickGoalArea,
         deepWhy: quickGoalWhy.trim(),
         currentScore: 5,
         targetScore: 10,
-        targetDate: dt.toISOString().slice(0, 10),
+        targetDate: localDate,
         progressPct: 10,
       });
       setQuickGoalTitle('');
       setQuickGoalWhy('');
       setShowQuickGoal(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Erro ao criar meta rápida.');
     } finally {
       setSavingQuickGoal(false);
     }
@@ -1282,6 +1299,12 @@ export function CareAndAlarmsPanel({
           </div>
 
           <div className="min-h-[260px] sm:min-h-[290px]">{steps[step].content}</div>
+
+          {saveError && (
+            <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-semibold text-rose-200">
+              {saveError}
+            </div>
+          )}
 
           <div className="mt-6 flex items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
             <button

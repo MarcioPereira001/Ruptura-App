@@ -27,7 +27,7 @@ import type {
   UserProfile,
   WidgetId,
 } from '../types/miracle';
-import { deleteAccount, exportAccountData, submitUserFeedback } from '../lib/api';
+import { changeOwnPassword, deleteAccount, exportAccountData, submitUserFeedback } from '../lib/api';
 import { isDarkTheme } from '../utils/themes';
 import {
   getActivePushSubscription,
@@ -55,6 +55,7 @@ interface ProfileCustomizerViewProps {
     avatar?: AvatarConfig;
     preferences?: UserPreferences;
   }) => Promise<void>;
+  onNavigateTab?: (tab: 'care' | 'tasks') => void;
   onAccountDeleted: () => void;
 }
 
@@ -66,6 +67,7 @@ export function ProfileCustomizerView({
   onFeedbacksUpdated,
   onShareAchievement,
   onSaveProfile,
+  onNavigateTab,
   onAccountDeleted,
 }: ProfileCustomizerViewProps) {
   const [fullName, setFullName] = useState(user.fullName);
@@ -75,6 +77,14 @@ export function ProfileCustomizerView({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Alterar própria senha (colapsável)
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Revert theme/accent DOM preview if user leaves without saving
   useEffect(() => {
@@ -251,13 +261,24 @@ export function ProfileCustomizerView({
         setSaveError('Informe um nome com ao menos 2 caracteres.');
         return;
       }
-      // Preserva careProfile/alarmes mais recentes de user.preferences para nunca sobrescrever com stale state
+      // Mescla apenas os campos editados no Perfil sobre user.preferences (nunca sobrescreve routineMode ou careProfile)
       const mergedPrefs: UserPreferences = {
         ...user.preferences,
-        ...prefs,
-        careProfile: user.preferences.careProfile,
+        theme: prefs.theme,
+        accent: prefs.accent,
+        widgets: prefs.widgets,
+        wakeUpTarget: prefs.wakeUpTarget,
+        reminderEnabled: prefs.reminderEnabled,
+        reminderTime: prefs.reminderTime,
+        shareAchievements: prefs.shareAchievements,
+        careProfile: user.preferences.careProfile
+          ? {
+              ...user.preferences.careProfile,
+              wakeUpGoalTime: prefs.wakeUpTarget || user.preferences.careProfile.wakeUpGoalTime,
+            }
+          : user.preferences.careProfile,
       };
-      await onSaveProfile({ fullName: cleanName, bio: bio.trim(), avatar, preferences: mergedPrefs });
+      await onSaveProfile({ fullName: cleanName, bio: bio.trim().slice(0, 320), avatar, preferences: mergedPrefs });
       setSavedNotice('Avatar, tema, widgets e preferências salvos e sincronizados.');
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Erro ao salvar perfil. Tente novamente.');
@@ -266,7 +287,36 @@ export function ProfileCustomizerView({
     }
   }
 
+  async function handleChangePassword() {
+    setPwdMsg(null);
+    if (!currentPassword || !newPassword) {
+      setPwdMsg({ type: 'err', text: 'Preencha sua senha atual e a nova senha.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwdMsg({ type: 'err', text: 'A confirmação da nova senha não confere.' });
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await changeOwnPassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setShowPasswordForm(false);
+      setPwdMsg({ type: 'ok', text: 'Senha alterada e sincronizada com sucesso!' });
+    } catch (err) {
+      setPwdMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Erro ao alterar senha.',
+      });
+    } finally {
+      setPwdSaving(false);
+    }
+  }
+
   return (
+    <div className="space-y-4 sm:space-y-6">
     <form onSubmit={handleSave} className="space-y-4 sm:space-y-6">
       {/* Full Visual Cute Avatar Studio */}
       <section className="surface-card space-y-5 rounded-3xl p-4 sm:p-6">
@@ -617,6 +667,103 @@ export function ProfileCustomizerView({
           </section>
         </div>
       </div>
+    </form>
+
+      {/* Atalhos Rápidos de Reconfiguração Pós-Onboarding + Segurança & Senha */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {onNavigateTab && (
+          <section className="surface-card space-y-3 rounded-3xl p-4 sm:p-6">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-5 w-5 text-accent" />
+              <h2 className="font-display text-lg font-semibold">Reconfigurar Rotina & Cuidado</h2>
+            </div>
+            <p className="text-xs leading-relaxed opacity-75">
+              Ajuste quando quiser suas pessoas amadas, alarmes anti-sabotagem, sons, horários de silêncio, tarefas e metas.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigateTab('care')}
+                className="accent-glow-btn min-h-[42px] rounded-xl px-4 py-2 text-xs font-semibold"
+              >
+                Pessoas Amadas, Sons & Alarmes
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('tasks')}
+                className="min-h-[42px] rounded-xl border px-4 py-2 text-xs font-semibold transition hover:bg-white/5"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                Hábitos, Tarefas & Metas
+              </button>
+            </div>
+          </section>
+        )}
+
+        <section className="surface-card space-y-3 rounded-3xl p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-accent" />
+              <h2 className="font-display text-lg font-semibold">Segurança & Alterar Senha</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowPasswordForm((v) => !v);
+                setPwdMsg(null);
+              }}
+              className="min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:bg-white/5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              {showPasswordForm ? 'Fechar' : 'Alterar Senha'}
+            </button>
+          </div>
+          {pwdMsg && (
+            <p className={`text-xs font-semibold ${pwdMsg.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {pwdMsg.text}
+            </p>
+          )}
+          {showPasswordForm && (
+            <div className="space-y-2.5 pt-1">
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Senha atual"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Nova senha (8+ chars, maiúscula, número e símbolo)"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                placeholder="Confirme a nova senha"
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+              <button
+                type="button"
+                disabled={pwdSaving}
+                onClick={() => void handleChangePassword()}
+                className="accent-glow-btn min-h-[42px] w-full rounded-xl px-4 py-2 text-xs font-semibold sm:w-auto"
+              >
+                {pwdSaving ? 'Atualizando senha...' : 'Salvar Nova Senha'}
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
 
       {/* Full Medal Showcase Section */}
       <section className="surface-card rounded-3xl p-4 sm:p-6">
@@ -722,11 +869,11 @@ export function ProfileCustomizerView({
               className="min-h-[40px] w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
               style={{ borderColor: 'var(--border-strong)' }}
             >
-              <option value="sugestao" className="bg-slate-900 text-white">Sugestão de Melhoria</option>
-              <option value="elogio" className="bg-slate-900 text-white">Elogio</option>
-              <option value="bug" className="bg-slate-900 text-white">Relatar Problema / Bug</option>
-              <option value="duvida" className="bg-slate-900 text-white">Dúvida</option>
-              <option value="outro" className="bg-slate-900 text-white">Outro</option>
+              <option value="sugestao" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Sugestão de Melhoria</option>
+              <option value="elogio" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Elogio</option>
+              <option value="bug" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Relatar Problema / Bug</option>
+              <option value="duvida" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Dúvida</option>
+              <option value="outro" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Outro</option>
             </select>
           </div>
 
@@ -916,6 +1063,6 @@ export function ProfileCustomizerView({
           </div>
         )}
       </section>
-    </form>
+    </div>
   );
 }

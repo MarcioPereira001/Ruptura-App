@@ -200,24 +200,25 @@ export function CommunityHubView({
   useEffect(() => {
     if (!selectedGroupBoardId) return;
     let active = true;
-    setLoadingGroupBoard(true);
+    const isInitialLoad = !groupBoard || groupBoard.group.id !== selectedGroupBoardId;
+    if (isInitialLoad) setLoadingGroupBoard(true);
     setGroupBoardError(null);
     void fetchGroupBoard(selectedGroupBoardId)
       .then((board) => {
         if (active) setGroupBoard(board);
       })
       .catch((err) => {
-        if (active) {
+        if (active && isInitialLoad) {
           setGroupBoardError(err instanceof Error ? err.message : 'Erro ao carregar quadro do grupo.');
         }
       })
       .finally(() => {
-        if (active) setLoadingGroupBoard(false);
+        if (active && isInitialLoad) setLoadingGroupBoard(false);
       });
     return () => {
       active = false;
     };
-  }, [selectedGroupBoardId]);
+  }, [selectedGroupBoardId, groups, challenges]);
 
   const unsharedAchievements = useMemo(
     () => shareableAchievements.filter((a) => !a.alreadyShared),

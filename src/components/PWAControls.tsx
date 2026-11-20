@@ -270,7 +270,7 @@ export function PWAInstallButton({
           platform={platform}
           osLabel={osLabel}
           isInstallable={isInstallable}
-          onTryNativeInstall={() => void install()}
+          onTryNativeInstall={() => install()}
           onClose={() => setShowGuide(false)}
         />
       )}
@@ -440,7 +440,7 @@ export function PWAFloatingInstallPrompt({
           platform={platform}
           osLabel={osLabel}
           isInstallable={isInstallable}
-          onTryNativeInstall={() => void install()}
+          onTryNativeInstall={() => install()}
           onClose={() => setShowGuide(false)}
         />
       )}
