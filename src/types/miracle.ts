@@ -618,6 +618,12 @@ export interface AdminUserFullDetail {
   journals: JournalEntry[];
   medals: AchievementMedal[];
   feedbacks: UserFeedbackItem[];
+  pushDevices?: Array<{
+    id: string;
+    timezoneOffsetMinutes: number;
+    lastSentDate: string | null;
+    updatedAt: string;
+  }>;
 }
 
 export interface InAppNotificationToast {

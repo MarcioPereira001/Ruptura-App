@@ -36,6 +36,7 @@ import type {
   ValidatedReleaseInfo,
 } from '../types/miracle';
 import { ApiError, adminFetch, getStoredAdminToken, setStoredAdminToken } from '../lib/api';
+import { normalizeCareProfile } from '../utils/miracleRules';
 import { Avatar2D3D } from './Avatar2D3D';
 
 interface OverviewResponse {
@@ -86,8 +87,9 @@ export const AdminPortalView: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedUserDetail, setSelectedUserDetail] = useState<AdminUserFullDetail | null>(null);
   const [loadingUserDetail, setLoadingUserDetail] = useState(false);
+  const [userDetailError, setUserDetailError] = useState<string | null>(null);
   const [userInspectorTab, setUserInspectorTab] = useState<
-    'overview' | 'tasks' | 'goals' | 'journals' | 'logs' | 'affirmations'
+    'overview' | 'settings' | 'tasks' | 'goals' | 'journals' | 'logs' | 'affirmations'
   >('overview');
 
   // Credentials update form
@@ -263,19 +265,26 @@ export const AdminPortalView: React.FC = () => {
   const inspectUser = async (userId: string) => {
     const reqId = ++inspectRequestIdRef.current;
     setSelectedUserId(userId);
+    setSelectedUserDetail(null);
+    setUserDetailError(null);
     setLoadingUserDetail(true);
     try {
       const res = await adminFetch<{ detail: AdminUserFullDetail }>(
         `/api/admin/users/${encodeURIComponent(userId)}/full`
       );
       if (inspectRequestIdRef.current !== reqId) return;
+      if (!res?.detail?.user) {
+        throw new Error('Resposta incompleta ao carregar dados 360° do usuário.');
+      }
       setSelectedUserDetail(res.detail);
       setEditFullName(res.detail.user.fullName);
       setEditEmail(res.detail.user.email);
       setEditPassword('');
     } catch (err) {
       if (inspectRequestIdRef.current !== reqId) return;
-      showNotice('err', err instanceof Error ? err.message : 'Erro ao inspecionar usuário.');
+      const msg = err instanceof Error ? err.message : 'Erro ao inspecionar usuário.';
+      setUserDetailError(msg);
+      showNotice('err', msg);
     } finally {
       if (inspectRequestIdRef.current === reqId) {
         setLoadingUserDetail(false);
@@ -961,7 +970,11 @@ export const AdminPortalView: React.FC = () => {
                       </div>
                       <button
                         type="button"
-                        className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1 shrink-0"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void inspectUser(u.id);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1 shrink-0 hover:border-amber-400 cursor-pointer"
                       >
                         <Eye className="w-3 h-3" />
                         Ver Tudo
@@ -977,6 +990,23 @@ export const AdminPortalView: React.FC = () => {
               {loadingUserDetail ? (
                 <div className="py-20 text-center text-sm text-slate-400">
                   Carregando inspeção 360° completa do usuário...
+                </div>
+              ) : userDetailError ? (
+                <div className="py-16 text-center space-y-3">
+                  <AlertTriangle className="w-10 h-10 text-rose-400 mx-auto" />
+                  <p className="text-sm font-bold text-rose-300">
+                    Não foi possível carregar a inspeção 360°
+                  </p>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">{userDetailError}</p>
+                  {selectedUserId && (
+                    <button
+                      type="button"
+                      onClick={() => void inspectUser(selectedUserId)}
+                      className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs cursor-pointer"
+                    >
+                      Tentar Novamente
+                    </button>
+                  )}
                 </div>
               ) : !selectedUserDetail ? (
                 <div className="py-20 text-center space-y-2">
@@ -1074,6 +1104,7 @@ export const AdminPortalView: React.FC = () => {
                     {(
                       [
                         ['overview', 'Resumo & Perfil'],
+                        ['settings', 'Configurações & Quem Ama'],
                         ['tasks', `Tarefas (${selectedUserDetail.tasks.length})`],
                         ['goals', `Metas (${selectedUserDetail.goals.length})`],
                         ['journals', `Diários (${selectedUserDetail.journals.length})`],
@@ -1097,47 +1128,213 @@ export const AdminPortalView: React.FC = () => {
                   </div>
 
                   {/* Inspector Content */}
-                  <div className="max-h-[430px] overflow-y-auto space-y-2.5 pr-1">
-                    {userInspectorTab === 'overview' && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                        <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
-                          <span className="text-slate-400 text-[10px] uppercase font-bold">Biografia / Propósito</span>
-                          <p className="text-slate-100">{selectedUserDetail.user.bio || '—'}</p>
-                        </div>
-                        <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
-                          <span className="text-slate-400 text-[10px] uppercase font-bold">Estatísticas Gerais</span>
-                          <p className="text-slate-100">
-                            Dias Concluídos: {selectedUserDetail.user.totalCompletedDays} • Páginas Lidas:{' '}
-                            {selectedUserDetail.user.totalPagesRead} • Diários: {selectedUserDetail.user.totalJournalEntries}
-                          </p>
-                        </div>
-                        <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
-                          <span className="text-slate-400 text-[10px] uppercase font-bold">Rotina & Despertar</span>
-                          <p className="text-slate-100">
-                            Despertar: {selectedUserDetail.user.preferences.wakeUpTarget} • Lembrete:{' '}
-                            {selectedUserDetail.user.preferences.reminderTime} • Modo:{' '}
-                            {selectedUserDetail.user.preferences.routineMode}
-                          </p>
-                        </div>
-                        <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
-                          <span className="text-slate-400 text-[10px] uppercase font-bold">
-                            Medalhas Desbloqueadas ({selectedUserDetail.medals.filter((m) => m.unlockedAt).length})
-                          </span>
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {selectedUserDetail.medals
-                              .filter((m) => m.unlockedAt)
-                              .map((m) => (
-                                <span
-                                  key={m.code}
-                                  className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]"
-                                >
-                                  🏅 {m.title}
-                                </span>
-                              ))}
+                  <div className="max-h-[460px] overflow-y-auto space-y-2.5 pr-1">
+                    {userInspectorTab === 'overview' && (() => {
+                      const care = normalizeCareProfile(selectedUserDetail.user.preferences.careProfile);
+                      const pushCount = selectedUserDetail.pushDevices?.length ?? 0;
+                      const activeAlarms = care.alarms.filter((a) => a.enabled).length;
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
+                            <span className="text-slate-400 text-[10px] uppercase font-bold">Biografia / Propósito</span>
+                            <p className="text-slate-100">{selectedUserDetail.user.bio || '—'}</p>
+                            <p className="text-[11px] text-slate-400 pt-1">
+                              Cadastro: {new Date(selectedUserDetail.user.createdAt).toLocaleString('pt-BR')}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
+                            <span className="text-slate-400 text-[10px] uppercase font-bold">Estatísticas Gerais</span>
+                            <p className="text-slate-100">
+                              Dias Concluídos: {selectedUserDetail.user.totalCompletedDays} • Páginas Lidas:{' '}
+                              {selectedUserDetail.user.totalPagesRead} • Diários: {selectedUserDetail.user.totalJournalEntries}
+                            </p>
+                            <p className="text-[11px] text-slate-400 pt-1">
+                              Quem Ama: <strong className="text-amber-300">{care.lovedOnes.length}</strong> • Alarmes Ativos:{' '}
+                              <strong className="text-emerald-400">{activeAlarms}/{care.alarms.length}</strong> • Push:{' '}
+                              <strong className="text-sky-400">{pushCount} disp.</strong>
+                            </p>
+                          </div>
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
+                            <span className="text-slate-400 text-[10px] uppercase font-bold">Rotina, Datas & Despertar</span>
+                            <p className="text-slate-100">
+                              Acorda: {care.wakeUpStartTime} → Meta: {selectedUserDetail.user.preferences.wakeUpTarget} • Lembrete:{' '}
+                              {selectedUserDetail.user.preferences.reminderEnabled
+                                ? selectedUserDetail.user.preferences.reminderTime
+                                : 'Desativado'}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              Aniversário: {care.userBirthday ? care.userBirthday.split('-').reverse().join('/') : 'Não informado'} •
+                              Cidade: {care.city || '—'}{care.region ? `/${care.region}` : ''}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-1">
+                            <span className="text-slate-400 text-[10px] uppercase font-bold">
+                              Medalhas Desbloqueadas ({selectedUserDetail.medals.filter((m) => m.unlockedAt).length})
+                            </span>
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {selectedUserDetail.medals
+                                .filter((m) => m.unlockedAt)
+                                .map((m) => (
+                                  <span
+                                    key={m.code}
+                                    className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px]"
+                                  >
+                                    🏅 {m.title}
+                                  </span>
+                                ))}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
+
+                    {userInspectorTab === 'settings' && (() => {
+                      const prefs = selectedUserDetail.user.preferences;
+                      const care = normalizeCareProfile(prefs.careProfile);
+                      const dayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+                      const fmtDateBr = (iso?: string) =>
+                        iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('/') : 'Não informado';
+                      const fmtOffset = (offsetMins: number) => {
+                        const utcHours = -offsetMins / 60;
+                        return `UTC${utcHours >= 0 ? `+${utcHours}` : utcHours}`;
+                      };
+                      return (
+                        <div className="space-y-3 text-xs">
+                          {/* Dados Pessoais, Datas e Status do Onboarding */}
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+                            <p className="text-[10px] uppercase font-bold text-amber-400">
+                              Dados Pessoais, Datas & Onboarding
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-200">
+                              <p><span className="text-slate-400">Apelido carinhoso:</span> {care.userNickname || '—'}</p>
+                              <p><span className="text-slate-400">Data de Aniversário:</span> {fmtDateBr(care.userBirthday)}</p>
+                              <p><span className="text-slate-400">Cidade / Região:</span> {care.city || '—'}{care.region ? ` — ${care.region}` : ''}</p>
+                              <p><span className="text-slate-400">Cadastro em:</span> {new Date(selectedUserDetail.user.createdAt).toLocaleString('pt-BR')}</p>
+                              <p>
+                                <span className="text-slate-400">Última atividade:</span>{' '}
+                                {care.lastActiveAt ? new Date(care.lastActiveAt).toLocaleString('pt-BR') : '—'}
+                              </p>
+                              <p>
+                                <span className="text-slate-400">Onboardings:</span>{' '}
+                                Avatar {prefs.avatarSetupDone ? '✅' : '⏳'} • Config. Inicial {care.careSetupDone ? '✅' : '⏳'}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Quem Ama (Pessoas Amadas & Pets) */}
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <p className="text-[10px] uppercase font-bold text-rose-400">
+                                ❤️ Quem Ama — Pessoas Amadas & Pets ({care.lovedOnes.length})
+                              </p>
+                            </div>
+                            {care.lovedOnes.length === 0 ? (
+                              <p className="text-[11px] text-slate-500">Nenhuma pessoa amada ou pet cadastrado ainda.</p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {care.lovedOnes.map((lo) => (
+                                  <div
+                                    key={lo.id}
+                                    className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 space-y-0.5 text-[11px]"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold text-white">
+                                        {lo.name}
+                                        {lo.nickname && lo.nickname !== lo.name ? ` ("${lo.nickname}")` : ''}
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[9px] uppercase font-bold">
+                                        {lo.relationship}
+                                      </span>
+                                    </div>
+                                    <p className="text-slate-400">
+                                      🎂 Aniversário: <span className="text-slate-200">{fmtDateBr(lo.birthday)}</span>
+                                    </p>
+                                    {lo.note && <p className="text-slate-300 italic">“{lo.note}”</p>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Alarmes Anti-Sabotagem */}
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+                            <p className="text-[10px] uppercase font-bold text-amber-400">
+                              ⏰ Alarmes Anti-Sabotagem ({care.alarms.length})
+                            </p>
+                            {care.alarms.length === 0 ? (
+                              <p className="text-[11px] text-slate-500">Nenhum alarme configurado.</p>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {care.alarms.map((al) => (
+                                  <div
+                                    key={al.id}
+                                    className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 text-[11px] space-y-1"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="font-bold text-white">
+                                        {al.enabled ? '🟢' : '⚪'} {al.time} — {al.label}
+                                      </span>
+                                      <span className="text-[10px] text-slate-400">
+                                        {al.category} • Som: {al.sound}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-slate-400">
+                                      Dias: {al.daysOfWeek.map((d) => dayNames[d] || d).join(', ')}
+                                    </p>
+                                    {al.angryPhrase && (
+                                      <p className="text-[11px] text-rose-300">Frase anti-soneca: “{al.angryPhrase}”</p>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Horários, Notificações, IA, Aparência & Push */}
+                          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
+                            <p className="text-[10px] uppercase font-bold text-sky-400">
+                              🔔 Notificações, IA de Cuidado, Horários & Aparência
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-200">
+                              <p><span className="text-slate-400">Horário que acorda:</span> {care.wakeUpStartTime}</p>
+                              <p><span className="text-slate-400">Meta de despertar:</span> {prefs.wakeUpTarget} (Care: {care.wakeUpGoalTime})</p>
+                              <p>
+                                <span className="text-slate-400">Lembrete diário:</span>{' '}
+                                {prefs.reminderEnabled ? `Ativo às ${prefs.reminderTime}` : 'Desativado'}
+                              </p>
+                              <p><span className="text-slate-400">Janela de silêncio:</span> {care.quietHoursStart} até {care.quietHoursEnd}</p>
+                              <p>
+                                <span className="text-slate-400">IA de Cuidado:</span>{' '}
+                                {care.aiNudgesEnabled ? `Ativa (${care.aiCheckInFrequency})` : 'Desativada'}
+                              </p>
+                              <p><span className="text-slate-400">Modo da rotina:</span> {prefs.routineMode}</p>
+                              <p><span className="text-slate-400">Som de notificação:</span> {care.notificationSound}</p>
+                              <p><span className="text-slate-400">Som padrão de alarme:</span> {care.alarmSound}</p>
+                              <p><span className="text-slate-400">Tema / Destaque:</span> {prefs.theme} / {prefs.accent}</p>
+                              <p>
+                                <span className="text-slate-400">Compartilhar no Hub:</span>{' '}
+                                {prefs.shareAchievements ? 'Sim' : 'Não'}
+                              </p>
+                            </div>
+                            <div className="pt-1 border-t border-slate-800/80 text-[11px]">
+                              <span className="text-slate-400">Dispositivos Web Push inscritos ({selectedUserDetail.pushDevices?.length ?? 0}):</span>
+                              {(selectedUserDetail.pushDevices?.length ?? 0) === 0 ? (
+                                <span className="text-slate-500 ml-1">Nenhum dispositivo inscrito.</span>
+                              ) : (
+                                <div className="mt-1 space-y-1">
+                                  {(selectedUserDetail.pushDevices || []).map((pd, i) => (
+                                    <p key={pd.id} className="text-emerald-300 text-[10px]">
+                                      • Dispositivo {i + 1}: Fuso {fmtOffset(pd.timezoneOffsetMinutes)} • Último lembrete enviado:{' '}
+                                      {pd.lastSentDate ? fmtDateBr(pd.lastSentDate) : 'Ainda não enviado'}
+                                    </p>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {userInspectorTab === 'tasks' &&
                       (selectedUserDetail.tasks.length === 0 ? (

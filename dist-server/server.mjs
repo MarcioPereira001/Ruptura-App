@@ -2356,13 +2356,14 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
       }
     }
     for (const t of hydrated.tasks) {
+      const safeGoalId = t.goalId && goalIds.has(t.goalId) ? t.goalId : null;
       db.prepare(`
         INSERT OR REPLACE INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         t.id,
         hydrated.uid,
-        t.goalId,
+        safeGoalId,
         t.title,
         t.description,
         t.saverType,
@@ -2466,6 +2467,8 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
     }
     db.prepare("DELETE FROM group_members WHERE user_id = ?").run(hydrated.uid);
     for (const gid of hydrated.groupIds) {
+      const grpExists = db.prepare("SELECT id FROM accountability_groups WHERE id = ?").get(gid);
+      if (!grpExists) continue;
       db.prepare("INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)").run(
         gid,
         hydrated.uid,
@@ -2508,16 +2511,13 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
         }
       }
       for (const ps of hydrated.pushSubscriptions) {
+        db.prepare("DELETE FROM push_subscriptions WHERE id = ? OR endpoint = ?").run(
+          ps.id,
+          ps.endpoint
+        );
         db.prepare(`
           INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(endpoint) DO UPDATE SET
-            user_id = excluded.user_id,
-            p256dh = excluded.p256dh,
-            auth = excluded.auth,
-            timezone_offset_minutes = excluded.timezone_offset_minutes,
-            last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
-            updated_at = excluded.updated_at
         `).run(
           ps.id,
           hydrated.uid,
@@ -3406,6 +3406,9 @@ function getAdminUserFullDetail(userId) {
   if (!ws) return null;
   const fullHistory = getUserHistoryRange(userId, "1970-01-01", "2999-12-31");
   const feedbacks = getUserFeedbacks(userId);
+  const pushRows = db.prepare(
+    "SELECT id, timezone_offset_minutes, last_sent_date, updated_at FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC"
+  ).all(userId);
   const redactedJournals = fullHistory.journals.map((j) => ({
     ...j,
     privateDiaryText: j.privateDiaryText ? `[Privado \xB7 ${j.privateDiaryText.length} caracteres protegidos \u2014 vis\xEDvel apenas ao usu\xE1rio]` : ""
@@ -3418,7 +3421,13 @@ function getAdminUserFullDetail(userId) {
     logs: fullHistory.logs,
     journals: redactedJournals,
     medals: ws.medals,
-    feedbacks
+    feedbacks,
+    pushDevices: pushRows.map((p) => ({
+      id: String(p.id),
+      timezoneOffsetMinutes: Number(p.timezone_offset_minutes ?? 180),
+      lastSentDate: p.last_sent_date ? String(p.last_sent_date) : null,
+      updatedAt: String(p.updated_at || "")
+    }))
   };
 }
 
@@ -7839,9 +7848,17 @@ app.get("/api/admin/overview", requireAdmin, async (req, res) => {
 app.get("/api/admin/users/:id/full", requireAdmin, async (req, res) => {
   const targetUserId = String(req.params.id || "").trim();
   if (isSupabaseConfigured() && isValidUuid(targetUserId)) {
-    const hydrated = await hydrateUserFromSupabaseById(targetUserId);
-    if (hydrated) {
-      upsertHydratedUserFromSupabase(hydrated);
+    try {
+      const hydrated = await hydrateUserFromSupabaseById(targetUserId);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated);
+      }
+    } catch (err) {
+      console.warn(
+        "[Admin Inspect] Falha n\xE3o-fatal ao hidratar usu\xE1rio do Supabase:",
+        targetUserId,
+        err instanceof Error ? err.message : String(err)
+      );
     }
   }
   const detail = getAdminUserFullDetail(targetUserId);

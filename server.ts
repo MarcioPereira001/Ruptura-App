@@ -3494,9 +3494,17 @@ app.get('/api/admin/overview', requireAdmin, async (req, res) => {
 app.get('/api/admin/users/:id/full', requireAdmin, async (req, res) => {
   const targetUserId = String(req.params.id || '').trim();
   if (isSupabaseConfigured() && isValidUuid(targetUserId)) {
-    const hydrated = await hydrateUserFromSupabaseById(targetUserId);
-    if (hydrated) {
-      upsertHydratedUserFromSupabase(hydrated);
+    try {
+      const hydrated = await hydrateUserFromSupabaseById(targetUserId);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated);
+      }
+    } catch (err) {
+      console.warn(
+        '[Admin Inspect] Falha não-fatal ao hidratar usuário do Supabase:',
+        targetUserId,
+        err instanceof Error ? err.message : String(err)
+      );
     }
   }
   const detail = getAdminUserFullDetail(targetUserId);

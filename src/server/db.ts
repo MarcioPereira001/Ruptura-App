@@ -1880,13 +1880,14 @@ export function upsertHydratedUserFromSupabase(
       }
     }
     for (const t of hydrated.tasks) {
+      const safeGoalId = t.goalId && goalIds.has(t.goalId) ? t.goalId : null;
       db.prepare(`
         INSERT OR REPLACE INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         t.id,
         hydrated.uid,
-        t.goalId,
+        safeGoalId,
         t.title,
         t.description,
         t.saverType,
@@ -1997,6 +1998,8 @@ export function upsertHydratedUserFromSupabase(
 
     db.prepare('DELETE FROM group_members WHERE user_id = ?').run(hydrated.uid);
     for (const gid of hydrated.groupIds) {
+      const grpExists = db.prepare('SELECT id FROM accountability_groups WHERE id = ?').get(gid);
+      if (!grpExists) continue;
       db.prepare('INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(
         gid,
         hydrated.uid,
@@ -2046,16 +2049,14 @@ export function upsertHydratedUserFromSupabase(
         }
       }
       for (const ps of hydrated.pushSubscriptions) {
+        // Evita conflito duplo de PK (id) vs UNIQUE(endpoint)
+        db.prepare('DELETE FROM push_subscriptions WHERE id = ? OR endpoint = ?').run(
+          ps.id,
+          ps.endpoint
+        );
         db.prepare(`
           INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(endpoint) DO UPDATE SET
-            user_id = excluded.user_id,
-            p256dh = excluded.p256dh,
-            auth = excluded.auth,
-            timezone_offset_minutes = excluded.timezone_offset_minutes,
-            last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
-            updated_at = excluded.updated_at
         `).run(
           ps.id,
           hydrated.uid,
@@ -3174,6 +3175,16 @@ export function getAdminUserFullDetail(userId: string): AdminUserFullDetail | nu
   if (!ws) return null;
   const fullHistory = getUserHistoryRange(userId, '1970-01-01', '2999-12-31');
   const feedbacks = getUserFeedbacks(userId);
+  const pushRows = db
+    .prepare(
+      'SELECT id, timezone_offset_minutes, last_sent_date, updated_at FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC'
+    )
+    .all(userId) as Array<{
+    id: string;
+    timezone_offset_minutes: number;
+    last_sent_date: string | null;
+    updated_at: string;
+  }>;
   const redactedJournals = fullHistory.journals.map((j) => ({
     ...j,
     privateDiaryText: j.privateDiaryText
@@ -3189,6 +3200,12 @@ export function getAdminUserFullDetail(userId: string): AdminUserFullDetail | nu
     journals: redactedJournals,
     medals: ws.medals,
     feedbacks,
+    pushDevices: pushRows.map((p) => ({
+      id: String(p.id),
+      timezoneOffsetMinutes: Number(p.timezone_offset_minutes ?? 180),
+      lastSentDate: p.last_sent_date ? String(p.last_sent_date) : null,
+      updatedAt: String(p.updated_at || ''),
+    })),
   };
 }
 
