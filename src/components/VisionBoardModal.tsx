@@ -6,7 +6,10 @@ import {
   Edit3,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Minimize2,
   Plus,
+  RotateCw,
   Search,
   Sparkles,
   Trash2,
@@ -19,6 +22,7 @@ import { getLocalIsoDate } from '../utils/miracleRules';
 import {
   CURATED_VISION_IMAGES,
   VISION_CATEGORIES,
+  searchCuratedVisionImages,
   type VisionCategoryId,
   type VisionLibraryImage,
 } from '../utils/visionBoardCatalog';
@@ -49,7 +53,7 @@ const PIN_COLORS = [
 
 const POLAROID_TILTS = [-2.2, 1.8, -1.4, 2.4, -1.9, 1.5, -2.1, 1.6, -1.3, 2.0];
 
-function getCollageGridClass(count: number): string {
+function getEditCollageGridClass(count: number): string {
   if (count <= 1) return 'grid-cols-1 max-w-md mx-auto';
   if (count === 2) return 'grid-cols-1 sm:grid-cols-2 max-w-2xl mx-auto';
   if (count === 3) return 'grid-cols-2 sm:grid-cols-3';
@@ -57,6 +61,16 @@ function getCollageGridClass(count: number): string {
   if (count <= 6) return 'grid-cols-2 sm:grid-cols-3';
   if (count <= 8) return 'grid-cols-2 sm:grid-cols-4';
   return 'grid-cols-2 sm:grid-cols-5';
+}
+
+function getWidescreenGridClass(count: number): string {
+  if (count <= 1) return 'grid-cols-1 grid-rows-1';
+  if (count === 2) return 'grid-cols-2 grid-rows-1';
+  if (count === 3) return 'grid-cols-3 grid-rows-1';
+  if (count === 4) return 'grid-cols-2 grid-rows-2';
+  if (count <= 6) return 'grid-cols-3 grid-rows-2';
+  if (count <= 8) return 'grid-cols-4 grid-rows-2';
+  return 'grid-cols-5 grid-rows-2';
 }
 
 export function VisionBoardModal({
@@ -90,6 +104,105 @@ export function VisionBoardModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevOpenRef = useRef(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Set<string>>(new Set());
+  const [fullscreenMode, setFullscreenMode] = useState(false);
+  const enteredNativeFsRef = useRef(false);
+  const [isPortraitViewport, setIsPortraitViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  );
+
+  useEffect(() => {
+    if (!fullscreenMode) return;
+    const syncOrientation = () => {
+      setIsPortraitViewport(window.innerHeight > window.innerWidth);
+    };
+    const onFsChange = () => {
+      if (enteredNativeFsRef.current && !document.fullscreenElement) {
+        enteredNativeFsRef.current = false;
+        setFullscreenMode(false);
+        try {
+          const orient = screen.orientation as { unlock?: () => void } | undefined;
+          orient?.unlock?.();
+        } catch {
+          // ignore
+        }
+      }
+    };
+    syncOrientation();
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, [fullscreenMode]);
+
+  useEffect(() => {
+    if (open) return;
+    setFullscreenMode(false);
+    enteredNativeFsRef.current = false;
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      const orient = screen.orientation as { unlock?: () => void } | undefined;
+      orient?.unlock?.();
+    } catch {
+      // ignore
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          void document.exitFullscreen().catch(() => {});
+        }
+        const orient = screen.orientation as { unlock?: () => void } | undefined;
+        orient?.unlock?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  function enterFullscreenLandscape() {
+    setFullscreenMode(true);
+    try {
+      const el = document.documentElement;
+      if (el.requestFullscreen && !document.fullscreenElement) {
+        void el
+          .requestFullscreen()
+          .then(() => {
+            enteredNativeFsRef.current = true;
+          })
+          .catch(() => {});
+      }
+      const orient = screen.orientation as { lock?: (o: string) => Promise<void> } | undefined;
+      if (orient?.lock) {
+        void orient.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Fallback CSS 90deg landscape rotation handles iOS/unsupported browsers
+    }
+  }
+
+  function exitFullscreenLandscape() {
+    enteredNativeFsRef.current = false;
+    setFullscreenMode(false);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      const orient = screen.orientation as { unlock?: () => void } | undefined;
+      if (orient?.unlock) {
+        orient.unlock();
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     const justOpened = open && !prevOpenRef.current;
@@ -101,6 +214,7 @@ export function VisionBoardModal({
     setSaveError(null);
     setSaveNotice(null);
     setPickerOpen(false);
+    setFullscreenMode(false);
     setBrokenImgIds(new Set());
   }, [open, visionBoard, introMode, initialEditMode]);
 
@@ -140,16 +254,9 @@ export function VisionBoardModal({
           setLibraryResults(res.items as VisionLibraryImage[]);
         }
       } catch {
-        // Fallback local curated filter if offline
+        // Fallback local curated filter if offline (com normalização NFD de acentos)
         if (active) {
-          const norm = searchQuery.trim().toLowerCase();
-          setLibraryResults(
-            CURATED_VISION_IMAGES.filter((img) => {
-              if (selectedCategory !== 'all' && img.category !== selectedCategory) return false;
-              if (!norm) return true;
-              return `${img.title} ${img.tags.join(' ')}`.toLowerCase().includes(norm);
-            })
-          );
+          setLibraryResults(searchCuratedVisionImages(searchQuery, selectedCategory));
         }
       } finally {
         if (active) setSearchingLibrary(false);
@@ -169,7 +276,8 @@ export function VisionBoardModal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation();
-        if (pickerOpen) setPickerOpen(false);
+        if (fullscreenMode) exitFullscreenLandscape();
+        else if (pickerOpen) setPickerOpen(false);
         else if (introMode && onContinueIntro) onContinueIntro();
         else onClose();
       }
@@ -179,9 +287,13 @@ export function VisionBoardModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey, { capture: true });
     };
-  }, [open, pickerOpen, introMode, onContinueIntro, onClose]);
+  }, [open, fullscreenMode, pickerOpen, introMode, onContinueIntro, onClose]);
 
-  const gridClass = useMemo(() => getCollageGridClass(items.length + (editMode && items.length < 10 ? 1 : 0)), [items.length, editMode]);
+  const editGridClass = useMemo(
+    () => getEditCollageGridClass(items.length + (editMode && items.length < 10 ? 1 : 0)),
+    [items.length, editMode]
+  );
+  const widescreenGridClass = useMemo(() => getWidescreenGridClass(items.length), [items.length]);
 
   if (!open) return null;
 
@@ -347,6 +459,18 @@ export function VisionBoardModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {!editMode && items.length > 0 && (
+              <button
+                type="button"
+                onClick={enterFullscreenLandscape}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:bg-white/5"
+                style={{ borderColor: 'var(--border-strong)' }}
+                title="Ver quadro inteiro em tela cheia na horizontal"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-accent" />
+                <span>Tela Cheia</span>
+              </button>
+            )}
             {!introMode && (
               <button
                 type="button"
@@ -355,7 +479,7 @@ export function VisionBoardModal({
                 style={{ borderColor: 'var(--border-strong)' }}
               >
                 <Edit3 className="h-3.5 w-3.5 text-accent" />
-                {editMode ? 'Visualizar' : 'Configurar Quadro'}
+                {editMode ? 'Visualizar' : 'Configurar'}
               </button>
             )}
             <button
@@ -410,101 +534,183 @@ export function VisionBoardModal({
           )}
 
           {/* 3D Wooden Frame + Corkboard Inner Surface */}
-          <div
-            className="relative rounded-3xl p-3 shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:p-5"
-            style={{
-              background:
-                'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
-              border: '3px solid #965d34',
-            }}
-          >
-            {/* Corkboard / Slate Board Texture */}
+          {!editMode && items.length > 0 ? (
+            <div className="mx-auto w-full max-w-4xl space-y-2.5">
+              <div
+                className="relative aspect-[16/9] w-full rounded-2xl p-2 shadow-[0_20px_50px_rgba(0,0,0,0.48),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:rounded-3xl sm:p-4"
+                style={{
+                  background:
+                    'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
+                  border: '3px solid #965d34',
+                }}
+              >
+                <div
+                  className="relative h-full w-full overflow-hidden rounded-xl p-2 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:rounded-2xl sm:p-3.5"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+                  }}
+                >
+                  <div className={`grid h-full w-full gap-1.5 sm:gap-2.5 ${widescreenGridClass}`}>
+                    {items.map((item, idx) => {
+                      const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length] * 0.55;
+                      const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                      return (
+                        <div
+                          key={item.id}
+                          style={{ transform: `rotate(${tilt}deg)` }}
+                          className="group relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_6px_14px_rgba(0,0,0,0.45)] transition-transform duration-200 hover:z-10 hover:scale-[1.03] sm:rounded-lg sm:p-1.5"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-1 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.5)] sm:-top-1.5 sm:h-3.5 sm:w-3.5"
+                            style={{
+                              background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
+                            }}
+                          />
+                          <div className="relative min-h-0 flex-1 overflow-hidden rounded bg-slate-200 sm:rounded-md">
+                            {brokenImgIds.has(item.id) ? (
+                              <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 bg-slate-800/90 p-1 text-center text-slate-300">
+                                <ImagePlus className="h-3.5 w-3.5 opacity-70" />
+                                <span className="line-clamp-1 text-[8px] font-medium">
+                                  {item.caption || item.title}
+                                </span>
+                              </div>
+                            ) : (
+                              <img
+                                src={item.url || item.thumbUrl}
+                                alt={item.caption || item.title}
+                                loading="eager"
+                                onError={() =>
+                                  setBrokenImgIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(item.id);
+                                    return next;
+                                  })
+                                }
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-center font-display text-[8px] font-bold leading-tight text-slate-800 sm:mt-1 sm:text-[10px]">
+                            {item.caption || item.title}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-1">
+                <p className="text-[11px] opacity-70">
+                  Visualização panorâmica 16:9 · quadro completo sem cortes
+                </p>
+                <button
+                  type="button"
+                  onClick={enterFullscreenLandscape}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 transition hover:bg-amber-500/25"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  Tela Cheia Horizontal
+                </button>
+              </div>
+            </div>
+          ) : (
             <div
-              className="relative min-h-[290px] rounded-2xl p-3.5 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:min-h-[340px] sm:p-5"
+              className="relative rounded-3xl p-3 shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:p-5"
               style={{
                 background:
-                  'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+                  'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
+                border: '3px solid #965d34',
               }}
             >
-              {items.length === 0 && !editMode ? (
-                <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-center text-amber-100">
-                  <ImagePlus className="h-12 w-12 text-amber-400 opacity-85" />
-                  <p className="font-display text-lg font-bold">Monte seu Quadro dos Sonhos</p>
-                  <p className="max-w-md text-xs opacity-80">
-                    Adicione até 10 fotos dos seus objetivos, lugares que quer conhecer, casa, carro, família, saúde e estilo de vida.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditMode(true);
-                      openPickerForSlot(null);
-                    }}
-                    className="accent-glow-btn mt-1 flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Escolher Imagens na Biblioteca
-                  </button>
-                </div>
-              ) : (
-                <div className={`grid gap-3.5 sm:gap-4 ${gridClass}`}>
-                  {items.map((item, idx) => {
-                    const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length];
-                    const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
-                    return (
-                      <motion.div
-                        key={item.id}
-                        layout
-                        whileHover={{ scale: 1.03, rotate: 0, zIndex: 10 }}
-                        style={{ transform: `rotate(${tilt}deg)` }}
-                        className="group relative flex flex-col rounded-xl bg-[#faf7f2] p-2 pb-2.5 text-slate-900 shadow-[0_10px_22px_rgba(0,0,0,0.45)] transition-shadow hover:shadow-[0_16px_30px_rgba(0,0,0,0.6)]"
-                      >
-                        {/* 3D Pushpin */}
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-2 left-1/2 z-10 h-4 w-4 -translate-x-1/2 rounded-full shadow-[0_3px_5px_rgba(0,0,0,0.5)]"
-                          style={{
-                            background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
-                          }}
-                        />
-
-                        <div
-                          onClick={() => {
-                            if (editMode) openPickerForSlot(idx);
-                          }}
-                          className={`relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 ${
-                            editMode ? 'cursor-pointer' : ''
-                          }`}
+              {/* Corkboard / Slate Board Texture */}
+              <div
+                className="relative min-h-[290px] rounded-2xl p-3.5 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:min-h-[340px] sm:p-5"
+                style={{
+                  background:
+                    'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+                }}
+              >
+                {items.length === 0 && !editMode ? (
+                  <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-center text-amber-100">
+                    <ImagePlus className="h-12 w-12 text-amber-400 opacity-85" />
+                    <p className="font-display text-lg font-bold">Monte seu Quadro dos Sonhos</p>
+                    <p className="max-w-md text-xs opacity-80">
+                      Adicione até 10 fotos dos seus objetivos, lugares que quer conhecer, casa, carro, família, saúde e estilo de vida.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(true);
+                        openPickerForSlot(null);
+                      }}
+                      className="accent-glow-btn mt-1 flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Escolher Imagens na Biblioteca
+                    </button>
+                  </div>
+                ) : (
+                  <div className={`grid gap-3.5 sm:gap-4 ${editGridClass}`}>
+                    {items.map((item, idx) => {
+                      const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length];
+                      const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                      return (
+                        <motion.div
+                          key={item.id}
+                          layout
+                          whileHover={{ scale: 1.03, rotate: 0, zIndex: 10 }}
+                          style={{ transform: `rotate(${tilt}deg)` }}
+                          className="group relative flex flex-col rounded-xl bg-[#faf7f2] p-2 pb-2.5 text-slate-900 shadow-[0_10px_22px_rgba(0,0,0,0.45)] transition-shadow hover:shadow-[0_16px_30px_rgba(0,0,0,0.6)]"
                         >
-                          {brokenImgIds.has(item.id) ? (
-                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-800/90 p-2 text-center text-slate-300">
-                              <ImagePlus className="h-5 w-5 opacity-70" />
-                              <span className="line-clamp-2 text-[10px] font-medium">{item.caption || item.title}</span>
-                            </div>
-                          ) : (
-                            <img
-                              src={item.thumbUrl || item.url}
-                              alt={item.caption || item.title}
-                              loading="lazy"
-                              onError={() =>
-                                setBrokenImgIds((prev) => {
-                                  const next = new Set(prev);
-                                  next.add(item.id);
-                                  return next;
-                                })
-                              }
-                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                            />
-                          )}
-                          {editMode && (
-                            <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-100 transition sm:bg-black/45 sm:opacity-0 sm:group-hover:opacity-100">
-                              <span className="rounded-lg bg-white/90 px-2.5 py-1 text-[10px] font-bold text-slate-900">
-                                Trocar Foto
-                              </span>
-                            </div>
-                          )}
-                        </div>
+                          {/* 3D Pushpin */}
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-2 left-1/2 z-10 h-4 w-4 -translate-x-1/2 rounded-full shadow-[0_3px_5px_rgba(0,0,0,0.5)]"
+                            style={{
+                              background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
+                            }}
+                          />
 
-                        {editMode ? (
+                          <div
+                            onClick={() => {
+                              if (editMode) openPickerForSlot(idx);
+                            }}
+                            className={`relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 ${
+                              editMode ? 'cursor-pointer' : ''
+                            }`}
+                          >
+                            {brokenImgIds.has(item.id) ? (
+                              <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-800/90 p-2 text-center text-slate-300">
+                                <ImagePlus className="h-5 w-5 opacity-70" />
+                                <span className="line-clamp-2 text-[10px] font-medium">{item.caption || item.title}</span>
+                              </div>
+                            ) : (
+                              <img
+                                src={item.thumbUrl || item.url}
+                                alt={item.caption || item.title}
+                                loading="lazy"
+                                onError={() =>
+                                  setBrokenImgIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(item.id);
+                                    return next;
+                                  })
+                                }
+                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              />
+                            )}
+                            {editMode && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-100 transition sm:bg-black/45 sm:opacity-0 sm:group-hover:opacity-100">
+                                <span className="rounded-lg bg-white/90 px-2.5 py-1 text-[10px] font-bold text-slate-900">
+                                  Trocar Foto
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
                           <div className="mt-1.5 flex items-center gap-1">
                             <input
                               type="text"
@@ -522,31 +728,27 @@ export function VisionBoardModal({
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                        ) : (
-                          <p className="mt-1.5 truncate text-center font-display text-[11px] font-bold text-slate-800 sm:text-xs">
-                            {item.caption || item.title}
-                          </p>
-                        )}
-                      </motion.div>
-                    );
-                  })}
+                        </motion.div>
+                      );
+                    })}
 
-                  {/* Add Slot Card when in Edit Mode & < 10 photos */}
-                  {editMode && items.length < 10 && (
-                    <button
-                      type="button"
-                      onClick={() => openPickerForSlot(null)}
-                      className="flex aspect-[4/3] min-h-[120px] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-300/45 bg-black/25 p-3 text-amber-100 transition hover:border-amber-300 hover:bg-black/40"
-                    >
-                      <ImagePlus className="h-7 w-7 text-amber-400" />
-                      <span className="text-xs font-bold">Adicionar Foto ({items.length}/10)</span>
-                      <span className="text-[10px] opacity-75">Abrir Biblioteca</span>
-                    </button>
-                  )}
-                </div>
-              )}
+                    {/* Add Slot Card when in Edit Mode & < 10 photos */}
+                    {editMode && items.length < 10 && (
+                      <button
+                        type="button"
+                        onClick={() => openPickerForSlot(null)}
+                        className="flex aspect-[4/3] min-h-[120px] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-300/45 bg-black/25 p-3 text-amber-100 transition hover:border-amber-300 hover:bg-black/40"
+                      >
+                        <ImagePlus className="h-7 w-7 text-amber-400" />
+                        <span className="text-xs font-bold">Adicionar Foto ({items.length}/10)</span>
+                        <span className="text-[10px] opacity-75">Abrir Biblioteca</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -734,6 +936,113 @@ export function VisionBoardModal({
           )}
         </AnimatePresence>
       </motion.div>
+
+      {/* Fullscreen Landscape-Only Board Overlay */}
+      {fullscreenMode && items.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quadro de Visualizações em Tela Cheia Horizontal"
+          className="fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-[#060504]"
+        >
+          <div
+            className="relative flex shrink-0 items-center justify-center transition-transform duration-300"
+            style={
+              isPortraitViewport
+                ? {
+                    width: 'calc(100dvh - 16px)',
+                    height: 'calc(100dvw - 16px)',
+                    transform: 'rotate(90deg)',
+                    transformOrigin: 'center center',
+                  }
+                : {
+                    width: 'calc(100dvw - 24px)',
+                    height: 'calc(100dvh - 24px)',
+                  }
+            }
+          >
+            {/* Fullscreen 16:9 Wooden Frame */}
+            <div
+              className="relative aspect-[16/9] max-h-full max-w-full rounded-2xl p-2.5 shadow-[0_24px_64px_rgba(0,0,0,0.85),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:rounded-3xl sm:p-4"
+              style={{
+                width: isPortraitViewport
+                  ? 'min(100%, calc((100dvw - 16px) * 16 / 9))'
+                  : 'min(100%, calc((100dvh - 24px) * 16 / 9))',
+                background:
+                  'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
+                border: '3px solid #965d34',
+              }}
+            >
+              {/* Discreet Exit Fullscreen Button inside the rotated horizontal frame */}
+              <button
+                type="button"
+                onClick={exitFullscreenLandscape}
+                aria-label="Sair da tela cheia"
+                className="absolute top-2.5 right-2.5 z-30 inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-black/70 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md transition hover:bg-black/90 sm:top-3.5 sm:right-3.5"
+              >
+                <Minimize2 className="h-3.5 w-3.5 text-amber-300" />
+                <span>Sair</span>
+              </button>
+
+              <div
+                className="relative h-full w-full overflow-hidden rounded-xl p-2 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:rounded-2xl sm:p-3.5"
+                style={{
+                  background:
+                    'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+                }}
+              >
+                <div className={`grid h-full w-full gap-2 sm:gap-3 ${widescreenGridClass}`}>
+                  {items.map((item, idx) => {
+                    const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length] * 0.45;
+                    const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                    return (
+                      <div
+                        key={`fs-${item.id}`}
+                        style={{ transform: `rotate(${tilt}deg)` }}
+                        className="relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_8px_18px_rgba(0,0,0,0.5)] sm:rounded-lg sm:p-1.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-1 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.5)] sm:-top-1.5 sm:h-3.5 sm:w-3.5"
+                          style={{
+                            background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
+                          }}
+                        />
+                        <div className="relative min-h-0 flex-1 overflow-hidden rounded bg-slate-200 sm:rounded-md">
+                          {brokenImgIds.has(item.id) ? (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 bg-slate-800/90 p-1 text-center text-slate-300">
+                              <ImagePlus className="h-4 w-4 opacity-70" />
+                              <span className="line-clamp-1 text-[9px] font-medium">
+                                {item.caption || item.title}
+                              </span>
+                            </div>
+                          ) : (
+                            <img
+                              src={item.url || item.thumbUrl}
+                              alt={item.caption || item.title}
+                              onError={() =>
+                                setBrokenImgIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(item.id);
+                                  return next;
+                                })
+                              }
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-center font-display text-[9px] font-bold leading-tight text-slate-800 sm:mt-1 sm:text-[11px]">
+                          {item.caption || item.title}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -234,6 +234,18 @@ textarea {
   -webkit-backdrop-filter: blur(16px);
 }
 
+/* Mobile GPU compositor shield: evita piscar (flicker) de múltiplos backdrop-blur empilhados no iOS/Android */
+@media (max-width: 768px) {
+  .surface-card {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .surface-elevated {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+}
+
 .surface-interactive {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);

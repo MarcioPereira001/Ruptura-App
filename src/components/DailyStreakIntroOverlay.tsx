@@ -35,6 +35,8 @@ export function DailyStreakIntroOverlay({
   const [poseTick, setPoseTick] = useState(0);
   const [soundPlayed, setSoundPlayed] = useState(false);
   const soundPlayedRef = useRef(false);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     if (!open) return;
@@ -79,13 +81,12 @@ export function DailyStreakIntroOverlay({
   }, [open, lostStreak]);
 
   function handleReplaySound() {
-    void unlockAudioContext().then(() => {
-      soundPlayedRef.current = true;
-      setSoundPlayed(true);
-      if (lostStreak) {
-        playStreakDefeatSound();
-      } else {
-        playStreakVictorySound();
+    void unlockAudioContext().then((running) => {
+      if (!running || !openRef.current) return;
+      const ok = lostStreak ? playStreakDefeatSound() : playStreakVictorySound();
+      if (ok) {
+        soundPlayedRef.current = true;
+        setSoundPlayed(true);
       }
     });
   }
@@ -129,8 +130,9 @@ export function DailyStreakIntroOverlay({
           scale: { duration: 3.4, repeat: Infinity, ease: 'easeInOut' },
           rotate: { duration: 24, repeat: Infinity, ease: 'linear' },
         }}
-        className="pointer-events-none absolute h-[420px] w-[420px] rounded-full blur-2xl sm:h-[520px] sm:w-[520px]"
+        className="pointer-events-none transform-gpu will-change-transform absolute h-[380px] w-[380px] rounded-full blur-2xl sm:h-[520px] sm:w-[520px]"
         style={{
+          backfaceVisibility: 'hidden',
           background:
             'conic-gradient(from 0deg, transparent 0deg, rgba(251,191,36,0.45) 30deg, transparent 60deg, rgba(254,240,138,0.35) 120deg, transparent 150deg, rgba(251,191,36,0.45) 210deg, transparent 240deg, rgba(254,240,138,0.35) 300deg, transparent 360deg)',
         }}
@@ -184,14 +186,16 @@ export function DailyStreakIntroOverlay({
           animate={
             isPowerActive
               ? { y: [0, -8, 0], scale: [1, 1.03, 1] }
-              : { y: 4, scale: 0.96, filter: 'saturate(0.55) brightness(0.85)' }
+              : { y: 4, scale: 0.96 }
           }
           transition={
             isPowerActive
               ? { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
               : { duration: 0.9 }
           }
-          className="relative flex items-center justify-center py-2"
+          className={`relative flex items-center justify-center py-2 transform-gpu transition-[filter] duration-700 ${
+            isPowerActive ? '' : 'saturate-50 brightness-90'
+          }`}
         >
           <Avatar2D3D
             config={

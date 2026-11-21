@@ -5,7 +5,7 @@ export interface VisionLibraryImage {
   url: string;
   thumbUrl: string;
   tags: string[];
-  source: 'curated' | 'wikimedia';
+  source: 'curated' | 'wikimedia' | 'openverse';
 }
 
 export type VisionCategoryId =
@@ -102,6 +102,16 @@ export const CURATED_VISION_IMAGES: VisionLibraryImage[] = [
   makeItem('vb-pais-filhos', 'Momento Especial com Filhos', 'familia', '1476703993599-0035a21b17a9', ['filhos', 'familia', 'pais', 'amor', 'carinho', 'crianca']),
   makeItem('vb-jantar-casal', 'Jantar Romântico', 'familia', '1529634806980-85c3dd6d34ac', ['casal', 'jantar', 'romance', 'amor', 'relacionamento']),
   makeItem('vb-sorriso', 'Sorriso & Plenitude', 'familia', '1494790108377-be9c29b29330', ['pessoas felizes', 'sorriso', 'alegria', 'autoestima', 'felicidade']),
+  makeItem('vb-familia-ferias-praia', 'Família Feliz na Praia', 'familia', '1517164850305-99a3e65bb47e', ['familia na praia', 'familia', 'praia', 'ferias', 'mar', 'felicidade', 'momentos felizes']),
+  makeItem('vb-familia-praia-por-sol', 'Família ao Pôr do Sol na Praia', 'familia', '1475503572774-15a45e5d60b9', ['familia na praia', 'pais e filhos', 'por do sol', 'praia', 'amor', 'familia']),
+  makeItem('vb-criancas-praia', 'Crianças Brincando na Praia', 'familia', '1502086223501-7ea6ecd79368', ['criancas na praia', 'criancas', 'filhos', 'praia', 'areia', 'brincando', 'felicidade']),
+  makeItem('vb-criancas-correndo', 'Crianças Correndo Felizes', 'familia', '1503454537195-1dcabb73ffb9', ['criancas', 'filhos', 'alegria', 'infancia', 'momentos felizes', 'sorriso']),
+  makeItem('vb-familia-piquenique', 'Piquenique em Família no Parque', 'familia', '1529333166437-7750a6dd5a70', ['familia', 'piquenique', 'parque', 'natureza', 'momentos felizes', 'domingo']),
+  makeItem('vb-abraco-familia', 'Abraço em Família & União', 'familia', '1609220136736-443140cffec6', ['familia', 'abraco', 'uniao', 'amor', 'lar', 'felicidade']),
+  makeItem('vb-casal-praia', 'Casal Caminhando na Praia', 'familia', '1473496169904-658ba7c44d8a', ['casal', 'praia', 'amor', 'romance', 'viagem', 'momentos felizes']),
+  makeItem('vb-bebe-pais', 'Pais Sorrindo com Bebê', 'familia', '1519689680058-324335c77eba', ['bebe', 'filhos', 'familia', 'pais', 'amor', 'realizacao']),
+  makeItem('vb-familia-cozinha', 'Família Cozinhando Junta', 'familia', '1556910103-1c02745aae4d', ['familia', 'casa', 'jantar', 'momentos felizes', 'uniao', 'alegria']),
+  makeItem('vb-amigos-por-sol', 'Amigos Celebrando ao Pôr do Sol', 'familia', '1506869640319-fe1a24fd76dc', ['amigos', 'celebracao', 'momentos felizes', 'por do sol', 'realizacoes', 'alegria']),
 
   // FINANÇAS & LIBERDADE
   makeItem('vb-dinheiro', 'Prosperidade & Abundância', 'financas', '1579621970563-ebec7560ff3e', ['dinheiro', 'financas', 'riqueza', 'prosperidade', 'investimentos', 'liberdade financeira']),
@@ -144,6 +154,15 @@ export const CURATED_VISION_IMAGES: VisionLibraryImage[] = [
   makeItem('vb-praia-por-sol', 'Praia Paradisíaca ao Entardecer', 'natureza', '1507525428034-b723cf961d3e', ['praia', 'mar', 'por do sol', 'paisagem', 'natureza']),
   makeItem('vb-floresta', 'Floresta com Raios de Sol', 'natureza', '1441974231531-c6227db76b6e', ['floresta', 'arvores', 'sol', 'natureza', 'paisagem', 'paz']),
   makeItem('vb-lago', 'Lago Espelhado na Montanha', 'natureza', '1506744038136-46273834b3fb', ['lago', 'montanha', 'paisagem', 'reflexo', 'natureza']),
+  makeItem('vb-trilha-montanha', 'Trilha na Montanha ao Amanhecer', 'natureza', '1551632811-561732d1e306', ['trilha', 'trilhas', 'trekking', 'caminhada', 'montanha', 'natureza', 'aventura', 'superacao']),
+  makeItem('vb-trilha-floresta', 'Trilha na Floresta Verde', 'natureza', '1448375240586-882707db888b', ['trilha', 'trilhas', 'floresta', 'natureza', 'caminhada', 'arvores', 'paz']),
+  makeItem('vb-trilha-topo', 'Conquista no Topo da Trilha', 'natureza', '1454496522488-7a8e488e8606', ['trilha', 'topo', 'realizacoes', 'conquista', 'montanha', 'aventura', 'natureza']),
+  makeItem('vb-acampamento', 'Acampamento Sob as Estrelas', 'natureza', '1504280390367-361c6d9f38f4', ['acampamento', 'camping', 'trilha', 'natureza', 'estrelas', 'aventura', 'liberdade']),
+  makeItem('vb-caiaque-lago', 'Caiaque em Águas Cristalinas', 'natureza', '1472745942893-4b9f730c7668', ['caiaque', 'lago', 'natureza', 'aventura', 'paz', 'liberdade']),
+  makeItem('vb-aurora-boreal', 'Vale Nevado & Céu Noturno', 'natureza', '1531366936337-7c912a4589a7', ['aurora boreal', 'natureza', 'viagem', 'sonho', 'ceu', 'magia']),
+  makeItem('vb-canion-sol', 'Pôr do Sol no Cânion', 'natureza', '1469854523086-cc02fe5d8800', ['canion', 'estrada', 'trilha', 'natureza', 'viagem', 'liberdade']),
+  makeItem('vb-campo-flores', 'Campo Florido ao Entardecer', 'natureza', '1490750967868-88aa4486c946', ['flores', 'campo', 'natureza', 'paz', 'paisagem', 'beleza']),
+  makeItem('vb-trilha-costa', 'Trilha à Beira-Mar', 'natureza', '1501785888041-af3ef285b470', ['trilha', 'mar', 'costa', 'natureza', 'viagem', 'paisagem']),
 
   // ESPIRITUALIDADE & PAZ
   makeItem('vb-meditacao', 'Meditação & Clareza Interior', 'espiritualidade', '1506126613408-eca07ce68773', ['meditacao', 'paz', 'silencio', 'espiritualidade', 'calma', 'mente']),
@@ -155,6 +174,11 @@ export const CURATED_VISION_IMAGES: VisionLibraryImage[] = [
   makeItem('vb-relogio', 'Relógio de Alta Relojoaria', 'lifestyle', '1523275335684-37898b6baf30', ['relogio', 'luxo', 'tempo', 'estilo de vida', 'conquista']),
   makeItem('vb-musica', 'Música & Criatividade', 'lifestyle', '1511379938547-c1f69419868d', ['musica', 'violao', 'piano', 'arte', 'criatividade', 'hobby']),
   makeItem('vb-fotografia', 'Fotografia & Memórias', 'lifestyle', '1502920917128-1aa500764cbd', ['camera', 'fotografia', 'viagem', 'arte', 'estilo de vida']),
+  makeItem('vb-chaves-casa', 'Casa Nova · Realização do Sonho', 'imoveis', '1564013799919-ab600027ffc6', ['chaves', 'casa nova', 'realizacoes', 'conquista', 'imovel', 'sonho', 'momentos felizes']),
+  makeItem('vb-linha-chegada', 'Cruzando a Linha de Chegada', 'saude', '1452626038306-9aae5e071dd3', ['maratona', 'corrida', 'realizacoes', 'conquista', 'vitoria', 'superacao', 'momentos felizes']),
+  makeItem('vb-celebracao-sucesso', 'Celebrando Grandes Realizações', 'carreira', '1522071820081-009f0129c71c', ['realizacoes', 'sucesso', 'equipe', 'conquista', 'carreira', 'momentos felizes']),
+  makeItem('vb-brinde-vitoria', 'Brinde às Conquistas da Vida', 'lifestyle', '1513151233558-d860c5398176', ['brinde', 'realizacoes', 'celebracao', 'momentos felizes', 'alegria', 'vitoria']),
+  makeItem('vb-liberdade-topo', 'Braços Abertos para a Vida', 'lifestyle', '1499209974431-9dddcece7f88', ['momentos felizes', 'liberdade', 'realizacoes', 'alegria', 'gratidao', 'felicidade']),
 ];
 
 // Dicionário PT -> EN para ampliar resultados dinâmicos na busca da biblioteca do servidor (Wikimedia Commons)
@@ -218,6 +242,27 @@ const PT_TO_EN_TERMS: Record<string, string> = {
   relogio: 'luxury wristwatch',
   musica: 'music guitar piano studio',
   fotografia: 'camera photography travel',
+  trilha: 'mountain hiking trail nature',
+  trilhas: 'forest mountain hiking trail',
+  caminhada: 'hiking trail nature landscape',
+  trekking: 'mountain trekking adventure',
+  natureza: 'scenic nature forest waterfall mountain',
+  acampamento: 'camping tent mountains stars',
+  'familia na praia': 'happy family beach sunset ocean',
+  'criancas na praia': 'happy kids children playing beach sand',
+  criancas: 'happy children playing smiling',
+  filhos: 'parents children happy family',
+  'momentos felizes': 'happy moments celebration smiling people',
+  realizacoes: 'achievement success celebration victory',
+  realizacao: 'achievement success dream come true',
+  conquista: 'success trophy celebration mountain top',
+  conquistas: 'achievement celebration success',
+  felicidade: 'happy joyful people smiling',
+  piquenique: 'family picnic park sunny',
+  maratona: 'marathon runner finish line victory',
+  cachoeira: 'beautiful waterfall tropical nature',
+  'aurora boreal': 'northern lights aurora borealis',
+  floresta: 'green forest sunlight trail',
 };
 
 const MULTI_WORD_PT_KEYS = Object.keys(PT_TO_EN_TERMS)

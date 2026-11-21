@@ -18,16 +18,10 @@ export const ALARM_PERMS_ACK_KEY = 'ruptura_alarm_perms_configured_v1';
 export function shouldPromptAlarmPermissions(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    if (window.localStorage.getItem(ALARM_PERMS_ACK_KEY) === '1') {
-      return false;
-    }
+    return window.localStorage.getItem(ALARM_PERMS_ACK_KEY) !== '1';
   } catch {
     return false;
   }
-  if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
-    return true;
-  }
-  return true;
 }
 
 interface AlarmPermissionsModalProps {

@@ -362,7 +362,10 @@ export default function App() {
   // 1º Animação Isolada de Ofensivas Individuais (com som de vitória/derrota) ->
   // 2º Quadro de Visualizações com frase IA (se o usuário já tiver criado seu quadro) -> Tela Inicial
   useEffect(() => {
-    if (!workspace || isAdminRoute) return;
+    if (!workspace || isAdminRoute || activeAlarmModal) return;
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('alarmId')) {
+      return;
+    }
     const u = workspace.user;
     const needsAvatar = u.preferences.avatarSetupDone === false;
     const needsCare = !normalizeCareProfile(u.preferences.careProfile).careSetupDone;
@@ -372,7 +375,7 @@ export default function App() {
     dailyIntroCheckedRef.current = u.id;
 
     setStreakIntroOpen(true);
-  }, [workspace, isAdminRoute]);
+  }, [workspace, isAdminRoute, activeAlarmModal]);
 
   function handleStreakIntroStart() {
     setStreakIntroOpen(false);
@@ -1781,16 +1784,15 @@ export default function App() {
       {/* Epic Celebrations, Confetti Canvas, Victory & Duo/Group Animated Pop-ups */}
       <CelebrationOverlay events={celebrations} onDismiss={dismissCelebration} />
 
-      {/* Main Content Workspace with Smooth Animated Tab Transitions */}
+      {/* Main Content Workspace with Smooth Flicker-Free Tab Transitions */}
       <main className="safe-x-pad relative mx-auto max-w-7xl py-4 sm:py-7 lg:py-8">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeTab}
-            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
-          >
+        <motion.div
+          key={activeTab}
+          initial={prefersReducedMotion ? false : { opacity: 0.01, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.14, ease: 'easeOut' }}
+          className="will-change-[opacity,transform]"
+        >
             {activeTab === 'today' && (
               <MorningGameArena
                 user={user}
@@ -1905,14 +1907,14 @@ export default function App() {
                   setActiveTab(tab);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onOpenPermissionsGuide={() => setAlarmPermsOpen(true)}
                 onAccountDeleted={() => {
                   void unsubscribeFromWebPush().catch(() => {});
                   resetClientSessionState();
                 }}
               />
             )}
-          </motion.div>
-        </AnimatePresence>
+        </motion.div>
       </main>
 
       <OfflineIndicator />

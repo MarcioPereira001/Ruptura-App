@@ -386,16 +386,16 @@ export function MorningGameArena({
         else if (activePanel) setActivePanel(null);
       }
     }
-    function onDocPointerDown(e: MouseEvent) {
+    function onDocPointerDown(e: PointerEvent) {
       if (filterOpen && filterRef.current && !filterRef.current.contains(e.target as Node)) {
         setFilterOpen(false);
       }
     }
     window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('mousedown', onDocPointerDown);
+    document.addEventListener('pointerdown', onDocPointerDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('mousedown', onDocPointerDown);
+      document.removeEventListener('pointerdown', onDocPointerDown);
     };
   }, [activePanel, filterOpen, stageConfirmOpen]);
 
@@ -1174,231 +1174,239 @@ export function MorningGameArena({
 
       {/* 2. Centralized Game-Style Climbing Timeline + Corner Filter + Action Buttons */}
       <section aria-label="Linha do tempo interativa da escalada" className="relative mx-auto w-full">
-        {/* Status summary + compact corner filter button right */}
-        <div className="relative mb-1 flex items-center justify-between px-2 sm:justify-center">
-          <p className="font-mono-tabular pr-2 text-left text-[11px] opacity-75 sm:px-28 sm:text-center">
+        {/* Status summary above climb */}
+        <div className="mb-1 px-2 text-center">
+          <p className="font-mono-tabular text-[11px] opacity-75">
             {horizon === 'day'
               ? `Hoje · ${completedCount}/${activeTasks.length} concluídas · segure o avatar pela camisa para mover`
               : horizon === 'week'
                 ? 'Semana atual · arraste o mapa ou segure o avatar'
                 : `${currentMonthLabel} · mês atual · segure o avatar`}
           </p>
+        </div>
 
-          {/* Compact Corner Filter Trigger + Popover */}
-          <div ref={filterRef} className="relative z-30 shrink-0 sm:absolute sm:top-1/2 sm:right-0 sm:-translate-y-1/2">
-            <button
-              type="button"
-              onClick={() => setFilterOpen((prev) => !prev)}
-              aria-expanded={filterOpen}
-              aria-label="Filtrar visualização da escalada"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md transition ${
-                filterOpen
-                  ? 'border-accent-glow bg-accent-soft text-accent'
-                  : 'hover:border-[var(--accent)] hover:bg-white/5'
-              }`}
-              style={
-                !filterOpen
-                  ? {
-                      borderColor: 'var(--border-subtle)',
-                      backgroundColor: 'var(--bg-surface)',
-                    }
-                  : undefined
-              }
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
-              <span className="font-mono-tabular">{filterButtonSummary}</span>
-            </button>
+        {/* Wrapper exclusivo da área da escalada: Topo Direito sobrepondo a escalada com [Botão Filtrar] à esquerda + [Mini Quadro Visual 3D] à direita */}
+        <div className="relative">
+          <div
+            className={`pointer-events-none absolute top-1.5 right-1 flex items-start gap-2 sm:top-2.5 sm:right-2 ${
+              filterOpen ? 'z-40' : 'z-30'
+            }`}
+          >
+            {/* Compact Corner Filter Trigger + Popover (à esquerda do Mini Quadro) */}
+            <div ref={filterRef} className="pointer-events-auto relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setFilterOpen((prev) => !prev)}
+                aria-expanded={filterOpen}
+                aria-label="Filtrar visualização da escalada"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md transition ${
+                  filterOpen
+                    ? 'border-accent-glow bg-accent-soft text-accent'
+                    : 'hover:border-[var(--accent)] hover:bg-white/5'
+                }`}
+                style={
+                  !filterOpen
+                    ? {
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }
+                    : undefined
+                }
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+                <span className="font-mono-tabular">{filterButtonSummary}</span>
+              </button>
 
-            <AnimatePresence>
-              {filterOpen && (
-                <motion.div
-                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.94, y: -6 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: -4 }}
-                  transition={{ duration: 0.14 }}
-                  className="surface-elevated absolute top-full right-0 z-40 mt-2 w-72 space-y-3 rounded-2xl border p-3.5 shadow-2xl"
-                  style={{ borderColor: 'var(--border-strong)' }}
-                >
-                  <div>
-                    <p className="mb-1.5 font-mono-tabular text-[10px] font-semibold tracking-wider uppercase opacity-70">
-                      Progresso da Escalada
-                    </p>
-                    <div
-                      className="grid grid-cols-3 rounded-xl border p-1"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                      role="group"
-                      aria-label="Horizonte da linha do tempo"
-                    >
-                      {(
-                        [
-                          { id: 'day', label: 'Dia' },
-                          { id: 'week', label: 'Semana' },
-                          { id: 'month', label: 'Mês' },
-                        ] as const
-                      ).map((h) => (
+              <AnimatePresence>
+                {filterOpen && (
+                  <motion.div
+                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.94, y: -6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: -4 }}
+                    transition={{ duration: 0.14 }}
+                    className={`surface-elevated absolute top-full z-40 mt-2 w-[min(17.5rem,calc(100vw-1.5rem))] space-y-3 rounded-2xl border p-3.5 shadow-2xl sm:right-0 sm:w-72 ${
+                      onOpenVisionBoard ? '-right-[84px]' : 'right-0'
+                    }`}
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <div>
+                      <p className="mb-1.5 font-mono-tabular text-[10px] font-semibold tracking-wider uppercase opacity-70">
+                        Progresso da Escalada
+                      </p>
+                      <div
+                        className="grid grid-cols-3 rounded-xl border p-1"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                        role="group"
+                        aria-label="Horizonte da linha do tempo"
+                      >
+                        {(
+                          [
+                            { id: 'day', label: 'Dia' },
+                            { id: 'week', label: 'Semana' },
+                            { id: 'month', label: 'Mês' },
+                          ] as const
+                        ).map((h) => (
+                          <button
+                            key={h.id}
+                            type="button"
+                            onClick={() => {
+                              setHorizon(h.id);
+                              setFilterOpen(false);
+                            }}
+                            className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                              horizon === h.id ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {h.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-1 text-[10px] opacity-65">
+                        {horizon === 'month'
+                          ? `Exibindo todo o mês atual (${currentMonthLabel}).`
+                          : horizon === 'week'
+                            ? 'Exibindo todos os dias da semana atual.'
+                            : 'Exibindo as etapas da sua manhã de hoje.'}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="mb-1.5 font-mono-tabular text-[10px] font-semibold tracking-wider uppercase opacity-70">
+                        Modo da Rotina
+                      </p>
+                      <div
+                        className="grid grid-cols-2 rounded-xl border p-1"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                        role="group"
+                        aria-label="Modo da rotina matinal"
+                      >
                         <button
-                          key={h.id}
                           type="button"
                           onClick={() => {
-                            setHorizon(h.id);
+                            void onChangeRoutineMode('full');
                             setFilterOpen(false);
                           }}
                           className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
-                            horizon === h.id ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                            user.preferences.routineMode === 'full'
+                              ? 'accent-glow-btn'
+                              : 'opacity-75 hover:opacity-100'
                           }`}
                         >
-                          {h.label}
+                          Completa ({totalFullMinutes}m)
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void onChangeRoutineMode('six_min');
+                            setFilterOpen(false);
+                          }}
+                          className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
+                            user.preferences.routineMode === 'six_min'
+                              ? 'accent-glow-btn'
+                              : 'opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          6 Minutos
+                        </button>
+                      </div>
                     </div>
-                    <p className="mt-1 text-[10px] opacity-65">
-                      {horizon === 'month'
-                        ? `Exibindo todo o mês atual (${currentMonthLabel}).`
-                        : horizon === 'week'
-                          ? 'Exibindo todos os dias da semana atual.'
-                          : 'Exibindo as etapas da sua manhã de hoje.'}
-                    </p>
-                  </div>
 
-                  <div>
-                    <p className="mb-1.5 font-mono-tabular text-[10px] font-semibold tracking-wider uppercase opacity-70">
-                      Modo da Rotina
-                    </p>
-                    <div
-                      className="grid grid-cols-2 rounded-xl border p-1"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                      role="group"
-                      aria-label="Modo da rotina matinal"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void onChangeRoutineMode('full');
-                          setFilterOpen(false);
-                        }}
-                        className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
-                          user.preferences.routineMode === 'full'
-                            ? 'accent-glow-btn'
-                            : 'opacity-75 hover:opacity-100'
-                        }`}
+                    {horizon === 'day' && (
+                      <label
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                        style={{ borderColor: 'var(--border-subtle)' }}
                       >
-                        Completa ({totalFullMinutes}m)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void onChangeRoutineMode('six_min');
-                          setFilterOpen(false);
-                        }}
-                        className={`min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold transition ${
-                          user.preferences.routineMode === 'six_min'
-                            ? 'accent-glow-btn'
-                            : 'opacity-75 hover:opacity-100'
-                        }`}
-                      >
-                        6 Minutos
-                      </button>
-                    </div>
-                  </div>
+                        <span className="font-medium">Ocultar concluídas</span>
+                        <input
+                          type="checkbox"
+                          checked={onlyPending}
+                          onChange={(e) => setOnlyPending(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--accent)]"
+                        />
+                      </label>
+                    )}
 
-                  {horizon === 'day' && (
-                    <label
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedIndex(avatarNodeIndex);
+                        centerTimelineOnAvatar(false);
+                        setFilterOpen(false);
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
-                      <span className="font-medium">Ocultar concluídas</span>
-                      <input
-                        type="checkbox"
-                        checked={onlyPending}
-                        onChange={(e) => setOnlyPending(e.target.checked)}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                    </label>
-                  )}
+                      <Crosshair className="h-3.5 w-3.5 text-accent" />
+                      Centralizar no Avatar
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedIndex(avatarNodeIndex);
-                      centerTimelineOnAvatar(false);
-                      setFilterOpen(false);
-                    }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <Crosshair className="h-3.5 w-3.5 text-accent" />
-                    Centralizar no Avatar
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
-
-        {/* Wrapper exclusivo da área da escalada para o Mini Quadro 3D ficar sempre visível no canto direito */}
-        <div className="relative">
-          {/* Floating 3D Mini Vision Board Button on the right corner overlapping the climb */}
-          {onOpenVisionBoard && (
-            <button
-              type="button"
-              onClick={() => onOpenVisionBoard(false)}
-              aria-label="Abrir Quadro de Visualizações dos Sonhos"
-              title="Quadro de Visualizações dos Sonhos"
-              className="group absolute top-2 right-1 z-20 flex flex-col items-center transition-transform duration-200 hover:scale-105 active:scale-95 sm:top-3 sm:right-2"
-            >
-              {/* Mini 3D Wooden Corkboard Frame */}
-              <div
-                className="relative h-[62px] w-[82px] rounded-xl p-1 ring-2 ring-amber-400/55 shadow-[0_12px_26px_rgba(0,0,0,0.5),inset_0_1px_2px_rgba(255,255,255,0.3)] sm:h-[72px] sm:w-[96px]"
-                style={{
-                  background: 'linear-gradient(145deg, #8b542c 0%, #5c3418 55%, #3f220e 100%)',
-                  border: '1.5px solid #c58451',
-                }}
+            {/* Floating 3D Mini Vision Board Button on the top-right corner overlapping the climb */}
+            {onOpenVisionBoard && (
+              <button
+                type="button"
+                onClick={() => onOpenVisionBoard(false)}
+                aria-label="Abrir Quadro de Visualizações dos Sonhos"
+                title="Quadro de Visualizações dos Sonhos"
+                className="group pointer-events-auto flex shrink-0 flex-col items-center transition-transform duration-200 hover:scale-105 active:scale-95"
               >
-                {/* Top 3D hanging pin */}
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow"
-                  style={{ background: 'radial-gradient(circle at 35% 30%, #fff, #f59e0b 50%, #78350f 100%)' }}
-                />
-                {/* Inner board */}
+                {/* Mini 3D Wooden Corkboard Frame */}
                 <div
-                  className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-md p-0.5"
+                  className="relative h-[54px] w-[76px] rounded-xl p-1 ring-2 ring-amber-400/55 shadow-[0_12px_26px_rgba(0,0,0,0.5),inset_0_1px_2px_rgba(255,255,255,0.3)] sm:h-[68px] sm:w-[94px]"
                   style={{
-                    background: 'linear-gradient(160deg, #2d2219 0%, #1c1510 100%)',
+                    background: 'linear-gradient(145deg, #8b542c 0%, #5c3418 55%, #3f220e 100%)',
+                    border: '1.5px solid #c58451',
                   }}
                 >
-                  {user.preferences.visionBoard?.items && user.preferences.visionBoard.items.length > 0 ? (
-                    <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5">
-                      {user.preferences.visionBoard.items.slice(0, 4).map((it) => (
-                        <img
-                          key={it.id}
-                          src={it.thumbUrl || it.url}
-                          alt=""
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
-                          className="h-full w-full rounded-[2px] object-cover"
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center text-amber-300">
-                      <Sparkles className="h-4 w-4" />
-                      <span className="mt-0.5 text-[7px] font-bold tracking-wide uppercase">Sonhos</span>
-                    </div>
-                  )}
+                  {/* Top 3D hanging pin */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow"
+                    style={{ background: 'radial-gradient(circle at 35% 30%, #fff, #f59e0b 50%, #78350f 100%)' }}
+                  />
+                  {/* Inner board */}
+                  <div
+                    className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-md p-0.5"
+                    style={{
+                      background: 'linear-gradient(160deg, #2d2219 0%, #1c1510 100%)',
+                    }}
+                  >
+                    {user.preferences.visionBoard?.items && user.preferences.visionBoard.items.length > 0 ? (
+                      <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5">
+                        {user.preferences.visionBoard.items.slice(0, 4).map((it) => (
+                          <img
+                            key={it.id}
+                            src={it.thumbUrl || it.url}
+                            alt=""
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                            className="h-full w-full rounded-[2px] object-cover"
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center text-amber-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span className="mt-0.5 text-[7px] font-bold tracking-wide uppercase">Sonhos</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <span
-                className="mt-1 rounded-full border border-amber-400/50 px-2 py-0.5 text-[9px] font-bold tracking-tight text-amber-200 shadow-md backdrop-blur-md"
-                style={{
-                  backgroundColor: 'rgba(15, 23, 42, 0.82)',
-                }}
-              >
-                Quadro Visual
-              </span>
-            </button>
-          )}
+                <span
+                  className="mt-1 rounded-full border border-amber-400/50 px-2 py-0.5 text-[9px] font-bold tracking-tight text-amber-200 shadow-md backdrop-blur-md"
+                  style={{
+                    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+                  }}
+                >
+                  Quadro Visual
+                </span>
+              </button>
+            )}
+          </div>
 
           {/* Open-background scrollbar-free draggable SVG climb */}
           <div
@@ -1419,9 +1427,10 @@ export function MorningGameArena({
               e.stopPropagation();
             }
           }}
-          className={`no-scrollbar relative overflow-x-auto touch-pan-x select-none ${
+          className={`no-scrollbar relative overflow-x-auto select-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
+          style={{ touchAction: 'pan-x pan-y' }}
         >
           <div
             ref={stageRef}

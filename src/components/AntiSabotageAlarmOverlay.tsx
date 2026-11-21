@@ -57,7 +57,8 @@ export function AntiSabotageAlarmOverlay({
     let wakeLockCancelled = false;
     let wakeLockSentinel: { release: () => Promise<void> } | null = null;
     const navWake = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
-    if (navWake?.request) {
+    const acquireWakeLock = () => {
+      if (wakeLockCancelled || !navWake?.request || document.visibilityState !== 'visible') return;
       void navWake
         .request('screen')
         .then((s) => {
@@ -68,7 +69,14 @@ export function AntiSabotageAlarmOverlay({
           }
         })
         .catch(() => {});
-    }
+    };
+    acquireWakeLock();
+    const onVisibilityWake = () => {
+      if (document.visibilityState === 'visible') {
+        acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityWake);
 
     const clockInterval = window.setInterval(() => {
       const d = new Date();
@@ -78,6 +86,7 @@ export function AntiSabotageAlarmOverlay({
     return () => {
       activeRef.current = false;
       wakeLockCancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityWake);
       window.clearTimeout(checkAudioTimer);
       stopLoop();
       window.clearInterval(clockInterval);

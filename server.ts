@@ -3517,6 +3517,82 @@ async function fetchWikimediaVisionImages(query: string): Promise<VisionLibraryI
   }
 }
 
+async function fetchOpenverseVisionImages(rawQuery: string): Promise<VisionLibraryImage[]> {
+  const clean = rawQuery.trim().slice(0, 80);
+  if (clean.length < 2) return [];
+  const englishQuery = translateVisionQueryToEnglish(clean) || clean;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const endpoint = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+      englishQuery
+    )}&page_size=20&mature=false`;
+    const response = await fetch(endpoint, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'RupturaApp/1.0 (https://ruptura-app.onrender.com)',
+        Accept: 'application/json',
+      },
+    });
+    if (!response.ok) return [];
+    const json = (await response.json()) as {
+      results?: Array<{
+        id?: string;
+        title?: string;
+        url?: string;
+        thumbnail?: string;
+        width?: number;
+        height?: number;
+      }>;
+    };
+    const results: VisionLibraryImage[] = [];
+    for (const item of json.results || []) {
+      const candidateUrl = item.thumbnail || item.url;
+      if (!candidateUrl) continue;
+      try {
+        const parsed = new URL(candidateUrl);
+        if (parsed.protocol !== 'https:') continue;
+      } catch {
+        continue;
+      }
+      const w = Number(item.width ?? 800);
+      const h = Number(item.height ?? 600);
+      if (w < 300 || h < 200) continue;
+      const aspect = w / Math.max(1, h);
+      if (aspect < 0.45 || aspect > 2.8) continue;
+
+      let fullUrl = candidateUrl;
+      if (item.url) {
+        try {
+          const parsedFull = new URL(item.url);
+          if (parsedFull.protocol === 'https:') {
+            fullUrl = item.url;
+          }
+        } catch {
+          // fallback to candidateUrl
+        }
+      }
+
+      results.push({
+        id: `ov-${item.id || Math.random().toString(36).slice(2, 9)}`,
+        title: String(item.title || clean).trim().slice(0, 72) || clean,
+        category: 'all',
+        url: fullUrl,
+        thumbUrl: candidateUrl,
+        tags: [clean.toLowerCase()],
+        source: 'openverse',
+      });
+      if (results.length >= 16) break;
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 app.get('/api/vision-board/search', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const searchLimit = visionSearchLimiter.check(`vision-search:${userId}`);
@@ -3540,9 +3616,19 @@ app.get('/api/vision-board/search', requireAuth, async (req: AuthedRequest, res)
     return;
   }
 
-  const remote = await fetchWikimediaVisionImages(q);
+  const [wikiRemote, openverseRemote] = await Promise.all([
+    fetchWikimediaVisionImages(q),
+    fetchOpenverseVisionImages(q),
+  ]);
   const seenUrls = new Set(curated.map((c) => c.url));
-  const merged = [...curated, ...remote.filter((r) => !seenUrls.has(r.url))].slice(0, 48);
+  const combinedRemote: VisionLibraryImage[] = [];
+  for (const r of [...openverseRemote, ...wikiRemote]) {
+    if (!seenUrls.has(r.url)) {
+      seenUrls.add(r.url);
+      combinedRemote.push(r);
+    }
+  }
+  const merged = [...curated, ...combinedRemote].slice(0, 60);
 
   if (visionSearchCache.size > 150) {
     const firstKey = visionSearchCache.keys().next().value;

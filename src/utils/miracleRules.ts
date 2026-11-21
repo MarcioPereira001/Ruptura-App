@@ -201,7 +201,10 @@ export function normalizeVisionBoard(
             title: typeof it.title === 'string' ? it.title.trim().slice(0, 80) : 'Sonho',
             category: typeof it.category === 'string' ? it.category.trim().slice(0, 40) : 'Sonhos',
             caption: typeof it.caption === 'string' ? it.caption.trim().slice(0, 120) : '',
-            source: it.source === 'wikimedia' || it.source === 'upload' ? it.source : ('curated' as const),
+            source:
+              it.source === 'wikimedia' || it.source === 'openverse' || it.source === 'upload'
+                ? it.source
+                : ('curated' as const),
           };
         })
     : [];

@@ -39,12 +39,13 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
     }));
 
     let rafId = 0;
-    const drawFrame = () => {
+    let lastTime = performance.now();
+    const drawFrame = (dtScale = 1) => {
       ctx.clearRect(0, 0, width, height);
       for (const p of particles) {
         if (!prefersReduced) {
-          p.x = (p.x + p.vx + 1) % 1;
-          p.y = (p.y + p.vy + 1) % 1;
+          p.x = (p.x + p.vx * dtScale + 1) % 1;
+          p.y = (p.y + p.vy * dtScale + 1) % 1;
         }
         const px = p.x * width;
         const py = p.y * height;
@@ -57,12 +58,14 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
       }
     };
 
-    const render = () => {
+    const render = (now = performance.now()) => {
       if (document.hidden) {
         rafId = 0;
         return;
       }
-      drawFrame();
+      const dtScale = Math.min(2.5, Math.max(0.25, (now - lastTime) / 16.6667));
+      lastTime = now;
+      drawFrame(dtScale);
       if (!prefersReduced) {
         rafId = window.requestAnimationFrame(render);
       }
@@ -70,11 +73,13 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
 
     const handleResize = () => {
       if (!canvas) return;
-      width = canvas.width = window.innerWidth;
-      height = canvas.height = window.innerHeight;
-      if (prefersReduced) {
-        drawFrame();
-      }
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      // Ignora micro-variações de altura causadas pela barra de endereço mobile ao rolar (evita piscar o fundo)
+      if (nextW === width && Math.abs(nextH - height) < 120) return;
+      width = canvas.width = nextW;
+      height = canvas.height = nextH;
+      drawFrame();
     };
 
     const handleVisibility = () => {
@@ -100,19 +105,25 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
   }, [dark, accentRgb]);
 
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      style={{ contain: 'layout style paint' }}
+    >
       {/* Volumetric dawn horizon & secondary ambient light */}
       <div
-        className="ambient-drift absolute -top-[22%] -left-[10%] h-[68vh] w-[72vw] rounded-full blur-[120px]"
+        className="ambient-drift transform-gpu absolute -top-[22%] -left-[10%] h-[68vh] w-[72vw] rounded-full blur-[64px] sm:blur-[115px]"
         style={{
+          backfaceVisibility: 'hidden',
           background: dark
             ? `radial-gradient(circle, rgba(${accentRgb}, 0.18) 0%, rgba(${accentRgb}, 0.04) 48%, transparent 72%)`
             : `radial-gradient(circle, rgba(${accentRgb}, 0.16) 0%, rgba(${accentRgb}, 0.04) 50%, transparent 74%)`,
         }}
       />
       <div
-        className="ambient-drift absolute -right-[12%] -bottom-[24%] h-[64vh] w-[62vw] rounded-full blur-[130px]"
+        className="ambient-drift transform-gpu absolute -right-[12%] -bottom-[24%] h-[64vh] w-[62vw] rounded-full blur-[68px] sm:blur-[125px]"
         style={{
+          backfaceVisibility: 'hidden',
           animationDelay: '-7s',
           background: dark
             ? 'radial-gradient(circle, rgba(56, 189, 248, 0.11) 0%, rgba(15, 23, 42, 0.04) 52%, transparent 75%)'

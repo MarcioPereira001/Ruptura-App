@@ -314,7 +314,7 @@ function normalizeVisionBoard(raw) {
       title: typeof it.title === "string" ? it.title.trim().slice(0, 80) : "Sonho",
       category: typeof it.category === "string" ? it.category.trim().slice(0, 40) : "Sonhos",
       caption: typeof it.caption === "string" ? it.caption.trim().slice(0, 120) : "",
-      source: it.source === "wikimedia" || it.source === "upload" ? it.source : "curated"
+      source: it.source === "wikimedia" || it.source === "openverse" || it.source === "upload" ? it.source : "curated"
     };
   }) : [];
   return {
@@ -4886,6 +4886,16 @@ var CURATED_VISION_IMAGES = [
   makeItem("vb-pais-filhos", "Momento Especial com Filhos", "familia", "1476703993599-0035a21b17a9", ["filhos", "familia", "pais", "amor", "carinho", "crianca"]),
   makeItem("vb-jantar-casal", "Jantar Rom\xE2ntico", "familia", "1529634806980-85c3dd6d34ac", ["casal", "jantar", "romance", "amor", "relacionamento"]),
   makeItem("vb-sorriso", "Sorriso & Plenitude", "familia", "1494790108377-be9c29b29330", ["pessoas felizes", "sorriso", "alegria", "autoestima", "felicidade"]),
+  makeItem("vb-familia-ferias-praia", "Fam\xEDlia Feliz na Praia", "familia", "1517164850305-99a3e65bb47e", ["familia na praia", "familia", "praia", "ferias", "mar", "felicidade", "momentos felizes"]),
+  makeItem("vb-familia-praia-por-sol", "Fam\xEDlia ao P\xF4r do Sol na Praia", "familia", "1475503572774-15a45e5d60b9", ["familia na praia", "pais e filhos", "por do sol", "praia", "amor", "familia"]),
+  makeItem("vb-criancas-praia", "Crian\xE7as Brincando na Praia", "familia", "1502086223501-7ea6ecd79368", ["criancas na praia", "criancas", "filhos", "praia", "areia", "brincando", "felicidade"]),
+  makeItem("vb-criancas-correndo", "Crian\xE7as Correndo Felizes", "familia", "1503454537195-1dcabb73ffb9", ["criancas", "filhos", "alegria", "infancia", "momentos felizes", "sorriso"]),
+  makeItem("vb-familia-piquenique", "Piquenique em Fam\xEDlia no Parque", "familia", "1529333166437-7750a6dd5a70", ["familia", "piquenique", "parque", "natureza", "momentos felizes", "domingo"]),
+  makeItem("vb-abraco-familia", "Abra\xE7o em Fam\xEDlia & Uni\xE3o", "familia", "1609220136736-443140cffec6", ["familia", "abraco", "uniao", "amor", "lar", "felicidade"]),
+  makeItem("vb-casal-praia", "Casal Caminhando na Praia", "familia", "1473496169904-658ba7c44d8a", ["casal", "praia", "amor", "romance", "viagem", "momentos felizes"]),
+  makeItem("vb-bebe-pais", "Pais Sorrindo com Beb\xEA", "familia", "1519689680058-324335c77eba", ["bebe", "filhos", "familia", "pais", "amor", "realizacao"]),
+  makeItem("vb-familia-cozinha", "Fam\xEDlia Cozinhando Junta", "familia", "1556910103-1c02745aae4d", ["familia", "casa", "jantar", "momentos felizes", "uniao", "alegria"]),
+  makeItem("vb-amigos-por-sol", "Amigos Celebrando ao P\xF4r do Sol", "familia", "1506869640319-fe1a24fd76dc", ["amigos", "celebracao", "momentos felizes", "por do sol", "realizacoes", "alegria"]),
   // FINANÇAS & LIBERDADE
   makeItem("vb-dinheiro", "Prosperidade & Abund\xE2ncia", "financas", "1579621970563-ebec7560ff3e", ["dinheiro", "financas", "riqueza", "prosperidade", "investimentos", "liberdade financeira"]),
   makeItem("vb-investimentos", "Crescimento Patrimonial", "financas", "1611974789855-9c2a0a7236a3", ["investimentos", "bolsa", "acoes", "dinheiro", "financas", "patrimonio"]),
@@ -4922,6 +4932,15 @@ var CURATED_VISION_IMAGES = [
   makeItem("vb-praia-por-sol", "Praia Paradis\xEDaca ao Entardecer", "natureza", "1507525428034-b723cf961d3e", ["praia", "mar", "por do sol", "paisagem", "natureza"]),
   makeItem("vb-floresta", "Floresta com Raios de Sol", "natureza", "1441974231531-c6227db76b6e", ["floresta", "arvores", "sol", "natureza", "paisagem", "paz"]),
   makeItem("vb-lago", "Lago Espelhado na Montanha", "natureza", "1506744038136-46273834b3fb", ["lago", "montanha", "paisagem", "reflexo", "natureza"]),
+  makeItem("vb-trilha-montanha", "Trilha na Montanha ao Amanhecer", "natureza", "1551632811-561732d1e306", ["trilha", "trilhas", "trekking", "caminhada", "montanha", "natureza", "aventura", "superacao"]),
+  makeItem("vb-trilha-floresta", "Trilha na Floresta Verde", "natureza", "1448375240586-882707db888b", ["trilha", "trilhas", "floresta", "natureza", "caminhada", "arvores", "paz"]),
+  makeItem("vb-trilha-topo", "Conquista no Topo da Trilha", "natureza", "1454496522488-7a8e488e8606", ["trilha", "topo", "realizacoes", "conquista", "montanha", "aventura", "natureza"]),
+  makeItem("vb-acampamento", "Acampamento Sob as Estrelas", "natureza", "1504280390367-361c6d9f38f4", ["acampamento", "camping", "trilha", "natureza", "estrelas", "aventura", "liberdade"]),
+  makeItem("vb-caiaque-lago", "Caiaque em \xC1guas Cristalinas", "natureza", "1472745942893-4b9f730c7668", ["caiaque", "lago", "natureza", "aventura", "paz", "liberdade"]),
+  makeItem("vb-aurora-boreal", "Vale Nevado & C\xE9u Noturno", "natureza", "1531366936337-7c912a4589a7", ["aurora boreal", "natureza", "viagem", "sonho", "ceu", "magia"]),
+  makeItem("vb-canion-sol", "P\xF4r do Sol no C\xE2nion", "natureza", "1469854523086-cc02fe5d8800", ["canion", "estrada", "trilha", "natureza", "viagem", "liberdade"]),
+  makeItem("vb-campo-flores", "Campo Florido ao Entardecer", "natureza", "1490750967868-88aa4486c946", ["flores", "campo", "natureza", "paz", "paisagem", "beleza"]),
+  makeItem("vb-trilha-costa", "Trilha \xE0 Beira-Mar", "natureza", "1501785888041-af3ef285b470", ["trilha", "mar", "costa", "natureza", "viagem", "paisagem"]),
   // ESPIRITUALIDADE & PAZ
   makeItem("vb-meditacao", "Medita\xE7\xE3o & Clareza Interior", "espiritualidade", "1506126613408-eca07ce68773", ["meditacao", "paz", "silencio", "espiritualidade", "calma", "mente"]),
   makeItem("vb-gratidao", "Amanhecer de Gratid\xE3o", "espiritualidade", "1470252649378-9c29740c9fa8", ["amanhecer", "gratidao", "luz", "fe", "espiritualidade", "esperanca"]),
@@ -4930,7 +4949,12 @@ var CURATED_VISION_IMAGES = [
   makeItem("vb-cafe-manha", "Caf\xE9 da Manh\xE3 Especial", "lifestyle", "1495474472287-4d71bcdd2085", ["cafe", "manha", "rotina", "estilo de vida", "prazer"]),
   makeItem("vb-relogio", "Rel\xF3gio de Alta Relojoaria", "lifestyle", "1523275335684-37898b6baf30", ["relogio", "luxo", "tempo", "estilo de vida", "conquista"]),
   makeItem("vb-musica", "M\xFAsica & Criatividade", "lifestyle", "1511379938547-c1f69419868d", ["musica", "violao", "piano", "arte", "criatividade", "hobby"]),
-  makeItem("vb-fotografia", "Fotografia & Mem\xF3rias", "lifestyle", "1502920917128-1aa500764cbd", ["camera", "fotografia", "viagem", "arte", "estilo de vida"])
+  makeItem("vb-fotografia", "Fotografia & Mem\xF3rias", "lifestyle", "1502920917128-1aa500764cbd", ["camera", "fotografia", "viagem", "arte", "estilo de vida"]),
+  makeItem("vb-chaves-casa", "Casa Nova \xB7 Realiza\xE7\xE3o do Sonho", "imoveis", "1564013799919-ab600027ffc6", ["chaves", "casa nova", "realizacoes", "conquista", "imovel", "sonho", "momentos felizes"]),
+  makeItem("vb-linha-chegada", "Cruzando a Linha de Chegada", "saude", "1452626038306-9aae5e071dd3", ["maratona", "corrida", "realizacoes", "conquista", "vitoria", "superacao", "momentos felizes"]),
+  makeItem("vb-celebracao-sucesso", "Celebrando Grandes Realiza\xE7\xF5es", "carreira", "1522071820081-009f0129c71c", ["realizacoes", "sucesso", "equipe", "conquista", "carreira", "momentos felizes"]),
+  makeItem("vb-brinde-vitoria", "Brinde \xE0s Conquistas da Vida", "lifestyle", "1513151233558-d860c5398176", ["brinde", "realizacoes", "celebracao", "momentos felizes", "alegria", "vitoria"]),
+  makeItem("vb-liberdade-topo", "Bra\xE7os Abertos para a Vida", "lifestyle", "1499209974431-9dddcece7f88", ["momentos felizes", "liberdade", "realizacoes", "alegria", "gratidao", "felicidade"])
 ];
 var PT_TO_EN_TERMS = {
   casa: "modern luxury house",
@@ -4991,7 +5015,28 @@ var PT_TO_EN_TERMS = {
   investimentos: "stock market finance wealth",
   relogio: "luxury wristwatch",
   musica: "music guitar piano studio",
-  fotografia: "camera photography travel"
+  fotografia: "camera photography travel",
+  trilha: "mountain hiking trail nature",
+  trilhas: "forest mountain hiking trail",
+  caminhada: "hiking trail nature landscape",
+  trekking: "mountain trekking adventure",
+  natureza: "scenic nature forest waterfall mountain",
+  acampamento: "camping tent mountains stars",
+  "familia na praia": "happy family beach sunset ocean",
+  "criancas na praia": "happy kids children playing beach sand",
+  criancas: "happy children playing smiling",
+  filhos: "parents children happy family",
+  "momentos felizes": "happy moments celebration smiling people",
+  realizacoes: "achievement success celebration victory",
+  realizacao: "achievement success dream come true",
+  conquista: "success trophy celebration mountain top",
+  conquistas: "achievement celebration success",
+  felicidade: "happy joyful people smiling",
+  piquenique: "family picnic park sunny",
+  maratona: "marathon runner finish line victory",
+  cachoeira: "beautiful waterfall tropical nature",
+  "aurora boreal": "northern lights aurora borealis",
+  floresta: "green forest sunlight trail"
 };
 var MULTI_WORD_PT_KEYS = Object.keys(PT_TO_EN_TERMS).filter((k) => k.includes(" ")).sort((a, b) => b.length - a.length);
 function normalizeSearchText(str) {
@@ -8186,6 +8231,68 @@ async function fetchWikimediaVisionImages(query) {
     clearTimeout(timeout);
   }
 }
+async function fetchOpenverseVisionImages(rawQuery) {
+  const clean = rawQuery.trim().slice(0, 80);
+  if (clean.length < 2) return [];
+  const englishQuery = translateVisionQueryToEnglish(clean) || clean;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const endpoint = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+      englishQuery
+    )}&page_size=20&mature=false`;
+    const response = await fetch(endpoint, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "RupturaApp/1.0 (https://ruptura-app.onrender.com)",
+        Accept: "application/json"
+      }
+    });
+    if (!response.ok) return [];
+    const json = await response.json();
+    const results = [];
+    for (const item of json.results || []) {
+      const candidateUrl = item.thumbnail || item.url;
+      if (!candidateUrl) continue;
+      try {
+        const parsed = new URL(candidateUrl);
+        if (parsed.protocol !== "https:") continue;
+      } catch {
+        continue;
+      }
+      const w = Number(item.width ?? 800);
+      const h = Number(item.height ?? 600);
+      if (w < 300 || h < 200) continue;
+      const aspect = w / Math.max(1, h);
+      if (aspect < 0.45 || aspect > 2.8) continue;
+      let fullUrl = candidateUrl;
+      if (item.url) {
+        try {
+          const parsedFull = new URL(item.url);
+          if (parsedFull.protocol === "https:") {
+            fullUrl = item.url;
+          }
+        } catch {
+        }
+      }
+      results.push({
+        id: `ov-${item.id || Math.random().toString(36).slice(2, 9)}`,
+        title: String(item.title || clean).trim().slice(0, 72) || clean,
+        category: "all",
+        url: fullUrl,
+        thumbUrl: candidateUrl,
+        tags: [clean.toLowerCase()],
+        source: "openverse"
+      });
+      if (results.length >= 16) break;
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 app.get("/api/vision-board/search", requireAuth, async (req, res) => {
   const userId = req.userId;
   const searchLimit = visionSearchLimiter.check(`vision-search:${userId}`);
@@ -8206,9 +8313,19 @@ app.get("/api/vision-board/search", requireAuth, async (req, res) => {
     res.json({ items: cached.items, total: cached.items.length });
     return;
   }
-  const remote = await fetchWikimediaVisionImages(q);
+  const [wikiRemote, openverseRemote] = await Promise.all([
+    fetchWikimediaVisionImages(q),
+    fetchOpenverseVisionImages(q)
+  ]);
   const seenUrls = new Set(curated.map((c) => c.url));
-  const merged = [...curated, ...remote.filter((r) => !seenUrls.has(r.url))].slice(0, 48);
+  const combinedRemote = [];
+  for (const r of [...openverseRemote, ...wikiRemote]) {
+    if (!seenUrls.has(r.url)) {
+      seenUrls.add(r.url);
+      combinedRemote.push(r);
+    }
+  }
+  const merged = [...curated, ...combinedRemote].slice(0, 60);
   if (visionSearchCache.size > 150) {
     const firstKey = visionSearchCache.keys().next().value;
     if (firstKey) visionSearchCache.delete(firstKey);

@@ -419,7 +419,7 @@ export function PWAFloatingInstallPrompt({
             animate={{ opacity: 1, scale: 1, y: 0, x: 0 }}
             exit={{ opacity: 0, scale: 0.85 }}
             transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-            className={`fixed right-3 z-[65] sm:right-6 ${topOffsetClass}`}
+            className={`fixed right-[max(0.75rem,env(safe-area-inset-right,0px))] z-[65] sm:right-6 ${topOffsetClass}`}
           >
             <button
               type="button"
@@ -467,7 +467,7 @@ export function PWAInstallStatusCard() {
         </p>
       </div>
       {isInstalled ? (
-        <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+        <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
           App Instalado
         </span>

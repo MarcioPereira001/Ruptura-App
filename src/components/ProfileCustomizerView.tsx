@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  AlarmClock,
   ArrowDown,
   ArrowUp,
   Award,
   BellRing,
   Check,
+  CheckCircle2,
   Download,
   Lock,
   MessageSquarePlus,
@@ -13,9 +15,12 @@ import {
   Send,
   Share2,
   Shield,
+  ShieldCheck,
+  Smartphone,
   Star,
   Trash2,
   UserCheck,
+  Volume2,
 } from 'lucide-react';
 import type {
   AchievementMedal,
@@ -39,6 +44,7 @@ import {
 import { ACCENT_PRESETS, THEME_PRESETS, WIDGET_CATALOG } from '../utils/themes';
 import { computeLevelFromXp } from '../utils/miracleRules';
 import { normalizeAvatarConfig } from '../utils/avatarCatalog';
+import { isAudioContextRunning, playNotificationSound, unlockAudioContext } from '../utils/soundEngine';
 import { AvatarBuilderStudio } from './AvatarBuilderStudio';
 import { PWAInstallStatusCard } from './PWAControls';
 
@@ -56,6 +62,7 @@ interface ProfileCustomizerViewProps {
     preferences?: UserPreferences;
   }) => Promise<void>;
   onNavigateTab?: (tab: 'care' | 'tasks') => void;
+  onOpenPermissionsGuide?: () => void;
   onAccountDeleted: () => void;
 }
 
@@ -68,6 +75,7 @@ export function ProfileCustomizerView({
   onShareAchievement,
   onSaveProfile,
   onNavigateTab,
+  onOpenPermissionsGuide,
   onAccountDeleted,
 }: ProfileCustomizerViewProps) {
   const [fullName, setFullName] = useState(user.fullName);
@@ -109,6 +117,7 @@ export function ProfileCustomizerView({
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
+  const [audioUnlocked, setAudioUnlocked] = useState(() => isAudioContextRunning());
   const [exportingData, setExportingData] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
@@ -411,11 +420,11 @@ export function ProfileCustomizerView({
             </div>
           </section>
 
-          {/* Wake-up Target & Motivational Reminders */}
+          {/* Wake-up Target, Push, Alarms & Mobile System Permissions */}
           <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
             <div className="flex items-center gap-2">
               <BellRing className="h-5 w-5 text-accent" />
-              <h2 className="font-display text-lg font-semibold">Despertar & Lembretes Motivacionais</h2>
+              <h2 className="font-display text-lg font-semibold">Despertar, Push &amp; Alarmes no Celular</h2>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -463,22 +472,26 @@ export function ProfileCustomizerView({
               />
             </div>
 
+            {/* 1. Push em Segundo Plano (sempre visível no celular e desktop) */}
             <div className="space-y-3 rounded-2xl border p-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold">Push em Segundo Plano (App Fechado)</p>
-                  <p className="text-[11px] opacity-75">
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold">
+                    <span>1. Push em Segundo Plano (App Fechado)</span>
+                    {pushSubscribed && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                  </p>
+                  <p className="mt-0.5 text-[11px] opacity-75">
                     {!webPushSupported
                       ? typeof navigator !== 'undefined' &&
                         (/iphone|ipad|ipod/i.test(navigator.userAgent) ||
                           (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
-                        ? 'No iPhone/iPad (iOS 16.4+), toque em Compartilhar → Adicionar à Tela de Início e abra o app pela Tela Inicial para ativar o Web Push em 2º plano.'
-                        : 'Web Push indisponível neste navegador — lembretes locais seguem ativos dentro do app.'
+                        ? 'No iPhone/iPad (iOS 16.4+): toque em Compartilhar (↑) → Adicionar à Tela de Início e abra o Ruptura pelo ícone para habilitar o Push em 2º plano.'
+                        : 'Web Push indisponível neste navegador — instale o app (PWA) ou use Chrome/Edge/Safari atualizado.'
                       : pushSubscribed
-                        ? 'Dispositivo inscrito via VAPID · recebe lembrete mesmo com a aba fechada.'
+                        ? 'Dispositivo inscrito via VAPID · recebe alarmes e lembretes mesmo com o app fechado.'
                         : notifPermission === 'denied'
-                          ? 'Permissão bloqueada nas configurações do navegador.'
-                          : 'Ative para receber o lembrete diário direto no celular ou computador.'}
+                          ? 'Permissão bloqueada no navegador. Libere em Configurações do Celular → Apps / Site → Notificações.'
+                          : 'Ative para receber alarmes e lembretes direto na tela de bloqueio do celular.'}
                   </p>
                 </div>
                 {webPushSupported && (
@@ -489,7 +502,7 @@ export function ProfileCustomizerView({
                           type="button"
                           disabled={pushBusy}
                           onClick={handleTestPush}
-                          className="accent-glow-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+                          className="accent-glow-btn inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
                         >
                           <Send className="h-3.5 w-3.5" />
                           Testar Push
@@ -498,10 +511,10 @@ export function ProfileCustomizerView({
                           type="button"
                           disabled={pushBusy}
                           onClick={handleDisablePush}
-                          className="inline-flex min-h-[36px] items-center rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5 disabled:opacity-60"
+                          className="inline-flex min-h-[38px] items-center rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5 disabled:opacity-60"
                           style={{ borderColor: 'var(--border-strong)' }}
                         >
-                          Desativar Push
+                          Desativar
                         </button>
                       </>
                     ) : (
@@ -509,10 +522,10 @@ export function ProfileCustomizerView({
                         type="button"
                         disabled={pushBusy || notifPermission === 'denied'}
                         onClick={handleEnablePush}
-                        className="accent-glow-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+                        className="accent-glow-btn inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-60"
                       >
                         <BellRing className="h-3.5 w-3.5" />
-                        {pushBusy ? 'Ativando...' : 'Ativar Push em 2º Plano'}
+                        {pushBusy ? 'Ativando...' : 'Ativar Push Agora'}
                       </button>
                     )}
                   </div>
@@ -520,6 +533,74 @@ export function ProfileCustomizerView({
               </div>
 
               {pushFeedback && <p className="text-xs font-medium text-accent">{pushFeedback}</p>}
+            </div>
+
+            {/* 2. Alarme Padrão, Sobreposição de Apps, Áudio Estéreo & Permissões do Celular */}
+            <div className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                  <Smartphone className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-amber-900 dark:text-amber-200 sm:text-sm">
+                    2. Alarme Padrão, Sobreposição &amp; Permissões do Celular
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed opacity-85">
+                    Configure sobreposição sobre outros apps, tela de bloqueio, bateria sem restrições, exceção no Não Perturbe e sincronização como despertador padrão no Android e iOS.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {onOpenPermissionsGuide && (
+                  <button
+                    type="button"
+                    onClick={onOpenPermissionsGuide}
+                    className="accent-glow-btn inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold"
+                  >
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    Permissões &amp; Sobreposição
+                  </button>
+                )}
+
+                {onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('care')}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition hover:bg-white/10"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <AlarmClock className="h-4 w-4 shrink-0 text-accent" />
+                    Alarmes &amp; 24 Sons Estéreo
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await unlockAudioContext();
+                    setAudioUnlocked(ok);
+                    playNotificationSound(user.preferences.careProfile?.notificationSound ?? 'brisa_suave');
+                  }}
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition sm:col-span-2 ${
+                    audioUnlocked
+                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                      : 'border-amber-500/45 bg-amber-500/15 text-amber-900 hover:bg-amber-500/25 dark:bg-black/20 dark:text-amber-200 dark:hover:bg-black/30'
+                  }`}
+                >
+                  <Volume2 className="h-4 w-4 shrink-0" />
+                  {audioUnlocked ? 'Áudio Estéreo Desbloqueado ✓ (Testar Som)' : 'Desbloquear & Testar Áudio Estéreo no Celular'}
+                </button>
+              </div>
+
+              <ul className="space-y-1 border-t border-amber-300/20 pt-2 text-[11px] leading-relaxed opacity-85">
+                <li>
+                  <strong>Android:</strong> Configurações → Apps → Ruptura → <em>Bateria: Sem restrições</em> · <em>Notificações: Alta Prioridade + Tela de Bloqueio + Ignorar Não Perturbe</em> · <em>Aparecer sobre outros apps</em>.
+                </li>
+                <li>
+                  <strong>iPhone / iOS:</strong> Instale na Tela de Início (Safari) · Ajustes → Notificações → Ruptura (<em>Persistente + Sons</em>) · Foco/Sono → <em>Permitir Ruptura</em>.
+                </li>
+              </ul>
             </div>
 
             <PWAInstallStatusCard />

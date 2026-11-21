@@ -367,7 +367,7 @@ export interface VisionBoardItem {
   title: string;
   category: string;
   caption?: string;
-  source?: 'curated' | 'wikimedia' | 'upload';
+  source?: 'curated' | 'wikimedia' | 'openverse' | 'upload';
 }
 
 export interface VisionBoardConfig {

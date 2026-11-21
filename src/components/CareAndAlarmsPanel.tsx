@@ -41,7 +41,6 @@ import {
   ALARM_SOUND_CATALOG,
   NOTIFICATION_SOUND_CATALOG,
   playNotificationSound,
-  previewAlarmSound,
   startAlarmLoop,
   stopActiveAlarmSound,
   stopNotificationSound,
@@ -223,6 +222,13 @@ export function CareAndAlarmsPanel({
       setPlayingAlarmId(null);
       return;
     }
+    setPlayingAlarmId(id);
+    startAlarmLoop(id);
+  }
+
+  function startPlayAlarmDirect(id: AlarmSoundPreset) {
+    stopNotificationSound();
+    setPlayingNotifId(null);
     setPlayingAlarmId(id);
     startAlarmLoop(id);
   }
@@ -1338,7 +1344,7 @@ export function CareAndAlarmsPanel({
                         onChange={(e) => {
                           const nextSound = e.target.value as AlarmSoundPreset;
                           updateAlarmField(alarm.id, 'sound', nextSound);
-                          togglePlayAlarm(nextSound);
+                          startPlayAlarmDirect(nextSound);
                         }}
                         aria-label={`Selecionar som do alarme ${alarm.label}`}
                         className="max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
@@ -1370,7 +1376,13 @@ export function CareAndAlarmsPanel({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => onTestAlarm(alarm, false)}
+                    onClick={() => {
+                      stopNotificationSound();
+                      stopActiveAlarmSound();
+                      setPlayingNotifId(null);
+                      setPlayingAlarmId(null);
+                      onTestAlarm(alarm, false);
+                    }}
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-400/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 transition hover:bg-rose-500/20"
                   >
                     <Play className="h-3 w-3" /> Testar Alarme

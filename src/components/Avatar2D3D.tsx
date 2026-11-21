@@ -56,7 +56,7 @@ const SIZE_PX: Record<NonNullable<Avatar2D3DProps['size']>, { w: number; h: numb
 
 function darkenHex(hex: string, amount = 0.28): string {
   const clean = hex.replace('#', '');
-  if (clean.length !== 6) return '#1f2937';
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#1f2937';
   const r = Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * (1 - amount)));
   const g = Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * (1 - amount)));
   const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * (1 - amount)));
@@ -65,7 +65,7 @@ function darkenHex(hex: string, amount = 0.28): string {
 
 function lightenHex(hex: string, amount = 0.22): string {
   const clean = hex.replace('#', '');
-  if (clean.length !== 6) return '#f3f4f6';
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#f3f4f6';
   const r = Math.min(
     255,
     Math.round(parseInt(clean.slice(0, 2), 16) + (255 - parseInt(clean.slice(0, 2), 16)) * amount)

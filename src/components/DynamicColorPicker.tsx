@@ -154,6 +154,7 @@ export function DynamicColorPicker({
     const nextRgb = { ...currentRgb, [channel]: clamp(val, 0, 255) };
     const nextHex = rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b);
     const nextHsv = rgbToHsv(nextRgb.r, nextRgb.g, nextRgb.b);
+    lastEmittedHexRef.current = nextHex;
     setHsv((prev) => ({ h: nextHsv.s === 0 ? prev.h : nextHsv.h, s: nextHsv.s, v: nextHsv.v }));
     setHexDraft(nextHex);
     onChange(nextHex);
@@ -181,6 +182,13 @@ export function DynamicColorPicker({
               setHexDraft(raw);
               if (/^#[0-9A-F]{6}$/.test(raw)) {
                 lastEmittedHexRef.current = raw;
+                const rgb = hexToRgb(raw);
+                const nextHsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
+                setHsv((prev) => ({
+                  h: nextHsv.s === 0 ? prev.h : nextHsv.h,
+                  s: nextHsv.s,
+                  v: nextHsv.v,
+                }));
                 onChange(raw);
               }
             }}
@@ -191,7 +199,7 @@ export function DynamicColorPicker({
             }}
             maxLength={7}
             aria-label="Código hexadecimal da cor"
-            className="w-[74px] rounded-lg border bg-black/20 px-2 py-1 font-mono text-[11px] font-bold outline-none focus:border-accent"
+            className="w-[96px] rounded-lg border bg-black/20 px-2 py-1 font-mono text-[11px] font-bold outline-none focus:border-accent sm:w-[78px]"
             style={{ borderColor: 'var(--border-subtle)' }}
           />
           <button
@@ -215,7 +223,12 @@ export function DynamicColorPicker({
         aria-valuetext={currentHex}
         tabIndex={0}
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore synthetic pointer capture errors
+          }
           updateSvFromClient(e.clientX, e.clientY);
         }}
         onPointerMove={(e) => {
@@ -255,7 +268,12 @@ export function DynamicColorPicker({
         aria-valuenow={hsv.h}
         tabIndex={0}
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore synthetic pointer capture errors
+          }
           updateHueFromClient(e.clientX);
         }}
         onPointerMove={(e) => {
