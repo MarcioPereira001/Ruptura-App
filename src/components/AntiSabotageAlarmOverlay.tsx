@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlarmClock, CheckCircle2, Flame, Volume2 } from 'lucide-react';
 import type { AvatarConfig, SmartAlarm } from '../types/miracle';
@@ -45,19 +45,27 @@ export function AntiSabotageAlarmOverlay({
     setConfirmError(null);
   }, [alarm.id, startInAngryMode]);
 
+  const activeRef = useRef(true);
+
   useEffect(() => {
+    activeRef.current = true;
     const stopLoop = startAlarmLoop(alarm.sound);
     const checkAudioTimer = window.setTimeout(() => {
-      setAudioBlocked(!isAudioContextRunning());
+      if (activeRef.current) setAudioBlocked(!isAudioContextRunning());
     }, 350);
 
+    let wakeLockCancelled = false;
     let wakeLockSentinel: { release: () => Promise<void> } | null = null;
     const navWake = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
     if (navWake?.request) {
       void navWake
         .request('screen')
         .then((s) => {
-          wakeLockSentinel = s;
+          if (wakeLockCancelled) {
+            void s.release().catch(() => {});
+          } else {
+            wakeLockSentinel = s;
+          }
         })
         .catch(() => {});
     }
@@ -68,6 +76,8 @@ export function AntiSabotageAlarmOverlay({
     }, 1000);
 
     return () => {
+      activeRef.current = false;
+      wakeLockCancelled = true;
       window.clearTimeout(checkAudioTimer);
       stopLoop();
       window.clearInterval(clockInterval);
@@ -77,6 +87,7 @@ export function AntiSabotageAlarmOverlay({
 
   async function handleUnlockAudio() {
     const ok = await unlockAudioContext();
+    if (!activeRef.current) return;
     if (ok) {
       setAudioBlocked(false);
       startAlarmLoop(alarm.sound);
@@ -202,7 +213,10 @@ export function AntiSabotageAlarmOverlay({
               </button>
               <button
                 type="button"
-                onClick={() => setStage('angry')}
+                onClick={() => {
+                  if (audioBlocked) void handleUnlockAudio();
+                  setStage('angry');
+                }}
                 className="w-full rounded-2xl bg-amber-400 px-5 py-4 text-base font-extrabold text-slate-950 shadow-xl transition hover:bg-amber-300 active:scale-[0.98]"
               >
                 ⚡ Abrir e Encarar Agora

@@ -188,6 +188,16 @@ export interface CommunitySupabaseSnapshot {
     source: string;
     createdAt: string;
   }>;
+  aiPregeneratedQueue?: Array<{
+    cacheKey: string;
+    userId: string;
+    triggerType: string;
+    title: string;
+    body: string;
+    angryPhrase: string;
+    source: string;
+    createdAt: string;
+  }>;
   fetchedFullPostList: boolean;
 }
 
@@ -575,6 +585,7 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       { data: activeReleaseRow },
       { data: systemLogRows },
       { data: aiCareLogRows },
+      { data: aiPregenRows },
     ] = await Promise.all([
       admin
         .from('profiles')
@@ -614,6 +625,12 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         .from('ai_care_log')
         .select('*')
         .gte('created_at', new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(400),
+      admin
+        .from('ai_pregenerated_queue')
+        .select('*')
+        .gte('created_at', new Date(Date.now() - 48 * 60 * 60_000).toISOString())
         .order('created_at', { ascending: false })
         .limit(400),
     ]);
@@ -809,6 +826,16 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
         body: String(cl.body || ''),
         source: String(cl.source || 'fallback'),
         createdAt: String(cl.created_at || new Date().toISOString()),
+      })),
+      aiPregeneratedQueue: (aiPregenRows || []).map((pq) => ({
+        cacheKey: String(pq.cache_key),
+        userId: String(pq.user_id),
+        triggerType: String(pq.trigger_type || 'alarm'),
+        title: String(pq.title || ''),
+        body: String(pq.body || ''),
+        angryPhrase: String(pq.angry_phrase || ''),
+        source: String(pq.source || 'fallback'),
+        createdAt: String(pq.created_at || new Date().toISOString()),
       })),
       fetchedFullPostList: (postRows || []).length < 50,
     };
@@ -1270,9 +1297,9 @@ export async function fetchMoreCommunityPostsFromSupabase(
   }
 }
 
-export async function deactivateOtherReleasesInSupabase(activeVersionTag: string): Promise<void> {
+export async function deactivateOtherReleasesInSupabase(activeVersionTag: string): Promise<boolean> {
   const admin = getSupabaseAdmin();
-  if (!admin) return;
+  if (!admin) return true;
   try {
     const { error } = await admin
       .from('app_releases')
@@ -1281,9 +1308,26 @@ export async function deactivateOtherReleasesInSupabase(activeVersionTag: string
       .eq('is_active', true);
     if (error) {
       console.error('[SupabaseSync] Erro ao desativar releases anteriores:', error.message);
+      return false;
     }
+    return true;
   } catch (err) {
     console.error('[SupabaseSync] Exceção ao desativar releases anteriores:', err);
+    return false;
+  }
+}
+
+export async function verifySupabaseUserPassword(email: string, password: string): Promise<boolean> {
+  const pub = getSupabasePublic();
+  if (!pub) return false;
+  try {
+    const { data, error } = await pub.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    return Boolean(!error && data?.user);
+  } catch {
+    return false;
   }
 }
 
@@ -1344,7 +1388,7 @@ export function subscribeToSupabaseCommunityRealtime(
     }
 
     channel.subscribe((status, err) => {
-      if (stopped) return;
+      if (stopped || activeChannel !== channel) return;
       if (status === 'SUBSCRIBED') {
         reconnectAttempt = 0;
         console.log('[SupabaseRealtime] Ponte servidor inscrita em tabelas comunitárias e privadas.');

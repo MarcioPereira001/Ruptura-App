@@ -460,3 +460,58 @@ ${journalSummary}`;
     return fallback;
   }
 }
+
+export async function generateDailyVisionPhrase(params: {
+  firstName: string;
+  streak: number;
+  boardTitle: string;
+  dreamTitles: string[];
+}): Promise<{ phrase: string; source: 'gemini' | 'fallback' }> {
+  const { firstName, streak, boardTitle, dreamTitles } = params;
+  const fallbackList = [
+    `${firstName}, cada manhã vencida aproxima você do estilo de vida que desenhou neste quadro.`,
+    `${firstName}, seus sonhos não são distância — são direção. Honre hoje o que você visualiza aqui.`,
+    `${firstName}, disciplina silenciosa pela manhã constrói a realidade extraordinária que você vê neste quadro.`,
+    `${firstName}, ${streak > 0 ? `com ${streak} dia(s) de ofensiva, ` : ''}você está provando que merece viver cada cena deste quadro.`,
+  ];
+  const fallbackPhrase = fallbackList[Math.abs(new Date().getUTCDate() + firstName.length) % fallbackList.length];
+
+  const client = getGeminiClient();
+  if (!client) return { phrase: fallbackPhrase, source: 'fallback' };
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const prompt = `Você é o mentor de alta performance do app Ruptura.
+Escreva UMA ÚNICA frase de efeito curta, poderosa e emocionalmente inspiradora em Português do Brasil (máximo 140 caracteres, sem aspas, sem hashtags, sem emojis excessivos) para motivar ${firstName} ao abrir seu Quadro de Visualizações ("${boardTitle}").
+Sonhos no quadro: ${dreamTitles.length > 0 ? dreamTitles.join(', ') : 'liberdade, propósito, família, conquistas'}.
+Ofensiva atual: ${streak} dias.
+Retorne APENAS a frase pura.`;
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error('Gemini vision phrase timeout (6500ms)')), 6500);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({
+        model,
+        input: prompt,
+        store: false,
+      }),
+      timeoutPromise,
+    ]);
+    const text = (interaction.output_text || '')
+      .replace(/^["'“”]+|["'“”]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+    if (text.length >= 16) {
+      return { phrase: text, source: 'gemini' };
+    }
+    return { phrase: fallbackPhrase, source: 'fallback' };
+  } catch (err) {
+    console.warn('[AI Care Engine] Vision phrase fallback:', err instanceof Error ? err.message : String(err));
+    return { phrase: fallbackPhrase, source: 'fallback' };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}

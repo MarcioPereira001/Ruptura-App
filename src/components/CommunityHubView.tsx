@@ -1468,7 +1468,7 @@ export function CommunityHubView({
 
                     <p className="text-xs leading-relaxed opacity-80 sm:text-sm">{grp.description}</p>
 
-                    {isPrivate && grp.inviteCode && (
+                    {isPrivate && grp.joinedByMe && grp.inviteCode && (
                       <div
                         className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-xs"
                         style={{ borderColor: 'var(--border-subtle)' }}
@@ -1961,7 +1961,7 @@ export function CommunityHubView({
                     {groupBoard.group.description}
                   </p>
 
-                  {groupBoard.group.visibility === 'private' && groupBoard.group.inviteCode && (
+                  {groupBoard.group.visibility === 'private' && groupBoard.group.joinedByMe && groupBoard.group.inviteCode && (
                     <div
                       className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 text-xs"
                       style={{ borderColor: 'var(--border-strong)' }}
@@ -2268,7 +2268,10 @@ export function CommunityHubView({
           <div className="surface-elevated mobile-sheet-pad relative max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-8">
             <button
               type="button"
-              onClick={() => setPublicProfile(null)}
+              onClick={() => {
+                setLoadingProfile(false);
+                setPublicProfile(null);
+              }}
               aria-label="Fechar perfil público"
               className="absolute top-5 right-5 rounded-xl border p-2 opacity-75 hover:opacity-100"
               style={{ borderColor: 'var(--border-subtle)' }}
@@ -2327,7 +2330,11 @@ export function CommunityHubView({
                             className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
                             style={{ borderColor: 'var(--border-subtle)' }}
                           >
-                            🎂 Aniversário: {publicProfile.publicBirthday.split('-').reverse().join('/')}
+                            🎂 Aniversário:{' '}
+                            {(() => {
+                              const parts = publicProfile.publicBirthday.split('-');
+                              return parts.length === 3 ? `${parts[2]}/${parts[1]}` : publicProfile.publicBirthday;
+                            })()}
                           </span>
                         )}
                         {publicProfile.publicCity && (
@@ -2423,7 +2430,12 @@ export function CommunityHubView({
                           </p>
                           <p className="text-[11px] opacity-70 capitalize">
                             {lo.relationship}
-                            {lo.birthday ? ` · 🎂 ${lo.birthday.split('-').reverse().join('/')}` : ''}
+                            {lo.birthday
+                              ? ` · 🎂 ${(() => {
+                                  const parts = lo.birthday.split('-');
+                                  return parts.length === 3 ? `${parts[2]}/${parts[1]}` : lo.birthday;
+                                })()}`
+                              : ''}
                           </p>
                         </div>
                       ))}

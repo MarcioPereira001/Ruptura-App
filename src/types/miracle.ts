@@ -30,7 +30,18 @@ export type WidgetId =
 
 export type AvatarGender = 'male' | 'female';
 export type AvatarBodyType = 'petite' | 'slim' | 'athletic' | 'executive' | 'curvy' | 'broad';
-export type AvatarFaceShape = 'round' | 'oval' | 'heart' | 'chubby' | 'square' | 'diamond';
+export type AvatarFaceShape =
+  | 'round'
+  | 'oval'
+  | 'heart'
+  | 'chubby'
+  | 'square'
+  | 'diamond'
+  | 'long'
+  | 'soft_square'
+  | 'sculpted'
+  | 'pear'
+  | 'triangle';
 export type AvatarEyeStyle =
   | 'sparkle'
   | 'happy'
@@ -39,16 +50,48 @@ export type AvatarEyeStyle =
   | 'wink'
   | 'sleepy'
   | 'starry'
-  | 'almond';
+  | 'almond'
+  | 'wide'
+  | 'focused'
+  | 'fox'
+  | 'heart_eyes'
+  | 'cyber';
 export type AvatarEyebrowStyle =
   | 'soft'
   | 'arched'
   | 'thick'
   | 'straight'
   | 'cheerful'
-  | 'determined';
-export type AvatarNoseStyle = 'button' | 'round' | 'pointed' | 'wide' | 'upturned' | 'minimal';
-export type AvatarEarStyle = 'round' | 'small' | 'pointed' | 'elf' | 'wide' | 'pierced';
+  | 'determined'
+  | 'flat'
+  | 'high_arch'
+  | 'slit'
+  | 'feathered'
+  | 'bushy';
+export type AvatarNoseStyle =
+  | 'button'
+  | 'round'
+  | 'pointed'
+  | 'wide'
+  | 'upturned'
+  | 'minimal'
+  | 'roman'
+  | 'long'
+  | 'cute_dot'
+  | 'curved'
+  | 'bridge';
+export type AvatarEarStyle =
+  | 'round'
+  | 'small'
+  | 'pointed'
+  | 'elf'
+  | 'wide'
+  | 'pierced'
+  | 'double_pierced'
+  | 'gauged'
+  | 'rounded_big'
+  | 'pointed_long'
+  | 'ear_cuff';
 export type AvatarMouthStyle =
   | 'smile'
   | 'big_grin'
@@ -57,7 +100,12 @@ export type AvatarMouthStyle =
   | 'smirk'
   | 'open_happy'
   | 'pout'
-  | 'kiss';
+  | 'kiss'
+  | 'whistle'
+  | 'laugh'
+  | 'cheeky'
+  | 'lip_gloss'
+  | 'fang';
 export type AvatarExpressionLine =
   | 'none'
   | 'blush'
@@ -66,7 +114,12 @@ export type AvatarExpressionLine =
   | 'dimples'
   | 'laugh_lines'
   | 'mole'
-  | 'anime_shine';
+  | 'anime_shine'
+  | 'scar'
+  | 'star_sticker'
+  | 'bandaid'
+  | 'vitiligo'
+  | 'heart_stamp';
 export type AvatarHairStyle =
   | 'short'
   | 'fade'
@@ -89,7 +142,12 @@ export type AvatarHairStyle =
   | 'pigtails'
   | 'braids'
   | 'long'
-  | 'bald';
+  | 'bald'
+  | 'dreads'
+  | 'french_braid'
+  | 'mohawk'
+  | 'slick_back'
+  | 'hime_cut';
 export type AvatarFacialHair =
   | 'none'
   | 'stubble'
@@ -100,7 +158,12 @@ export type AvatarFacialHair =
   | 'van_dyke'
   | 'beard'
   | 'full_fluffy'
-  | 'viking';
+  | 'viking'
+  | 'imperial'
+  | 'soul_patch'
+  | 'mutton_chops'
+  | 'handlebar'
+  | 'chin_curtain';
 export type AvatarExpression = 'serene' | 'focused' | 'determined' | 'radiant';
 export type AvatarOutfitStyle =
   | 'executive'
@@ -118,7 +181,12 @@ export type AvatarOutfitStyle =
   | 'royal_cape'
   | 'denim_jacket'
   | 'sweater'
-  | 'sport_jersey';
+  | 'sport_jersey'
+  | 'trench_coat'
+  | 'astronaut'
+  | 'streetwear'
+  | 'polo'
+  | 'samurai';
 export type AvatarShoeStyle =
   | 'sneakers'
   | 'high_tops'
@@ -126,7 +194,12 @@ export type AvatarShoeStyle =
   | 'loafers'
   | 'mary_jane'
   | 'sandals'
-  | 'barefoot';
+  | 'barefoot'
+  | 'combat_boots'
+  | 'heels'
+  | 'slip_ons'
+  | 'running_pro'
+  | 'oxfords';
 export type AvatarAccessory =
   | 'none'
   | 'glasses'
@@ -142,7 +215,12 @@ export type AvatarAccessory =
   | 'beanie'
   | 'earrings'
   | 'scarf'
-  | 'watch';
+  | 'watch'
+  | 'monocle'
+  | 'visor'
+  | 'flower_crown'
+  | 'halo_ring'
+  | 'tiara';
 export type AvatarAura =
   | 'none'
   | 'dawn'
@@ -154,7 +232,12 @@ export type AvatarAura =
   | 'frost'
   | 'lightning'
   | 'rainbow'
-  | 'angel';
+  | 'angel'
+  | 'galaxy'
+  | 'emerald_mist'
+  | 'blood_moon'
+  | 'gold_sparks'
+  | 'neon_cyber';
 
 export interface AvatarConfig {
   gender?: AvatarGender;
@@ -219,7 +302,16 @@ export type AlarmSoundPreset =
   | 'pulso_matinal'
   | 'energia_crescente'
   | 'alarme_classico'
-  | 'sino_firme';
+  | 'sino_firme'
+  | 'sirene_militar'
+  | 'despertador_metal'
+  | 'buzina_navio'
+  | 'turbo_eletrico'
+  | 'tambores_guerra'
+  | 'gongo_imperial'
+  | 'sino_igreja'
+  | 'laser_futurista'
+  | 'gaita_festa';
 
 export type SmartAlarmCategory = 'wake' | 'medication' | 'routine' | 'hydration' | 'custom';
 
@@ -258,6 +350,22 @@ export interface CareProfile {
   showPublicGroups?: boolean;
 }
 
+export interface VisionBoardItem {
+  id: string;
+  url: string;
+  thumbUrl?: string;
+  title: string;
+  category: string;
+  caption?: string;
+  source?: 'curated' | 'wikimedia' | 'upload';
+}
+
+export interface VisionBoardConfig {
+  configured: boolean;
+  title?: string;
+  items: VisionBoardItem[];
+}
+
 export interface UserPreferences {
   theme: ThemePreset;
   accent: AccentPreset;
@@ -269,6 +377,7 @@ export interface UserPreferences {
   shareAchievements: boolean;
   avatarSetupDone?: boolean;
   careProfile?: CareProfile;
+  visionBoard?: VisionBoardConfig;
 }
 
 export interface UserProfile {

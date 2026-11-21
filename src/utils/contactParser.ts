@@ -2,7 +2,8 @@ import type { ContactInputItem } from '../types/miracle';
 
 export const MAX_CONTACT_LOOKUP_BATCH = 150;
 
-const EMAIL_VALIDATION_REGEX = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+const EMAIL_VALIDATION_REGEX =
+  /^[^\s@<>"',;:()[\]]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/i;
 
 export function normalizeContactEmail(raw: string): string | null {
   const cleaned = (raw || '').trim().replace(/^mailto:/i, '').toLowerCase();
@@ -52,7 +53,7 @@ export function extractContactsFromText(input: string): ContactInputItem[] {
 
     const tokens = trimmed.split(/\s+/);
     for (const token of tokens) {
-      const stripped = token.replace(/^[<("']+|[>)"'.]+$/g, '');
+      const stripped = token.replace(/^[<("'\[:]+|[>)"'.\]:]+$/g, '');
       const email = normalizeContactEmail(stripped);
       if (email) {
         results.push({ email });
@@ -195,7 +196,8 @@ function splitCsvRecords(csvContent: string): string[] {
 
 export function parseCsvContacts(csvContent: string): ContactInputItem[] {
   if (!csvContent) return [];
-  const lines = splitCsvRecords(csvContent);
+  const cleanedCsv = csvContent.replace(/^\uFEFF/, '');
+  const lines = splitCsvRecords(cleanedCsv);
   if (lines.length === 0) return [];
 
   const firstLine = lines[0];

@@ -88,7 +88,7 @@ export interface WorkspacePayload {
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && options.body) {
+  if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {
@@ -185,21 +185,16 @@ export async function submitUserFeedback(payload: {
   });
 }
 
+let inMemoryAdminToken: string | null = null;
+
 export function getStoredAdminToken(): string | null {
-  try {
-    return window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
+  return inMemoryAdminToken;
 }
 
 export function setStoredAdminToken(token: string | null): void {
+  inMemoryAdminToken = token;
   try {
-    if (token) {
-      window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
-    } else {
-      window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
-    }
+    window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -215,10 +210,35 @@ export async function changeOwnPassword(
   });
 }
 
+export async function searchVisionBoardLibrary(
+  query: string,
+  category = 'all'
+): Promise<{
+  items: Array<{
+    id: string;
+    title: string;
+    category: string;
+    url: string;
+    thumbUrl: string;
+    tags: string[];
+    source: 'curated' | 'wikimedia';
+  }>;
+  total: number;
+}> {
+  const qs = new URLSearchParams({ q: query, category }).toString();
+  return apiFetch(`/api/vision-board/search?${qs}`);
+}
+
+export async function fetchDailyVisionPhrase(
+  date: string
+): Promise<{ phrase: string; source: string; date: string }> {
+  return apiFetch(`/api/vision-board/daily-phrase?date=${encodeURIComponent(date)}`);
+}
+
 export async function adminFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredAdminToken();
   const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && options.body) {
+  if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {

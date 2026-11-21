@@ -79,7 +79,11 @@ function extractTokenFromRequest(req) {
     const cookies = cookieHeader.split(";").map((c) => c.trim());
     for (const c of cookies) {
       if (c.startsWith("ruptura_token=")) {
-        return decodeURIComponent(c.slice("ruptura_token=".length));
+        try {
+          return decodeURIComponent(c.slice("ruptura_token=".length));
+        } catch {
+          return null;
+        }
       }
     }
   }
@@ -148,7 +152,11 @@ function extractAdminTokenFromRequest(req) {
     const cookies = cookieHeader.split(";").map((c) => c.trim());
     for (const c of cookies) {
       if (c.startsWith("ruptura_admin_token=")) {
-        return decodeURIComponent(c.slice("ruptura_admin_token=".length));
+        try {
+          return decodeURIComponent(c.slice("ruptura_admin_token=".length));
+        } catch {
+          return null;
+        }
       }
     }
   }
@@ -232,42 +240,87 @@ var DEFAULT_CARE_PROFILE = {
   quietHoursEnd: "05:30",
   alarms: DEFAULT_SMART_ALARMS
 };
+var VALID_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function isSafeVisionImageUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("data:")) {
+    return /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed) && trimmed.length <= 2e6;
+  }
+  if (trimmed.length > 2048) return false;
+  if (trimmed.startsWith("/")) return !trimmed.startsWith("//");
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 function normalizeCareProfile(raw) {
-  if (!raw) {
+  if (!raw || typeof raw !== "object") {
     return {
       ...DEFAULT_CARE_PROFILE,
       lovedOnes: [],
       alarms: DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] }))
     };
   }
+  const hasExplicitAlarms = Array.isArray(raw.alarms);
   return {
     careSetupDone: Boolean(raw.careSetupDone),
-    userNickname: typeof raw.userNickname === "string" ? raw.userNickname.trim() : "",
-    userBirthday: typeof raw.userBirthday === "string" ? raw.userBirthday.trim() : "",
-    city: typeof raw.city === "string" ? raw.city.trim() : "",
-    region: typeof raw.region === "string" ? raw.region.trim() : "",
-    country: typeof raw.country === "string" && raw.country.trim() ? raw.country.trim() : "Brasil",
-    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.slice(0, 20).map((l) => ({
+    userNickname: typeof raw.userNickname === "string" ? raw.userNickname.trim().slice(0, 60) : "",
+    userBirthday: typeof raw.userBirthday === "string" ? raw.userBirthday.trim().slice(0, 20) : "",
+    city: typeof raw.city === "string" ? raw.city.trim().slice(0, 80) : "",
+    region: typeof raw.region === "string" ? raw.region.trim().slice(0, 80) : "",
+    country: typeof raw.country === "string" && raw.country.trim() ? raw.country.trim().slice(0, 60) : "Brasil",
+    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.filter((l) => Boolean(l && typeof l === "object")).slice(0, 20).map((l) => ({
       ...l,
+      name: typeof l.name === "string" ? l.name.trim().slice(0, 80) : "",
       isPublic: Boolean(l.isPublic)
     })) : [],
-    wakeUpStartTime: typeof raw.wakeUpStartTime === "string" && /^\d{2}:\d{2}$/.test(raw.wakeUpStartTime) ? raw.wakeUpStartTime : "07:00",
-    wakeUpGoalTime: typeof raw.wakeUpGoalTime === "string" && /^\d{2}:\d{2}$/.test(raw.wakeUpGoalTime) ? raw.wakeUpGoalTime : "05:30",
+    wakeUpStartTime: typeof raw.wakeUpStartTime === "string" && VALID_HHMM_RE.test(raw.wakeUpStartTime) ? raw.wakeUpStartTime : "07:00",
+    wakeUpGoalTime: typeof raw.wakeUpGoalTime === "string" && VALID_HHMM_RE.test(raw.wakeUpGoalTime) ? raw.wakeUpGoalTime : "05:30",
     notificationSound: raw.notificationSound || "brisa_suave",
     alarmSound: raw.alarmSound || "despertar_suave",
     aiNudgesEnabled: raw.aiNudgesEnabled !== false,
     aiCheckInFrequency: raw.aiCheckInFrequency || "equilibrado",
-    quietHoursStart: raw.quietHoursStart || "23:00",
-    quietHoursEnd: raw.quietHoursEnd || "05:30",
-    alarms: Array.isArray(raw.alarms) && raw.alarms.length > 0 ? raw.alarms.slice(0, 15).map((a) => ({
+    quietHoursStart: typeof raw.quietHoursStart === "string" && VALID_HHMM_RE.test(raw.quietHoursStart) ? raw.quietHoursStart : "23:00",
+    quietHoursEnd: typeof raw.quietHoursEnd === "string" && VALID_HHMM_RE.test(raw.quietHoursEnd) ? raw.quietHoursEnd : "05:30",
+    alarms: hasExplicitAlarms ? (raw.alarms ?? []).filter((a) => Boolean(a && typeof a === "object")).slice(0, 15).map((a, idx) => ({
       ...a,
+      id: typeof a.id === "string" && a.id.trim() ? a.id.trim().slice(0, 64) : `alarm-${idx}`,
+      label: typeof a.label === "string" ? a.label.trim().slice(0, 80) : "Alarme",
+      time: typeof a.time === "string" && VALID_HHMM_RE.test(a.time) ? a.time : "06:00",
       antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
-      daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6]
+      daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [0, 1, 2, 3, 4, 5, 6]
     })) : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
     lastActiveAt: raw.lastActiveAt,
     showBirthdayPublic: Boolean(raw.showBirthdayPublic),
     showCityPublic: Boolean(raw.showCityPublic),
     showPublicGroups: raw.showPublicGroups !== false
+  };
+}
+function normalizeVisionBoard(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { configured: false, title: "Meu Quadro dos Sonhos", items: [] };
+  }
+  const safeItems = Array.isArray(raw.items) ? raw.items.filter((it) => it && typeof it === "object" && isSafeVisionImageUrl(it.url)).slice(0, 10).map((it, idx) => {
+    const cleanUrl = it.url.trim();
+    const cleanThumb = typeof it.thumbUrl === "string" && isSafeVisionImageUrl(it.thumbUrl) ? it.thumbUrl.trim() : cleanUrl.startsWith("data:") ? "" : cleanUrl;
+    return {
+      id: typeof it.id === "string" && it.id.trim() ? it.id.trim().slice(0, 64) : `vb-item-${idx}`,
+      url: cleanUrl,
+      thumbUrl: cleanThumb,
+      title: typeof it.title === "string" ? it.title.trim().slice(0, 80) : "Sonho",
+      category: typeof it.category === "string" ? it.category.trim().slice(0, 40) : "Sonhos",
+      caption: typeof it.caption === "string" ? it.caption.trim().slice(0, 120) : "",
+      source: it.source === "wikimedia" || it.source === "upload" ? it.source : "curated"
+    };
+  }) : [];
+  return {
+    configured: Boolean(raw.configured && safeItems.length > 0),
+    title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 60) : "Meu Quadro dos Sonhos",
+    items: safeItems
   };
 }
 var DEFAULT_PREFERENCES = {
@@ -368,7 +421,7 @@ var LEVEL_TITLES = [
   "Mestre do \xC1pice"
 ];
 function computeLevelFromXp(xp) {
-  const safeXp = Math.max(0, Math.floor(xp));
+  const safeXp = Number.isFinite(xp) ? Math.max(0, Math.floor(xp)) : 0;
   const xpPerLevel = 250;
   const level = Math.floor(safeXp / xpPerLevel) + 1;
   const currentLevelXp = safeXp % xpPerLevel;
@@ -590,8 +643,8 @@ function shouldFireScheduledReminder(params) {
   if (!params.reminderEnabled) return false;
   if (params.routineCompleted) return false;
   if (params.lastFiredDate === params.todayIso) return false;
-  const targetMatch = /^(\d{2}):(\d{2})$/.exec(params.reminderTime.trim());
-  const nowMatch = /^(\d{2}):(\d{2})$/.exec(params.currentTimeHHMM.trim());
+  const targetMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(params.reminderTime.trim());
+  const nowMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(params.currentTimeHHMM.trim());
   if (!targetMatch || !nowMatch) return false;
   const targetMins = Number(targetMatch[1]) * 60 + Number(targetMatch[2]);
   const nowMins = Number(nowMatch[1]) * 60 + Number(nowMatch[2]);
@@ -1293,14 +1346,7 @@ function ensureSeedGenderAndUuidConsistency() {
       "INSERT OR IGNORE INTO accountability_groups (id, name, focus_area, description, wake_up_window, visibility) VALUES (?, ?, ?, ?, ?, 'open')"
     ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
   }
-  const existingDemo = db.prepare("SELECT email FROM users WHERE id = ?").get("seed-demo");
-  if (existingDemo && existingDemo.email !== "alex@ruptura.app") {
-    db.prepare("UPDATE users SET email = ?, password_hash = ? WHERE id = ?").run(
-      "alex@ruptura.app",
-      hashPassword("ruptura123"),
-      "seed-demo"
-    );
-  }
+  deleteUserAccountLocal("seed-demo");
 }
 function seedSocialChallengesIfEmpty() {
   const challengeCount = db.prepare("SELECT COUNT(*) as c FROM community_challenges").get();
@@ -1421,122 +1467,6 @@ function createUserStarterData(userId) {
   return { goal, tasks, affirmation };
 }
 function seedCommunityIfEmpty() {
-  const countRow = db.prepare("SELECT COUNT(*) as c FROM users").get();
-  if (countRow.c > 0) return;
-  if (process.env.NODE_ENV === "production" && process.env.ENABLE_DEMO_ACCOUNT !== "true") {
-    return;
-  }
-  const now = /* @__PURE__ */ new Date();
-  const demoPassHash = hashPassword("ruptura123");
-  const seedUsers = [
-    {
-      id: "seed-demo",
-      username: "alex.despertar",
-      email: "alex@ruptura.app",
-      fullName: "Alexandro Costa",
-      bio: "Empreendedor \xB7 Construindo meu Ritual Matinal de 30 dias com o Protocolo de Ativa\xE7\xE3o (Mente e Corpo) antes das 8h.",
-      xp: 480,
-      streak: 5,
-      bestStreak: 7,
-      totalCompletedDays: 7,
-      totalPagesRead: 68,
-      totalJournalEntries: 5,
-      avatar: { ...DEFAULT_AVATAR },
-      medals: ["FIRST_DAWN", "NO_SNOOZE", "TRIBE_MENTOR"]
-    }
-  ];
-  const insertUser = db.prepare(`
-    INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (const u of seedUsers) {
-    insertUser.run(
-      u.id,
-      u.username,
-      u.email,
-      demoPassHash,
-      u.fullName,
-      u.bio,
-      u.xp,
-      u.streak,
-      u.bestStreak,
-      u.totalCompletedDays,
-      u.totalPagesRead,
-      u.totalJournalEntries,
-      JSON.stringify(u.avatar),
-      JSON.stringify({
-        ...DEFAULT_PREFERENCES,
-        careProfile: {
-          ...DEFAULT_PREFERENCES.careProfile,
-          careSetupDone: true
-        }
-      }),
-      now.toISOString()
-    );
-    createUserStarterData(u.id);
-    for (const code of u.medals) {
-      db.prepare("INSERT INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)").run(
-        u.id,
-        code,
-        now.toISOString()
-      );
-    }
-  }
-  const demoTasks = db.prepare("SELECT id FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC").all("seed-demo");
-  const demoTaskIds = demoTasks.map((t) => t.id);
-  for (let offset = 6; offset >= 1; offset--) {
-    const dt = /* @__PURE__ */ new Date();
-    dt.setDate(dt.getDate() - offset);
-    const iso = getLocalIsoDate(dt);
-    const isPartial = offset === 3;
-    const completed = isPartial ? demoTaskIds.slice(0, 4) : demoTaskIds;
-    db.prepare(`
-      INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      crypto2.randomUUID(),
-      "seed-demo",
-      iso,
-      JSON.stringify(completed),
-      JSON.stringify([1, 2, 3, 4, 5]),
-      6,
-      isPartial ? 35 : 60,
-      10,
-      isPartial ? 0 : 1
-    );
-    if (offset !== 3) {
-      db.prepare(`
-        INSERT INTO journal_entries (
-          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
-          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
-          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-          book_title, shared_to_feed, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        crypto2.randomUUID(),
-        "seed-demo",
-        iso,
-        "Pelo sil\xEAncio antes das 6h e pela clareza para conduzir meus projetos sem pressa.",
-        "Mantive o celular fora do quarto e conclu\xED a leitura de 10 p\xE1ginas sem interrup\xE7\xF5es.",
-        "Iniciar os exerc\xEDcios imediatamente ap\xF3s a visualiza\xE7\xE3o sem checar mensagens.",
-        "Revisar minhas afirma\xE7\xF5es em voz alta com postura ereta e foco total.",
-        `Dia ${7 - offset} do desafio: energia elevada e mente centrada desde o primeiro copo de \xE1gua.`,
-        "Sereno",
-        "Realizei o Protocolo de Ativa\xE7\xE3o logo cedo, foquei no trabalho profundo pela manh\xE3 e caminhei no fim da tarde.",
-        "Ler 10 p\xE1ginas em sil\xEAncio tomando caf\xE9 sem olhar o celular.",
-        "Me distra\xED por alguns minutos com notifica\xE7\xF5es ap\xF3s o almo\xE7o.",
-        "Senti paz e firmeza nas decis\xF5es importantes do dia.",
-        "Espa\xE7o reservado para minhas reflex\xF5es \xEDntimas: percebo que quando cuido da minha primeira hora, todo o resto do dia flui com leveza.",
-        8,
-        9,
-        10,
-        "Leitura de Alta Performance & Foco",
-        0,
-        dt.toISOString()
-      );
-    }
-  }
   const groups = [
     {
       id: "00000000-0000-4000-a000-000000000001",
@@ -2817,6 +2747,23 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         );
       }
     }
+    if (Array.isArray(snapshot.aiPregeneratedQueue)) {
+      for (const pq of snapshot.aiPregeneratedQueue) {
+        db.prepare(`
+          INSERT OR REPLACE INTO ai_pregenerated_queue (cache_key, user_id, trigger_type, title, body, angry_phrase, source, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          pq.cacheKey,
+          pq.userId,
+          pq.triggerType,
+          pq.title,
+          pq.body,
+          pq.angryPhrase,
+          pq.source,
+          pq.createdAt
+        );
+      }
+    }
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
         if (loadedProfileIds.has(ps.userId)) {
@@ -3184,6 +3131,7 @@ function exportUserArchive(userId) {
 function deleteUserAccountLocal(userId) {
   db.prepare("DELETE FROM users WHERE id = ?").run(userId);
 }
+var systemLogInsertCounter = 0;
 function insertSystemLog(params) {
   const id = crypto2.randomUUID();
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -3210,12 +3158,15 @@ function insertSystemLog(params) {
       JSON.stringify(meta),
       createdAt
     );
-    db.prepare(`
-      DELETE FROM system_logs
-      WHERE id NOT IN (
-        SELECT id FROM system_logs ORDER BY created_at DESC LIMIT 1500
-      )
-    `).run();
+    systemLogInsertCounter += 1;
+    if (systemLogInsertCounter % 100 === 0) {
+      db.prepare(`
+        DELETE FROM system_logs
+        WHERE id NOT IN (
+          SELECT id FROM system_logs ORDER BY created_at DESC LIMIT 1500
+        )
+      `).run();
+    }
   } catch {
   }
   return {
@@ -3799,6 +3750,48 @@ ${journalSummary}`;
     return fallback;
   }
 }
+async function generateDailyVisionPhrase(params) {
+  const { firstName, streak, boardTitle, dreamTitles } = params;
+  const fallbackList = [
+    `${firstName}, cada manh\xE3 vencida aproxima voc\xEA do estilo de vida que desenhou neste quadro.`,
+    `${firstName}, seus sonhos n\xE3o s\xE3o dist\xE2ncia \u2014 s\xE3o dire\xE7\xE3o. Honre hoje o que voc\xEA visualiza aqui.`,
+    `${firstName}, disciplina silenciosa pela manh\xE3 constr\xF3i a realidade extraordin\xE1ria que voc\xEA v\xEA neste quadro.`,
+    `${firstName}, ${streak > 0 ? `com ${streak} dia(s) de ofensiva, ` : ""}voc\xEA est\xE1 provando que merece viver cada cena deste quadro.`
+  ];
+  const fallbackPhrase = fallbackList[Math.abs((/* @__PURE__ */ new Date()).getUTCDate() + firstName.length) % fallbackList.length];
+  const client = getGeminiClient();
+  if (!client) return { phrase: fallbackPhrase, source: "fallback" };
+  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  const prompt = `Voc\xEA \xE9 o mentor de alta performance do app Ruptura.
+Escreva UMA \xDANICA frase de efeito curta, poderosa e emocionalmente inspiradora em Portugu\xEAs do Brasil (m\xE1ximo 140 caracteres, sem aspas, sem hashtags, sem emojis excessivos) para motivar ${firstName} ao abrir seu Quadro de Visualiza\xE7\xF5es ("${boardTitle}").
+Sonhos no quadro: ${dreamTitles.length > 0 ? dreamTitles.join(", ") : "liberdade, prop\xF3sito, fam\xEDlia, conquistas"}.
+Ofensiva atual: ${streak} dias.
+Retorne APENAS a frase pura.`;
+  let timeoutHandle = null;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error("Gemini vision phrase timeout (6500ms)")), 6500);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({
+        model,
+        input: prompt,
+        store: false
+      }),
+      timeoutPromise
+    ]);
+    const text = (interaction.output_text || "").replace(/^["'“”]+|["'“”]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 180);
+    if (text.length >= 16) {
+      return { phrase: text, source: "gemini" };
+    }
+    return { phrase: fallbackPhrase, source: "fallback" };
+  } catch (err) {
+    console.warn("[AI Care Engine] Vision phrase fallback:", err instanceof Error ? err.message : String(err));
+    return { phrase: fallbackPhrase, source: "fallback" };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
 
 // src/server/supabaseAdapter.ts
 import { createClient } from "@supabase/supabase-js";
@@ -4110,7 +4103,8 @@ async function fetchCommunitySnapshotFromSupabase() {
       { data: feedbackRows },
       { data: activeReleaseRow },
       { data: systemLogRows },
-      { data: aiCareLogRows }
+      { data: aiCareLogRows },
+      { data: aiPregenRows }
     ] = await Promise.all([
       admin.from("profiles").select(
         "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
@@ -4126,7 +4120,8 @@ async function fetchCommunitySnapshotFromSupabase() {
       admin.from("user_feedbacks").select("*").order("created_at", { ascending: false }).limit(200),
       admin.from("app_releases").select("*").eq("is_active", true).order("validated_at", { ascending: false }).limit(1).maybeSingle(),
       admin.from("system_logs").select("*").order("created_at", { ascending: false }).limit(150),
-      admin.from("ai_care_log").select("*").gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 6e4).toISOString()).order("created_at", { ascending: false }).limit(400)
+      admin.from("ai_care_log").select("*").gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 6e4).toISOString()).order("created_at", { ascending: false }).limit(400),
+      admin.from("ai_pregenerated_queue").select("*").gte("created_at", new Date(Date.now() - 48 * 60 * 6e4).toISOString()).order("created_at", { ascending: false }).limit(400)
     ]);
     if (profErr || grpErr || postErr) {
       console.error(
@@ -4301,6 +4296,16 @@ async function fetchCommunitySnapshotFromSupabase() {
         body: String(cl.body || ""),
         source: String(cl.source || "fallback"),
         createdAt: String(cl.created_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      aiPregeneratedQueue: (aiPregenRows || []).map((pq) => ({
+        cacheKey: String(pq.cache_key),
+        userId: String(pq.user_id),
+        triggerType: String(pq.trigger_type || "alarm"),
+        title: String(pq.title || ""),
+        body: String(pq.body || ""),
+        angryPhrase: String(pq.angry_phrase || ""),
+        source: String(pq.source || "fallback"),
+        createdAt: String(pq.created_at || (/* @__PURE__ */ new Date()).toISOString())
       })),
       fetchedFullPostList: (postRows || []).length < 50
     };
@@ -4648,14 +4653,30 @@ async function fetchMoreCommunityPostsFromSupabase(beforeIso, limit = 20) {
 }
 async function deactivateOtherReleasesInSupabase(activeVersionTag) {
   const admin = getSupabaseAdmin();
-  if (!admin) return;
+  if (!admin) return true;
   try {
     const { error } = await admin.from("app_releases").update({ is_active: false }).neq("version_tag", activeVersionTag).eq("is_active", true);
     if (error) {
       console.error("[SupabaseSync] Erro ao desativar releases anteriores:", error.message);
+      return false;
     }
+    return true;
   } catch (err) {
     console.error("[SupabaseSync] Exce\xE7\xE3o ao desativar releases anteriores:", err);
+    return false;
+  }
+}
+async function verifySupabaseUserPassword(email, password) {
+  const pub = getSupabasePublic();
+  if (!pub) return false;
+  try {
+    const { data, error } = await pub.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password
+    });
+    return Boolean(!error && data?.user);
+  } catch {
+    return false;
   }
 }
 function subscribeToSupabaseCommunityRealtime(onChange) {
@@ -4708,7 +4729,7 @@ function subscribeToSupabaseCommunityRealtime(onChange) {
       );
     }
     channel.subscribe((status, err) => {
-      if (stopped) return;
+      if (stopped || activeChannel !== channel) return;
       if (status === "SUBSCRIBED") {
         reconnectAttempt = 0;
         console.log("[SupabaseRealtime] Ponte servidor inscrita em tabelas comunit\xE1rias e privadas.");
@@ -4813,6 +4834,201 @@ async function fetchProfilesByEmailsFromSupabase(emails, excludeUserId) {
   }
 }
 
+// src/utils/visionBoardCatalog.ts
+var u = (photoId, w = 800) => `https://images.unsplash.com/photo-${photoId}?auto=format&fit=crop&w=${w}&q=80`;
+function makeItem(id, title, category, photoId, tags) {
+  return {
+    id,
+    title,
+    category,
+    url: u(photoId, 900),
+    thumbUrl: u(photoId, 480),
+    tags,
+    source: "curated"
+  };
+}
+var CURATED_VISION_IMAGES = [
+  // LUGARES & VIAGENS (cidades e pontos turísticos famosos)
+  makeItem("vb-paris", "Paris \xB7 Torre Eiffel", "viagens", "1502602898657-3e91760cbb34", ["paris", "fran\xE7a", "torre eiffel", "europa", "viagem", "turismo"]),
+  makeItem("vb-maldivas", "Ilhas Maldivas \xB7 Bangal\xF4s", "viagens", "1514282401047-d79a71a590e8", ["maldivas", "praia", "paraiso", "ilha", "mar", "ferias", "resort"]),
+  makeItem("vb-santorini", "Santorini \xB7 Gr\xE9cia", "viagens", "1570077188670-e3a8d69ac5ff", ["santorini", "grecia", "europa", "mar", "viagem", "casas brancas"]),
+  makeItem("vb-suica", "Alpes Su\xED\xE7os \xB7 Montanhas", "viagens", "1530122037265-a5f1f91d3b99", ["suica", "alpes", "neve", "montanha", "europa", "trem", "viagem"]),
+  makeItem("vb-ny", "Nova York \xB7 Manhattan", "viagens", "1496442226666-8d4d0e62e6e9", ["nova york", "new york", "eua", "estados unidos", "cidade", "manhattan"]),
+  makeItem("vb-tokyo", "T\xF3quio \xB7 Jap\xE3o", "viagens", "1540959733332-eab4deabeeaf", ["toquio", "tokyo", "japao", "asia", "viagem", "cidade"]),
+  makeItem("vb-dubai", "Dubai \xB7 Skyline de Luxo", "viagens", "1512453979798-5ea266f8880c", ["dubai", "emirados", "luxo", "arranha ceu", "viagem"]),
+  makeItem("vb-rio", "Rio de Janeiro \xB7 Cristo Redentor", "viagens", "1483729558449-99ef09a8c325", ["rio de janeiro", "cristo redentor", "brasil", "praia", "turismo"]),
+  makeItem("vb-roma", "Roma \xB7 Coliseu", "viagens", "1552832230-c0197dd311b5", ["roma", "italia", "coliseu", "europa", "historia", "viagem"]),
+  makeItem("vb-londres", "Londres \xB7 Big Ben", "viagens", "1513635269975-59663e0ac1ad", ["londres", "inglaterra", "reino unido", "europa", "viagem"]),
+  makeItem("vb-bali", "Bali \xB7 Indon\xE9sia", "viagens", "1537996194471-e657df975ab4", ["bali", "indonesia", "templo", "natureza", "praia", "viagem"]),
+  makeItem("vb-aurora", "Aurora Boreal \xB7 Isl\xE2ndia", "viagens", "1483347756197-71ef80e95f73", ["aurora boreal", "islandia", "noruega", "ceu", "estrelas", "viagem"]),
+  // IMÓVEIS & CASAS
+  makeItem("vb-casa-moderna", "Casa Moderna com Piscina", "imoveis", "1600596542815-ffad4c1539a9", ["casa", "mansao", "imovel", "piscina", "arquitetura", "lar", "sonho"]),
+  makeItem("vb-mansao-luxo", "Mans\xE3o Contempor\xE2nea", "imoveis", "1613490493576-7fde63acd811", ["mansao", "casa de luxo", "imovel", "piscina", "arquitetura"]),
+  makeItem("vb-sala-estar", "Sala de Estar Aconchegante", "imoveis", "1600210492486-724fe5c67fb0", ["sala", "apartamento", "decoracao", "interior", "lar", "casa"]),
+  makeItem("vb-cobertura", "Cobertura com Vista Panor\xE2mica", "imoveis", "1502672260266-1c1ef2d93688", ["apartamento", "cobertura", "imovel", "cidade", "decoracao"]),
+  makeItem("vb-chale", "Chal\xE9 na Serra", "imoveis", "1518780664697-55e3ad937233", ["chale", "casa de campo", "montanha", "madeira", "natureza", "imovel"]),
+  makeItem("vb-cozinha", "Cozinha Gourmet Planejada", "imoveis", "1556911220-bff31c812dba", ["cozinha", "casa", "reforma", "imovel", "decoracao"]),
+  makeItem("vb-quarto-luxo", "Su\xEDte Master Minimalista", "imoveis", "1616594039964-ae9021a400a0", ["quarto", "suite", "casa", "conforto", "imovel"]),
+  makeItem("vb-chaves", "Chaves da Casa Pr\xF3pria", "imoveis", "1560518883-ce09059eeffa", ["chaves", "casa propria", "imovel", "conquista", "lar"]),
+  // CARROS & MOTOS
+  makeItem("vb-porsche", "Esportivo Branco \xB7 Porsche", "carros", "1503376780353-7e6692767b70", ["carro", "porsche", "esportivo", "luxo", "automovel", "veiculo"]),
+  makeItem("vb-ferrari", "Superesportivo Vermelho", "carros", "1583121274602-3e2820c69888", ["carro", "ferrari", "esportivo", "vermelho", "luxo", "velocidade"]),
+  makeItem("vb-suv", "SUV Executivo Premium", "carros", "1519641471654-76ce0107ad1b", ["suv", "carro", "familia", "viagem", "executivo", "veiculo"]),
+  makeItem("vb-mercedes", "Sed\xE3 Executivo Preto", "carros", "1618843479313-40f8afb4b4d8", ["mercedes", "carro", "seda", "preto", "luxo", "executivo"]),
+  makeItem("vb-eletrico", "Carro El\xE9trico Futurista", "carros", "1560958089-b8a1929cea89", ["tesla", "carro eletrico", "tecnologia", "moderno", "carro"]),
+  makeItem("vb-moto", "Moto Esportiva na Estrada", "carros", "1558981806-ec527fa84c39", ["moto", "motocicleta", "estrada", "liberdade", "viagem"]),
+  makeItem("vb-estrada", "Dirigindo com Liberdade", "carros", "1494976388531-d1058494cdd8", ["carro", "estrada", "liberdade", "volante", "viagem"]),
+  // CASAL & FAMÍLIA
+  makeItem("vb-casal-por-sol", "Casal Feliz ao P\xF4r do Sol", "familia", "1516589178581-6cd7833ae3b2", ["casal", "amor", "relacionamento", "felicidade", "por do sol", "pessoas felizes"]),
+  makeItem("vb-familia-praia", "Fam\xEDlia Unida na Praia", "familia", "1511895426328-dc8714191300", ["familia", "filhos", "praia", "alegria", "pessoas felizes", "amor"]),
+  makeItem("vb-casamento", "Casamento dos Sonhos", "familia", "1519741497674-611481863552", ["casamento", "noivos", "casal", "alianca", "amor", "familia"]),
+  makeItem("vb-amigos", "Amigos Celebrando a Vida", "familia", "1529156069898-49953e39b3ac", ["amigos", "pessoas felizes", "alegria", "celebracao", "amizade"]),
+  makeItem("vb-pais-filhos", "Momento Especial com Filhos", "familia", "1476703993599-0035a21b17a9", ["filhos", "familia", "pais", "amor", "carinho", "crianca"]),
+  makeItem("vb-jantar-casal", "Jantar Rom\xE2ntico", "familia", "1529634806980-85c3dd6d34ac", ["casal", "jantar", "romance", "amor", "relacionamento"]),
+  makeItem("vb-sorriso", "Sorriso & Plenitude", "familia", "1494790108377-be9c29b29330", ["pessoas felizes", "sorriso", "alegria", "autoestima", "felicidade"]),
+  // FINANÇAS & LIBERDADE
+  makeItem("vb-dinheiro", "Prosperidade & Abund\xE2ncia", "financas", "1579621970563-ebec7560ff3e", ["dinheiro", "financas", "riqueza", "prosperidade", "investimentos", "liberdade financeira"]),
+  makeItem("vb-investimentos", "Crescimento Patrimonial", "financas", "1611974789855-9c2a0a7236a3", ["investimentos", "bolsa", "acoes", "dinheiro", "financas", "patrimonio"]),
+  makeItem("vb-ouro", "Reserva de Valor & Ouro", "financas", "1610375461246-83df859d849d", ["ouro", "riqueza", "dinheiro", "financas", "abundancia"]),
+  makeItem("vb-liberdade", "Trabalho Remoto & Liberdade", "financas", "1522202176988-66273c2fd55f", ["liberdade", "nomade digital", "trabalho remoto", "dinheiro", "tempo livre"]),
+  makeItem("vb-economia", "Planejamento Financeiro", "financas", "1554224155-6726b3ff858f", ["financas", "planejamento", "dinheiro", "metas", "independencia"]),
+  makeItem("vb-iate", "Iate & Liberdade no Mar", "financas", "1567899378494-47b22a2ae96a", ["iate", "barco", "luxo", "mar", "liberdade", "prosperidade"]),
+  // SAÚDE & CORPO
+  makeItem("vb-corrida", "Corrida ao Amanhecer", "saude", "1476480862126-209bfaa8edc8", ["corrida", "saude", "fitness", "manha", "exercicio", "treino"]),
+  makeItem("vb-academia", "Treino & For\xE7a F\xEDsica", "saude", "1534438327276-14e5300c3a48", ["academia", "musculacao", "treino", "saude", "corpo", "fitness"]),
+  makeItem("vb-yoga", "Yoga & Flexibilidade", "saude", "1544367567-0f2fcb009e0b", ["yoga", "saude", "equilibrio", "bem estar", "alongamento"]),
+  makeItem("vb-alimentacao", "Alimenta\xE7\xE3o Saud\xE1vel", "saude", "1490645935967-10de6ba17061", ["alimentacao", "dieta", "saude", "frutas", "nutricao", "energia"]),
+  makeItem("vb-natacao", "Nata\xE7\xE3o & Vitalidade", "saude", "1530549387789-4c1017266635", ["natacao", "piscina", "esporte", "saude", "energia"]),
+  makeItem("vb-ciclismo", "Ciclismo ao Ar Livre", "saude", "1541625602330-2277a4c46182", ["bicicleta", "ciclismo", "saude", "esporte", "natureza"]),
+  // PETS
+  makeItem("vb-golden", "Golden Retriever Feliz", "pets", "1552053831-71594a27632d", ["cachorro", "pet", "golden retriever", "cao", "animal", "amor"]),
+  makeItem("vb-gato", "Gatinho Aconchegante", "pets", "1514888286974-6c03e2ca1dba", ["gato", "gatinho", "pet", "felino", "animal"]),
+  makeItem("vb-filhote", "Filhote Fofo", "pets", "1587300003388-59208cc962cb", ["filhote", "cachorro", "pet", "fofo", "cao"]),
+  makeItem("vb-pets-parque", "Passeio com Pet", "pets", "1548199973-03cce0bbc87b", ["cachorros", "pet", "parque", "alegria", "passeio"]),
+  // CARREIRA & SUCESSO
+  makeItem("vb-escritorio", "Escrit\xF3rio Executivo Moderno", "carreira", "1497366216548-37526070297c", ["escritorio", "empresa", "carreira", "negocios", "sucesso"]),
+  makeItem("vb-setup", "Home Office de Alta Performance", "carreira", "1498050108023-c5249f4df085", ["home office", "computador", "trabalho", "foco", "carreira", "tecnologia"]),
+  makeItem("vb-palco", "Palestra & Lideran\xE7a", "carreira", "1475721027785-f74eccf877e2", ["palestra", "lideranca", "palco", "sucesso", "carreira", "impacto"]),
+  makeItem("vb-formatura", "Formatura & Conquista Acad\xEAmica", "carreira", "1523050854058-8df90110c9f1", ["formatura", "diploma", "estudos", "faculdade", "conquista"]),
+  makeItem("vb-livros", "Biblioteca & Conhecimento", "carreira", "1507842217343-583bb7270b66", ["livros", "leitura", "estudo", "sabedoria", "biblioteca"]),
+  // AVIÃO & PASSAPORTE
+  makeItem("vb-aviao-janela", "Janela do Avi\xE3o nas Nuvens", "aviacao", "1436491865332-7a61a109cc05", ["aviao", "voo", "nuvens", "viagem", "aeroporto", "passaporte"]),
+  makeItem("vb-passaporte", "Passaporte & Carimbos do Mundo", "aviacao", "1544735716-392fe2489ffa", ["passaporte", "viagem", "mundo", "aviao", "turismo", "internacional"]),
+  makeItem("vb-jatinho", "Avia\xE7\xE3o Executiva", "aviacao", "1540962351504-03099e0a754b", ["jatinho", "aviao", "luxo", "viagem", "liberdade"]),
+  makeItem("vb-aeroporto", "Embarque para Novos Destinos", "aviacao", "1464037866556-6812c9d1c72e", ["aeroporto", "aviao", "viagem", "embarque", "malas"]),
+  // NATUREZA & PAISAGENS
+  makeItem("vb-montanhas", "Montanhas ao Nascer do Sol", "natureza", "1464822759023-fed622ff2c3b", ["montanha", "paisagem", "nascer do sol", "natureza", "topo"]),
+  makeItem("vb-cachoeira", "Cachoeira Cristalina", "natureza", "1432405972618-c60b0225b8f9", ["cachoeira", "agua", "natureza", "paisagem", "paz"]),
+  makeItem("vb-praia-por-sol", "Praia Paradis\xEDaca ao Entardecer", "natureza", "1507525428034-b723cf961d3e", ["praia", "mar", "por do sol", "paisagem", "natureza"]),
+  makeItem("vb-floresta", "Floresta com Raios de Sol", "natureza", "1441974231531-c6227db76b6e", ["floresta", "arvores", "sol", "natureza", "paisagem", "paz"]),
+  makeItem("vb-lago", "Lago Espelhado na Montanha", "natureza", "1506744038136-46273834b3fb", ["lago", "montanha", "paisagem", "reflexo", "natureza"]),
+  // ESPIRITUALIDADE & PAZ
+  makeItem("vb-meditacao", "Medita\xE7\xE3o & Clareza Interior", "espiritualidade", "1506126613408-eca07ce68773", ["meditacao", "paz", "silencio", "espiritualidade", "calma", "mente"]),
+  makeItem("vb-gratidao", "Amanhecer de Gratid\xE3o", "espiritualidade", "1470252649378-9c29740c9fa8", ["amanhecer", "gratidao", "luz", "fe", "espiritualidade", "esperanca"]),
+  makeItem("vb-ceu-estrelado", "C\xE9u Estrelado & Prop\xF3sito", "espiritualidade", "1419242902214-272b3f66ee7a", ["estrelas", "universo", "proposito", "cosmos", "paz"]),
+  // ESTILO DE VIDA
+  makeItem("vb-cafe-manha", "Caf\xE9 da Manh\xE3 Especial", "lifestyle", "1495474472287-4d71bcdd2085", ["cafe", "manha", "rotina", "estilo de vida", "prazer"]),
+  makeItem("vb-relogio", "Rel\xF3gio de Alta Relojoaria", "lifestyle", "1523275335684-37898b6baf30", ["relogio", "luxo", "tempo", "estilo de vida", "conquista"]),
+  makeItem("vb-musica", "M\xFAsica & Criatividade", "lifestyle", "1511379938547-c1f69419868d", ["musica", "violao", "piano", "arte", "criatividade", "hobby"]),
+  makeItem("vb-fotografia", "Fotografia & Mem\xF3rias", "lifestyle", "1502920917128-1aa500764cbd", ["camera", "fotografia", "viagem", "arte", "estilo de vida"])
+];
+var PT_TO_EN_TERMS = {
+  casa: "modern luxury house",
+  mansao: "luxury mansion pool",
+  apartamento: "modern apartment interior",
+  imovel: "luxury real estate home",
+  carro: "sports car luxury",
+  carros: "luxury sports car",
+  moto: "motorcycle road",
+  aviao: "airplane sky travel",
+  passaporte: "passport travel airport",
+  dinheiro: "wealth finance success",
+  riqueza: "wealth luxury lifestyle",
+  praia: "tropical beach ocean",
+  montanha: "mountain landscape sunrise",
+  paisagem: "scenic nature landscape",
+  paisagens: "beautiful landscape nature",
+  familia: "happy family together",
+  casal: "happy couple sunset",
+  casamento: "wedding couple celebration",
+  cachorro: "happy dog golden retriever",
+  gato: "cute cat",
+  pet: "cute dog cat pet",
+  pets: "cute pets dog cat",
+  academia: "fitness gym workout",
+  saude: "healthy lifestyle fitness",
+  viagem: "travel destination landmark",
+  viagens: "world travel destinations",
+  paris: "Eiffel Tower Paris",
+  londres: "Big Ben London",
+  roma: "Colosseum Rome",
+  grecia: "Santorini Greece",
+  maldivas: "Maldives resort beach",
+  suica: "Swiss Alps Switzerland",
+  japao: "Tokyo Japan Mount Fuji",
+  toquio: "Tokyo skyline Japan",
+  dubai: "Dubai skyline Burj Khalifa",
+  "nova york": "New York City skyline",
+  "rio de janeiro": "Christ the Redeemer Rio de Janeiro",
+  gramado: "Gramado Brazil",
+  disney: "Magic Kingdom castle",
+  barco: "luxury yacht ocean",
+  iate: "luxury yacht sea",
+  escritorio: "modern executive office",
+  formatura: "university graduation celebration",
+  meditacao: "meditation sunrise peace",
+  pessoas: "happy smiling people",
+  felizes: "happy people smiling",
+  livros: "books library reading",
+  cafe: "morning coffee aesthetic",
+  carreira: "executive career success office",
+  financas: "wealth finance investment",
+  espiritualidade: "spirituality meditation sunrise peace",
+  corrida: "morning running sunrise fitness",
+  yoga: "yoga meditation wellness",
+  chale: "mountain cabin chalet wood",
+  piscina: "luxury swimming pool house",
+  investimentos: "stock market finance wealth",
+  relogio: "luxury wristwatch",
+  musica: "music guitar piano studio",
+  fotografia: "camera photography travel"
+};
+var MULTI_WORD_PT_KEYS = Object.keys(PT_TO_EN_TERMS).filter((k) => k.includes(" ")).sort((a, b) => b.length - a.length);
+function normalizeSearchText(str) {
+  return str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+}
+function translateVisionQueryToEnglish(rawQuery) {
+  let norm = normalizeSearchText(rawQuery);
+  if (!norm) return "";
+  if (PT_TO_EN_TERMS[norm]) return PT_TO_EN_TERMS[norm];
+  for (const phrase of MULTI_WORD_PT_KEYS) {
+    if (norm.includes(phrase)) {
+      norm = norm.split(phrase).join(PT_TO_EN_TERMS[phrase]);
+    }
+  }
+  const words = norm.split(/\s+/).filter(Boolean);
+  const mapped = words.map((w) => PT_TO_EN_TERMS[w] || w);
+  return mapped.join(" ");
+}
+function searchCuratedVisionImages(query, category = "all") {
+  const norm = normalizeSearchText(query);
+  const tokens = norm ? norm.split(/\s+/).filter((t) => t.length >= 2) : [];
+  const filteredByCategory = CURATED_VISION_IMAGES.filter(
+    (img) => category === "all" || img.category === category
+  );
+  if (tokens.length === 0) return filteredByCategory;
+  return filteredByCategory.map((img) => {
+    const titleNorm = normalizeSearchText(img.title);
+    const hay = normalizeSearchText(`${img.title} ${img.category} ${img.tags.join(" ")}`);
+    const matchedCount = tokens.filter((tok) => hay.includes(tok)).length;
+    if (matchedCount === 0) return null;
+    let score = matchedCount * 10;
+    if (matchedCount === tokens.length) score += 25;
+    if (titleNorm.includes(norm)) score += 30;
+    return { img, score };
+  }).filter((entry) => entry !== null).sort((a, b) => b.score - a.score).map((entry) => entry.img);
+}
+
 // src/utils/avatarCatalog.ts
 var FACE_SHAPE_OPTIONS = [
   { id: "round", label: "Redondinho Fofo" },
@@ -4820,7 +5036,12 @@ var FACE_SHAPE_OPTIONS = [
   { id: "oval", label: "Oval Suave" },
   { id: "heart", label: "Cora\xE7\xE3o Delicado" },
   { id: "square", label: "Marcado Jovem" },
-  { id: "diamond", label: "Diamante Fino" }
+  { id: "diamond", label: "Diamante Fino" },
+  { id: "long", label: "Alongado Elegante" },
+  { id: "soft_square", label: "Quadrado Suave" },
+  { id: "sculpted", label: "Esculpido 3D" },
+  { id: "pear", label: "Pera Suave" },
+  { id: "triangle", label: "Tri\xE2ngulo Moderno" }
 ];
 var EYE_STYLE_OPTIONS = [
   { id: "sparkle", label: "Brilhantes" },
@@ -4830,7 +5051,12 @@ var EYE_STYLE_OPTIONS = [
   { id: "wink", label: "Piscadinha" },
   { id: "sleepy", label: "Sonolento Fofo" },
   { id: "starry", label: "Estrelinhas" },
-  { id: "almond", label: "Amendoados" }
+  { id: "almond", label: "Amendoados" },
+  { id: "wide", label: "Grandes Expressivos" },
+  { id: "focused", label: "Foco Intenso" },
+  { id: "fox", label: "Olhar Raposa" },
+  { id: "heart_eyes", label: "Apaixonado \u2665" },
+  { id: "cyber", label: "Cibern\xE9tico Brilho" }
 ];
 var EYEBROW_STYLE_OPTIONS = [
   { id: "soft", label: "Suaves" },
@@ -4838,7 +5064,12 @@ var EYEBROW_STYLE_OPTIONS = [
   { id: "thick", label: "Cheias" },
   { id: "straight", label: "Retas Modernas" },
   { id: "cheerful", label: "Alegres" },
-  { id: "determined", label: "Determinadas" }
+  { id: "determined", label: "Determinadas" },
+  { id: "flat", label: "Minimal Retas" },
+  { id: "high_arch", label: "Arco Alto" },
+  { id: "slit", label: "Com Risco Urbano" },
+  { id: "feathered", label: "Plumadas Naturais" },
+  { id: "bushy", label: "Volumosas" }
 ];
 var NOSE_STYLE_OPTIONS = [
   { id: "button", label: "Bot\xE3ozinho" },
@@ -4846,7 +5077,12 @@ var NOSE_STYLE_OPTIONS = [
   { id: "upturned", label: "Arrebitado" },
   { id: "pointed", label: "Delicado" },
   { id: "wide", label: "Larguinho" },
-  { id: "minimal", label: "Pontinho Minimal" }
+  { id: "minimal", label: "Pontinho Minimal" },
+  { id: "roman", label: "Romano Cl\xE1ssico" },
+  { id: "long", label: "Fino Alongado" },
+  { id: "cute_dot", label: "Mini Brilho" },
+  { id: "curved", label: "Curvado Suave" },
+  { id: "bridge", label: "Ponte Marcada" }
 ];
 var EAR_STYLE_OPTIONS = [
   { id: "round", label: "Redondinha" },
@@ -4854,7 +5090,12 @@ var EAR_STYLE_OPTIONS = [
   { id: "wide", label: "Aberta Fofa" },
   { id: "pointed", label: "Pontudinha" },
   { id: "elf", label: "Elfo Fantasia" },
-  { id: "pierced", label: "Com Piercing" }
+  { id: "pierced", label: "Com Piercing" },
+  { id: "double_pierced", label: "Piercing Duplo" },
+  { id: "gauged", label: "Alargador Estiloso" },
+  { id: "rounded_big", label: "Redonda Destaque" },
+  { id: "pointed_long", label: "Elfo Longo" },
+  { id: "ear_cuff", label: "Com Ear Cuff" }
 ];
 var MOUTH_STYLE_OPTIONS = [
   { id: "smile", label: "Sorriso Doce" },
@@ -4864,7 +5105,12 @@ var MOUTH_STYLE_OPTIONS = [
   { id: "open_happy", label: "Alegre D" },
   { id: "smirk", label: "Confiante" },
   { id: "pout", label: "Biquinho Fofo" },
-  { id: "kiss", label: "Beijinho" }
+  { id: "kiss", label: "Beijinho" },
+  { id: "whistle", label: "Assobiando" },
+  { id: "laugh", label: "Gargalhada Feliz" },
+  { id: "cheeky", label: "Linguinha Brincalhona" },
+  { id: "lip_gloss", label: "L\xE1bios com Gloss" },
+  { id: "fang", label: "Sorriso Presinha" }
 ];
 var EXPRESSION_LINE_OPTIONS = [
   { id: "blush", label: "Bochechas Rosadas" },
@@ -4874,7 +5120,12 @@ var EXPRESSION_LINE_OPTIONS = [
   { id: "laugh_lines", label: "Linhas de Sorriso" },
   { id: "anime_shine", label: "Brilho Kawaii" },
   { id: "mole", label: "Pinta Charmosa" },
-  { id: "none", label: "Pele Lisa" }
+  { id: "none", label: "Pele Lisa" },
+  { id: "scar", label: "Cicatriz Heroica" },
+  { id: "star_sticker", label: "Estrelinha Facial" },
+  { id: "bandaid", label: "Curativo Estiloso" },
+  { id: "vitiligo", label: "Vitiligo Art\xEDstico" },
+  { id: "heart_stamp", label: "Cora\xE7\xE3o na Bochecha" }
 ];
 var HAIR_STYLE_OPTIONS = [
   { id: "short", label: "Curto Cl\xE1ssico", genderHint: "male" },
@@ -4898,7 +5149,12 @@ var HAIR_STYLE_OPTIONS = [
   { id: "pigtails", label: "Maria-Chiquinha", genderHint: "female" },
   { id: "braids", label: "Tran\xE7as Duplas", genderHint: "female" },
   { id: "long", label: "Longo Fluido", genderHint: "female" },
-  { id: "bald", label: "Careca Brilhante", genderHint: "unisex" }
+  { id: "bald", label: "Careca Brilhante", genderHint: "unisex" },
+  { id: "dreads", label: "Dreads Estilosos", genderHint: "unisex" },
+  { id: "french_braid", label: "Tran\xE7a Lateral", genderHint: "female" },
+  { id: "mohawk", label: "Moicano Punk", genderHint: "male" },
+  { id: "slick_back", label: "Penteado Pra Tr\xE1s", genderHint: "male" },
+  { id: "hime_cut", label: "Corte Hime Japon\xEAs", genderHint: "female" }
 ];
 var FACIAL_HAIR_OPTIONS = [
   { id: "none", label: "Rosto Limpo" },
@@ -4910,7 +5166,12 @@ var FACIAL_HAIR_OPTIONS = [
   { id: "van_dyke", label: "Van Dyke Estiloso" },
   { id: "beard", label: "Barba Cheia" },
   { id: "full_fluffy", label: "Barba Lenhador" },
-  { id: "viking", label: "Barba \xC9pica" }
+  { id: "viking", label: "Barba \xC9pica" },
+  { id: "imperial", label: "Bigode Imperial" },
+  { id: "soul_patch", label: "Mosquinha" },
+  { id: "mutton_chops", label: "Costeletas Fortes" },
+  { id: "handlebar", label: "Bigode Cl\xE1ssico" },
+  { id: "chin_curtain", label: "Barba Contorno" }
 ];
 var BODY_TYPE_OPTIONS = [
   { id: "petite", label: "Mignon / Fofo" },
@@ -4936,7 +5197,12 @@ var OUTFIT_STYLE_OPTIONS = [
   { id: "dress", label: "Vestido Fofo", genderHint: "female" },
   { id: "zen", label: "T\xFAnica Zen", genderHint: "unisex" },
   { id: "explorer", label: "Explorador", genderHint: "unisex" },
-  { id: "kimono", label: "Quimono Leve", genderHint: "unisex" }
+  { id: "kimono", label: "Quimono Leve", genderHint: "unisex" },
+  { id: "trench_coat", label: "Sobretudo Detetive", genderHint: "unisex" },
+  { id: "astronaut", label: "Traje Astronauta", genderHint: "unisex" },
+  { id: "streetwear", label: "Streetwear Oversized", genderHint: "unisex" },
+  { id: "polo", label: "Polo Premium", genderHint: "unisex" },
+  { id: "samurai", label: "Armadura Samurai", genderHint: "unisex" }
 ];
 var SHOE_STYLE_OPTIONS = [
   { id: "sneakers", label: "T\xEAnis Chunky" },
@@ -4945,7 +5211,12 @@ var SHOE_STYLE_OPTIONS = [
   { id: "loafers", label: "Mocassim" },
   { id: "mary_jane", label: "Sapatilha Fofa" },
   { id: "sandals", label: "Sand\xE1lia Leve" },
-  { id: "barefoot", label: "P\xE9s Descal\xE7os" }
+  { id: "barefoot", label: "P\xE9s Descal\xE7os" },
+  { id: "combat_boots", label: "Coturno Tratorado" },
+  { id: "heels", label: "Salto Elegante" },
+  { id: "slip_ons", label: "Slip-On Casual" },
+  { id: "running_pro", label: "T\xEAnis Corrida Pro" },
+  { id: "oxfords", label: "Sapato Social Oxford" }
 ];
 var ACCESSORY_OPTIONS = [
   { id: "none", label: "Nenhum", genderHint: "unisex" },
@@ -4962,7 +5233,12 @@ var ACCESSORY_OPTIONS = [
   { id: "cat_ears", label: "Tiara Gatinho", genderHint: "female" },
   { id: "earrings", label: "Brincos Brilho", genderHint: "female" },
   { id: "scarf", label: "Cachecol Fofo", genderHint: "unisex" },
-  { id: "watch", label: "Rel\xF3gio Smart", genderHint: "male" }
+  { id: "watch", label: "Rel\xF3gio Smart", genderHint: "male" },
+  { id: "monocle", label: "Mon\xF3culo Dourado", genderHint: "unisex" },
+  { id: "visor", label: "Visor Futurista", genderHint: "unisex" },
+  { id: "flower_crown", label: "Coroa de Flores", genderHint: "female" },
+  { id: "halo_ring", label: "Aur\xE9ola Dourada", genderHint: "unisex" },
+  { id: "tiara", label: "Tiara de Cristal", genderHint: "female" }
 ];
 var SECONDARY_ACCESSORY_OPTIONS = [
   { id: "none", label: "Nenhum" },
@@ -4974,7 +5250,12 @@ var SECONDARY_ACCESSORY_OPTIONS = [
   { id: "glasses", label: "\xD3culos" },
   { id: "round_glasses", label: "Redondo" },
   { id: "sunglasses", label: "Sol" },
-  { id: "headphones", label: "Fones" }
+  { id: "headphones", label: "Fones" },
+  { id: "monocle", label: "Mon\xF3culo" },
+  { id: "visor", label: "Visor" },
+  { id: "flower_crown", label: "Coroa Flores" },
+  { id: "halo_ring", label: "Aur\xE9ola" },
+  { id: "tiara", label: "Tiara" }
 ];
 var AURA_OPTIONS = [
   { id: "none", label: "Sem Aura" },
@@ -4987,10 +5268,15 @@ var AURA_OPTIONS = [
   { id: "frost", label: "Cristal Glacial" },
   { id: "lightning", label: "Raio El\xE9trico" },
   { id: "rainbow", label: "Prisma Arco-\xCDris" },
-  { id: "angel", label: "Halo Celestial" }
+  { id: "angel", label: "Halo Celestial" },
+  { id: "galaxy", label: "Gal\xE1xia Nebulosa" },
+  { id: "emerald_mist", label: "N\xE9voa Esmeralda" },
+  { id: "blood_moon", label: "Lua Rubi" },
+  { id: "gold_sparks", label: "Fa\xEDscas de Ouro" },
+  { id: "neon_cyber", label: "Circuito Neon" }
 ];
 function clampAvatarScale(scale) {
-  if (typeof scale !== "number" || Number.isNaN(scale)) return 1;
+  if (typeof scale !== "number" || !Number.isFinite(scale)) return 1;
   return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
 }
 function mapExpressionToMouth(expr) {
@@ -5012,7 +5298,6 @@ function normalizeAvatarConfig(raw) {
   const accessory = validEnum(merged.accessory, ACCESSORY_OPTIONS, "none");
   const rawAccessory2 = validEnum(merged.accessory2, SECONDARY_ACCESSORY_OPTIONS, "none");
   return {
-    ...merged,
     gender: merged.gender === "female" ? "female" : "male",
     bodyType: validEnum(merged.bodyType, BODY_TYPE_OPTIONS, DEFAULT_AVATAR.bodyType),
     hairStyle: validEnum(merged.hairStyle, HAIR_STYLE_OPTIONS, DEFAULT_AVATAR.hairStyle),
@@ -5034,17 +5319,17 @@ function normalizeAvatarConfig(raw) {
     outfitColor: validHex(merged.outfitColor, DEFAULT_AVATAR.outfitColor),
     pantsColor: validHex(merged.pantsColor, "#1E293B"),
     shoeStyle: validEnum(merged.shoeStyle, SHOE_STYLE_OPTIONS, "sneakers"),
-    shoeColor: validHex(raw?.shoeColor || raw?.outfitColor || merged.shoeColor, "#D97706"),
+    shoeColor: validHex(raw?.shoeColor, validHex(raw?.outfitColor, validHex(merged.shoeColor, "#D97706"))),
     accessory,
     accessoryColor: validHex(merged.accessoryColor, "#F59E0B"),
     accessory2: rawAccessory2 === accessory ? "none" : rawAccessory2,
-    accessory2Color: validHex(merged.accessory2Color, "#EC4899")
+    accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? "#38BDF8")
   };
 }
 
 // src/utils/contactParser.ts
 var MAX_CONTACT_LOOKUP_BATCH = 150;
-var EMAIL_VALIDATION_REGEX = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+var EMAIL_VALIDATION_REGEX = /^[^\s@<>"',;:()[\]]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/i;
 function normalizeContactEmail(raw) {
   const cleaned = (raw || "").trim().replace(/^mailto:/i, "").toLowerCase();
   if (!cleaned || cleaned.length > 254 || !EMAIL_VALIDATION_REGEX.test(cleaned)) {
@@ -5129,8 +5414,12 @@ function evaluatePasswordPolicy(password, _context) {
   const hasUppercase = /\p{Lu}/u.test(value);
   const hasLowercase = /\p{Ll}/u.test(value);
   const hasNumber = /\d/.test(value);
-  const hasSpecial = /[^A-Za-z0-9\p{L}\s]/u.test(value);
-  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value);
+  const hasSpecial = /[^\p{L}\p{N}\p{Z}\p{C}]/u.test(value);
+  const ctxEmail = _context?.email?.trim().toLowerCase();
+  const ctxUser = _context?.username?.trim().toLowerCase();
+  const valLower = value.trim().toLowerCase();
+  const equalsIdentity = Boolean(ctxEmail && valLower === ctxEmail || ctxUser && valLower === ctxUser);
+  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value) && !equalsIdentity;
   const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
   const score = checks.filter(Boolean).length;
   const isValid = maxLengthOk && minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial && notCommonWeak;
@@ -5172,6 +5461,11 @@ function resolveVapidConfig() {
   const subject = rawSubject.startsWith("mailto:") || rawSubject.startsWith("https://") ? rawSubject : `mailto:${rawSubject}`;
   if (envPublic && envPrivate) {
     return { publicKey: envPublic, privateKey: envPrivate, subject };
+  }
+  if (process.env.NODE_ENV === "production") {
+    console.error(
+      "[WebPush][CRITICAL] VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes em produ\xE7\xE3o! Chaves geradas em SQLite ef\xEAmero ser\xE3o perdidas no pr\xF3ximo restart."
+    );
   }
   let cachedGenerated = null;
   const ensureGenerated = () => {
@@ -5344,9 +5638,37 @@ var server = http.createServer(app);
 var wss = new WebSocketServer({ server, path: "/ws" });
 var PUBLIC_WS_EVENT_TYPES = /* @__PURE__ */ new Set(["presence:count", "app:update-available"]);
 var recentLocalWriteByUser = /* @__PURE__ */ new Map();
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
 function markLocalUserWrite(userId) {
   if (!userId) return;
   recentLocalWriteByUser.set(userId, Date.now());
+  if (recentLocalWriteByUser.size > 1e3) {
+    const cutoff = Date.now() - 6e4;
+    for (const [k, ts] of recentLocalWriteByUser.entries()) {
+      if (ts < cutoff) recentLocalWriteByUser.delete(k);
+    }
+  }
+}
+function savePregeneratedAndSync(params) {
+  savePregeneratedAiMessage(params);
+  void syncRecordToSupabase(
+    "ai_pregenerated_queue",
+    {
+      cache_key: params.cacheKey,
+      user_id: params.userId,
+      trigger_type: params.triggerType,
+      title: params.title,
+      body: params.body,
+      angry_phrase: params.angryPhrase ?? "",
+      source: params.source,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    },
+    "cache_key"
+  );
 }
 function broadcastWs(payload) {
   const serialized = JSON.stringify(payload);
@@ -5434,6 +5756,26 @@ function notifyFollowersOfUser(actorUserId, title, body, category = "social") {
   }
 }
 wss.on("connection", (socket, req) => {
+  if (process.env.NODE_ENV === "production" && req.headers.origin) {
+    const allowedOrigins = /* @__PURE__ */ new Set();
+    for (const candidate of [process.env.APP_URL, process.env.RENDER_EXTERNAL_URL]) {
+      if (candidate) {
+        try {
+          allowedOrigins.add(new URL(candidate).origin);
+        } catch {
+        }
+      }
+    }
+    const hostHeader = req.headers.host;
+    if (hostHeader) {
+      allowedOrigins.add(`https://${hostHeader}`);
+      allowedOrigins.add(`http://${hostHeader}`);
+    }
+    if (allowedOrigins.size > 0 && !allowedOrigins.has(req.headers.origin)) {
+      socket.close(1008, "Origin not allowed");
+      return;
+    }
+  }
   socket.isAlive = true;
   try {
     const url = new URL(req.url || "/ws", "http://localhost");
@@ -5584,6 +5926,38 @@ function recomputeUserConsistencyStats(userId, referenceDate) {
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   });
 }
+function refreshUserStreakIfStale(userId) {
+  const row = db.prepare("SELECT streak, best_streak FROM users WHERE id = ?").get(userId);
+  if (!row) return;
+  const completedRows = db.prepare("SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1").all(userId);
+  const completedSet = new Set(completedRows.map((r) => r.log_date));
+  const tzRow = db.prepare("SELECT timezone_offset_minutes FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1").get(userId);
+  const tzOffset = typeof tzRow?.timezone_offset_minutes === "number" ? tzRow.timezone_offset_minutes : 180;
+  const { isoDate: today } = computeLocalTimeAtOffset(/* @__PURE__ */ new Date(), tzOffset);
+  const anchorDate = /* @__PURE__ */ new Date(`${today}T12:00:00Z`);
+  const yesterdayDt = new Date(anchorDate);
+  yesterdayDt.setUTCDate(yesterdayDt.getUTCDate() - 1);
+  const yesterday = yesterdayDt.toISOString().slice(0, 10);
+  let computedStreak = 0;
+  let cursor = null;
+  if (completedSet.has(today)) {
+    cursor = new Date(anchorDate);
+  } else if (completedSet.has(yesterday)) {
+    cursor = yesterdayDt;
+  }
+  while (cursor) {
+    const iso = cursor.toISOString().slice(0, 10);
+    if (completedSet.has(iso)) {
+      computedStreak += 1;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    } else {
+      break;
+    }
+  }
+  if (Number(row.streak ?? 0) !== computedStreak) {
+    recomputeUserConsistencyStats(userId, today);
+  }
+}
 function awardMedalsAndNotify(userId, allowAutoShare) {
   const newMedals = syncUserMedals(userId);
   if (newMedals.length > 0) {
@@ -5714,6 +6088,7 @@ app.get("/api/auth/session", async (req, res) => {
       }
       await syncCommunityFromSupabase();
     }
+    refreshUserStreakIfStale(payload.userId);
     const workspace = buildFullWorkspace(payload.userId);
     if (!workspace) {
       res.json({ authenticated: false });
@@ -5844,6 +6219,7 @@ app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
     const username = String(row.username);
     const token = signSessionToken(userId, username);
     setAuthCookie(res, token);
+    refreshUserStreakIfStale(userId);
     const workspace = buildFullWorkspace(userId);
     res.json({ token, workspace });
   } catch (err) {
@@ -5882,7 +6258,11 @@ app.patch("/api/auth/password", requireAuth, async (req, res) => {
     res.status(404).json({ error: "Conta n\xE3o encontrada." });
     return;
   }
-  if (!verifyPassword(curr, row.password_hash)) {
+  let currentPasswordOk = verifyPassword(curr, row.password_hash);
+  if (!currentPasswordOk && isSupabaseConfigured() && isValidUuid(userId)) {
+    currentPasswordOk = await verifySupabaseUserPassword(row.email, curr);
+  }
+  if (!currentPasswordOk) {
     res.status(401).json({ error: "Senha atual incorreta." });
     return;
   }
@@ -5917,7 +6297,7 @@ app.patch("/api/auth/password", requireAuth, async (req, res) => {
     statusCode: 200,
     userId,
     message: "Senha alterada pelo pr\xF3prio usu\xE1rio.",
-    meta: { email: row.email },
+    meta: { changedBy: "self" },
     persistRemote: true
   });
   res.json({ ok: true });
@@ -5927,6 +6307,7 @@ app.get("/api/workspace", requireAuth, async (req, res) => {
   if (isSupabaseConfigured()) {
     await syncCommunityFromSupabase();
   }
+  refreshUserStreakIfStale(userId);
   const workspace = buildFullWorkspace(userId);
   if (!workspace) {
     res.status(404).json({ error: "Perfil n\xE3o encontrado." });
@@ -5961,10 +6342,42 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
   }
   const current = mapUserRow(row);
   const { fullName, bio, avatar, preferences } = req.body;
-  const nextFullName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim() : current.fullName;
+  const nextFullName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim().slice(0, 80) : current.fullName;
   const nextBio = typeof bio === "string" ? bio.trim().slice(0, 320) : current.bio;
   const nextAvatar = avatar ? normalizeAvatarConfig({ ...current.avatar, ...avatar }) : current.avatar;
-  const nextPrefs = preferences ? { ...current.preferences, ...preferences } : current.preferences;
+  const nextPrefs = (() => {
+    if (!preferences || typeof preferences !== "object") return current.preferences;
+    const p = preferences;
+    const merged = { ...current.preferences };
+    if (typeof p.theme === "string" && p.theme.trim()) merged.theme = p.theme.trim().slice(0, 40);
+    if (typeof p.accent === "string" && p.accent.trim()) merged.accent = p.accent.trim().slice(0, 40);
+    if (Array.isArray(p.widgets)) {
+      merged.widgets = p.widgets.filter((w) => typeof w === "string").slice(0, 20);
+    }
+    if (p.routineMode === "full" || p.routineMode === "six_min") merged.routineMode = p.routineMode;
+    if (typeof p.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.reminderTime)) {
+      merged.reminderTime = p.reminderTime;
+    }
+    if (typeof p.wakeUpTarget === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.wakeUpTarget)) {
+      merged.wakeUpTarget = p.wakeUpTarget;
+    }
+    if (typeof p.reminderEnabled === "boolean") merged.reminderEnabled = p.reminderEnabled;
+    if (typeof p.shareAchievements === "boolean") merged.shareAchievements = p.shareAchievements;
+    if (typeof p.avatarSetupDone === "boolean") merged.avatarSetupDone = p.avatarSetupDone;
+    if (p.careProfile && typeof p.careProfile === "object") {
+      const normalizedCare = normalizeCareProfile({
+        ...current.preferences.careProfile,
+        ...p.careProfile
+      });
+      normalizedCare.lastActiveAt = current.preferences.careProfile?.lastActiveAt || (/* @__PURE__ */ new Date()).toISOString();
+      merged.careProfile = normalizedCare;
+    }
+    if (p.visionBoard && typeof p.visionBoard === "object") {
+      merged.visionBoard = normalizeVisionBoard(p.visionBoard);
+    }
+    return merged;
+  })();
+  markLocalUserWrite(userId);
   db.prepare("UPDATE users SET full_name = ?, bio = ?, avatar_json = ?, preferences_json = ? WHERE id = ?").run(
     nextFullName,
     nextBio,
@@ -5984,6 +6397,10 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   });
   const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!updatedRow) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
   const updatedUser = mapUserRow(updatedRow);
   broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
   broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
@@ -6012,6 +6429,10 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     validGoalId = ownedGoal ? ownedGoal.id : null;
   }
   markLocalUserWrite(userId);
+  const durMinutes = clampInt(body.durationMinutes, 1, 180, 10);
+  const sixMinSecs = clampInt(body.sixMinDurationSeconds, 15, 300, 60);
+  const targetVal = clampInt(body.targetMetricValue, 1, 1e4, 10);
+  const sortOrderVal = Number(maxSort.m) + 1;
   db.prepare(`
     INSERT INTO morning_tasks (
       id, user_id, goal_id, title, description, saver_type, fiee, life_area,
@@ -6028,15 +6449,15 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     saverType,
     fiee,
     lifeArea,
-    Math.max(1, Number(body.durationMinutes ?? 10)),
-    Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
+    durMinutes,
+    sixMinSecs,
     String(body.scheduledTime || "06:35").slice(0, 10),
     priority,
     String(body.targetMetricLabel || "minutos").slice(0, 40),
-    Math.max(1, Number(body.targetMetricValue ?? 10)),
+    targetVal,
     JSON.stringify(daysOfWeek),
     JSON.stringify(subtasks),
-    Number(maxSort.m) + 1
+    sortOrderVal
   );
   void syncRecordToSupabase("morning_tasks", {
     id,
@@ -6047,15 +6468,15 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     saver_type: saverType,
     fiee,
     life_area: lifeArea,
-    duration_minutes: Math.max(1, Number(body.durationMinutes ?? 10)),
-    six_min_duration_seconds: Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
+    duration_minutes: durMinutes,
+    six_min_duration_seconds: sixMinSecs,
     scheduled_time: String(body.scheduledTime || "06:35").slice(0, 10),
     priority,
     target_metric_label: String(body.targetMetricLabel || "minutos").slice(0, 40),
-    target_metric_value: Math.max(1, Number(body.targetMetricValue ?? 10)),
+    target_metric_value: targetVal,
     days_of_week: daysOfWeek,
     subtasks,
-    sort_order: Number(maxSort.m) + 1,
+    sort_order: sortOrderVal,
     is_default_book_task: false,
     active: true
   });
@@ -6087,15 +6508,15 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const updatedSaver = b.saverType !== void 0 && ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : String(existing.saver_type);
   const updatedFiee = b.fiee !== void 0 && ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : String(existing.fiee);
   const updatedArea = b.lifeArea !== void 0 && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
-  const updatedDur = b.durationMinutes !== void 0 ? Math.max(1, Number(b.durationMinutes)) : Number(existing.duration_minutes);
-  const updated6Min = b.sixMinDurationSeconds !== void 0 ? Math.max(15, Number(b.sixMinDurationSeconds)) : Number(existing.six_min_duration_seconds);
+  const updatedDur = b.durationMinutes !== void 0 ? clampInt(b.durationMinutes, 1, 180, Number(existing.duration_minutes) || 10) : clampInt(existing.duration_minutes, 1, 180, 10);
+  const updated6Min = b.sixMinDurationSeconds !== void 0 ? clampInt(b.sixMinDurationSeconds, 15, 300, Number(existing.six_min_duration_seconds) || 60) : clampInt(existing.six_min_duration_seconds, 15, 300, 60);
   const updatedTime = b.scheduledTime !== void 0 ? String(b.scheduledTime).slice(0, 10) : String(existing.scheduled_time);
   const updatedPrio = b.priority !== void 0 && ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : String(existing.priority);
-  const updatedMetricLbl = b.targetMetricLabel !== void 0 ? String(b.targetMetricLabel) : String(existing.target_metric_label);
-  const updatedMetricVal = b.targetMetricValue !== void 0 ? Math.max(1, Number(b.targetMetricValue)) : Number(existing.target_metric_value);
-  const updatedDays = b.daysOfWeek !== void 0 ? b.daysOfWeek : JSON.parse(String(existing.days_of_week_json || "[0,1,2,3,4,5,6]"));
-  const updatedSubs = b.subtasks !== void 0 ? b.subtasks : JSON.parse(String(existing.subtasks_json || "[]"));
-  const updatedOrder = b.sortOrder !== void 0 ? Number(b.sortOrder) : Number(existing.sort_order);
+  const updatedMetricLbl = b.targetMetricLabel !== void 0 ? String(b.targetMetricLabel).slice(0, 40) : String(existing.target_metric_label);
+  const updatedMetricVal = b.targetMetricValue !== void 0 ? clampInt(b.targetMetricValue, 1, 1e4, Number(existing.target_metric_value) || 10) : clampInt(existing.target_metric_value, 1, 1e4, 10);
+  const updatedDays = Array.isArray(b.daysOfWeek) ? b.daysOfWeek.filter((d) => Number.isInteger(d) && Number(d) >= 0 && Number(d) <= 6) : JSON.parse(String(existing.days_of_week_json || "[0,1,2,3,4,5,6]"));
+  const updatedSubs = Array.isArray(b.subtasks) ? b.subtasks.slice(0, 30) : JSON.parse(String(existing.subtasks_json || "[]"));
+  const updatedOrder = b.sortOrder !== void 0 ? clampInt(b.sortOrder, 0, 1e3, Number(existing.sort_order) || 0) : Number(existing.sort_order);
   const updatedActive = b.active !== void 0 ? Boolean(b.active) : Boolean(existing.active);
   db.prepare(`
     UPDATE morning_tasks SET
@@ -6142,6 +6563,7 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
     days_of_week: updatedDays,
     subtasks: updatedSubs,
     sort_order: updatedOrder,
+    is_default_book_task: Boolean(existing.is_default_book_task),
     active: updatedActive
   });
   const workspace = getUserWorkspace(userId);
@@ -7519,8 +7941,16 @@ app.delete("/api/push/subscribe", requireAuth, (req, res) => {
   );
   res.json({ ok: true });
 });
+var pushTestLimiter = createRateLimiter({ maxRequests: 5, windowMs: 10 * 6e4 });
+var visionSearchLimiter = createRateLimiter({ maxRequests: 30, windowMs: 5 * 6e4 });
+var visionPhraseLimiter = createRateLimiter({ maxRequests: 6, windowMs: 10 * 6e4 });
 app.post("/api/push/test", requireAuth, async (req, res) => {
   const userId = req.userId;
+  const limit = pushTestLimiter.check(`push-test:${userId}`);
+  if (!limit.allowed) {
+    res.status(429).json({ error: "Aguarde alguns minutos antes de testar o Push novamente." });
+    return;
+  }
   const subs = getUserPushSubscriptions(userId);
   if (subs.length === 0) {
     res.json({
@@ -7696,6 +8126,135 @@ app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
     xpGain,
     user: mapUserRow(userRow)
   });
+});
+var visionSearchCache = /* @__PURE__ */ new Map();
+async function fetchWikimediaVisionImages(query) {
+  const clean = query.trim();
+  if (clean.length < 2) return [];
+  const englishQuery = translateVisionQueryToEnglish(clean) || clean;
+  const searchTerm = `${englishQuery} filetype:bitmap`;
+  const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=24&gsrsearch=${encodeURIComponent(
+    searchTerm
+  )}&prop=imageinfo&iiprop=url|mime|dimensions&iiurlwidth=800&format=json&origin=*`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(endpoint, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "RupturaApp/1.0 (https://ruptura.app; vision-board-search)"
+      }
+    });
+    if (!resp.ok) return [];
+    const json = await resp.json();
+    const pages = Object.values(json.query?.pages || {});
+    const results = [];
+    for (const p of pages) {
+      const info = p.imageinfo?.[0];
+      if (!info?.url || !info.mime) continue;
+      if (!["image/jpeg", "image/png", "image/webp"].includes(info.mime.toLowerCase())) continue;
+      const w = Number(info.width ?? 0);
+      const h = Number(info.height ?? 0);
+      if (w < 320 || h < 220) continue;
+      const aspect = w / Math.max(1, h);
+      if (aspect < 0.45 || aspect > 2.8) continue;
+      const rawTitle = String(p.title || "").replace(/^File:/i, "").replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 72);
+      const finalUrl = info.thumburl || info.url;
+      try {
+        const parsedUrl = new URL(finalUrl);
+        if (parsedUrl.protocol !== "https:" || !parsedUrl.hostname.endsWith(".wikimedia.org")) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      results.push({
+        id: `wiki-${p.pageid || Math.random().toString(36).slice(2, 9)}`,
+        title: rawTitle || clean,
+        category: "all",
+        url: finalUrl,
+        thumbUrl: finalUrl,
+        tags: [clean.toLowerCase()],
+        source: "wikimedia"
+      });
+      if (results.length >= 18) break;
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+app.get("/api/vision-board/search", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const searchLimit = visionSearchLimiter.check(`vision-search:${userId}`);
+  if (!searchLimit.allowed) {
+    res.status(429).json({ error: "Muitas buscas em sequ\xEAncia. Aguarde um instante." });
+    return;
+  }
+  const q = String(req.query.q || "").trim().slice(0, 80);
+  const category = String(req.query.category || "all").trim() || "all";
+  const curated = searchCuratedVisionImages(q, category);
+  if (q.length < 2) {
+    res.json({ items: curated, total: curated.length });
+    return;
+  }
+  const cacheKey = `${category}:${q.toLowerCase()}`;
+  const cached = visionSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 15 * 6e4) {
+    res.json({ items: cached.items, total: cached.items.length });
+    return;
+  }
+  const remote = await fetchWikimediaVisionImages(q);
+  const seenUrls = new Set(curated.map((c) => c.url));
+  const merged = [...curated, ...remote.filter((r) => !seenUrls.has(r.url))].slice(0, 48);
+  if (visionSearchCache.size > 150) {
+    const firstKey = visionSearchCache.keys().next().value;
+    if (firstKey) visionSearchCache.delete(firstKey);
+  }
+  visionSearchCache.set(cacheKey, { at: Date.now(), items: merged });
+  res.json({ items: merged, total: merged.length });
+});
+app.get("/api/vision-board/daily-phrase", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const requestedIso = sanitizeIsoDate(typeof req.query.date === "string" ? req.query.date : void 0);
+  const nowUtcMs = Date.now();
+  const reqMs = Date.parse(`${requestedIso}T12:00:00Z`);
+  const todayIso = Number.isFinite(reqMs) && Math.abs(reqMs - nowUtcMs) <= 36 * 60 * 6e4 ? requestedIso : new Date(nowUtcMs).toISOString().slice(0, 10);
+  const cacheKey = `pregen:vision_phrase:${userId}:${todayIso}`;
+  const cached = getPregeneratedAiMessage(cacheKey);
+  if (cached) {
+    res.json({ phrase: cached.body, source: cached.source, date: todayIso });
+    return;
+  }
+  const phraseLimit = visionPhraseLimiter.check(`vision-phrase:${userId}`);
+  if (!phraseLimit.allowed) {
+    res.status(429).json({ error: "Limite de gera\xE7\xE3o de frase di\xE1ria atingido. Tente novamente em instantes." });
+    return;
+  }
+  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const user = row ? mapUserRow(row) : null;
+  const firstName = (user?.preferences.careProfile?.userNickname || user?.fullName || "Praticante").trim().split(/\s+/)[0] || "Praticante";
+  const vb = normalizeVisionBoard(user?.preferences.visionBoard);
+  const dreamTitles = vb.items.map((it) => it.caption || it.title).filter(Boolean).slice(0, 5);
+  const generated = await generateDailyVisionPhrase({
+    firstName,
+    streak: user?.streak ?? 0,
+    boardTitle: vb.title,
+    dreamTitles
+  });
+  if (generated.source === "gemini") {
+    savePregeneratedAndSync({
+      cacheKey,
+      userId,
+      triggerType: "vision_daily_phrase",
+      title: "Frase do Dia \xB7 Quadro dos Sonhos",
+      body: generated.phrase,
+      source: generated.source
+    });
+  }
+  res.json({ phrase: generated.phrase, source: generated.source, date: todayIso });
 });
 app.get("/api/account/export", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -8042,11 +8601,11 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
     notes,
     validatedBy: adminTokenPayload?.email || "admin@ruptura.app"
   });
-  void deactivateOtherReleasesInSupabase(release.versionTag).then(
-    () => syncRecordToSupabase(
+  void deactivateOtherReleasesInSupabase(release.versionTag).then((deactivated) => {
+    if (!deactivated) return;
+    return syncRecordToSupabase(
       "app_releases",
       {
-        id: release.id,
         version_tag: release.versionTag,
         notes: release.notes,
         validated_by: release.validatedBy,
@@ -8054,8 +8613,8 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
         validated_at: release.validatedAt
       },
       "version_tag"
-    )
-  );
+    );
+  });
   logSystemEvent({
     level: "DEPLOY",
     method: "POST",
@@ -8126,7 +8685,7 @@ function startPushReminderScheduler() {
     }
     const generated = await generateAiCareNotification(ctx, trigger);
     if (generated.source === "gemini") {
-      savePregeneratedAiMessage({
+      savePregeneratedAndSync({
         cacheKey,
         userId: ctx.userId,
         triggerType: trigger,
@@ -8158,25 +8717,25 @@ function startPushReminderScheduler() {
       const allUsers = getAllUsersForCareScheduler();
       let generatedCount = 0;
       const MAX_PER_BATCH = 2;
-      for (const u of allUsers) {
+      for (const u2 of allUsers) {
         if (generatedCount >= MAX_PER_BATCH) break;
-        if (u.userId === "seed-demo" || u.userId.startsWith("seed-")) continue;
-        const isReachable = tzByUser.has(u.userId) || onlineUserIds.has(u.userId);
+        if (u2.userId === "seed-demo" || u2.userId.startsWith("seed-")) continue;
+        const isReachable = tzByUser.has(u2.userId) || onlineUserIds.has(u2.userId);
         if (!isReachable) continue;
-        const careProfile = normalizeCareProfile(u.preferences.careProfile);
+        const careProfile = normalizeCareProfile(u2.preferences.careProfile);
         if (!careProfile.aiNudgesEnabled) continue;
-        const tz = tzByUser.get(u.userId) ?? 180;
+        const tz = tzByUser.get(u2.userId) ?? 180;
         const { isoDate, hhmm, dayOfWeek: localDayOfWeek } = computeLocalTimeAtOffset(now, tz);
-        if (u.preferences.reminderEnabled && tzByUser.has(u.userId)) {
-          const dailyKey = `pregen:daily:${u.userId}:${isoDate}`;
+        if (u2.preferences.reminderEnabled && tzByUser.has(u2.userId)) {
+          const dailyKey = `pregen:daily:${u2.userId}:${isoDate}`;
           if (!getPregeneratedAiMessage(dailyKey)) {
-            const ctx2 = buildUserAiCareContext(u.userId, tz);
+            const ctx2 = buildUserAiCareContext(u2.userId, tz);
             if (ctx2) {
               const msg = await generateAiCareNotification(ctx2, "scheduled_reminder");
               if (msg.source === "gemini") {
-                savePregeneratedAiMessage({
+                savePregeneratedAndSync({
                   cacheKey: dailyKey,
-                  userId: u.userId,
+                  userId: u2.userId,
                   triggerType: "scheduled_reminder",
                   title: msg.title,
                   body: msg.body,
@@ -8191,15 +8750,15 @@ function startPushReminderScheduler() {
         for (const alarm of careProfile.alarms) {
           if (generatedCount >= MAX_PER_BATCH) break;
           if (!alarm.enabled || !alarm.daysOfWeek.includes(localDayOfWeek)) continue;
-          const alarmCacheKey = `pregen:alarm:${u.userId}:${alarm.id}:${isoDate}`;
+          const alarmCacheKey = `pregen:alarm:${u2.userId}:${alarm.id}:${isoDate}`;
           if (!getPregeneratedAiMessage(alarmCacheKey)) {
-            const ctx2 = buildUserAiCareContext(u.userId, tz, alarm.id);
+            const ctx2 = buildUserAiCareContext(u2.userId, tz, alarm.id);
             if (ctx2) {
               const msg = await generateAiCareNotification(ctx2, "alarm");
               if (msg.source === "gemini") {
-                savePregeneratedAiMessage({
+                savePregeneratedAndSync({
                   cacheKey: alarmCacheKey,
-                  userId: u.userId,
+                  userId: u2.userId,
                   triggerType: "alarm",
                   title: msg.title,
                   body: msg.body,
@@ -8212,17 +8771,17 @@ function startPushReminderScheduler() {
           }
         }
         if (generatedCount >= MAX_PER_BATCH) break;
-        const ctx = buildUserAiCareContext(u.userId, tz);
+        const ctx = buildUserAiCareContext(u2.userId, tz);
         if (!ctx) continue;
         const detected = detectContextualEvents(ctx);
         if (detected.hasBirthday || detected.isFriday13) {
-          const specialKey = `pregen:special:${u.userId}:${isoDate}`;
+          const specialKey = `pregen:special:${u2.userId}:${isoDate}`;
           if (!getPregeneratedAiMessage(specialKey)) {
             const msg = await generateAiCareNotification(ctx, "birthday_or_seasonal");
             if (msg.source === "gemini") {
-              savePregeneratedAiMessage({
+              savePregeneratedAndSync({
                 cacheKey: specialKey,
-                userId: u.userId,
+                userId: u2.userId,
                 triggerType: "birthday_or_seasonal",
                 title: msg.title,
                 body: msg.body,
@@ -8240,13 +8799,13 @@ function startPushReminderScheduler() {
         const slot = Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours);
         const isAbsence = ctx.hoursSinceLastActive >= 18;
         const trigger = isAbsence ? "absence_rescue" : "spontaneous_care";
-        const slotKey = isAbsence ? `pregen:absence:${u.userId}:${isoDate}:${slot}` : `pregen:spontaneous:${u.userId}:${isoDate}:${slot}`;
+        const slotKey = isAbsence ? `pregen:absence:${u2.userId}:${isoDate}:${slot}` : `pregen:spontaneous:${u2.userId}:${isoDate}:${slot}`;
         if (!getPregeneratedAiMessage(slotKey)) {
           const msg = await generateAiCareNotification(ctx, trigger);
           if (msg.source === "gemini") {
-            savePregeneratedAiMessage({
+            savePregeneratedAndSync({
               cacheKey: slotKey,
-              userId: u.userId,
+              userId: u2.userId,
               triggerType: trigger,
               title: msg.title,
               body: msg.body,
@@ -8385,13 +8944,13 @@ function startPushReminderScheduler() {
         }
       }
       const allUsers = getAllUsersForCareScheduler();
-      for (const u of allUsers) {
+      for (const u2 of allUsers) {
         try {
-          const userSubs = subsByUser.get(u.userId) || [];
-          const isOnline = onlineUserIds.has(u.userId);
+          const userSubs = subsByUser.get(u2.userId) || [];
+          const isOnline = onlineUserIds.has(u2.userId);
           if (userSubs.length === 0 && !isOnline) continue;
           const tz = userSubs[0]?.timezoneOffsetMinutes ?? 180;
-          const careProfile = normalizeCareProfile(u.preferences.careProfile);
+          const careProfile = normalizeCareProfile(u2.preferences.careProfile);
           const { hhmm, isoDate } = computeLocalTimeAtOffset(now, tz);
           const localDayOfWeek = new Date(now.getTime() - tz * 6e4).getUTCDay();
           for (const alarm of careProfile.alarms) {
@@ -8399,11 +8958,11 @@ function startPushReminderScheduler() {
             if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
             if (alarm.time !== hhmm) continue;
             const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
-            if (hasCareNotificationSentRecently(u.userId, alarmEventKey, 2)) continue;
-            const ctx2 = buildUserAiCareContext(u.userId, tz, alarm.id);
+            if (hasCareNotificationSentRecently(u2.userId, alarmEventKey, 2)) continue;
+            const ctx2 = buildUserAiCareContext(u2.userId, tz, alarm.id);
             if (!ctx2) continue;
             const aiAlarm = careProfile.aiNudgesEnabled ? await resolvePreGeneratedOrFallback(
-              `pregen:alarm:${u.userId}:${alarm.id}:${isoDate}`,
+              `pregen:alarm:${u2.userId}:${alarm.id}:${isoDate}`,
               ctx2,
               "alarm"
             ) : {
@@ -8413,7 +8972,7 @@ function startPushReminderScheduler() {
               source: "fallback"
             };
             recordCareLogAndSync({
-              userId: u.userId,
+              userId: u2.userId,
               triggerType: "alarm",
               eventKey: alarmEventKey,
               title: aiAlarm.title,
@@ -8421,7 +8980,7 @@ function startPushReminderScheduler() {
               source: aiAlarm.source
             });
             await notifyUserInAppAndPush({
-              targetUserId: u.userId,
+              targetUserId: u2.userId,
               title: aiAlarm.title,
               body: aiAlarm.body,
               category: "care",
@@ -8433,19 +8992,19 @@ function startPushReminderScheduler() {
           }
           if (!careProfile.aiNudgesEnabled) continue;
           if (isWithinQuietHours(hhmm, careProfile.quietHoursStart, careProfile.quietHoursEnd)) continue;
-          const ctx = buildUserAiCareContext(u.userId, tz);
+          const ctx = buildUserAiCareContext(u2.userId, tz);
           if (!ctx) continue;
           const detected = detectContextualEvents(ctx);
           if (detected.hasBirthday || detected.isFriday13) {
             const specialKey = `special:${isoDate}`;
-            if (!hasCareNotificationSentRecently(u.userId, specialKey, 24 * 60)) {
+            if (!hasCareNotificationSentRecently(u2.userId, specialKey, 24 * 60)) {
               const specialMsg = await resolvePreGeneratedOrFallback(
-                `pregen:special:${u.userId}:${isoDate}`,
+                `pregen:special:${u2.userId}:${isoDate}`,
                 ctx,
                 "birthday_or_seasonal"
               );
               recordCareLogAndSync({
-                userId: u.userId,
+                userId: u2.userId,
                 triggerType: "birthday_or_seasonal",
                 eventKey: specialKey,
                 title: specialMsg.title,
@@ -8453,7 +9012,7 @@ function startPushReminderScheduler() {
                 source: specialMsg.source
               });
               await notifyUserInAppAndPush({
-                targetUserId: u.userId,
+                targetUserId: u2.userId,
                 title: specialMsg.title,
                 body: specialMsg.body,
                 category: "care",
@@ -8464,7 +9023,7 @@ function startPushReminderScheduler() {
             }
           }
           const cooldownHours = careProfile.aiCheckInFrequency === "ativo" ? 3 : careProfile.aiCheckInFrequency === "suave" ? 8 : 5;
-          const lastAiIso = getLastCareNotificationIso(u.userId, [
+          const lastAiIso = getLastCareNotificationIso(u2.userId, [
             "spontaneous_care",
             "absence_rescue",
             "birthday_or_seasonal"
@@ -8474,14 +9033,14 @@ function startPushReminderScheduler() {
           if (ctx.hoursSinceLastActive >= 18) {
             const rescueSlot = Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours);
             const rescueKey = `absence:${isoDate}:${Math.floor(ctx.hoursSinceLastActive / 12)}`;
-            if (!hasCareNotificationSentRecently(u.userId, rescueKey, cooldownHours * 60)) {
+            if (!hasCareNotificationSentRecently(u2.userId, rescueKey, cooldownHours * 60)) {
               const rescueMsg = await resolvePreGeneratedOrFallback(
-                `pregen:absence:${u.userId}:${isoDate}:${rescueSlot}`,
+                `pregen:absence:${u2.userId}:${isoDate}:${rescueSlot}`,
                 ctx,
                 "absence_rescue"
               );
               recordCareLogAndSync({
-                userId: u.userId,
+                userId: u2.userId,
                 triggerType: "absence_rescue",
                 eventKey: rescueKey,
                 title: rescueMsg.title,
@@ -8489,7 +9048,7 @@ function startPushReminderScheduler() {
                 source: rescueMsg.source
               });
               await notifyUserInAppAndPush({
-                targetUserId: u.userId,
+                targetUserId: u2.userId,
                 title: rescueMsg.title,
                 body: rescueMsg.body,
                 category: "care",
@@ -8501,14 +9060,14 @@ function startPushReminderScheduler() {
           }
           const spontSlot = Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours);
           const spontaneousKey = `spontaneous:${isoDate}:${spontSlot}`;
-          if (!hasCareNotificationSentRecently(u.userId, spontaneousKey, cooldownHours * 60)) {
+          if (!hasCareNotificationSentRecently(u2.userId, spontaneousKey, cooldownHours * 60)) {
             const careMsg = await resolvePreGeneratedOrFallback(
-              `pregen:spontaneous:${u.userId}:${isoDate}:${spontSlot}`,
+              `pregen:spontaneous:${u2.userId}:${isoDate}:${spontSlot}`,
               ctx,
               "spontaneous_care"
             );
             recordCareLogAndSync({
-              userId: u.userId,
+              userId: u2.userId,
               triggerType: "spontaneous_care",
               eventKey: spontaneousKey,
               title: careMsg.title,
@@ -8516,7 +9075,7 @@ function startPushReminderScheduler() {
               source: careMsg.source
             });
             await notifyUserInAppAndPush({
-              targetUserId: u.userId,
+              targetUserId: u2.userId,
               title: careMsg.title,
               body: careMsg.body,
               category: "care",
@@ -8525,7 +9084,7 @@ function startPushReminderScheduler() {
             });
           }
         } catch (userErr) {
-          console.warn("[Scheduler] Care tick error for user:", u.userId, userErr instanceof Error ? userErr.message : String(userErr));
+          console.warn("[Scheduler] Care tick error for user:", u2.userId, userErr instanceof Error ? userErr.message : String(userErr));
         }
       }
     } finally {
@@ -8573,6 +9132,17 @@ async function startServer() {
       "goals_level10",
       "affirmations"
     ]);
+    let pendingRealtimeSyncTimer = null;
+    const scheduleDebouncedCommunitySync = () => new Promise((resolve) => {
+      if (pendingRealtimeSyncTimer) {
+        clearTimeout(pendingRealtimeSyncTimer);
+      }
+      pendingRealtimeSyncTimer = setTimeout(() => {
+        pendingRealtimeSyncTimer = null;
+        void syncCommunityFromSupabase(false).finally(resolve);
+      }, 1200);
+      pendingRealtimeSyncTimer.unref?.();
+    });
     subscribeToSupabaseCommunityRealtime((change) => {
       void (async () => {
         if (privateTables.has(change.table)) {
@@ -8590,7 +9160,7 @@ async function startServer() {
           }
           return;
         }
-        await syncCommunityFromSupabase(true);
+        await scheduleDebouncedCommunitySync();
         if (change.table === "community_posts") {
           if (change.eventType === "INSERT" && change.newRow?.id) {
             const postId = String(change.newRow.id);

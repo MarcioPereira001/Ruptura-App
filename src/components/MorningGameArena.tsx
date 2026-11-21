@@ -104,6 +104,7 @@ interface MorningGameArenaProps {
   onOpenTasksTab: () => void;
   onShareAchievement: (achievementKey: string) => Promise<void>;
   onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
+  onOpenVisionBoard?: (editMode?: boolean) => void;
 }
 
 interface ArenaNode {
@@ -137,6 +138,7 @@ export function MorningGameArena({
   onOpenTasksTab,
   onShareAchievement,
   onUpdateTask,
+  onOpenVisionBoard,
 }: MorningGameArenaProps) {
   const today = getLocalIsoDate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -1333,6 +1335,70 @@ export function MorningGameArena({
           </div>
         </div>
 
+        {/* Floating 3D Mini Vision Board Button on the right corner overlapping the climb */}
+        {onOpenVisionBoard && (
+          <button
+            type="button"
+            onClick={() => onOpenVisionBoard(false)}
+            aria-label="Abrir Quadro de Visualizações dos Sonhos"
+            title="Quadro de Visualizações dos Sonhos"
+            className="group absolute right-2 bottom-3 z-20 flex flex-col items-center transition-transform duration-200 hover:scale-105 active:scale-95 sm:right-3 sm:bottom-4"
+          >
+            {/* Mini 3D Wooden Corkboard Frame */}
+            <div
+              className="relative h-[58px] w-[76px] rounded-xl p-1 shadow-[0_10px_22px_rgba(0,0,0,0.42),inset_0_1px_2px_rgba(255,255,255,0.28)] sm:h-[68px] sm:w-[90px]"
+              style={{
+                background: 'linear-gradient(145deg, #8b542c 0%, #5c3418 55%, #3f220e 100%)',
+                border: '1.5px solid #b57343',
+              }}
+            >
+              {/* Top 3D hanging pin */}
+              <span
+                aria-hidden="true"
+                className="absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow"
+                style={{ background: 'radial-gradient(circle at 35% 30%, #fff, #f59e0b 50%, #78350f 100%)' }}
+              />
+              {/* Inner board */}
+              <div
+                className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-md p-0.5"
+                style={{
+                  background: 'linear-gradient(160deg, #2d2219 0%, #1c1510 100%)',
+                }}
+              >
+                {user.preferences.visionBoard?.items && user.preferences.visionBoard.items.length > 0 ? (
+                  <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5">
+                    {user.preferences.visionBoard.items.slice(0, 4).map((it) => (
+                      <img
+                        key={it.id}
+                        src={it.thumbUrl || it.url}
+                        alt=""
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="h-full w-full rounded-[2px] object-cover"
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center text-amber-300">
+                    <Sparkles className="h-4 w-4" />
+                    <span className="mt-0.5 text-[7px] font-bold tracking-wide uppercase">Sonhos</span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <span
+              className="mt-1 rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-tight backdrop-blur-md"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              Quadro Visual
+            </span>
+          </button>
+        )}
+
         {/* Open-background scrollbar-free draggable SVG climb */}
         <div
           ref={scrollRef}
@@ -1799,6 +1865,23 @@ export function MorningGameArena({
               )}
               {primaryActionState.label}
             </button>
+
+            {horizon === 'day' && selectedNode?.task && (
+              <button
+                type="button"
+                onClick={onOpenTasksTab}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition hover:border-[var(--accent)] hover:bg-white/5 active:scale-[0.98]"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+                {selectedNode.task.saverType === 'AFFIRMATIONS'
+                  ? 'Mudar minhas afirmações'
+                  : 'Configurar etapa'}
+              </button>
+            )}
 
             {nodeShareable && user.preferences.shareAchievements && (
               <button

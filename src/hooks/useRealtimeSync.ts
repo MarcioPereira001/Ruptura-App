@@ -138,10 +138,12 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
 
     connect();
 
-    const ensureConnectedAndSync = () => {
+    let lastVisibilitySyncAt = 0;
+    const ensureConnectedAndSync = (forceSync = false) => {
       if (closedByCleanup) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      const wsOpen = Boolean(socket && socket.readyState === WebSocket.OPEN);
+      if (!wsOpen && (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING)) {
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -149,17 +151,21 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
         reconnectAttempts = 0;
         connect();
       }
-      scheduleWorkspaceSync();
+      const now = Date.now();
+      if (forceSync || !wsOpen || now - lastVisibilitySyncAt > 12_000) {
+        lastVisibilitySyncAt = now;
+        scheduleWorkspaceSync();
+      }
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        ensureConnectedAndSync();
+        ensureConnectedAndSync(false);
       }
     };
 
     const handleOnline = () => {
-      ensureConnectedAndSync();
+      ensureConnectedAndSync(true);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -178,8 +184,9 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
       if (workspaceSyncTimer !== null) {
         window.clearTimeout(workspaceSyncTimer);
       }
-      if (socket && socket.readyState <= WebSocket.OPEN) {
-        socket.close();
+      if (socket) {
+        detachSocket(socket);
+        socket = null;
       }
     };
   }, [handlers.enabled]);

@@ -615,10 +615,7 @@ create policy "Groups: readable" on public.accountability_groups
   using (
     visibility = 'open'
     or creator_id = (select auth.uid())
-    or exists (
-      select 1 from public.group_members gm
-      where gm.group_id = id and gm.user_id = (select auth.uid())
-    )
+    or public.is_group_member(id, (select auth.uid()))
   );
 
 drop policy if exists "Groups: authenticated insert" on public.accountability_groups;
@@ -692,10 +689,7 @@ create policy "Challenges: readable" on public.community_challenges
         and (
           g.visibility = 'open'
           or g.creator_id = (select auth.uid())
-          or exists (
-            select 1 from public.group_members gm
-            where gm.group_id = g.id and gm.user_id = (select auth.uid())
-          )
+          or public.is_group_member(g.id, (select auth.uid()))
         )
     )
   );
@@ -731,7 +725,25 @@ create policy "Challenge participants: readable" on public.challenge_participant
 drop policy if exists "Challenge participants: insert own" on public.challenge_participants;
 create policy "Challenge participants: insert own" on public.challenge_participants
   for insert to authenticated
-  with check ((select auth.uid()) = user_id);
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.community_challenges cc
+      where cc.id = challenge_id
+        and (
+          cc.group_id is null
+          or exists (
+            select 1 from public.accountability_groups g
+            where g.id = cc.group_id
+              and (
+                g.visibility = 'open'
+                or g.creator_id = (select auth.uid())
+                or public.is_group_member(g.id, (select auth.uid()))
+              )
+          )
+        )
+    )
+  );
 
 drop policy if exists "Challenge participants: update own" on public.challenge_participants;
 create policy "Challenge participants: update own" on public.challenge_participants
@@ -756,10 +768,7 @@ create policy "Group messages: readable by group visibility or member" on public
         and (
           g.visibility = 'open'
           or g.creator_id = (select auth.uid())
-          or exists (
-            select 1 from public.group_members gm
-            where gm.group_id = g.id and gm.user_id = (select auth.uid())
-          )
+          or public.is_group_member(g.id, (select auth.uid()))
         )
     )
   );
@@ -774,10 +783,7 @@ create policy "Group messages: member insert" on public.group_messages
       where g.id = group_id
         and (
           g.creator_id = (select auth.uid())
-          or exists (
-            select 1 from public.group_members gm
-            where gm.group_id = g.id and gm.user_id = (select auth.uid())
-          )
+          or public.is_group_member(g.id, (select auth.uid()))
         )
     )
   );

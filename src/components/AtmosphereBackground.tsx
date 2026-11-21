@@ -135,8 +135,8 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
       {/* Live ambient dust motes */}
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Tactile fine film grain SVG texture */}
-      <svg className="absolute inset-0 h-full w-full opacity-[0.035]" xmlns="http://www.w3.org/2000/svg">
+      {/* Tactile fine film grain SVG texture (desktop only para manter 60fps no mobile) */}
+      <svg className="absolute inset-0 hidden h-full w-full opacity-[0.035] sm:block" xmlns="http://www.w3.org/2000/svg">
         <filter id="ruptura-grain">
           <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch" />
         </filter>

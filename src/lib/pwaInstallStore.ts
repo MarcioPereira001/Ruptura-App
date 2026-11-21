@@ -156,7 +156,16 @@ function buildSnapshot(): PwaInstallSnapshot {
 }
 
 function notifyListeners(): void {
-  cachedSnapshot = buildSnapshot();
+  const next = buildSnapshot();
+  if (
+    cachedSnapshot &&
+    cachedSnapshot.isInstallable === next.isInstallable &&
+    cachedSnapshot.isInstalled === next.isInstalled &&
+    cachedSnapshot.platform === next.platform
+  ) {
+    return;
+  }
+  cachedSnapshot = next;
   for (const listener of listeners) {
     listener();
   }

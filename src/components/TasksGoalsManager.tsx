@@ -14,6 +14,7 @@ import { FIEE_LABELS, LIFE_AREA_LABELS, SAVER_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
 
 interface TasksGoalsManagerProps {
+  userId?: string;
   tasks: MorningTask[];
   goals: GoalLevel10[];
   affirmations: AffirmationItem[];
@@ -42,6 +43,7 @@ const WEEK_DAYS = [
 ];
 
 export function TasksGoalsManager({
+  userId,
   tasks,
   goals,
   affirmations,
@@ -58,8 +60,8 @@ export function TasksGoalsManager({
   onUpdateAffirmation,
   onDeleteAffirmation,
 }: TasksGoalsManagerProps) {
-  const DRAFT_KEY = 'ruptura_tasks_manager_draft_v1';
-  const readDraft = (): Record<string, unknown> => {
+  const DRAFT_KEY = `ruptura_tasks_manager_draft_v1:${userId || 'anon'}`;
+  const [initialDraft] = useState<Record<string, unknown>>(() => {
     try {
       const raw = window.sessionStorage.getItem(DRAFT_KEY);
       if (raw) return (JSON.parse(raw) as Record<string, unknown>) || {};
@@ -67,8 +69,7 @@ export function TasksGoalsManager({
       // ignore
     }
     return {};
-  };
-  const initialDraft = readDraft();
+  });
 
   const [subTab, setSubTab] = useState<'tasks' | 'goals' | 'affirmations'>(() => {
     const saved = initialDraft.subTab;

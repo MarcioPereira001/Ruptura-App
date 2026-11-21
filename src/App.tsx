@@ -42,6 +42,7 @@ import {
   getLocalIsoDate,
   MEDAL_CATALOG,
   normalizeCareProfile,
+  normalizeVisionBoard,
   shouldFireScheduledReminder,
 } from './utils/miracleRules';
 import { playNotificationSound } from './utils/soundEngine';
@@ -55,6 +56,8 @@ import { CareAndAlarmsPanel } from './components/CareAndAlarmsPanel';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { MorningGameArena } from './components/MorningGameArena';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
+import { VisionBoardModal } from './components/VisionBoardModal';
+import { DailyStreakIntroOverlay } from './components/DailyStreakIntroOverlay';
 import { TasksGoalsManager } from './components/TasksGoalsManager';
 import { JournalCalendarView } from './components/JournalCalendarView';
 import { CommunityHubView } from './components/CommunityHubView';
@@ -133,6 +136,24 @@ export default function App() {
     startInAngryMode: boolean;
     customAngryPhrase?: string;
   } | null>(null);
+  const [visionBoardOpen, setVisionBoardOpen] = useState(false);
+  const [visionBoardEditMode, setVisionBoardEditMode] = useState(false);
+  const [visionBoardIntroMode, setVisionBoardIntroMode] = useState(false);
+  const [streakIntroOpen, setStreakIntroOpen] = useState(false);
+  const dailyIntroCheckedRef = useRef<string | null>(null);
+
+  const uiTimersRef = useRef<Set<number>>(new Set());
+
+  const clearUiTimers = useCallback(() => {
+    for (const tid of uiTimersRef.current) {
+      window.clearTimeout(tid);
+    }
+    uiTimersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    return () => clearUiTimers();
+  }, [clearUiTimers]);
 
   const dismissCelebration = useCallback((id: string) => {
     setCelebrations((prev) => prev.filter((item) => item.id !== id));
@@ -142,9 +163,11 @@ export default function App() {
     const id = `cel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const durationMs = event.durationMs ?? (event.confetti ? 7200 : 5000);
     setCelebrations((prev) => [{ ...event, id, durationMs }, ...prev].slice(0, 5));
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      uiTimersRef.current.delete(tid);
       setCelebrations((prev) => prev.filter((item) => item.id !== id));
     }, durationMs);
+    uiTimersRef.current.add(tid);
   }, []);
 
   useEffect(() => {
@@ -162,9 +185,11 @@ export default function App() {
       const next = [toast, ...prev.filter((t) => t.id !== toast.id)].slice(0, 4);
       return next;
     });
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      uiTimersRef.current.delete(tid);
       setToastQueue((prev) => prev.filter((t) => t.id !== toast.id));
     }, 8500);
+    uiTimersRef.current.add(tid);
   }, []);
 
   const evaluateValidatedRelease = useCallback((release?: ValidatedReleaseInfo | null) => {
@@ -211,7 +236,7 @@ export default function App() {
     if (workspace?.user) {
       setOnboardingAvatar(normalizeAvatarConfig(workspace.user.avatar));
       if (workspace.user.preferences.reminderEnabled) {
-        void ensurePushSubscriptionSynced();
+        void ensurePushSubscriptionSynced(workspace.user.id);
       }
     }
     if (workspace?.validatedRelease) {
@@ -328,6 +353,64 @@ export default function App() {
     };
   }, [workspace?.user.id, isAdminRoute]);
 
+  // Sequência de Abertura Diária Estilo Jogo:
+  // 1º Quadro de Visualizações (se configurado) com frase IA -> 2º Animação Isolada do Avatar de Ofensiva -> App
+  useEffect(() => {
+    if (!workspace || isAdminRoute) return;
+    const u = workspace.user;
+    const needsAvatar = u.preferences.avatarSetupDone === false;
+    const needsCare = !normalizeCareProfile(u.preferences.careProfile).careSetupDone;
+    if (needsAvatar || needsCare) return;
+
+    const todayKey = `${u.id}:${getLocalIsoDate()}`;
+    if (dailyIntroCheckedRef.current === todayKey) return;
+    dailyIntroCheckedRef.current = todayKey;
+
+    const storageKey = `ruptura_daily_intro_seen:${todayKey}`;
+    try {
+      if (window.localStorage.getItem(storageKey) === '1') return;
+    } catch {
+      // ignore storage errors
+    }
+
+    const vb = normalizeVisionBoard(u.preferences.visionBoard);
+    if (vb.configured && vb.items.length > 0) {
+      setVisionBoardEditMode(false);
+      setVisionBoardIntroMode(true);
+      setVisionBoardOpen(true);
+    } else {
+      setStreakIntroOpen(true);
+    }
+  }, [workspace, isAdminRoute]);
+
+  function markDailyIntroDone() {
+    if (!workspace) return;
+    const todayKey = `${workspace.user.id}:${getLocalIsoDate()}`;
+    try {
+      window.localStorage.setItem(`ruptura_daily_intro_seen:${todayKey}`, '1');
+    } catch {
+      // ignore
+    }
+    setStreakIntroOpen(false);
+    setVisionBoardIntroMode(false);
+    setVisionBoardOpen(false);
+  }
+
+  async function handleSaveVisionBoard(nextBoard: NonNullable<UserPreferences['visionBoard']>) {
+    if (!workspace) return;
+    const nextPrefs: UserPreferences = {
+      ...workspace.user.preferences,
+      visionBoard: nextBoard,
+    };
+    await handleSaveProfile({ preferences: nextPrefs });
+  }
+
+  function openVisionBoardManual(editMode = false) {
+    setVisionBoardIntroMode(false);
+    setVisionBoardEditMode(editMode);
+    setVisionBoardOpen(true);
+  }
+
   function openJournalForDate(date?: string) {
     setJournalTargetDate(date || getLocalIsoDate());
     setActiveTab('journal');
@@ -380,6 +463,7 @@ export default function App() {
         );
         if (!active) return;
         if (res.authenticated && res.workspace) {
+          lastWorkspaceSigRef.current = JSON.stringify(res.workspace);
           setWorkspace(res.workspace);
           persistOfflineWorkspace(res.workspace);
           if (typeof res.workspace.onlineCount === 'number') {
@@ -427,19 +511,34 @@ export default function App() {
     const root = document.documentElement;
     root.setAttribute('data-theme', currentTheme);
     root.setAttribute('data-accent', currentAccent);
-    if (isDarkTheme(currentTheme)) {
+    const dark = isDarkTheme(currentTheme);
+    if (dark) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', dark ? '#0b101b' : '#f8f5ef');
+    }
   }, [currentTheme, currentAccent]);
 
+  const workspaceRef = useRef<WorkspacePayload | null>(null);
   useEffect(() => {
-    if (!workspace) return;
-    const activeUser = workspace.user;
-    const activeTasks = workspace.tasks.filter((t) => t.active);
+    workspaceRef.current = workspace;
+    if (workspace) {
+      persistOfflineWorkspace(workspace);
+    }
+  }, [workspace, persistOfflineWorkspace]);
+
+  useEffect(() => {
+    if (!workspace?.user.id) return;
 
     const evaluateNow = () => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      const activeUser = ws.user;
+      const activeTasks = ws.tasks.filter((t) => t.active);
       const now = new Date();
       const todayIsoNow = getLocalIsoDate(now);
       const hh = String(now.getHours()).padStart(2, '0');
@@ -453,7 +552,7 @@ export default function App() {
         lastFiredDate = null;
       }
 
-      const todayLogNow = workspace.logs.find((l) => l.date === todayIsoNow);
+      const todayLogNow = ws.logs.find((l) => l.date === todayIsoNow);
       const completedSet = new Set(todayLogNow?.completedTaskIds ?? []);
       const completedCount = activeTasks.filter((t) => completedSet.has(t.id)).length;
       const routineCompleted = Boolean(todayLogNow?.routineCompleted);
@@ -489,7 +588,12 @@ export default function App() {
     evaluateNow();
     const timer = window.setInterval(evaluateNow, 30000);
     return () => window.clearInterval(timer);
-  }, [workspace, fireMotivationalAlert]);
+  }, [
+    workspace?.user.id,
+    workspace?.user.preferences.reminderEnabled,
+    workspace?.user.preferences.reminderTime,
+    fireMotivationalAlert,
+  ]);
 
   useRealtimeSync({
     enabled: Boolean(workspace) && !isAdminRoute,
@@ -622,17 +726,28 @@ export default function App() {
     }
   }
 
-  async function handleLogout() {
-    await unsubscribeFromWebPush().catch(() => {});
+  const resetClientSessionState = useCallback(() => {
+    clearUiTimers();
     resetPushSyncState();
-    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setStoredToken(null);
     persistOfflineWorkspace(null);
     lastWorkspaceSigRef.current = '';
     try {
       window.sessionStorage.removeItem('ruptura_active_tab_v1');
       window.sessionStorage.removeItem('ruptura_journal_date_v1');
-      window.sessionStorage.removeItem('ruptura_tasks_manager_draft_v1');
+      // Remove rascunhos de tarefas e diário de qualquer conta para impedir vazamento em dispositivo compartilhado
+      for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+        const k = window.sessionStorage.key(i);
+        if (k && k.startsWith('ruptura_tasks_manager_draft')) {
+          window.sessionStorage.removeItem(k);
+        }
+      }
+      for (let i = window.localStorage.length - 1; i >= 0; i--) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith('ruptura_journal_draft:')) {
+          window.localStorage.removeItem(k);
+        }
+      }
     } catch {
       // ignore
     }
@@ -642,7 +757,19 @@ export default function App() {
     setMotivationalAlert(null);
     setActiveAlarmModal(null);
     setRunnerOpen(false);
+    setVisionBoardOpen(false);
+    setVisionBoardEditMode(false);
+    setVisionBoardIntroMode(false);
+    setStreakIntroOpen(false);
+    setJournalTargetDate(undefined);
+    dailyIntroCheckedRef.current = null;
     setActiveTab('today');
+  }, [clearUiTimers, persistOfflineWorkspace]);
+
+  async function handleLogout() {
+    await unsubscribeFromWebPush().catch(() => {});
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    resetClientSessionState();
   }
 
   async function handleToggleTask(taskId: string, date: string, addedMinutes?: number) {
@@ -1231,7 +1358,16 @@ export default function App() {
       <div className="relative min-h-[100dvh] overflow-x-clip">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
         <PWAFloatingInstallPrompt isAuthenticated={false} />
-        <AuthView onAuthenticated={(ws) => setWorkspace(ws)} />
+        <AuthView
+          onAuthenticated={(ws) => {
+            lastWorkspaceSigRef.current = JSON.stringify(ws);
+            setWorkspace(ws);
+            persistOfflineWorkspace(ws);
+            if (typeof ws.onlineCount === 'number') {
+              setOnlineCount(ws.onlineCount);
+            }
+          }}
+        />
       </div>
     );
   }
@@ -1676,11 +1812,13 @@ export default function App() {
                 }}
                 onShareAchievement={handleShareAchievement}
                 onUpdateTask={handleUpdateTask}
+                onOpenVisionBoard={openVisionBoardManual}
               />
             )}
 
             {activeTab === 'tasks' && (
               <TasksGoalsManager
+                userId={user.id}
                 tasks={tasks}
                 goals={goals}
                 affirmations={affirmations}
@@ -1714,6 +1852,7 @@ export default function App() {
 
             {activeTab === 'journal' && (
               <JournalCalendarView
+                userId={user.id}
                 logs={logs}
                 tasks={tasks}
                 journals={journals}
@@ -1764,16 +1903,8 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onAccountDeleted={() => {
-                  resetPushSyncState();
-                  persistOfflineWorkspace(null);
-                  setStoredToken(null);
-                  setWorkspace(null);
-                  setToastQueue([]);
-                  setCelebrations([]);
-                  setMotivationalAlert(null);
-                  setActiveAlarmModal(null);
-                  setRunnerOpen(false);
-                  setActiveTab('today');
+                  void unsubscribeFromWebPush().catch(() => {});
+                  resetClientSessionState();
                 }}
               />
             )}
@@ -1845,10 +1976,49 @@ export default function App() {
         completedTaskIds={todayLog?.completedTaskIds ?? []}
         affirmations={affirmations}
         goals={goals}
+        visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
         onClose={() => setRunnerOpen(false)}
         onCompleteTask={(taskId, mins) => handleToggleTask(taskId, todayIso, mins)}
         onUpdateTask={handleUpdateTask}
+        onCreateAffirmation={handleCreateAffirmation}
+        onUpdateAffirmation={handleUpdateAffirmation}
+        onOpenVisionBoard={openVisionBoardManual}
         onOpenJournal={() => openJournalForDate(todayIso)}
+      />
+
+      {/* 3D Dream Vision Board Modal (Manual or Daily Intro Step 1) */}
+      <VisionBoardModal
+        open={visionBoardOpen}
+        visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
+        introMode={visionBoardIntroMode}
+        initialEditMode={visionBoardEditMode}
+        userFirstName={user.preferences.careProfile?.userNickname || user.fullName.split(' ')[0] || 'Praticante'}
+        onClose={() => {
+          if (visionBoardIntroMode) {
+            setVisionBoardOpen(false);
+            setVisionBoardIntroMode(false);
+            setStreakIntroOpen(true);
+          } else {
+            setVisionBoardOpen(false);
+          }
+        }}
+        onContinueIntro={() => {
+          setVisionBoardOpen(false);
+          setVisionBoardIntroMode(false);
+          setStreakIntroOpen(true);
+        }}
+        onSaveVisionBoard={handleSaveVisionBoard}
+      />
+
+      {/* Isolated Game-Style Daily Avatar Streak Animation Overlay (Step 2 -> "Iniciar") */}
+      <DailyStreakIntroOverlay
+        open={streakIntroOpen}
+        avatar={user.avatar}
+        userFirstName={user.preferences.careProfile?.userNickname || user.fullName.split(' ')[0] || 'Praticante'}
+        streak={user.streak}
+        bestStreak={user.bestStreak}
+        lostStreak={user.streak === 0 && (user.bestStreak > 0 || user.totalCompletedDays > 0)}
+        onStart={markDailyIntroDone}
       />
 
       {/* Full-Screen Anti-Sabotage Phone Alarm Overlay (Angry Avatar + Unstoppable Sound) */}
@@ -1862,6 +2032,7 @@ export default function App() {
           onConfirmDone={async () => {
             const doneAlarm = activeAlarmModal.alarm;
             setActiveAlarmModal(null);
+            let earnedXp = 0;
             try {
               const res = await apiFetch<{ ok: boolean; xpGain: number; user?: WorkspacePayload['user'] }>(
                 '/api/care/alarm-complete',
@@ -1874,6 +2045,7 @@ export default function App() {
                   }),
                 }
               );
+              earnedXp = Number(res.xpGain ?? 0);
               if (res.user) {
                 setWorkspace((prev) => (prev ? { ...prev, user: res.user! } : prev));
               }
@@ -1885,7 +2057,7 @@ export default function App() {
               title: 'Fiz e não me sabotei! 🔥',
               subtitle: `Você venceu o alarme "${doneAlarm.label}" sem cair na soneca!`,
               badgeText: 'Vitória Anti-Sabotagem',
-              xpReward: 15,
+              xpReward: earnedXp > 0 ? earnedXp : undefined,
               confetti: true,
               avatars: [{ name: user.fullName.split(' ')[0], avatar: user.avatar, streak: user.streak }],
             });

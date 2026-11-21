@@ -1,0 +1,739 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowRight,
+  Check,
+  Edit3,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type { VisionBoardConfig, VisionBoardItem } from '../types/miracle';
+import { fetchDailyVisionPhrase, searchVisionBoardLibrary } from '../lib/api';
+import { getLocalIsoDate } from '../utils/miracleRules';
+import {
+  CURATED_VISION_IMAGES,
+  VISION_CATEGORIES,
+  type VisionCategoryId,
+  type VisionLibraryImage,
+} from '../utils/visionBoardCatalog';
+
+interface VisionBoardModalProps {
+  open: boolean;
+  visionBoard: VisionBoardConfig;
+  introMode?: boolean;
+  initialEditMode?: boolean;
+  userFirstName: string;
+  onClose: () => void;
+  onContinueIntro?: () => void;
+  onSaveVisionBoard: (nextBoard: VisionBoardConfig) => Promise<void>;
+}
+
+const PIN_COLORS = [
+  '#f59e0b',
+  '#ef4444',
+  '#38bdf8',
+  '#10b981',
+  '#ec4899',
+  '#a855f7',
+  '#f97316',
+  '#14b8a6',
+  '#eab308',
+  '#6366f1',
+];
+
+const POLAROID_TILTS = [-2.2, 1.8, -1.4, 2.4, -1.9, 1.5, -2.1, 1.6, -1.3, 2.0];
+
+function getCollageGridClass(count: number): string {
+  if (count <= 1) return 'grid-cols-1 max-w-md mx-auto';
+  if (count === 2) return 'grid-cols-1 sm:grid-cols-2 max-w-2xl mx-auto';
+  if (count === 3) return 'grid-cols-2 sm:grid-cols-3';
+  if (count === 4) return 'grid-cols-2 sm:grid-cols-2 max-w-2xl mx-auto';
+  if (count <= 6) return 'grid-cols-2 sm:grid-cols-3';
+  if (count <= 8) return 'grid-cols-2 sm:grid-cols-4';
+  return 'grid-cols-2 sm:grid-cols-5';
+}
+
+export function VisionBoardModal({
+  open,
+  visionBoard,
+  introMode = false,
+  initialEditMode = false,
+  userFirstName,
+  onClose,
+  onContinueIntro,
+  onSaveVisionBoard,
+}: VisionBoardModalProps) {
+  const [editMode, setEditMode] = useState(initialEditMode || visionBoard.items.length === 0);
+  const [boardTitle, setBoardTitle] = useState(visionBoard.title || 'Meu Quadro dos Sonhos');
+  const [items, setItems] = useState<VisionBoardItem[]>(visionBoard.items);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  // Daily AI motivational phrase
+  const [dailyPhrase, setDailyPhrase] = useState<string | null>(null);
+  const [phraseLoading, setPhraseLoading] = useState(false);
+
+  // Library picker modal state
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [replacingSlotIdx, setReplacingSlotIdx] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<VisionCategoryId>('all');
+  const [libraryResults, setLibraryResults] = useState<VisionLibraryImage[]>(CURATED_VISION_IMAGES);
+  const [searchingLibrary, setSearchingLibrary] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const prevOpenRef = useRef(false);
+  const [brokenImgIds, setBrokenImgIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+    setItems(visionBoard.items);
+    setBoardTitle(visionBoard.title || 'Meu Quadro dos Sonhos');
+    setEditMode(introMode ? false : initialEditMode || visionBoard.items.length === 0);
+    setSaveError(null);
+    setSaveNotice(null);
+    setPickerOpen(false);
+    setBrokenImgIds(new Set());
+  }, [open, visionBoard, introMode, initialEditMode]);
+
+  // Fetch personalized daily AI phrase when modal opens
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setPhraseLoading(true);
+    fetchDailyVisionPhrase(getLocalIsoDate())
+      .then((res) => {
+        if (active && res?.phrase) setDailyPhrase(res.phrase);
+      })
+      .catch(() => {
+        if (active) {
+          setDailyPhrase(
+            `${userFirstName}, cada passo firme de hoje transforma seus sonhos deste quadro em realidade.`
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setPhraseLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, userFirstName]);
+
+  // Debounced hybrid library search (Curated + Wikimedia Commons)
+  useEffect(() => {
+    if (!pickerOpen) return;
+    let active = true;
+    const handle = window.setTimeout(async () => {
+      setSearchingLibrary(true);
+      try {
+        const res = await searchVisionBoardLibrary(searchQuery, selectedCategory);
+        if (active && Array.isArray(res.items)) {
+          setLibraryResults(res.items as VisionLibraryImage[]);
+        }
+      } catch {
+        // Fallback local curated filter if offline
+        if (active) {
+          const norm = searchQuery.trim().toLowerCase();
+          setLibraryResults(
+            CURATED_VISION_IMAGES.filter((img) => {
+              if (selectedCategory !== 'all' && img.category !== selectedCategory) return false;
+              if (!norm) return true;
+              return `${img.title} ${img.tags.join(' ')}`.toLowerCase().includes(norm);
+            })
+          );
+        }
+      } finally {
+        if (active) setSearchingLibrary(false);
+      }
+    }, 260);
+    return () => {
+      active = false;
+      window.clearTimeout(handle);
+    };
+  }, [pickerOpen, searchQuery, selectedCategory]);
+
+  // Body scroll lock & Escape key (capture phase para não fechar modal pai abaixo)
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        if (pickerOpen) setPickerOpen(false);
+        else if (introMode && onContinueIntro) onContinueIntro();
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey, { capture: true });
+    };
+  }, [open, pickerOpen, introMode, onContinueIntro, onClose]);
+
+  const gridClass = useMemo(() => getCollageGridClass(items.length + (editMode && items.length < 10 ? 1 : 0)), [items.length, editMode]);
+
+  if (!open) return null;
+
+  function openPickerForSlot(slotIdx: number | null) {
+    setReplacingSlotIdx(slotIdx);
+    setPickerOpen(true);
+  }
+
+  function handleSelectLibraryImage(img: VisionLibraryImage) {
+    const newItem: VisionBoardItem = {
+      id: `vb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      url: img.url,
+      thumbUrl: img.thumbUrl || img.url,
+      title: img.title,
+      category: img.category,
+      caption: img.title,
+      source: img.source,
+    };
+    setItems((prev) => {
+      if (replacingSlotIdx !== null && replacingSlotIdx >= 0 && replacingSlotIdx < prev.length) {
+        return prev.map((it, i) => (i === replacingSlotIdx ? newItem : it));
+      }
+      if (prev.length >= 10) return prev;
+      return [...prev, newItem];
+    });
+    setPickerOpen(false);
+    setReplacingSlotIdx(null);
+  }
+
+  function handleLocalFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setSaveError('Selecione um arquivo de imagem válido (JPG, PNG ou WebP).');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setSaveError('A imagem selecionada é muito grande (máximo 15 MB).');
+      return;
+    }
+    setSaveError(null);
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const maxDim = 560;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setSaveError('Não foi possível processar a imagem neste navegador.');
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        let quality = 0.76;
+        let compressed = canvas.toDataURL('image/jpeg', quality);
+        while (compressed.length > 140_000 && quality > 0.4) {
+          quality -= 0.12;
+          compressed = canvas.toDataURL('image/jpeg', quality);
+        }
+        const newItem: VisionBoardItem = {
+          id: `vb-up-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          url: compressed,
+          thumbUrl: '',
+          title: file.name.replace(/\.[^.]+$/, '').slice(0, 50) || 'Minha Foto',
+          category: 'lifestyle',
+          caption: 'Meu Sonho',
+          source: 'upload',
+        };
+        setItems((prev) => {
+          if (replacingSlotIdx !== null && replacingSlotIdx >= 0 && replacingSlotIdx < prev.length) {
+            return prev.map((it, i) => (i === replacingSlotIdx ? newItem : it));
+          }
+          if (prev.length >= 10) return prev;
+          return [...prev, newItem];
+        });
+        setPickerOpen(false);
+        setReplacingSlotIdx(null);
+      } catch {
+        setSaveError('Não foi possível comprimir esta foto. Tente outra imagem JPG ou PNG.');
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setSaveError('Formato de imagem não suportado pelo navegador. Converta para JPG ou PNG.');
+    };
+    img.src = objectUrl;
+  }
+
+  function handleRemoveItem(idx: number) {
+    setItems((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function handleCaptionChange(idx: number, value: string) {
+    setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, caption: value.slice(0, 80) } : it)));
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    setSaveError(null);
+    setSaveNotice(null);
+    try {
+      await onSaveVisionBoard({
+        configured: items.length > 0,
+        title: boardTitle.trim() || 'Meu Quadro dos Sonhos',
+        items: items.slice(0, 10),
+      });
+      setSaveNotice('Quadro dos Sonhos salvo e sincronizado na nuvem!');
+      setEditMode(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Erro ao salvar Quadro dos Sonhos.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quadro de Visualizações dos Sonhos"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/82 p-0 backdrop-blur-md sm:items-center sm:p-4"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 18 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+        className="mobile-sheet-pad relative flex max-h-[95dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-strong)',
+        }}
+      >
+        {/* Header */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6 sm:py-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="min-w-0">
+            <p className="font-mono-tabular flex items-center gap-1.5 text-[10px] font-bold tracking-widest text-accent uppercase">
+              <Sparkles className="h-3.5 w-3.5" />
+              {introMode ? 'Inspiração do Dia · Quadro de Visualizações' : 'Quadro de Visualizações 3D'}
+            </p>
+            {editMode ? (
+              <input
+                type="text"
+                value={boardTitle}
+                onChange={(e) => setBoardTitle(e.target.value.slice(0, 60))}
+                className="font-display mt-1 w-full max-w-xs rounded-lg border bg-transparent px-2.5 py-1 text-base font-bold outline-none focus:border-[var(--accent)] sm:text-lg"
+                style={{ borderColor: 'var(--border-strong)' }}
+                placeholder="Nome do seu quadro..."
+              />
+            ) : (
+              <h2 className="font-display truncate text-lg font-bold sm:text-2xl">{boardTitle}</h2>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!introMode && (
+              <button
+                type="button"
+                onClick={() => setEditMode((v) => !v)}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:bg-white/5"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                <Edit3 className="h-3.5 w-3.5 text-accent" />
+                {editMode ? 'Visualizar' : 'Configurar Quadro'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (introMode && onContinueIntro) onContinueIntro();
+                else onClose();
+              }}
+              aria-label="Fechar Quadro de Visualizações"
+              className="rounded-xl border p-2 opacity-80 transition hover:opacity-100"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Daily AI Motivational Phrase Banner */}
+        <div
+          className="border-b px-4 py-3 sm:px-6"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            background:
+              'linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 5%, transparent))',
+          }}
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent-glow bg-accent-soft text-accent">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <p className="text-xs font-medium leading-relaxed sm:text-sm">
+              {phraseLoading ? (
+                <span className="opacity-70">Preparando sua frase motivacional do dia...</span>
+              ) : (
+                <>“{dailyPhrase}”</>
+              )}
+            </p>
+          </div>
+        </div>
+
+        {/* 3D School / Corkboard Framed Collage Area */}
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-6">
+          {saveError && (
+            <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-semibold text-rose-300">
+              {saveError}
+            </div>
+          )}
+          {saveNotice && (
+            <div className="mb-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300">
+              {saveNotice}
+            </div>
+          )}
+
+          {/* 3D Wooden Frame + Corkboard Inner Surface */}
+          <div
+            className="relative rounded-3xl p-3 shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:p-5"
+            style={{
+              background:
+                'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
+              border: '3px solid #965d34',
+            }}
+          >
+            {/* Corkboard / Slate Board Texture */}
+            <div
+              className="relative min-h-[290px] rounded-2xl p-3.5 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:min-h-[340px] sm:p-5"
+              style={{
+                background:
+                  'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+              }}
+            >
+              {items.length === 0 && !editMode ? (
+                <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 text-center text-amber-100">
+                  <ImagePlus className="h-12 w-12 text-amber-400 opacity-85" />
+                  <p className="font-display text-lg font-bold">Monte seu Quadro dos Sonhos</p>
+                  <p className="max-w-md text-xs opacity-80">
+                    Adicione até 10 fotos dos seus objetivos, lugares que quer conhecer, casa, carro, família, saúde e estilo de vida.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditMode(true);
+                      openPickerForSlot(null);
+                    }}
+                    className="accent-glow-btn mt-1 flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Escolher Imagens na Biblioteca
+                  </button>
+                </div>
+              ) : (
+                <div className={`grid gap-3.5 sm:gap-4 ${gridClass}`}>
+                  {items.map((item, idx) => {
+                    const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length];
+                    const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                    return (
+                      <motion.div
+                        key={item.id}
+                        layout
+                        whileHover={{ scale: 1.03, rotate: 0, zIndex: 10 }}
+                        style={{ transform: `rotate(${tilt}deg)` }}
+                        className="group relative flex flex-col rounded-xl bg-[#faf7f2] p-2 pb-2.5 text-slate-900 shadow-[0_10px_22px_rgba(0,0,0,0.45)] transition-shadow hover:shadow-[0_16px_30px_rgba(0,0,0,0.6)]"
+                      >
+                        {/* 3D Pushpin */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-2 left-1/2 z-10 h-4 w-4 -translate-x-1/2 rounded-full shadow-[0_3px_5px_rgba(0,0,0,0.5)]"
+                          style={{
+                            background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
+                          }}
+                        />
+
+                        <div
+                          onClick={() => {
+                            if (editMode) openPickerForSlot(idx);
+                          }}
+                          className={`relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-200 ${
+                            editMode ? 'cursor-pointer' : ''
+                          }`}
+                        >
+                          {brokenImgIds.has(item.id) ? (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-800/90 p-2 text-center text-slate-300">
+                              <ImagePlus className="h-5 w-5 opacity-70" />
+                              <span className="line-clamp-2 text-[10px] font-medium">{item.caption || item.title}</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={item.thumbUrl || item.url}
+                              alt={item.caption || item.title}
+                              loading="lazy"
+                              onError={() =>
+                                setBrokenImgIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(item.id);
+                                  return next;
+                                })
+                              }
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          )}
+                          {editMode && (
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-100 transition sm:bg-black/45 sm:opacity-0 sm:group-hover:opacity-100">
+                              <span className="rounded-lg bg-white/90 px-2.5 py-1 text-[10px] font-bold text-slate-900">
+                                Trocar Foto
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {editMode ? (
+                          <div className="mt-1.5 flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={item.caption ?? item.title}
+                              onChange={(e) => handleCaptionChange(idx, e.target.value)}
+                              placeholder="Legenda do sonho..."
+                              className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 outline-none focus:border-amber-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(idx)}
+                              aria-label="Remover foto"
+                              className="rounded p-1 text-rose-600 hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="mt-1.5 truncate text-center font-display text-[11px] font-bold text-slate-800 sm:text-xs">
+                            {item.caption || item.title}
+                          </p>
+                        )}
+                      </motion.div>
+                    );
+                  })}
+
+                  {/* Add Slot Card when in Edit Mode & < 10 photos */}
+                  {editMode && items.length < 10 && (
+                    <button
+                      type="button"
+                      onClick={() => openPickerForSlot(null)}
+                      className="flex aspect-[4/3] min-h-[120px] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-300/45 bg-black/25 p-3 text-amber-100 transition hover:border-amber-300 hover:bg-black/40"
+                    >
+                      <ImagePlus className="h-7 w-7 text-amber-400" />
+                      <span className="text-xs font-bold">Adicionar Foto ({items.length}/10)</span>
+                      <span className="text-[10px] opacity-75">Abrir Biblioteca</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2.5 border-t px-4 py-3.5 sm:px-6"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <p className="font-mono-tabular text-[11px] opacity-70">
+            {items.length} de 10 imagens no quadro
+          </p>
+
+          <div className="flex items-center gap-2">
+            {editMode ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openPickerForSlot(null)}
+                  disabled={items.length >= 10}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-40"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <Plus className="h-4 w-4 text-accent" />
+                  Biblioteca
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSave()}
+                  className="accent-glow-btn flex min-h-[40px] items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold disabled:opacity-50"
+                >
+                  <Check className="h-4 w-4" />
+                  {saving ? 'Salvando...' : 'Salvar Quadro'}
+                </button>
+              </>
+            ) : introMode && onContinueIntro ? (
+              <button
+                type="button"
+                onClick={onContinueIntro}
+                className="accent-glow-btn flex min-h-[44px] items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-bold"
+              >
+                Avançar
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="accent-glow-btn flex min-h-[40px] items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold"
+              >
+                Fechar Quadro
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Nested Image Library Picker Overlay */}
+        <AnimatePresence>
+          {pickerOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 z-20 flex flex-col"
+              style={{ backgroundColor: 'var(--bg-elevated)' }}
+            >
+              <div
+                className="flex items-center justify-between gap-2 border-b px-4 py-3.5 sm:px-6"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <h3 className="font-display text-base font-bold sm:text-lg">
+                    Biblioteca de Imagens dos Sonhos
+                  </h3>
+                  <p className="text-[11px] opacity-70">
+                    Pesquise qualquer lugar, cidade turística, imóvel, carro, pet, casal, família, avião, passaporte, finanças e muito mais
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className="rounded-xl border p-2 opacity-80 hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Search + Upload Bar */}
+              <div className="space-y-2.5 border-b px-4 py-3 sm:px-6" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-60" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar: Paris, Maldivas, Gramado, casa moderna, Porsche, família, pets, passaporte..."
+                      className="w-full rounded-xl border bg-transparent py-2.5 pr-9 pl-9 text-sm outline-none focus:border-[var(--accent)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    />
+                    {searchingLibrary && (
+                      <Loader2 className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin text-accent" />
+                    )}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLocalFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:bg-white/5"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <Upload className="h-4 w-4 text-accent" />
+                    Foto da Galeria
+                  </button>
+                </div>
+
+                {saveError && (
+                  <p className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+                    {saveError}
+                  </p>
+                )}
+
+                {/* Categories horizontal scroll */}
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {VISION_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                        selectedCategory === cat.id
+                          ? 'accent-glow-btn border-transparent'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                      style={selectedCategory !== cat.id ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      {cat.emoji} {cat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Image Grid Results */}
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                {libraryResults.length === 0 ? (
+                  <div className="py-16 text-center text-xs opacity-70">
+                    Nenhuma imagem encontrada para “{searchQuery}”. Tente outro termo ou clique em “Foto da Galeria”.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                    {libraryResults.map((img) => (
+                      <button
+                        key={img.id}
+                        type="button"
+                        onClick={() => handleSelectLibraryImage(img)}
+                        className="group relative overflow-hidden rounded-2xl border text-left transition hover:scale-[1.02] hover:border-[var(--accent)]"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }}
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-black/20">
+                          <img
+                            src={img.thumbUrl || img.url}
+                            alt={img.title}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="p-2">
+                          <p className="truncate text-xs font-semibold">{img.title}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    </div>
+  );
+}

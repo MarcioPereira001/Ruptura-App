@@ -14,7 +14,20 @@ self.addEventListener('push', (event) => {
   if (event.data) {
     try {
       const parsed = event.data.json();
-      payload = { ...payload, ...parsed };
+      if (parsed && typeof parsed === 'object') {
+        payload = {
+          ...payload,
+          ...parsed,
+          title:
+            typeof parsed.title === 'string' && parsed.title.trim()
+              ? parsed.title
+              : payload.title,
+          body:
+            typeof parsed.body === 'string' && parsed.body.trim()
+              ? parsed.body
+              : payload.body,
+        };
+      }
     } catch {
       const text = event.data.text();
       if (text) payload.body = text;
@@ -66,6 +79,13 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
+        let isAdminTab = false;
+        try {
+          isAdminTab = new URL(client.url).pathname.startsWith('/admin');
+        } catch {
+          isAdminTab = false;
+        }
+        if (isAdminTab) continue;
         if ('focus' in client) {
           if (data.alarmId) {
             client.postMessage({

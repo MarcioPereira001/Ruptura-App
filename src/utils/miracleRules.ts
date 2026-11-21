@@ -86,53 +86,129 @@ export const DEFAULT_CARE_PROFILE: CareProfile = {
   alarms: DEFAULT_SMART_ALARMS,
 };
 
+const VALID_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function isSafeVisionImageUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:')) {
+    return (
+      /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed) &&
+      trimmed.length <= 2_000_000
+    );
+  }
+  if (trimmed.length > 2048) return false;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CareProfile {
-  if (!raw) {
+  if (!raw || typeof raw !== 'object') {
     return {
       ...DEFAULT_CARE_PROFILE,
       lovedOnes: [],
       alarms: DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
     };
   }
+  const hasExplicitAlarms = Array.isArray(raw.alarms);
   return {
     careSetupDone: Boolean(raw.careSetupDone),
-    userNickname: typeof raw.userNickname === 'string' ? raw.userNickname.trim() : '',
-    userBirthday: typeof raw.userBirthday === 'string' ? raw.userBirthday.trim() : '',
-    city: typeof raw.city === 'string' ? raw.city.trim() : '',
-    region: typeof raw.region === 'string' ? raw.region.trim() : '',
-    country: typeof raw.country === 'string' && raw.country.trim() ? raw.country.trim() : 'Brasil',
+    userNickname: typeof raw.userNickname === 'string' ? raw.userNickname.trim().slice(0, 60) : '',
+    userBirthday: typeof raw.userBirthday === 'string' ? raw.userBirthday.trim().slice(0, 20) : '',
+    city: typeof raw.city === 'string' ? raw.city.trim().slice(0, 80) : '',
+    region: typeof raw.region === 'string' ? raw.region.trim().slice(0, 80) : '',
+    country: typeof raw.country === 'string' && raw.country.trim() ? raw.country.trim().slice(0, 60) : 'Brasil',
     lovedOnes: Array.isArray(raw.lovedOnes)
-      ? raw.lovedOnes.slice(0, 20).map((l) => ({
-          ...l,
-          isPublic: Boolean(l.isPublic),
-        }))
+      ? raw.lovedOnes
+          .filter((l): l is NonNullable<CareProfile['lovedOnes']>[number] => Boolean(l && typeof l === 'object'))
+          .slice(0, 20)
+          .map((l) => ({
+            ...l,
+            name: typeof l.name === 'string' ? l.name.trim().slice(0, 80) : '',
+            isPublic: Boolean(l.isPublic),
+          }))
       : [],
     wakeUpStartTime:
-      typeof raw.wakeUpStartTime === 'string' && /^\d{2}:\d{2}$/.test(raw.wakeUpStartTime)
+      typeof raw.wakeUpStartTime === 'string' && VALID_HHMM_RE.test(raw.wakeUpStartTime)
         ? raw.wakeUpStartTime
         : '07:00',
     wakeUpGoalTime:
-      typeof raw.wakeUpGoalTime === 'string' && /^\d{2}:\d{2}$/.test(raw.wakeUpGoalTime)
+      typeof raw.wakeUpGoalTime === 'string' && VALID_HHMM_RE.test(raw.wakeUpGoalTime)
         ? raw.wakeUpGoalTime
         : '05:30',
     notificationSound: raw.notificationSound || 'brisa_suave',
     alarmSound: raw.alarmSound || 'despertar_suave',
     aiNudgesEnabled: raw.aiNudgesEnabled !== false,
     aiCheckInFrequency: raw.aiCheckInFrequency || 'equilibrado',
-    quietHoursStart: raw.quietHoursStart || '23:00',
-    quietHoursEnd: raw.quietHoursEnd || '05:30',
-    alarms:
-      Array.isArray(raw.alarms) && raw.alarms.length > 0
-        ? raw.alarms.slice(0, 15).map((a) => ({
+    quietHoursStart:
+      typeof raw.quietHoursStart === 'string' && VALID_HHMM_RE.test(raw.quietHoursStart)
+        ? raw.quietHoursStart
+        : '23:00',
+    quietHoursEnd:
+      typeof raw.quietHoursEnd === 'string' && VALID_HHMM_RE.test(raw.quietHoursEnd)
+        ? raw.quietHoursEnd
+        : '05:30',
+    alarms: hasExplicitAlarms
+      ? (raw.alarms ?? [])
+          .filter((a): a is NonNullable<CareProfile['alarms']>[number] => Boolean(a && typeof a === 'object'))
+          .slice(0, 15)
+          .map((a, idx) => ({
             ...a,
+            id: typeof a.id === 'string' && a.id.trim() ? a.id.trim().slice(0, 64) : `alarm-${idx}`,
+            label: typeof a.label === 'string' ? a.label.trim().slice(0, 80) : 'Alarme',
+            time: typeof a.time === 'string' && VALID_HHMM_RE.test(a.time) ? a.time : '06:00',
             antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
-            daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6],
+            daysOfWeek: Array.isArray(a.daysOfWeek)
+              ? a.daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+              : [0, 1, 2, 3, 4, 5, 6],
           }))
-        : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
+      : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
     lastActiveAt: raw.lastActiveAt,
     showBirthdayPublic: Boolean(raw.showBirthdayPublic),
     showCityPublic: Boolean(raw.showCityPublic),
     showPublicGroups: raw.showPublicGroups !== false,
+  };
+}
+
+export function normalizeVisionBoard(
+  raw?: UserPreferences['visionBoard'] | null
+): { configured: boolean; title: string; items: NonNullable<UserPreferences['visionBoard']>['items'] } {
+  if (!raw || typeof raw !== 'object') {
+    return { configured: false, title: 'Meu Quadro dos Sonhos', items: [] };
+  }
+  const safeItems = Array.isArray(raw.items)
+    ? raw.items
+        .filter((it) => it && typeof it === 'object' && isSafeVisionImageUrl(it.url))
+        .slice(0, 10)
+        .map((it, idx) => {
+          const cleanUrl = it.url.trim();
+          const cleanThumb =
+            typeof it.thumbUrl === 'string' && isSafeVisionImageUrl(it.thumbUrl)
+              ? it.thumbUrl.trim()
+              : cleanUrl.startsWith('data:')
+                ? ''
+                : cleanUrl;
+          return {
+            id: typeof it.id === 'string' && it.id.trim() ? it.id.trim().slice(0, 64) : `vb-item-${idx}`,
+            url: cleanUrl,
+            thumbUrl: cleanThumb,
+            title: typeof it.title === 'string' ? it.title.trim().slice(0, 80) : 'Sonho',
+            category: typeof it.category === 'string' ? it.category.trim().slice(0, 40) : 'Sonhos',
+            caption: typeof it.caption === 'string' ? it.caption.trim().slice(0, 120) : '',
+            source: it.source === 'wikimedia' || it.source === 'upload' ? it.source : ('curated' as const),
+          };
+        })
+    : [];
+  return {
+    configured: Boolean(raw.configured && safeItems.length > 0),
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 60) : 'Meu Quadro dos Sonhos',
+    items: safeItems,
   };
 }
 
@@ -276,7 +352,7 @@ export function computeLevelFromXp(xp: number): {
   nextLevelXp: number;
   progressPct: number;
 } {
-  const safeXp = Math.max(0, Math.floor(xp));
+  const safeXp = Number.isFinite(xp) ? Math.max(0, Math.floor(xp)) : 0;
   const xpPerLevel = 250;
   const level = Math.floor(safeXp / xpPerLevel) + 1;
   const currentLevelXp = safeXp % xpPerLevel;
@@ -293,7 +369,7 @@ export function getChallengePhase(completedDays: number): {
   cycleProgressPct: number;
   guidance: string;
 } {
-  const days = Math.max(0, completedDays);
+  const days = Number.isFinite(completedDays) ? Math.max(0, Math.floor(completedDays)) : 0;
   if (days <= 10) {
     return {
       phaseNumber: 1,
@@ -421,21 +497,35 @@ export function buildConsistencySeries(
   pct: number;
   status: 'completed' | 'partial' | 'missed';
 }> {
-  const activeTaskIds = new Set(tasks.filter((t) => t.active).map((t) => t.id));
-  const totalCount = Math.max(1, activeTaskIds.size);
+  const activeTasks = tasks.filter((t) => t.active);
   const logMap = new Map(logs.map((l) => [l.date, l]));
 
   return dates.map((date) => {
+    const dayOfWeek = /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? new Date(`${date}T12:00:00`).getDay()
+      : null;
+    const scheduledTasks =
+      dayOfWeek !== null
+        ? activeTasks.filter(
+            (t) => !Array.isArray(t.daysOfWeek) || t.daysOfWeek.length === 0 || t.daysOfWeek.includes(dayOfWeek)
+          )
+        : activeTasks;
+    const dayTasks = scheduledTasks.length > 0 ? scheduledTasks : activeTasks;
+    const dayTaskIds = new Set(dayTasks.map((t) => t.id));
+    const totalCount = dayTaskIds.size;
     const log = logMap.get(date);
-    const completedCount = log
-      ? log.completedTaskIds.filter((id) => activeTaskIds.has(id)).length
+    const uniqueCompleted = log ? new Set(log.completedTaskIds) : null;
+    const completedCount = uniqueCompleted
+      ? Array.from(uniqueCompleted).filter((id) => dayTaskIds.has(id)).length
       : 0;
     const status = log?.routineCompleted
       ? 'completed'
       : computeDayStatus(completedCount, totalCount);
     const pct = log?.routineCompleted
       ? 100
-      : Math.min(100, Math.round((completedCount / totalCount) * 100));
+      : totalCount > 0
+        ? Math.min(100, Math.round((completedCount / totalCount) * 100))
+        : 0;
     const parts = date.split('-');
     const label = parts.length === 3 ? `${parts[2]}/${parts[1]}` : date;
     return { date, label, completedCount, totalCount, pct, status };
@@ -451,9 +541,11 @@ export function getLocalIsoDate(date = new Date()): string {
 
 export function getRecentDates(days: number, endDate = new Date()): string[] {
   const result: string[] = [];
+  const y = endDate.getFullYear();
+  const m = endDate.getMonth();
+  const d = endDate.getDate();
   for (let i = days - 1; i >= 0; i--) {
-    const dt = new Date(endDate);
-    dt.setDate(endDate.getDate() - i);
+    const dt = new Date(y, m, d - i, 12, 0, 0);
     result.push(getLocalIsoDate(dt));
   }
   return result;
@@ -800,8 +892,8 @@ export function shouldFireScheduledReminder(params: {
   if (!params.reminderEnabled) return false;
   if (params.routineCompleted) return false;
   if (params.lastFiredDate === params.todayIso) return false;
-  const targetMatch = /^(\d{2}):(\d{2})$/.exec(params.reminderTime.trim());
-  const nowMatch = /^(\d{2}):(\d{2})$/.exec(params.currentTimeHHMM.trim());
+  const targetMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(params.reminderTime.trim());
+  const nowMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(params.currentTimeHHMM.trim());
   if (!targetMatch || !nowMatch) return false;
 
   const targetMins = Number(targetMatch[1]) * 60 + Number(targetMatch[2]);

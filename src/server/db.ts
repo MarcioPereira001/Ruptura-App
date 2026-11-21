@@ -487,17 +487,8 @@ function ensureSeedGenderAndUuidConsistency(): void {
     ).run(g.id, g.name, g.focusArea, g.description, g.wakeUpWindow);
   }
 
-  // Ensure existing local SQLite databases have the rebranded demo account credentials
-  const existingDemo = db
-    .prepare('SELECT email FROM users WHERE id = ?')
-    .get('seed-demo') as { email: string } | undefined;
-  if (existingDemo && existingDemo.email !== 'alex@ruptura.app') {
-    db.prepare('UPDATE users SET email = ?, password_hash = ? WHERE id = ?').run(
-      'alex@ruptura.app',
-      hashPassword('ruptura123'),
-      'seed-demo'
-    );
-  }
+  // Purga eventual conta demo legada (seed-demo) em bancos SQLite pré-existentes
+  deleteUserAccountLocal('seed-demo');
 }
 
 function seedSocialChallengesIfEmpty(): void {
@@ -631,148 +622,7 @@ export function createUserStarterData(userId: string): {
 }
 
 function seedCommunityIfEmpty(): void {
-  const countRow = db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number };
-  if (countRow.c > 0) return;
-  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_DEMO_ACCOUNT !== 'true') {
-    return;
-  }
-
-  const now = new Date();
-  const demoPassHash = hashPassword('ruptura123');
-
-  // Keep only the isolated local demo sandbox account; zero fictional community characters or posts.
-  const seedUsers: Array<{
-    id: string;
-    username: string;
-    email: string;
-    fullName: string;
-    bio: string;
-    xp: number;
-    streak: number;
-    bestStreak: number;
-    totalCompletedDays: number;
-    totalPagesRead: number;
-    totalJournalEntries: number;
-    avatar: AvatarConfig;
-    medals: string[];
-  }> = [
-    {
-      id: 'seed-demo',
-      username: 'alex.despertar',
-      email: 'alex@ruptura.app',
-      fullName: 'Alexandro Costa',
-      bio: 'Empreendedor · Construindo meu Ritual Matinal de 30 dias com o Protocolo de Ativação (Mente e Corpo) antes das 8h.',
-      xp: 480,
-      streak: 5,
-      bestStreak: 7,
-      totalCompletedDays: 7,
-      totalPagesRead: 68,
-      totalJournalEntries: 5,
-      avatar: { ...DEFAULT_AVATAR },
-      medals: ['FIRST_DAWN', 'NO_SNOOZE', 'TRIBE_MENTOR'],
-    },
-  ];
-
-  const insertUser = db.prepare(`
-    INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  for (const u of seedUsers) {
-    insertUser.run(
-      u.id,
-      u.username,
-      u.email,
-      demoPassHash,
-      u.fullName,
-      u.bio,
-      u.xp,
-      u.streak,
-      u.bestStreak,
-      u.totalCompletedDays,
-      u.totalPagesRead,
-      u.totalJournalEntries,
-      JSON.stringify(u.avatar),
-      JSON.stringify({
-        ...DEFAULT_PREFERENCES,
-        careProfile: {
-          ...DEFAULT_PREFERENCES.careProfile,
-          careSetupDone: true,
-        },
-      }),
-      now.toISOString()
-    );
-    createUserStarterData(u.id);
-    for (const code of u.medals) {
-      db.prepare('INSERT INTO user_medals (user_id, medal_code, unlocked_at) VALUES (?, ?, ?)').run(
-        u.id,
-        code,
-        now.toISOString()
-      );
-    }
-  }
-
-  // Seed 6 days of history for demo account alex@ruptura.app so charts & calendar feel alive immediately
-  const demoTasks = db
-    .prepare('SELECT id FROM morning_tasks WHERE user_id = ? ORDER BY sort_order ASC')
-    .all('seed-demo') as Array<{ id: string }>;
-  const demoTaskIds = demoTasks.map((t) => t.id);
-
-  for (let offset = 6; offset >= 1; offset--) {
-    const dt = new Date();
-    dt.setDate(dt.getDate() - offset);
-    const iso = getLocalIsoDate(dt);
-    const isPartial = offset === 3;
-    const completed = isPartial ? demoTaskIds.slice(0, 4) : demoTaskIds;
-    db.prepare(`
-      INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      crypto.randomUUID(),
-      'seed-demo',
-      iso,
-      JSON.stringify(completed),
-      JSON.stringify([1, 2, 3, 4, 5]),
-      6,
-      isPartial ? 35 : 60,
-      10,
-      isPartial ? 0 : 1
-    );
-
-    if (offset !== 3) {
-      db.prepare(`
-        INSERT INTO journal_entries (
-          id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
-          daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
-          feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-          book_title, shared_to_feed, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        crypto.randomUUID(),
-        'seed-demo',
-        iso,
-        'Pelo silêncio antes das 6h e pela clareza para conduzir meus projetos sem pressa.',
-        'Mantive o celular fora do quarto e concluí a leitura de 10 páginas sem interrupções.',
-        'Iniciar os exercícios imediatamente após a visualização sem checar mensagens.',
-        'Revisar minhas afirmações em voz alta com postura ereta e foco total.',
-        `Dia ${7 - offset} do desafio: energia elevada e mente centrada desde o primeiro copo de água.`,
-        'Sereno',
-        'Realizei o Protocolo de Ativação logo cedo, foquei no trabalho profundo pela manhã e caminhei no fim da tarde.',
-        'Ler 10 páginas em silêncio tomando café sem olhar o celular.',
-        'Me distraí por alguns minutos com notificações após o almoço.',
-        'Senti paz e firmeza nas decisões importantes do dia.',
-        'Espaço reservado para minhas reflexões íntimas: percebo que quando cuido da minha primeira hora, todo o resto do dia flui com leveza.',
-        8,
-        9,
-        10,
-        'Leitura de Alta Performance & Foco',
-        0,
-        dt.toISOString()
-      );
-    }
-  }
-
+  // Conta demo eliminada por política de segurança/produção; manter apenas grupos comunitários oficiais.
   // Seed Accountability Groups (deterministic UUIDs matching supabase/schema.sql)
   const groups = [
     {
@@ -2396,6 +2246,24 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       }
     }
 
+    if (Array.isArray(snapshot.aiPregeneratedQueue)) {
+      for (const pq of snapshot.aiPregeneratedQueue) {
+        db.prepare(`
+          INSERT OR REPLACE INTO ai_pregenerated_queue (cache_key, user_id, trigger_type, title, body, angry_phrase, source, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          pq.cacheKey,
+          pq.userId,
+          pq.triggerType,
+          pq.title,
+          pq.body,
+          pq.angryPhrase,
+          pq.source,
+          pq.createdAt
+        );
+      }
+    }
+
     // Reconcile push_subscriptions for fetched Supabase users so background scheduler survives stateless restarts
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
@@ -2896,6 +2764,8 @@ export function deleteUserAccountLocal(userId: string): void {
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 }
 
+let systemLogInsertCounter = 0;
+
 export function insertSystemLog(params: {
   level: SystemLogLevel;
   method?: string;
@@ -2933,13 +2803,16 @@ export function insertSystemLog(params: {
       createdAt
     );
 
-    // Keep circular buffer of most recent 1500 logs in SQLite to prevent unbounded growth
-    db.prepare(`
-      DELETE FROM system_logs
-      WHERE id NOT IN (
-        SELECT id FROM system_logs ORDER BY created_at DESC LIMIT 1500
-      )
-    `).run();
+    // Keep circular buffer of most recent 1500 logs in SQLite (pruned every 100 writes to avoid WAL contention)
+    systemLogInsertCounter += 1;
+    if (systemLogInsertCounter % 100 === 0) {
+      db.prepare(`
+        DELETE FROM system_logs
+        WHERE id NOT IN (
+          SELECT id FROM system_logs ORDER BY created_at DESC LIMIT 1500
+        )
+      `).run();
+    }
   } catch {
     // Non-fatal logging error
   }

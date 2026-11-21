@@ -78,6 +78,7 @@ import {
 import {
   detectContextualEvents,
   generateAiCareNotification,
+  generateDailyVisionPhrase,
   isGeminiCareConfigured,
   isWithinQuietHours,
   type AiCareUserContext,
@@ -106,6 +107,7 @@ import {
   syncRegisterToSupabase,
   syncStarterDataToSupabase,
   updateAuthUserCredentialsInSupabase,
+  verifySupabaseUserPassword,
 } from './src/server/supabaseAdapter';
 import type { FeedbackCategory, FeedbackStatus, SystemLogLevel } from './src/types/miracle';
 import {
@@ -118,8 +120,15 @@ import {
   evaluateContextualReminder,
   getLocalIsoDate,
   normalizeCareProfile,
+  normalizeVisionBoard,
   shouldFireScheduledReminder,
 } from './src/utils/miracleRules';
+import {
+  searchCuratedVisionImages,
+  translateVisionQueryToEnglish,
+  type VisionCategoryId,
+  type VisionLibraryImage,
+} from './src/utils/visionBoardCatalog';
 import { normalizeAvatarConfig } from './src/utils/avatarCatalog';
 import { deduplicateContacts, MAX_CONTACT_LOOKUP_BATCH } from './src/utils/contactParser';
 import { evaluatePasswordPolicy } from './src/utils/passwordPolicy';
@@ -146,6 +155,12 @@ function resolveVapidConfig(): { publicKey: string; privateKey: string; subject:
 
   if (envPublic && envPrivate) {
     return { publicKey: envPublic, privateKey: envPrivate, subject };
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    console.error(
+      '[WebPush][CRITICAL] VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes em produção! Chaves geradas em SQLite efêmero serão perdidas no próximo restart.'
+    );
   }
 
   let cachedGenerated: { publicKey: string; privateKey: string } | null = null;
@@ -376,9 +391,47 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 const PUBLIC_WS_EVENT_TYPES = new Set(['presence:count', 'app:update-available']);
 const recentLocalWriteByUser = new Map<string, number>();
 
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
 function markLocalUserWrite(userId: string): void {
   if (!userId) return;
   recentLocalWriteByUser.set(userId, Date.now());
+  if (recentLocalWriteByUser.size > 1000) {
+    const cutoff = Date.now() - 60_000;
+    for (const [k, ts] of recentLocalWriteByUser.entries()) {
+      if (ts < cutoff) recentLocalWriteByUser.delete(k);
+    }
+  }
+}
+
+function savePregeneratedAndSync(params: {
+  cacheKey: string;
+  userId: string;
+  triggerType: string;
+  title: string;
+  body: string;
+  angryPhrase?: string;
+  source: 'gemini' | 'fallback';
+}): void {
+  savePregeneratedAiMessage(params);
+  void syncRecordToSupabase(
+    'ai_pregenerated_queue',
+    {
+      cache_key: params.cacheKey,
+      user_id: params.userId,
+      trigger_type: params.triggerType,
+      title: params.title,
+      body: params.body,
+      angry_phrase: params.angryPhrase ?? '',
+      source: params.source,
+      created_at: new Date().toISOString(),
+    },
+    'cache_key'
+  );
 }
 
 function broadcastWs(payload: Record<string, unknown>): void {
@@ -491,6 +544,27 @@ function notifyFollowersOfUser(
 }
 
 wss.on('connection', (socket: HeartbeatWebSocket, req) => {
+  if (process.env.NODE_ENV === 'production' && req.headers.origin) {
+    const allowedOrigins = new Set<string>();
+    for (const candidate of [process.env.APP_URL, process.env.RENDER_EXTERNAL_URL]) {
+      if (candidate) {
+        try {
+          allowedOrigins.add(new URL(candidate).origin);
+        } catch {
+          // ignore malformed env url
+        }
+      }
+    }
+    const hostHeader = req.headers.host;
+    if (hostHeader) {
+      allowedOrigins.add(`https://${hostHeader}`);
+      allowedOrigins.add(`http://${hostHeader}`);
+    }
+    if (allowedOrigins.size > 0 && !allowedOrigins.has(req.headers.origin)) {
+      socket.close(1008, 'Origin not allowed');
+      return;
+    }
+  }
   socket.isAlive = true;
   try {
     const url = new URL(req.url || '/ws', 'http://localhost');
@@ -678,6 +752,48 @@ function recomputeUserConsistencyStats(userId: string, referenceDate?: string): 
   });
 }
 
+function refreshUserStreakIfStale(userId: string): void {
+  const row = db
+    .prepare('SELECT streak, best_streak FROM users WHERE id = ?')
+    .get(userId) as { streak: number; best_streak: number } | undefined;
+  if (!row) return;
+  const completedRows = db
+    .prepare('SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1')
+    .all(userId) as Array<{ log_date: string }>;
+  const completedSet = new Set(completedRows.map((r) => r.log_date));
+
+  // Usa o fuso horário real do usuário (via push_subscriptions ou padrão Brasil UTC-3 = 180 min) para nunca zerar às 21h BRT em servidores UTC
+  const tzRow = db
+    .prepare('SELECT timezone_offset_minutes FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1')
+    .get(userId) as { timezone_offset_minutes?: number } | undefined;
+  const tzOffset = typeof tzRow?.timezone_offset_minutes === 'number' ? tzRow.timezone_offset_minutes : 180;
+  const { isoDate: today } = computeLocalTimeAtOffset(new Date(), tzOffset);
+  const anchorDate = new Date(`${today}T12:00:00Z`);
+  const yesterdayDt = new Date(anchorDate);
+  yesterdayDt.setUTCDate(yesterdayDt.getUTCDate() - 1);
+  const yesterday = yesterdayDt.toISOString().slice(0, 10);
+
+  let computedStreak = 0;
+  let cursor: Date | null = null;
+  if (completedSet.has(today)) {
+    cursor = new Date(anchorDate);
+  } else if (completedSet.has(yesterday)) {
+    cursor = yesterdayDt;
+  }
+  while (cursor) {
+    const iso = cursor.toISOString().slice(0, 10);
+    if (completedSet.has(iso)) {
+      computedStreak += 1;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    } else {
+      break;
+    }
+  }
+  if (Number(row.streak ?? 0) !== computedStreak) {
+    recomputeUserConsistencyStats(userId, today);
+  }
+}
+
 function awardMedalsAndNotify(userId: string, allowAutoShare: boolean): string[] {
   const newMedals = syncUserMedals(userId);
   if (newMedals.length > 0) {
@@ -833,6 +949,7 @@ app.get('/api/auth/session', async (req, res) => {
       await syncCommunityFromSupabase();
     }
 
+    refreshUserStreakIfStale(payload.userId);
     const workspace = buildFullWorkspace(payload.userId);
     if (!workspace) {
       res.json({ authenticated: false });
@@ -1001,6 +1118,7 @@ app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
     const username = String(row.username);
     const token = signSessionToken(userId, username);
     setAuthCookie(res, token);
+    refreshUserStreakIfStale(userId);
     const workspace = buildFullWorkspace(userId);
     res.json({ token, workspace });
   } catch (err) {
@@ -1051,7 +1169,11 @@ app.patch('/api/auth/password', requireAuth, async (req: AuthedRequest, res) => 
     res.status(404).json({ error: 'Conta não encontrada.' });
     return;
   }
-  if (!verifyPassword(curr, row.password_hash)) {
+  let currentPasswordOk = verifyPassword(curr, row.password_hash);
+  if (!currentPasswordOk && isSupabaseConfigured() && isValidUuid(userId)) {
+    currentPasswordOk = await verifySupabaseUserPassword(row.email, curr);
+  }
+  if (!currentPasswordOk) {
     res.status(401).json({ error: 'Senha atual incorreta.' });
     return;
   }
@@ -1090,7 +1212,7 @@ app.patch('/api/auth/password', requireAuth, async (req: AuthedRequest, res) => 
     statusCode: 200,
     userId,
     message: 'Senha alterada pelo próprio usuário.',
-    meta: { email: row.email },
+    meta: { changedBy: 'self' },
     persistRemote: true,
   });
 
@@ -1103,6 +1225,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res) => {
   if (isSupabaseConfigured()) {
     await syncCommunityFromSupabase();
   }
+  refreshUserStreakIfStale(userId);
   const workspace = buildFullWorkspace(userId);
   if (!workspace) {
     res.status(404).json({ error: 'Perfil não encontrado.' });
@@ -1149,11 +1272,44 @@ app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
     preferences?: Record<string, unknown>;
   };
 
-  const nextFullName = typeof fullName === 'string' && fullName.trim().length >= 2 ? fullName.trim() : current.fullName;
+  const nextFullName = typeof fullName === 'string' && fullName.trim().length >= 2 ? fullName.trim().slice(0, 80) : current.fullName;
   const nextBio = typeof bio === 'string' ? bio.trim().slice(0, 320) : current.bio;
   const nextAvatar = avatar ? normalizeAvatarConfig({ ...current.avatar, ...avatar }) : current.avatar;
-  const nextPrefs = preferences ? { ...current.preferences, ...preferences } : current.preferences;
+  const nextPrefs = (() => {
+    if (!preferences || typeof preferences !== 'object') return current.preferences;
+    const p = preferences as Record<string, unknown>;
+    const merged = { ...current.preferences };
+    if (typeof p.theme === 'string' && p.theme.trim()) merged.theme = p.theme.trim().slice(0, 40) as typeof merged.theme;
+    if (typeof p.accent === 'string' && p.accent.trim()) merged.accent = p.accent.trim().slice(0, 40) as typeof merged.accent;
+    if (Array.isArray(p.widgets)) {
+      merged.widgets = p.widgets.filter((w): w is typeof merged.widgets[number] => typeof w === 'string').slice(0, 20);
+    }
+    if (p.routineMode === 'full' || p.routineMode === 'six_min') merged.routineMode = p.routineMode;
+    if (typeof p.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.reminderTime)) {
+      merged.reminderTime = p.reminderTime;
+    }
+    if (typeof p.wakeUpTarget === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.wakeUpTarget)) {
+      merged.wakeUpTarget = p.wakeUpTarget;
+    }
+    if (typeof p.reminderEnabled === 'boolean') merged.reminderEnabled = p.reminderEnabled;
+    if (typeof p.shareAchievements === 'boolean') merged.shareAchievements = p.shareAchievements;
+    if (typeof p.avatarSetupDone === 'boolean') merged.avatarSetupDone = p.avatarSetupDone;
+    if (p.careProfile && typeof p.careProfile === 'object') {
+      const normalizedCare = normalizeCareProfile({
+        ...current.preferences.careProfile,
+        ...(p.careProfile as Record<string, unknown>),
+      });
+      // Preserva lastActiveAt controlado pelo servidor para impedir NaN no motor de IA
+      normalizedCare.lastActiveAt = current.preferences.careProfile?.lastActiveAt || new Date().toISOString();
+      merged.careProfile = normalizedCare;
+    }
+    if (p.visionBoard && typeof p.visionBoard === 'object') {
+      merged.visionBoard = normalizeVisionBoard(p.visionBoard as typeof merged.visionBoard);
+    }
+    return merged;
+  })();
 
+  markLocalUserWrite(userId);
   db.prepare('UPDATE users SET full_name = ?, bio = ?, avatar_json = ?, preferences_json = ? WHERE id = ?').run(
     nextFullName,
     nextBio,
@@ -1174,7 +1330,11 @@ app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
     updated_at: new Date().toISOString(),
   });
 
-  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
+  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+  if (!updatedRow) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
   const updatedUser = mapUserRow(updatedRow);
   broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
   broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
@@ -1213,6 +1373,11 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
   }
 
   markLocalUserWrite(userId);
+  const durMinutes = clampInt(body.durationMinutes, 1, 180, 10);
+  const sixMinSecs = clampInt(body.sixMinDurationSeconds, 15, 300, 60);
+  const targetVal = clampInt(body.targetMetricValue, 1, 10000, 10);
+  const sortOrderVal = Number(maxSort.m) + 1;
+
   db.prepare(`
     INSERT INTO morning_tasks (
       id, user_id, goal_id, title, description, saver_type, fiee, life_area,
@@ -1229,15 +1394,15 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
     saverType,
     fiee,
     lifeArea,
-    Math.max(1, Number(body.durationMinutes ?? 10)),
-    Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
+    durMinutes,
+    sixMinSecs,
     String(body.scheduledTime || '06:35').slice(0, 10),
     priority,
     String(body.targetMetricLabel || 'minutos').slice(0, 40),
-    Math.max(1, Number(body.targetMetricValue ?? 10)),
+    targetVal,
     JSON.stringify(daysOfWeek),
     JSON.stringify(subtasks),
-    Number(maxSort.m) + 1
+    sortOrderVal
   );
 
   void syncRecordToSupabase('morning_tasks', {
@@ -1249,15 +1414,15 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
     saver_type: saverType,
     fiee,
     life_area: lifeArea,
-    duration_minutes: Math.max(1, Number(body.durationMinutes ?? 10)),
-    six_min_duration_seconds: Math.max(15, Number(body.sixMinDurationSeconds ?? 60)),
+    duration_minutes: durMinutes,
+    six_min_duration_seconds: sixMinSecs,
     scheduled_time: String(body.scheduledTime || '06:35').slice(0, 10),
     priority,
     target_metric_label: String(body.targetMetricLabel || 'minutos').slice(0, 40),
-    target_metric_value: Math.max(1, Number(body.targetMetricValue ?? 10)),
+    target_metric_value: targetVal,
     days_of_week: daysOfWeek,
     subtasks,
-    sort_order: Number(maxSort.m) + 1,
+    sort_order: sortOrderVal,
     is_default_book_task: false,
     active: true,
   });
@@ -1295,15 +1460,19 @@ app.patch('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
   const updatedSaver = b.saverType !== undefined && ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : String(existing.saver_type);
   const updatedFiee = b.fiee !== undefined && ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : String(existing.fiee);
   const updatedArea = b.lifeArea !== undefined && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
-  const updatedDur = b.durationMinutes !== undefined ? Math.max(1, Number(b.durationMinutes)) : Number(existing.duration_minutes);
-  const updated6Min = b.sixMinDurationSeconds !== undefined ? Math.max(15, Number(b.sixMinDurationSeconds)) : Number(existing.six_min_duration_seconds);
+  const updatedDur = b.durationMinutes !== undefined ? clampInt(b.durationMinutes, 1, 180, Number(existing.duration_minutes) || 10) : clampInt(existing.duration_minutes, 1, 180, 10);
+  const updated6Min = b.sixMinDurationSeconds !== undefined ? clampInt(b.sixMinDurationSeconds, 15, 300, Number(existing.six_min_duration_seconds) || 60) : clampInt(existing.six_min_duration_seconds, 15, 300, 60);
   const updatedTime = b.scheduledTime !== undefined ? String(b.scheduledTime).slice(0, 10) : String(existing.scheduled_time);
   const updatedPrio = b.priority !== undefined && ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : String(existing.priority);
-  const updatedMetricLbl = b.targetMetricLabel !== undefined ? String(b.targetMetricLabel) : String(existing.target_metric_label);
-  const updatedMetricVal = b.targetMetricValue !== undefined ? Math.max(1, Number(b.targetMetricValue)) : Number(existing.target_metric_value);
-  const updatedDays = b.daysOfWeek !== undefined ? b.daysOfWeek : JSON.parse(String(existing.days_of_week_json || '[0,1,2,3,4,5,6]'));
-  const updatedSubs = b.subtasks !== undefined ? b.subtasks : JSON.parse(String(existing.subtasks_json || '[]'));
-  const updatedOrder = b.sortOrder !== undefined ? Number(b.sortOrder) : Number(existing.sort_order);
+  const updatedMetricLbl = b.targetMetricLabel !== undefined ? String(b.targetMetricLabel).slice(0, 40) : String(existing.target_metric_label);
+  const updatedMetricVal = b.targetMetricValue !== undefined ? clampInt(b.targetMetricValue, 1, 10000, Number(existing.target_metric_value) || 10) : clampInt(existing.target_metric_value, 1, 10000, 10);
+  const updatedDays = Array.isArray(b.daysOfWeek)
+    ? b.daysOfWeek.filter((d) => Number.isInteger(d) && Number(d) >= 0 && Number(d) <= 6)
+    : JSON.parse(String(existing.days_of_week_json || '[0,1,2,3,4,5,6]'));
+  const updatedSubs = Array.isArray(b.subtasks)
+    ? b.subtasks.slice(0, 30)
+    : JSON.parse(String(existing.subtasks_json || '[]'));
+  const updatedOrder = b.sortOrder !== undefined ? clampInt(b.sortOrder, 0, 1000, Number(existing.sort_order) || 0) : Number(existing.sort_order);
   const updatedActive = b.active !== undefined ? Boolean(b.active) : Boolean(existing.active);
 
   db.prepare(`
@@ -1352,6 +1521,7 @@ app.patch('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
     days_of_week: updatedDays,
     subtasks: updatedSubs,
     sort_order: updatedOrder,
+    is_default_book_task: Boolean(existing.is_default_book_task),
     active: updatedActive,
   });
 
@@ -3017,9 +3187,18 @@ app.delete('/api/push/subscribe', requireAuth, (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
+const pushTestLimiter = createRateLimiter({ maxRequests: 5, windowMs: 10 * 60_000 });
+const visionSearchLimiter = createRateLimiter({ maxRequests: 30, windowMs: 5 * 60_000 });
+const visionPhraseLimiter = createRateLimiter({ maxRequests: 6, windowMs: 10 * 60_000 });
+
 // Send immediate Web Push test notification
 app.post('/api/push/test', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
+  const limit = pushTestLimiter.check(`push-test:${userId}`);
+  if (!limit.allowed) {
+    res.status(429).json({ error: 'Aguarde alguns minutos antes de testar o Push novamente.' });
+    return;
+  }
   const subs = getUserPushSubscriptions(userId);
   if (subs.length === 0) {
     res.json({
@@ -3247,6 +3426,195 @@ app.post('/api/care/alarm-complete', requireAuth, (req: AuthedRequest, res) => {
     xpGain,
     user: mapUserRow(userRow),
   });
+});
+
+// ============================================================================
+// VISION BOARD — BIBLIOTECA PESQUISÁVEL (Curada + Wikimedia Commons) & FRASE DIÁRIA IA
+// ============================================================================
+const visionSearchCache = new Map<string, { at: number; items: VisionLibraryImage[] }>();
+
+async function fetchWikimediaVisionImages(query: string): Promise<VisionLibraryImage[]> {
+  const clean = query.trim();
+  if (clean.length < 2) return [];
+  const englishQuery = translateVisionQueryToEnglish(clean) || clean;
+  const searchTerm = `${englishQuery} filetype:bitmap`;
+  const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=24&gsrsearch=${encodeURIComponent(
+    searchTerm
+  )}&prop=imageinfo&iiprop=url|mime|dimensions&iiurlwidth=800&format=json&origin=*`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(endpoint, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'RupturaApp/1.0 (https://ruptura.app; vision-board-search)',
+      },
+    });
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            pageid?: number;
+            title?: string;
+            imageinfo?: Array<{
+              url?: string;
+              thumburl?: string;
+              mime?: string;
+              width?: number;
+              height?: number;
+            }>;
+          }
+        >;
+      };
+    };
+    const pages = Object.values(json.query?.pages || {});
+    const results: VisionLibraryImage[] = [];
+    for (const p of pages) {
+      const info = p.imageinfo?.[0];
+      if (!info?.url || !info.mime) continue;
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(info.mime.toLowerCase())) continue;
+      const w = Number(info.width ?? 0);
+      const h = Number(info.height ?? 0);
+      if (w < 320 || h < 220) continue;
+      const aspect = w / Math.max(1, h);
+      if (aspect < 0.45 || aspect > 2.8) continue;
+
+      const rawTitle = String(p.title || '')
+        .replace(/^File:/i, '')
+        .replace(/\.[a-z0-9]+$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .slice(0, 72);
+
+      const finalUrl = info.thumburl || info.url;
+      try {
+        const parsedUrl = new URL(finalUrl);
+        if (parsedUrl.protocol !== 'https:' || !parsedUrl.hostname.endsWith('.wikimedia.org')) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      results.push({
+        id: `wiki-${p.pageid || Math.random().toString(36).slice(2, 9)}`,
+        title: rawTitle || clean,
+        category: 'all',
+        url: finalUrl,
+        thumbUrl: finalUrl,
+        tags: [clean.toLowerCase()],
+        source: 'wikimedia',
+      });
+      if (results.length >= 18) break;
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+app.get('/api/vision-board/search', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const searchLimit = visionSearchLimiter.check(`vision-search:${userId}`);
+  if (!searchLimit.allowed) {
+    res.status(429).json({ error: 'Muitas buscas em sequência. Aguarde um instante.' });
+    return;
+  }
+  const q = String(req.query.q || '').trim().slice(0, 80);
+  const category = (String(req.query.category || 'all').trim() as VisionCategoryId) || 'all';
+  const curated = searchCuratedVisionImages(q, category);
+
+  if (q.length < 2) {
+    res.json({ items: curated, total: curated.length });
+    return;
+  }
+
+  const cacheKey = `${category}:${q.toLowerCase()}`;
+  const cached = visionSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 15 * 60_000) {
+    res.json({ items: cached.items, total: cached.items.length });
+    return;
+  }
+
+  const remote = await fetchWikimediaVisionImages(q);
+  const seenUrls = new Set(curated.map((c) => c.url));
+  const merged = [...curated, ...remote.filter((r) => !seenUrls.has(r.url))].slice(0, 48);
+
+  if (visionSearchCache.size > 150) {
+    const firstKey = visionSearchCache.keys().next().value;
+    if (firstKey) visionSearchCache.delete(firstKey);
+  }
+  visionSearchCache.set(cacheKey, { at: Date.now(), items: merged });
+
+  res.json({ items: merged, total: merged.length });
+});
+
+const FALLBACK_VISION_PHRASES = [
+  'Cada passo silencioso de hoje aproxima você da vida que desenhou neste quadro.',
+  'O que você visualiza com clareza todas as manhãs começa a ganhar forma nas suas escolhas de hoje.',
+  'Seus sonhos não pedem perfeição — pedem constância. Faça hoje valer a pena!',
+  'Olhe para onde você está indo: disciplina hoje é liberdade amanhã.',
+  'Quem você está se tornando vale cada minuto de foco que você investe nesta manhã.',
+  'Grandes conquistas nascem de manhãs comuns executadas com intenção extraordinária.',
+  'Seu futuro já está esperando por você — dê hoje mais um passo firme na direção dele.',
+];
+
+app.get('/api/vision-board/daily-phrase', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const requestedIso = sanitizeIsoDate(typeof req.query.date === 'string' ? req.query.date : undefined);
+  // Restringe a janela de data a ±1 dia do UTC atual (cobre todos os fusos e impede abuso de cota Gemini)
+  const nowUtcMs = Date.now();
+  const reqMs = Date.parse(`${requestedIso}T12:00:00Z`);
+  const todayIso =
+    Number.isFinite(reqMs) && Math.abs(reqMs - nowUtcMs) <= 36 * 60 * 60_000
+      ? requestedIso
+      : new Date(nowUtcMs).toISOString().slice(0, 10);
+
+  const cacheKey = `pregen:vision_phrase:${userId}:${todayIso}`;
+  const cached = getPregeneratedAiMessage(cacheKey);
+  if (cached) {
+    res.json({ phrase: cached.body, source: cached.source, date: todayIso });
+    return;
+  }
+
+  const phraseLimit = visionPhraseLimiter.check(`vision-phrase:${userId}`);
+  if (!phraseLimit.allowed) {
+    res.status(429).json({ error: 'Limite de geração de frase diária atingido. Tente novamente em instantes.' });
+    return;
+  }
+
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+  const user = row ? mapUserRow(row) : null;
+  const firstName = (user?.preferences.careProfile?.userNickname || user?.fullName || 'Praticante').trim().split(/\s+/)[0] || 'Praticante';
+  const vb = normalizeVisionBoard(user?.preferences.visionBoard);
+  const dreamTitles = vb.items
+    .map((it) => it.caption || it.title)
+    .filter(Boolean)
+    .slice(0, 5);
+
+  const generated = await generateDailyVisionPhrase({
+    firstName,
+    streak: user?.streak ?? 0,
+    boardTitle: vb.title,
+    dreamTitles,
+  });
+
+  if (generated.source === 'gemini') {
+    savePregeneratedAndSync({
+      cacheKey,
+      userId,
+      triggerType: 'vision_daily_phrase',
+      title: 'Frase do Dia · Quadro dos Sonhos',
+      body: generated.phrase,
+      source: generated.source,
+    });
+  }
+
+  res.json({ phrase: generated.phrase, source: generated.source, date: todayIso });
 });
 
 // LGPD: Export complete personal data archive (JSON)
@@ -3666,11 +4034,11 @@ app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
     validatedBy: adminTokenPayload?.email || 'admin@ruptura.app',
   });
 
-  void deactivateOtherReleasesInSupabase(release.versionTag).then(() =>
-    syncRecordToSupabase(
+  void deactivateOtherReleasesInSupabase(release.versionTag).then((deactivated) => {
+    if (!deactivated) return;
+    return syncRecordToSupabase(
       'app_releases',
       {
-        id: release.id,
         version_tag: release.versionTag,
         notes: release.notes,
         validated_by: release.validatedBy,
@@ -3678,8 +4046,8 @@ app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
         validated_at: release.validatedAt,
       },
       'version_tag'
-    )
-  );
+    );
+  });
 
   logSystemEvent({
     level: 'DEPLOY',
@@ -3763,7 +4131,7 @@ function startPushReminderScheduler(): void {
     // Fallback instantâneo sem gerar pico no minuto do disparo
     const generated = await generateAiCareNotification(ctx, trigger);
     if (generated.source === 'gemini') {
-      savePregeneratedAiMessage({
+      savePregeneratedAndSync({
         cacheKey,
         userId: ctx.userId,
         triggerType: trigger,
@@ -3819,7 +4187,7 @@ function startPushReminderScheduler(): void {
             if (ctx) {
               const msg = await generateAiCareNotification(ctx, 'scheduled_reminder');
               if (msg.source === 'gemini') {
-                savePregeneratedAiMessage({
+                savePregeneratedAndSync({
                   cacheKey: dailyKey,
                   userId: u.userId,
                   triggerType: 'scheduled_reminder',
@@ -3844,7 +4212,7 @@ function startPushReminderScheduler(): void {
             if (ctx) {
               const msg = await generateAiCareNotification(ctx, 'alarm');
               if (msg.source === 'gemini') {
-                savePregeneratedAiMessage({
+                savePregeneratedAndSync({
                   cacheKey: alarmCacheKey,
                   userId: u.userId,
                   triggerType: 'alarm',
@@ -3869,7 +4237,7 @@ function startPushReminderScheduler(): void {
           if (!getPregeneratedAiMessage(specialKey)) {
             const msg = await generateAiCareNotification(ctx, 'birthday_or_seasonal');
             if (msg.source === 'gemini') {
-              savePregeneratedAiMessage({
+              savePregeneratedAndSync({
                 cacheKey: specialKey,
                 userId: u.userId,
                 triggerType: 'birthday_or_seasonal',
@@ -3902,7 +4270,7 @@ function startPushReminderScheduler(): void {
         if (!getPregeneratedAiMessage(slotKey)) {
           const msg = await generateAiCareNotification(ctx, trigger);
           if (msg.source === 'gemini') {
-            savePregeneratedAiMessage({
+            savePregeneratedAndSync({
               cacheKey: slotKey,
               userId: u.userId,
               triggerType: trigger,
@@ -4291,6 +4659,19 @@ async function startServer(): Promise<void> {
       'affirmations',
     ]);
 
+    let pendingRealtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleDebouncedCommunitySync = (): Promise<void> =>
+      new Promise((resolve) => {
+        if (pendingRealtimeSyncTimer) {
+          clearTimeout(pendingRealtimeSyncTimer);
+        }
+        pendingRealtimeSyncTimer = setTimeout(() => {
+          pendingRealtimeSyncTimer = null;
+          void syncCommunityFromSupabase(false).finally(resolve);
+        }, 1200);
+        pendingRealtimeSyncTimer.unref?.();
+      });
+
     subscribeToSupabaseCommunityRealtime((change) => {
       void (async () => {
         if (privateTables.has(change.table)) {
@@ -4309,7 +4690,7 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        await syncCommunityFromSupabase(true);
+        await scheduleDebouncedCommunitySync();
 
         if (change.table === 'community_posts') {
           if (change.eventType === 'INSERT' && change.newRow?.id) {

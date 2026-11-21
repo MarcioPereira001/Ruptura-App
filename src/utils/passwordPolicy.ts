@@ -78,8 +78,12 @@ export function evaluatePasswordPolicy(
   const hasUppercase = /\p{Lu}/u.test(value);
   const hasLowercase = /\p{Ll}/u.test(value);
   const hasNumber = /\d/.test(value);
-  const hasSpecial = /[^A-Za-z0-9\p{L}\s]/u.test(value);
-  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value);
+  const hasSpecial = /[^\p{L}\p{N}\p{Z}\p{C}]/u.test(value);
+  const ctxEmail = _context?.email?.trim().toLowerCase();
+  const ctxUser = _context?.username?.trim().toLowerCase();
+  const valLower = value.trim().toLowerCase();
+  const equalsIdentity = Boolean((ctxEmail && valLower === ctxEmail) || (ctxUser && valLower === ctxUser));
+  const notCommonWeak = value.length > 0 && !isCommonOrWeakPassword(value) && !equalsIdentity;
 
   const checks = [minLength, hasUppercase, hasLowercase, hasNumber, hasSpecial];
   const score = checks.filter(Boolean).length;

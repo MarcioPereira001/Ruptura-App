@@ -36,9 +36,10 @@ export function getAvatarCollarRatio(avatarScale?: number): { xRatio: number; yR
 interface Avatar2D3DProps {
   config: AvatarConfig;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'tile';
-  pose?: 'idle' | 'victory' | 'hanging';
+  pose?: 'idle' | 'victory' | 'hanging' | 'flex';
   motionMode?: AvatarMotionMode;
-  moodOverride?: 'angry';
+  moodOverride?: 'angry' | 'sad';
+  divineGlow?: boolean;
   lowerBodySwingDeg?: number;
   focusPart?: AvatarFocusPart;
   className?: string;
@@ -129,6 +130,7 @@ const Avatar2D3DInner = ({
   pose = 'idle',
   motionMode = 'auto',
   moodOverride,
+  divineGlow = false,
   lowerBodySwingDeg = 0,
   focusPart = 'full',
   className = '',
@@ -140,7 +142,9 @@ const Avatar2D3DInner = ({
   const isFemale = config.gender === 'female';
   const isHanging = pose === 'hanging' && !isTile;
   const isVictory = pose === 'victory' && !isTile;
+  const isFlex = pose === 'flex' && !isTile;
   const isAngry = moodOverride === 'angry' && !isTile;
+  const isSad = moodOverride === 'sad' && !isTile;
 
   const resolvedMotion =
     isTile || motionMode === 'none'
@@ -261,11 +265,20 @@ const Avatar2D3DInner = ({
         return { primary: '#ec4899', secondary: '#38bdf8' };
       case 'angel':
         return { primary: '#fbbf24', secondary: '#ffffff' };
+      case 'galaxy':
+        return { primary: '#6366f1', secondary: '#e879f9' };
+      case 'emerald_mist':
+        return { primary: '#059669', secondary: '#6ee7b7' };
+      case 'blood_moon':
+        return { primary: '#dc2626', secondary: '#fca5a5' };
+      case 'gold_sparks':
+        return { primary: '#d97706', secondary: '#fef08a' };
+      case 'neon_cyber':
+        return { primary: '#06b6d4', secondary: '#f43f5e' };
       default:
         return null;
     }
   })();
-  const auraPalette = auraMeta?.primary ?? null;
 
   const facePath = (() => {
     switch (config.faceShape) {
@@ -279,6 +292,16 @@ const Avatar2D3DInner = ({
         return 'M 74 73 C 74 42, 146 42, 146 73 L 144 98 C 143 110, 128 115, 110 115 C 92 115, 77 110, 76 98 Z';
       case 'diamond':
         return 'M 76 74 C 75 42, 145 42, 144 74 C 148 86, 129 112, 110 117 C 91 112, 72 86, 76 74 Z';
+      case 'long':
+        return 'M 78 72 C 78 39, 142 39, 142 72 C 142 103, 128 119, 110 120 C 92 119, 78 103, 78 72 Z';
+      case 'soft_square':
+        return 'M 73 73 C 73 42, 147 42, 147 73 C 147 100, 138 114, 110 115 C 82 114, 73 100, 73 73 Z';
+      case 'sculpted':
+        return 'M 75 73 C 75 42, 145 42, 145 73 L 142 93 C 138 106, 124 115, 110 117 C 96 115, 82 106, 78 93 Z';
+      case 'pear':
+        return 'M 77 72 C 77 43, 143 43, 143 72 C 150 96, 137 116, 110 116 C 83 116, 70 96, 77 72 Z';
+      case 'triangle':
+        return 'M 72 68 C 72 41, 148 41, 148 68 C 144 92, 126 113, 110 117 C 94 113, 76 92, 72 68 Z';
       case 'round':
       default:
         return 'M 73 75 C 73 42, 147 42, 147 75 C 147 101, 132 115, 110 116 C 88 115, 73 101, 73 75 Z';
@@ -434,6 +457,18 @@ const Avatar2D3DInner = ({
             strokeWidth="1"
             transform={`rotate(12 ${shoulderL - 10} 189)`}
           />
+        ) : isFlex ? (
+          <rect
+            x={shoulderL - 27}
+            y="102"
+            width="12"
+            height="5.8"
+            rx="2.4"
+            fill={color}
+            stroke="#0f172a"
+            strokeWidth="1"
+            transform={`rotate(-18 ${shoulderL - 21} 105)`}
+          />
         ) : isVictory ? (
           <rect
             x={shoulderL - 15}
@@ -456,6 +491,50 @@ const Avatar2D3DInner = ({
             stroke="#0f172a"
             strokeWidth="1"
           />
+        );
+      case 'monocle':
+        return (
+          <g>
+            <circle cx="124" cy="76" r="10" fill="rgba(255,255,255,0.18)" stroke={color} strokeWidth="2.2" />
+            <path d="M 134 78 Q 138 98 130 116" fill="none" stroke={color} strokeWidth="1.2" strokeDasharray="2 2" />
+          </g>
+        );
+      case 'visor':
+        return (
+          <g>
+            <path d="M 79 68 Q 110 64 141 68 L 138 83 Q 110 86 82 83 Z" fill={color} fillOpacity="0.65" stroke={dark} strokeWidth="1.6" />
+            <path d="M 86 72 L 134 72" stroke="#ffffff" strokeWidth="1.6" opacity="0.6" strokeLinecap="round" />
+          </g>
+        );
+      case 'flower_crown':
+        return (
+          <g>
+            <path d="M 76 47 Q 110 38 144 47" fill="none" stroke="#15803d" strokeWidth="3.5" strokeLinecap="round" />
+            {[84, 97, 110, 123, 136].map((fx, i) => (
+              <g key={fx} transform={`translate(${fx}, ${i === 2 ? 41 : i === 1 || i === 3 ? 43 : 46})`}>
+                <circle cx="0" cy="-3" r="3" fill={i % 2 === 0 ? color : '#f472b6'} />
+                <circle cx="3" cy="1" r="3" fill={i % 2 === 0 ? color : '#f472b6'} />
+                <circle cx="-3" cy="1" r="3" fill={i % 2 === 0 ? color : '#f472b6'} />
+                <circle cx="0" cy="0" r="2.2" fill="#fde047" />
+              </g>
+            ))}
+          </g>
+        );
+      case 'halo_ring':
+        return (
+          <g>
+            <ellipse cx="110" cy="21" rx="22" ry="5" fill="none" stroke={color} strokeWidth="3.2" />
+            <ellipse cx="110" cy="21" rx="22" ry="5" fill="none" stroke="#ffffff" strokeWidth="1" opacity="0.85" />
+          </g>
+        );
+      case 'tiara':
+        return (
+          <g>
+            <path d="M 86 46 Q 110 34 134 46 L 128 36 L 118 42 L 110 29 L 102 42 L 92 36 Z" fill={color} stroke={dark} strokeWidth="1" />
+            <circle cx="110" cy="36" r="2.6" fill="#e0f2fe" />
+            <circle cx="98" cy="41" r="1.8" fill="#ffffff" />
+            <circle cx="122" cy="41" r="1.8" fill="#ffffff" />
+          </g>
         );
       default:
         return null;
@@ -563,6 +642,31 @@ const Avatar2D3DInner = ({
         )}
       </defs>
 
+      {/* Divine Super Glow Overlay (Daily Streak Power Animation) */}
+      {divineGlow && !isTile && (
+        <g className="avatar-aura-pulse">
+          <ellipse cx={cx} cy="138" rx="105" ry="132" fill="#fbbf24" opacity="0.26" />
+          <ellipse cx={cx} cy="138" rx="84" ry="110" fill="#fef08a" opacity="0.22" />
+          <ellipse
+            cx={cx}
+            cy="138"
+            rx="92"
+            ry="118"
+            fill="none"
+            stroke="#fde047"
+            strokeWidth="2.4"
+            strokeDasharray="10 8"
+            opacity="0.72"
+          />
+          <g fill="#fef08a" opacity="0.92">
+            <path d="M 32 68 L 35 76 L 43 79 L 35 82 L 32 90 L 29 82 L 21 79 L 29 76 Z" />
+            <path d="M 188 74 L 190.5 80 L 197 82.5 L 190.5 85 L 188 91 L 185.5 85 L 179 82.5 L 185.5 80 Z" />
+            <path d="M 38 192 L 40 197 L 45 199 L 40 201 L 38 206 L 36 201 L 31 199 L 36 197 Z" />
+            <path d="M 182 186 L 184 191 L 189 193 L 184 195 L 182 200 L 180 195 L 175 193 L 180 191 Z" />
+          </g>
+        </g>
+      )}
+
       {/* Level Aura Glow + Game-Grade FX */}
       {auraMeta && (
         <g className={resolvedMotion !== 'none' ? 'avatar-aura-pulse' : undefined}>
@@ -663,7 +767,12 @@ const Avatar2D3DInner = ({
             config.aura === 'master' ||
             config.aura === 'rainbow' ||
             config.aura === 'dawn' ||
-            config.aura === 'vital') && (
+            config.aura === 'vital' ||
+            config.aura === 'galaxy' ||
+            config.aura === 'emerald_mist' ||
+            config.aura === 'blood_moon' ||
+            config.aura === 'gold_sparks' ||
+            config.aura === 'neon_cyber') && (
             <g fill={auraMeta.secondary} opacity="0.85">
               <path d="M 42 78 L 44 83 L 49 85 L 44 87 L 42 92 L 40 87 L 35 85 L 40 83 Z" />
               <path d="M 176 92 L 177.8 96 L 182 97.5 L 177.8 99 L 176 103 L 174.2 99 L 170 97.5 L 174.2 96 Z" />
@@ -688,7 +797,7 @@ const Avatar2D3DInner = ({
 
       <g
         transform={`translate(${cx}, 263) scale(${svgScale}) translate(${-cx}, -263)`}
-        filter={!isTile && size !== 'xs' && size !== 'sm' ? `url(#drop3d-${uid})` : undefined}
+        filter={!isTile && resolvedMotion === 'none' && size !== 'xs' && size !== 'sm' ? `url(#drop3d-${uid})` : undefined}
       >
         <g className={bodyMotionClass}>
         {/* BACK HAIR VOLUMES (with deeper 3D shading + new styles) */}
@@ -700,6 +809,13 @@ const Avatar2D3DInner = ({
             />
             <path d="M 76 112 C 74 130, 76 144, 80 152" fill="none" stroke={hairDeep} strokeWidth="1.6" opacity="0.55" />
             <path d="M 144 112 C 146 130, 144 144, 140 152" fill="none" stroke={hairDeep} strokeWidth="1.6" opacity="0.55" />
+          </g>
+        )}
+        {config.hairStyle === 'dreads' && (
+          <g fill={`url(#hairBack-${uid})`} stroke={hairDeep} strokeWidth="0.8">
+            {[62, 72, 84, 96, 108, 120, 132, 144, 152].map((dx) => (
+              <rect key={dx} x={dx} y="54" width="8" height="86" rx="4" />
+            ))}
           </g>
         )}
         {config.hairStyle === 'wolf_cut' && (
@@ -907,9 +1023,66 @@ const Avatar2D3DInner = ({
             <path d="M 119 251 L 135 248" stroke={shoeBase} strokeWidth="3.2" strokeLinecap="round" />
           </g>
         )}
+        {config.shoeStyle === 'combat_boots' && (
+          <g>
+            <rect x="81" y="232" width="25" height="23" rx="6" fill={shoeBase} stroke={shoeDark} strokeWidth="1.2" />
+            <rect x="78" y="252" width="30" height="6.5" rx="2.5" fill="#0f172a" />
+            <line x1="87" y1="238" x2="99" y2="238" stroke="#e2e8f0" strokeWidth="1.4" />
+            <line x1="87" y1="244" x2="99" y2="244" stroke="#e2e8f0" strokeWidth="1.4" />
+            <rect x="114" y="232" width="25" height="23" rx="6" fill={shoeBase} stroke={shoeDark} strokeWidth="1.2" />
+            <rect x="112" y="252" width="30" height="6.5" rx="2.5" fill="#0f172a" />
+            <line x1="121" y1="238" x2="133" y2="238" stroke="#e2e8f0" strokeWidth="1.4" />
+            <line x1="121" y1="244" x2="133" y2="244" stroke="#e2e8f0" strokeWidth="1.4" />
+          </g>
+        )}
+        {config.shoeStyle === 'heels' && (
+          <g>
+            <path d="M 81 247 Q 92 252 106 249 L 106 257 L 99 257 L 97 253 L 84 257 L 80 257 Z" fill={shoeBase} stroke={shoeDark} strokeWidth="1" />
+            <path d="M 114 249 Q 128 252 139 247 L 140 257 L 136 257 L 123 253 L 121 257 L 114 257 Z" fill={shoeBase} stroke={shoeDark} strokeWidth="1" />
+          </g>
+        )}
+        {(config.shoeStyle === 'slip_ons' || config.shoeStyle === 'running_pro' || config.shoeStyle === 'oxfords') && (
+          <g>
+            <rect x="78" y="245" width="30" height="11" rx="5.5" fill={shoeBase} stroke={shoeDark} strokeWidth="1" />
+            <rect x="78" y="253" width="30" height="4.5" rx="2" fill={config.shoeStyle === 'oxfords' ? '#1e293b' : '#f8fafc'} />
+            {config.shoeStyle === 'running_pro' && <path d="M 84 250 L 98 248" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" />}
+            {config.shoeStyle === 'oxfords' && <path d="M 86 247 L 98 247" stroke={shoeLight} strokeWidth="1.6" strokeLinecap="round" />}
+            <rect x="112" y="245" width="30" height="11" rx="5.5" fill={shoeBase} stroke={shoeDark} strokeWidth="1" />
+            <rect x="112" y="253" width="30" height="4.5" rx="2" fill={config.shoeStyle === 'oxfords' ? '#1e293b' : '#f8fafc'} />
+            {config.shoeStyle === 'running_pro' && <path d="M 122 248 L 136 250" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" />}
+            {config.shoeStyle === 'oxfords' && <path d="M 122 247 L 134 247" stroke={shoeLight} strokeWidth="1.6" strokeLinecap="round" />}
+          </g>
+        )}
 
         {/* LEFT ARM */}
-        {isHanging ? (
+        {isFlex ? (
+          <g>
+            {/* Upper flexed bicep + forearm raised */}
+            <path
+              d={`M ${shoulderL + 2} 131 C ${shoulderL - 12} 126, ${shoulderL - 28} 124, ${shoulderL - 32} 138 C ${shoulderL - 36} 148, ${shoulderL - 26} 152, ${shoulderL - 18} 145 C ${shoulderL - 10} 144, ${shoulderL - 2} 145, ${shoulderL + 6} 142 Z`}
+              fill={`url(#skin-${uid})`}
+              stroke={skinDark}
+              strokeWidth="0.6"
+            />
+            {/* Raised forearm + fist */}
+            <path
+              d={`M ${shoulderL - 32} 140 C ${shoulderL - 38} 122, ${shoulderL - 34} 102, ${shoulderL - 24} 96 L ${shoulderL - 14} 102 C ${shoulderL - 20} 112, ${shoulderL - 22} 126, ${shoulderL - 18} 140 Z`}
+              fill={`url(#skin-${uid})`}
+              stroke={skinDark}
+              strokeWidth="0.6"
+            />
+            {/* Bicep peak highlight */}
+            <ellipse cx={shoulderL - 16} cy="133" rx="6.5" ry="4.8" fill={`url(#skin-${uid})`} />
+            <path d={`M ${shoulderL - 20} 131 Q ${shoulderL - 16} 128 ${shoulderL - 12} 131`} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1.4" strokeLinecap="round" />
+            {/* Short sleeve */}
+            <path
+              d={`M ${shoulderL + 3} 126 C ${shoulderL - 8} 124, ${shoulderL - 16} 129, ${shoulderL - 14} 141 L ${shoulderL + 6} 141 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            {/* Clenched fist */}
+            <circle cx={shoulderL - 20} cy="96" r="8.2" fill={`url(#skin-${uid})`} stroke={skinDark} strokeWidth="0.7" />
+          </g>
+        ) : isHanging ? (
           <g>
             <path
               d={`M ${shoulderL + 2} 131 C ${shoulderL - 18} 152, ${shoulderL - 20} 178, ${shoulderL - 12} 197 L ${shoulderL - 1} 194 C ${shoulderL - 7} 176, ${shoulderL - 5} 156, ${shoulderL + 9} 141 Z`}
@@ -948,7 +1121,34 @@ const Avatar2D3DInner = ({
         )}
 
         {/* RIGHT ARM */}
-        {isHanging ? (
+        {isFlex ? (
+          <g>
+            {/* Upper flexed bicep + forearm raised */}
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 12} 126, ${shoulderR + 28} 124, ${shoulderR + 32} 138 C ${shoulderR + 36} 148, ${shoulderR + 26} 152, ${shoulderR + 18} 145 C ${shoulderR + 10} 144, ${shoulderR + 2} 145, ${shoulderR - 6} 142 Z`}
+              fill={`url(#skin-${uid})`}
+              stroke={skinDark}
+              strokeWidth="0.6"
+            />
+            {/* Raised forearm + fist */}
+            <path
+              d={`M ${shoulderR + 32} 140 C ${shoulderR + 38} 122, ${shoulderR + 34} 102, ${shoulderR + 24} 96 L ${shoulderR + 14} 102 C ${shoulderR + 20} 112, ${shoulderR + 22} 126, ${shoulderR + 18} 140 Z`}
+              fill={`url(#skin-${uid})`}
+              stroke={skinDark}
+              strokeWidth="0.6"
+            />
+            {/* Bicep peak highlight */}
+            <ellipse cx={shoulderR + 16} cy="133" rx="6.5" ry="4.8" fill={`url(#skin-${uid})`} />
+            <path d={`M ${shoulderR + 12} 131 Q ${shoulderR + 16} 128 ${shoulderR + 20} 131`} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1.4" strokeLinecap="round" />
+            {/* Short sleeve */}
+            <path
+              d={`M ${shoulderR - 3} 126 C ${shoulderR + 8} 124, ${shoulderR + 16} 129, ${shoulderR + 14} 141 L ${shoulderR - 6} 141 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            {/* Clenched fist */}
+            <circle cx={shoulderR + 20} cy="96" r="8.2" fill={`url(#skin-${uid})`} stroke={skinDark} strokeWidth="0.7" />
+          </g>
+        ) : isHanging ? (
           <g>
             <path
               d={`M ${shoulderR - 2} 131 C ${shoulderR + 18} 152, ${shoulderR + 20} 178, ${shoulderR + 12} 197 L ${shoulderR + 1} 194 C ${shoulderR + 7} 176, ${shoulderR + 5} 156, ${shoulderR - 9} 141 Z`}
@@ -1177,6 +1377,48 @@ const Avatar2D3DInner = ({
             <rect x={hipL + 1} y="182" width={hipWidth - 2} height="6" rx="3" fill={outfitDark} opacity="0.55" />
           </g>
         )}
+        {config.outfit === 'trench_coat' && (
+          <g>
+            <path d="M 94 122 L 106 146 L 96 150 Z" fill={outfitDark} />
+            <path d="M 126 122 L 114 146 L 124 150 Z" fill={outfitDark} />
+            <rect x={waistL} y="164" width={waistWidth} height="6" rx="2" fill={outfitDark} />
+            <rect x="106" y="163" width="8" height="8" rx="1.5" fill="#fbbf24" />
+            <circle cx="101" cy="148" r="1.8" fill={outfitDark} />
+            <circle cx="119" cy="148" r="1.8" fill={outfitDark} />
+          </g>
+        )}
+        {config.outfit === 'astronaut' && (
+          <g>
+            <rect x="96" y="138" width="28" height="18" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.4" />
+            <circle cx="103" cy="147" r="2.6" fill="#38bdf8" />
+            <circle cx="111" cy="147" r="2.6" fill="#ef4444" />
+            <rect x="116" y="144" width="5" height="6" rx="1" fill="#22c55e" />
+            <rect x={waistL} y="166" width={waistWidth} height="6" rx="2.5" fill="#cbd5e1" />
+          </g>
+        )}
+        {config.outfit === 'streetwear' && (
+          <g>
+            <path d="M 97 121 Q 110 130 123 121" fill="none" stroke="#ffffff" strokeWidth="2.6" />
+            <rect x="92" y="140" width="36" height="14" rx="4" fill="#0f172a" opacity="0.6" />
+            <path d="M 98 147 L 122 147" stroke="#fbbf24" strokeWidth="2.4" strokeLinecap="round" />
+          </g>
+        )}
+        {config.outfit === 'polo' && (
+          <g>
+            <path d="M 97 120 L 106 132 L 110 126 L 114 132 L 123 120" fill={outfitLight} stroke={outfitDark} strokeWidth="0.9" />
+            <line x1="110" y1="126" x2="110" y2="146" stroke={outfitDark} strokeWidth="1.6" />
+            <circle cx="110" cy="133" r="1.4" fill="#ffffff" />
+            <circle cx="110" cy="140" r="1.4" fill="#ffffff" />
+          </g>
+        )}
+        {config.outfit === 'samurai' && (
+          <g>
+            <path d={`M ${shoulderL} 126 L ${shoulderR} 126 L ${waistR} 150 L ${waistL} 150 Z`} fill={outfitDark} stroke="#fbbf24" strokeWidth="1.2" />
+            <line x1={waistL + 2} y1="158" x2={waistR - 2} y2="158" stroke="#fbbf24" strokeWidth="2" />
+            <line x1={waistL + 2} y1="166" x2={waistR - 2} y2="166" stroke="#fbbf24" strokeWidth="2" />
+            <circle cx="110" cy="138" r="5" fill="#fbbf24" stroke="#78350f" strokeWidth="1" />
+          </g>
+        )}
         {config.outfit === 'sport_jersey' && (
           <g>
             {/* V-neck athletic trim */}
@@ -1253,17 +1495,51 @@ const Avatar2D3DInner = ({
             <path d="M 144 72 L 164 64 L 152 85 Q 147 88 144 85 Z" fill={`url(#skin-${uid})`} />
           </g>
         )}
-        {(config.earStyle === 'round' || config.earStyle === 'pierced') && (
+        {(config.earStyle === 'round' ||
+          config.earStyle === 'pierced' ||
+          config.earStyle === 'double_pierced' ||
+          config.earStyle === 'gauged' ||
+          config.earStyle === 'rounded_big' ||
+          config.earStyle === 'pointed_long' ||
+          config.earStyle === 'ear_cuff') && (
           <g>
-            <ellipse cx="72.5" cy="80" rx="6.2" ry="8.8" fill={`url(#skin-${uid})`} />
-            <ellipse cx="73.5" cy="80" rx="2.5" ry="4.2" fill={skinDark} opacity="0.3" />
-            <ellipse cx="147.5" cy="80" rx="6.2" ry="8.8" fill={`url(#skin-${uid})`} />
-            <ellipse cx="146.5" cy="80" rx="2.5" ry="4.2" fill={skinDark} opacity="0.3" />
-            {config.earStyle === 'pierced' && (
+            {config.earStyle === 'pointed_long' ? (
+              <>
+                <path d="M 76 72 L 50 58 L 66 86 Q 73 89 76 85 Z" fill={`url(#skin-${uid})`} />
+                <path d="M 144 72 L 170 58 L 154 86 Q 147 89 144 85 Z" fill={`url(#skin-${uid})`} />
+              </>
+            ) : (
+              <>
+                <ellipse cx="72.5" cy="80" rx={config.earStyle === 'rounded_big' ? 8 : 6.2} ry={config.earStyle === 'rounded_big' ? 10.5 : 8.8} fill={`url(#skin-${uid})`} />
+                <ellipse cx="73.5" cy="80" rx="2.5" ry="4.2" fill={skinDark} opacity="0.3" />
+                <ellipse cx="147.5" cy="80" rx={config.earStyle === 'rounded_big' ? 8 : 6.2} ry={config.earStyle === 'rounded_big' ? 10.5 : 8.8} fill={`url(#skin-${uid})`} />
+                <ellipse cx="146.5" cy="80" rx="2.5" ry="4.2" fill={skinDark} opacity="0.3" />
+              </>
+            )}
+            {(config.earStyle === 'pierced' || config.earStyle === 'double_pierced') && (
               <g>
                 <circle cx="71" cy="87" r="2.3" fill="#fbbf24" stroke="#0f172a" strokeWidth="0.7" />
                 <circle cx="149" cy="87" r="2.3" fill="#fbbf24" stroke="#0f172a" strokeWidth="0.7" />
                 <circle cx="70" cy="75" r="1.5" fill="#e2e8f0" />
+                {config.earStyle === 'double_pierced' && (
+                  <>
+                    <circle cx="150" cy="75" r="1.5" fill="#e2e8f0" />
+                    <circle cx="69" cy="82" r="1.5" fill="#fbbf24" />
+                    <circle cx="151" cy="82" r="1.5" fill="#fbbf24" />
+                  </>
+                )}
+              </g>
+            )}
+            {config.earStyle === 'gauged' && (
+              <g>
+                <circle cx="71.5" cy="86" r="3.4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.2" />
+                <circle cx="148.5" cy="86" r="3.4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.2" />
+              </g>
+            )}
+            {config.earStyle === 'ear_cuff' && (
+              <g stroke="#fbbf24" strokeWidth="2.2" fill="none" strokeLinecap="round">
+                <path d="M 67 78 Q 71 76 74 79" />
+                <path d="M 146 79 Q 149 76 153 78" />
               </g>
             )}
           </g>
@@ -1295,6 +1571,27 @@ const Avatar2D3DInner = ({
             <ellipse cx="85" cy="88" rx="9.5" ry="5.8" fill={`url(#blush-${uid})`} />
             <ellipse cx="135" cy="88" rx="9.5" ry="5.8" fill={`url(#blush-${uid})`} />
           </>
+        )}
+        {config.expressionLines === 'scar' && (
+          <path d="M 128 63 L 136 88" fill="none" stroke="#991b1b" strokeWidth="1.7" strokeLinecap="round" opacity="0.7" />
+        )}
+        {config.expressionLines === 'star_sticker' && (
+          <path d="M 134 83 L 135.5 86.2 L 139 86.7 L 136.5 89 L 137 92.4 L 134 90.8 L 131 92.4 L 131.5 89 L 129 86.7 L 132.5 86.2 Z" fill="#fde047" stroke="#f59e0b" strokeWidth="0.6" />
+        )}
+        {config.expressionLines === 'bandaid' && (
+          <g transform="rotate(-12 134 87)">
+            <rect x="125" y="83" width="17" height="7" rx="3" fill="#fcd34d" stroke="#d97706" strokeWidth="0.8" />
+            <rect x="131" y="84" width="5" height="5" rx="1" fill="#fef3c7" />
+          </g>
+        )}
+        {config.expressionLines === 'vitiligo' && (
+          <g fill={lightenHex(skinBase, 0.42)} opacity="0.65">
+            <ellipse cx="86" cy="88" rx="9" ry="6" />
+            <ellipse cx="132" cy="72" rx="7" ry="5" />
+          </g>
+        )}
+        {config.expressionLines === 'heart_stamp' && (
+          <path d="M 134 89 C 134 89, 129 85.5, 130.5 83.5 C 131.8 82, 134 83.8, 134 84.8 C 134 83.8, 136.2 82, 137.5 83.5 C 139 85.5, 134 89, 134 89 Z" fill="#f43f5e" />
         )}
         {(config.expressionLines === 'freckles' || config.expressionLines === 'rosy_freckles') && (
           <g fill={skinDark} opacity="0.65">
@@ -1435,6 +1732,24 @@ const Avatar2D3DInner = ({
             <rect x="105" y="131" width="10" height="4.5" rx="2" fill="#f59e0b" stroke="#92400e" strokeWidth="0.8" />
           </g>
         )}
+        {config.facialHair === 'imperial' && (
+          <path d="M 88 90 Q 98 84 110 90 Q 122 84 132 90 Q 134 95 125 94 Q 116 92 110 93 Q 104 92 95 94 Q 86 95 88 90 Z" fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.6" />
+        )}
+        {config.facialHair === 'soul_patch' && (
+          <path d="M 106 102 L 114 102 L 110 112 Z" fill={`url(#hair-${uid})`} />
+        )}
+        {config.facialHair === 'mutton_chops' && (
+          <g fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.6">
+            <path d="M 73 79 C 72 95, 79 108, 93 111 L 94 101 C 85 98, 80 91, 79 80 Z" />
+            <path d="M 147 79 C 148 95, 141 108, 127 111 L 126 101 C 135 98, 140 91, 141 80 Z" />
+          </g>
+        )}
+        {config.facialHair === 'handlebar' && (
+          <path d="M 85 88 C 82 95, 92 96, 110 92 C 128 96, 138 95, 135 88 C 132 92, 122 87, 110 90 C 98 87, 88 92, 85 88 Z" fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.6" />
+        )}
+        {config.facialHair === 'chin_curtain' && (
+          <path d="M 74 82 C 74 108, 90 118, 110 118 C 130 118, 146 108, 146 82 L 142 84 C 140 102, 127 110, 110 110 C 93 110, 80 102, 78 84 Z" fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.65" />
+        )}
 
         {/* EYES (8 cute styles) */}
         <g>
@@ -1485,6 +1800,50 @@ const Avatar2D3DInner = ({
               <ellipse cx="124" cy="77" rx="6.2" ry="7.2" fill={eyeIris} />
               <path d="M 124 72 L 125.3 75.5 L 129 76.5 L 125.3 77.5 L 124 81 L 122.7 77.5 L 119 76.5 L 122.7 75.5 Z" fill="#fef08a" />
               <circle cx="121.5" cy="73.5" r="1.5" fill="#ffffff" />
+            </g>
+          )}
+          {config.eyeStyle === 'wide' && (
+            <g>
+              <circle cx="96" cy="77" r="7.4" fill="#ffffff" stroke="#0f172a" strokeWidth="1" />
+              <circle cx="96" cy="77" r="5.2" fill={eyeIris} />
+              <circle cx="96" cy="77" r="2.6" fill="#0f172a" />
+              <circle cx="94" cy="74.5" r="2.1" fill="#ffffff" />
+              <circle cx="124" cy="77" r="7.4" fill="#ffffff" stroke="#0f172a" strokeWidth="1" />
+              <circle cx="124" cy="77" r="5.2" fill={eyeIris} />
+              <circle cx="124" cy="77" r="2.6" fill="#0f172a" />
+              <circle cx="122" cy="74.5" r="2.1" fill="#ffffff" />
+            </g>
+          )}
+          {config.eyeStyle === 'focused' && (
+            <g>
+              <path d="M 88 74 L 104 75.5 Q 103 82 96 82 Q 89 82 88 74 Z" fill={eyeIris} />
+              <circle cx="95" cy="77" r="2.2" fill="#0f172a" />
+              <circle cx="93.5" cy="75.5" r="1.4" fill="#ffffff" />
+              <path d="M 132 74 L 116 75.5 Q 117 82 124 82 Q 131 82 132 74 Z" fill={eyeIris} />
+              <circle cx="125" cy="77" r="2.2" fill="#0f172a" />
+              <circle cx="123.5" cy="75.5" r="1.4" fill="#ffffff" />
+            </g>
+          )}
+          {config.eyeStyle === 'fox' && (
+            <g>
+              <path d="M 87 74 Q 96 71 104 78 Q 96 82 87 74 Z" fill={eyeIris} />
+              <circle cx="96" cy="76.5" r="1.5" fill="#ffffff" />
+              <path d="M 133 74 Q 124 71 116 78 Q 124 82 133 74 Z" fill={eyeIris} />
+              <circle cx="124" cy="76.5" r="1.5" fill="#ffffff" />
+            </g>
+          )}
+          {config.eyeStyle === 'heart_eyes' && (
+            <g fill="#f43f5e">
+              <path d="M 96 83 C 96 83, 88 77.5, 90.5 73.5 C 92.2 71, 96 73.5, 96 75.2 C 96 73.5, 99.8 71, 101.5 73.5 C 104 77.5, 96 83, 96 83 Z" />
+              <path d="M 124 83 C 124 83, 116 77.5, 118.5 73.5 C 120.2 71, 124 73.5, 124 75.2 C 124 73.5, 127.8 71, 129.5 73.5 C 132 77.5, 124 83, 124 83 Z" />
+            </g>
+          )}
+          {config.eyeStyle === 'cyber' && (
+            <g>
+              <rect x="89" y="73" width="14" height="8" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.4" />
+              <line x1="92" y1="77" x2="100" y2="77" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" />
+              <rect x="117" y="73" width="14" height="8" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.4" />
+              <line x1="120" y1="77" x2="128" y2="77" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" />
             </g>
           )}
           {config.eyeStyle === 'calm' && (
@@ -1539,12 +1898,17 @@ const Avatar2D3DInner = ({
           )}
         </g>
 
-        {/* EYEBROWS (6 styles + angry override) */}
+        {/* EYEBROWS (6 styles + angry/sad override) */}
         <g fill="none" stroke={isAngry ? '#7f1d1d' : hairDark} strokeLinecap="round">
           {isAngry ? (
             <>
               <path d="M 85 61.5 L 103.5 70" strokeWidth="3.2" />
               <path d="M 135 61.5 L 116.5 70" strokeWidth="3.2" />
+            </>
+          ) : isSad ? (
+            <>
+              <path d="M 86 68 Q 95 65 103 62" strokeWidth="2.5" />
+              <path d="M 134 68 Q 125 65 117 62" strokeWidth="2.5" />
             </>
           ) : (
             <>
@@ -1578,6 +1942,36 @@ const Avatar2D3DInner = ({
               <path d="M 118 63.5 Q 125 60 132 64" strokeWidth="2.3" />
             </>
           )}
+          {config.eyebrowStyle === 'flat' && (
+            <>
+              <line x1="89" y1="66" x2="101" y2="66" strokeWidth="1.7" />
+              <line x1="119" y1="66" x2="131" y2="66" strokeWidth="1.7" />
+            </>
+          )}
+          {config.eyebrowStyle === 'high_arch' && (
+            <>
+              <path d="M 87 67 Q 95 57 103 65" strokeWidth="2.2" />
+              <path d="M 117 65 Q 125 57 133 67" strokeWidth="2.2" />
+            </>
+          )}
+          {config.eyebrowStyle === 'slit' && (
+            <>
+              <path d="M 87 65.5 Q 95 62.5 103 65.5" strokeWidth="3.2" />
+              <path d="M 117 65.5 L 125 63.8 M 128 64.5 L 133 65.8" strokeWidth="3.2" />
+            </>
+          )}
+          {config.eyebrowStyle === 'feathered' && (
+            <>
+              <path d="M 87 66 Q 95 62 103 65" strokeWidth="2.6" strokeDasharray="3 1" />
+              <path d="M 117 65 Q 125 62 133 66" strokeWidth="2.6" strokeDasharray="3 1" />
+            </>
+          )}
+          {config.eyebrowStyle === 'bushy' && (
+            <>
+              <path d="M 86 65.5 Q 95 62 104 65.5" strokeWidth="4.6" />
+              <path d="M 116 65.5 Q 125 62 134 65.5" strokeWidth="4.6" />
+            </>
+          )}
           {(!config.eyebrowStyle || config.eyebrowStyle === 'soft') && (
             <>
               <path d="M 88 66 Q 96 62 102 65.5" strokeWidth="2.3" />
@@ -1587,6 +1981,18 @@ const Avatar2D3DInner = ({
             </>
           )}
         </g>
+
+        {/* SAD TEARDROP CUE */}
+        {isSad && (
+          <g>
+            <path
+              d="M 134 83 C 134 83, 138 89, 134 92 C 130 89, 134 83, 134 83 Z"
+              fill="#38bdf8"
+              opacity="0.88"
+            />
+            <circle cx="133" cy="89" r="1" fill="#ffffff" opacity="0.85" />
+          </g>
+        )}
 
         {/* ANGRY CHEEK BLUSH & POP MARK */}
         {isAngry && (
@@ -1619,6 +2025,27 @@ const Avatar2D3DInner = ({
           {config.noseStyle === 'minimal' && (
             <circle cx="110" cy="83.5" r="1.4" fill={skinDark} opacity="0.7" />
           )}
+          {config.noseStyle === 'roman' && (
+            <path d="M 109 75 L 112 83 L 107.5 85.5" fill="none" stroke={skinDark} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          )}
+          {config.noseStyle === 'long' && (
+            <path d="M 110 74 L 110 85 Q 108 86.5 112 86" fill="none" stroke={skinDark} strokeWidth="1.7" strokeLinecap="round" />
+          )}
+          {config.noseStyle === 'cute_dot' && (
+            <g>
+              <circle cx="110" cy="83.5" r="2.2" fill={skinDark} opacity="0.35" />
+              <circle cx="109.2" cy="82.7" r="0.9" fill="#ffffff" opacity="0.8" />
+            </g>
+          )}
+          {config.noseStyle === 'curved' && (
+            <path d="M 108 79 C 113 81, 113 85, 108 86" fill="none" stroke={skinDark} strokeWidth="1.9" strokeLinecap="round" />
+          )}
+          {config.noseStyle === 'bridge' && (
+            <g stroke={skinDark} strokeWidth="1.7" fill="none" strokeLinecap="round">
+              <line x1="110" y1="74" x2="110" y2="82" opacity="0.45" />
+              <path d="M 107 84 Q 110 86.5 113 84" />
+            </g>
+          )}
           {(!config.noseStyle || config.noseStyle === 'button') && (
             <path d="M 107.5 82.5 Q 110 85.8 112.5 82.5" fill="none" stroke={skinDark} strokeWidth="1.9" strokeLinecap="round" />
           )}
@@ -1637,6 +2064,20 @@ const Avatar2D3DInner = ({
               />
               <path d="M 103 97.5 Q 110 93.5 117 97.5 Z" fill="#ffffff" />
               <ellipse cx="110" cy="101.2" rx="4.2" ry="1.8" fill="#fb7185" />
+            </g>
+          ) : isSad ? (
+            <path
+              d="M 101 100 Q 110 92.5 119 100"
+              fill="none"
+              stroke="#6b2b1e"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+          ) : isFlex ? (
+            <g>
+              <path d="M 99 94 Q 110 107 121 94 Z" fill="#9f1239" stroke="#7c2d12" strokeWidth="1.2" strokeLinejoin="round" />
+              <path d="M 101 94.5 Q 110 97.5 119 94.5 Z" fill="#ffffff" />
+              <ellipse cx="110" cy="100.5" rx="4.5" ry="2.2" fill="#fb7185" />
             </g>
           ) : isHanging ? (
             <ellipse
@@ -1679,6 +2120,34 @@ const Avatar2D3DInner = ({
             <g fill="#fb7185" stroke="#9f1239" strokeWidth="1">
               <circle cx="110" cy="95" r="2.5" />
               <circle cx="110" cy="98.2" r="2.6" />
+            </g>
+          )}
+          {config.mouthStyle === 'whistle' && (
+            <circle cx="110" cy="96.5" r="3.1" fill="#9f1239" stroke="#6b2b1e" strokeWidth="1.3" />
+          )}
+          {config.mouthStyle === 'laugh' && (
+            <g>
+              <path d="M 99 93 Q 110 107 121 93 Z" fill="#9f1239" stroke="#7c2d12" strokeWidth="1.2" />
+              <path d="M 101 93.8 Q 110 96.8 119 93.8 Z" fill="#ffffff" />
+              <ellipse cx="110" cy="100.5" rx="4.5" ry="2.2" fill="#fb7185" />
+            </g>
+          )}
+          {config.mouthStyle === 'cheeky' && (
+            <g>
+              <path d="M 101 94.5 Q 110 101 119 94.5" fill="none" stroke="#6b2b1e" strokeWidth="2.2" strokeLinecap="round" />
+              <path d="M 109 97.5 Q 113 105 117 97.5 Z" fill="#fb7185" stroke="#9f1239" strokeWidth="0.9" />
+            </g>
+          )}
+          {config.mouthStyle === 'lip_gloss' && (
+            <g>
+              <path d="M 101 95.5 Q 110 102 119 95.5 Q 110 92.5 101 95.5 Z" fill="#f43f5e" stroke="#9f1239" strokeWidth="0.9" />
+              <ellipse cx="108" cy="96" rx="2.8" ry="0.9" fill="#ffffff" opacity="0.7" />
+            </g>
+          )}
+          {config.mouthStyle === 'fang' && (
+            <g>
+              <path d="M 101 95 Q 110 102 119 95" fill="none" stroke="#6b2b1e" strokeWidth="2.2" strokeLinecap="round" />
+              <polygon points="113,97 116,96 115,100.5" fill="#ffffff" stroke="#6b2b1e" strokeWidth="0.6" />
             </g>
           )}
           {(!config.mouthStyle || config.mouthStyle === 'smile') && (
@@ -1870,6 +2339,46 @@ const Avatar2D3DInner = ({
             <path d="M 148 64 C 152 85, 150 105, 143 113 C 142 99, 143 84, 142 68 Z" fill={`url(#hair-${uid})`} />
             <path d="M 86 41 Q 110 34 134 41" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="2.8" strokeLinecap="round" />
             <path d="M 110 32 L 110 54" fill="none" stroke={hairDeep} strokeWidth="0.9" opacity="0.35" strokeLinecap="round" />
+          </g>
+        )}
+        {config.hairStyle === 'dreads' && (
+          <g fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.8">
+            <path d="M 68 70 C 68 35, 89 27, 110 27 C 131 27, 152 35, 152 70 C 144 54, 130 48, 110 49 C 90 48, 76 54, 68 70 Z" />
+            <rect x="65" y="54" width="7.5" height="62" rx="3.75" />
+            <rect x="73" y="52" width="7" height="52" rx="3.5" />
+            <rect x="140" y="52" width="7" height="52" rx="3.5" />
+            <rect x="147.5" y="54" width="7.5" height="62" rx="3.75" />
+            <path d="M 86 38 Q 110 31 134 38" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="2.4" strokeLinecap="round" />
+          </g>
+        )}
+        {config.hairStyle === 'french_braid' && (
+          <g fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.75">
+            <path d="M 70 73 C 70 38, 89 30, 110 30 C 131 30, 150 38, 150 73 C 138 52, 122 50, 110 54 C 98 50, 82 52, 70 73 Z" />
+            <circle cx="148" cy="84" r="6" />
+            <circle cx="150" cy="95" r="5.5" />
+            <circle cx="148" cy="106" r="5" />
+            <circle cx="146" cy="116" r="4.5" />
+            <rect x="142" y="119" width="8" height="3.2" rx="1.5" fill="#f43f5e" />
+          </g>
+        )}
+        {config.hairStyle === 'mohawk' && (
+          <g fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.8">
+            <path d="M 100 54 L 96 18 L 106 27 L 110 12 L 115 27 L 124 18 L 120 54 Q 110 49 100 54 Z" />
+            <path d="M 105 28 L 110 18 L 115 28" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
+        )}
+        {config.hairStyle === 'slick_back' && (
+          <g>
+            <path d="M 72 70 C 69 36, 88 26, 110 26 C 132 26, 151 36, 148 70 C 143 52, 131 44, 110 43 C 89 44, 77 52, 72 70 Z" fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.7" />
+            <path d="M 85 37 Q 110 29 135 37 M 90 43 Q 110 36 130 43" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="2.2" strokeLinecap="round" />
+          </g>
+        )}
+        {config.hairStyle === 'hime_cut' && (
+          <g fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.75">
+            <path d="M 69 72 C 69 37, 89 30, 110 30 C 131 30, 151 37, 151 72 L 146 58 L 74 58 Z" />
+            <rect x="68" y="56" width="11" height="44" rx="2" />
+            <rect x="141" y="56" width="11" height="44" rx="2" />
+            <path d="M 84 41 Q 110 34 136 41" fill="none" stroke="rgba(255,255,255,0.34)" strokeWidth="2.6" strokeLinecap="round" />
           </g>
         )}
 

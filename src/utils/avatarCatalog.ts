@@ -140,6 +140,11 @@ export const FACE_SHAPE_OPTIONS: AvatarCatalogOption<AvatarFaceShape>[] = [
   { id: 'heart', label: 'Coração Delicado' },
   { id: 'square', label: 'Marcado Jovem' },
   { id: 'diamond', label: 'Diamante Fino' },
+  { id: 'long', label: 'Alongado Elegante' },
+  { id: 'soft_square', label: 'Quadrado Suave' },
+  { id: 'sculpted', label: 'Esculpido 3D' },
+  { id: 'pear', label: 'Pera Suave' },
+  { id: 'triangle', label: 'Triângulo Moderno' },
 ];
 
 export const EYE_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyeStyle>[] = [
@@ -151,6 +156,11 @@ export const EYE_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyeStyle>[] = [
   { id: 'sleepy', label: 'Sonolento Fofo' },
   { id: 'starry', label: 'Estrelinhas' },
   { id: 'almond', label: 'Amendoados' },
+  { id: 'wide', label: 'Grandes Expressivos' },
+  { id: 'focused', label: 'Foco Intenso' },
+  { id: 'fox', label: 'Olhar Raposa' },
+  { id: 'heart_eyes', label: 'Apaixonado ♥' },
+  { id: 'cyber', label: 'Cibernético Brilho' },
 ];
 
 export const EYEBROW_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyebrowStyle>[] = [
@@ -160,6 +170,11 @@ export const EYEBROW_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyebrowStyle>[] = 
   { id: 'straight', label: 'Retas Modernas' },
   { id: 'cheerful', label: 'Alegres' },
   { id: 'determined', label: 'Determinadas' },
+  { id: 'flat', label: 'Minimal Retas' },
+  { id: 'high_arch', label: 'Arco Alto' },
+  { id: 'slit', label: 'Com Risco Urbano' },
+  { id: 'feathered', label: 'Plumadas Naturais' },
+  { id: 'bushy', label: 'Volumosas' },
 ];
 
 export const NOSE_STYLE_OPTIONS: AvatarCatalogOption<AvatarNoseStyle>[] = [
@@ -169,6 +184,11 @@ export const NOSE_STYLE_OPTIONS: AvatarCatalogOption<AvatarNoseStyle>[] = [
   { id: 'pointed', label: 'Delicado' },
   { id: 'wide', label: 'Larguinho' },
   { id: 'minimal', label: 'Pontinho Minimal' },
+  { id: 'roman', label: 'Romano Clássico' },
+  { id: 'long', label: 'Fino Alongado' },
+  { id: 'cute_dot', label: 'Mini Brilho' },
+  { id: 'curved', label: 'Curvado Suave' },
+  { id: 'bridge', label: 'Ponte Marcada' },
 ];
 
 export const EAR_STYLE_OPTIONS: AvatarCatalogOption<AvatarEarStyle>[] = [
@@ -178,6 +198,11 @@ export const EAR_STYLE_OPTIONS: AvatarCatalogOption<AvatarEarStyle>[] = [
   { id: 'pointed', label: 'Pontudinha' },
   { id: 'elf', label: 'Elfo Fantasia' },
   { id: 'pierced', label: 'Com Piercing' },
+  { id: 'double_pierced', label: 'Piercing Duplo' },
+  { id: 'gauged', label: 'Alargador Estiloso' },
+  { id: 'rounded_big', label: 'Redonda Destaque' },
+  { id: 'pointed_long', label: 'Elfo Longo' },
+  { id: 'ear_cuff', label: 'Com Ear Cuff' },
 ];
 
 export const MOUTH_STYLE_OPTIONS: AvatarCatalogOption<AvatarMouthStyle>[] = [
@@ -189,6 +214,11 @@ export const MOUTH_STYLE_OPTIONS: AvatarCatalogOption<AvatarMouthStyle>[] = [
   { id: 'smirk', label: 'Confiante' },
   { id: 'pout', label: 'Biquinho Fofo' },
   { id: 'kiss', label: 'Beijinho' },
+  { id: 'whistle', label: 'Assobiando' },
+  { id: 'laugh', label: 'Gargalhada Feliz' },
+  { id: 'cheeky', label: 'Linguinha Brincalhona' },
+  { id: 'lip_gloss', label: 'Lábios com Gloss' },
+  { id: 'fang', label: 'Sorriso Presinha' },
 ];
 
 export const EXPRESSION_LINE_OPTIONS: AvatarCatalogOption<AvatarExpressionLine>[] = [
@@ -200,6 +230,11 @@ export const EXPRESSION_LINE_OPTIONS: AvatarCatalogOption<AvatarExpressionLine>[
   { id: 'anime_shine', label: 'Brilho Kawaii' },
   { id: 'mole', label: 'Pinta Charmosa' },
   { id: 'none', label: 'Pele Lisa' },
+  { id: 'scar', label: 'Cicatriz Heroica' },
+  { id: 'star_sticker', label: 'Estrelinha Facial' },
+  { id: 'bandaid', label: 'Curativo Estiloso' },
+  { id: 'vitiligo', label: 'Vitiligo Artístico' },
+  { id: 'heart_stamp', label: 'Coração na Bochecha' },
 ];
 
 export const HAIR_STYLE_OPTIONS: AvatarCatalogOption<AvatarHairStyle>[] = [
@@ -225,6 +260,11 @@ export const HAIR_STYLE_OPTIONS: AvatarCatalogOption<AvatarHairStyle>[] = [
   { id: 'braids', label: 'Tranças Duplas', genderHint: 'female' },
   { id: 'long', label: 'Longo Fluido', genderHint: 'female' },
   { id: 'bald', label: 'Careca Brilhante', genderHint: 'unisex' },
+  { id: 'dreads', label: 'Dreads Estilosos', genderHint: 'unisex' },
+  { id: 'french_braid', label: 'Trança Lateral', genderHint: 'female' },
+  { id: 'mohawk', label: 'Moicano Punk', genderHint: 'male' },
+  { id: 'slick_back', label: 'Penteado Pra Trás', genderHint: 'male' },
+  { id: 'hime_cut', label: 'Corte Hime Japonês', genderHint: 'female' },
 ];
 
 export const FACIAL_HAIR_OPTIONS: AvatarCatalogOption<AvatarFacialHair>[] = [
@@ -238,6 +278,11 @@ export const FACIAL_HAIR_OPTIONS: AvatarCatalogOption<AvatarFacialHair>[] = [
   { id: 'beard', label: 'Barba Cheia' },
   { id: 'full_fluffy', label: 'Barba Lenhador' },
   { id: 'viking', label: 'Barba Épica' },
+  { id: 'imperial', label: 'Bigode Imperial' },
+  { id: 'soul_patch', label: 'Mosquinha' },
+  { id: 'mutton_chops', label: 'Costeletas Fortes' },
+  { id: 'handlebar', label: 'Bigode Clássico' },
+  { id: 'chin_curtain', label: 'Barba Contorno' },
 ];
 
 export const BODY_TYPE_OPTIONS: AvatarCatalogOption<AvatarBodyType>[] = [
@@ -266,6 +311,11 @@ export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
   { id: 'zen', label: 'Túnica Zen', genderHint: 'unisex' },
   { id: 'explorer', label: 'Explorador', genderHint: 'unisex' },
   { id: 'kimono', label: 'Quimono Leve', genderHint: 'unisex' },
+  { id: 'trench_coat', label: 'Sobretudo Detetive', genderHint: 'unisex' },
+  { id: 'astronaut', label: 'Traje Astronauta', genderHint: 'unisex' },
+  { id: 'streetwear', label: 'Streetwear Oversized', genderHint: 'unisex' },
+  { id: 'polo', label: 'Polo Premium', genderHint: 'unisex' },
+  { id: 'samurai', label: 'Armadura Samurai', genderHint: 'unisex' },
 ];
 
 export const SHOE_STYLE_OPTIONS: AvatarCatalogOption<AvatarShoeStyle>[] = [
@@ -276,6 +326,11 @@ export const SHOE_STYLE_OPTIONS: AvatarCatalogOption<AvatarShoeStyle>[] = [
   { id: 'mary_jane', label: 'Sapatilha Fofa' },
   { id: 'sandals', label: 'Sandália Leve' },
   { id: 'barefoot', label: 'Pés Descalços' },
+  { id: 'combat_boots', label: 'Coturno Tratorado' },
+  { id: 'heels', label: 'Salto Elegante' },
+  { id: 'slip_ons', label: 'Slip-On Casual' },
+  { id: 'running_pro', label: 'Tênis Corrida Pro' },
+  { id: 'oxfords', label: 'Sapato Social Oxford' },
 ];
 
 export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
@@ -294,6 +349,11 @@ export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
   { id: 'earrings', label: 'Brincos Brilho', genderHint: 'female' },
   { id: 'scarf', label: 'Cachecol Fofo', genderHint: 'unisex' },
   { id: 'watch', label: 'Relógio Smart', genderHint: 'male' },
+  { id: 'monocle', label: 'Monóculo Dourado', genderHint: 'unisex' },
+  { id: 'visor', label: 'Visor Futurista', genderHint: 'unisex' },
+  { id: 'flower_crown', label: 'Coroa de Flores', genderHint: 'female' },
+  { id: 'halo_ring', label: 'Auréola Dourada', genderHint: 'unisex' },
+  { id: 'tiara', label: 'Tiara de Cristal', genderHint: 'female' },
 ];
 
 export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
@@ -307,6 +367,11 @@ export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[]
   { id: 'round_glasses', label: 'Redondo' },
   { id: 'sunglasses', label: 'Sol' },
   { id: 'headphones', label: 'Fones' },
+  { id: 'monocle', label: 'Monóculo' },
+  { id: 'visor', label: 'Visor' },
+  { id: 'flower_crown', label: 'Coroa Flores' },
+  { id: 'halo_ring', label: 'Auréola' },
+  { id: 'tiara', label: 'Tiara' },
 ];
 
 export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
@@ -321,10 +386,15 @@ export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
   { id: 'lightning', label: 'Raio Elétrico' },
   { id: 'rainbow', label: 'Prisma Arco-Íris' },
   { id: 'angel', label: 'Halo Celestial' },
+  { id: 'galaxy', label: 'Galáxia Nebulosa' },
+  { id: 'emerald_mist', label: 'Névoa Esmeralda' },
+  { id: 'blood_moon', label: 'Lua Rubi' },
+  { id: 'gold_sparks', label: 'Faíscas de Ouro' },
+  { id: 'neon_cyber', label: 'Circuito Neon' },
 ];
 
 export function clampAvatarScale(scale?: number): number {
-  if (typeof scale !== 'number' || Number.isNaN(scale)) return 1;
+  if (typeof scale !== 'number' || !Number.isFinite(scale)) return 1;
   return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
 }
 
@@ -353,7 +423,6 @@ export function normalizeAvatarConfig(raw?: Partial<AvatarConfig> | null): Avata
   const accessory = validEnum(merged.accessory, ACCESSORY_OPTIONS, 'none');
   const rawAccessory2 = validEnum(merged.accessory2, SECONDARY_ACCESSORY_OPTIONS, 'none');
   return {
-    ...merged,
     gender: merged.gender === 'female' ? 'female' : 'male',
     bodyType: validEnum(merged.bodyType, BODY_TYPE_OPTIONS, DEFAULT_AVATAR.bodyType),
     hairStyle: validEnum(merged.hairStyle, HAIR_STYLE_OPTIONS, DEFAULT_AVATAR.hairStyle),
@@ -381,11 +450,11 @@ export function normalizeAvatarConfig(raw?: Partial<AvatarConfig> | null): Avata
     outfitColor: validHex(merged.outfitColor, DEFAULT_AVATAR.outfitColor),
     pantsColor: validHex(merged.pantsColor, '#1E293B'),
     shoeStyle: validEnum(merged.shoeStyle, SHOE_STYLE_OPTIONS, 'sneakers'),
-    shoeColor: validHex(raw?.shoeColor || raw?.outfitColor || merged.shoeColor, '#D97706'),
+    shoeColor: validHex(raw?.shoeColor, validHex(raw?.outfitColor, validHex(merged.shoeColor, '#D97706'))),
     accessory,
     accessoryColor: validHex(merged.accessoryColor, '#F59E0B'),
     accessory2: rawAccessory2 === accessory ? 'none' : rawAccessory2,
-    accessory2Color: validHex(merged.accessory2Color, '#EC4899'),
+    accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? '#38BDF8'),
   };
 }
 

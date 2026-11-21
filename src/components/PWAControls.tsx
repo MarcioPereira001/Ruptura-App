@@ -301,12 +301,12 @@ export function PWAFloatingInstallPrompt({
   };
 
   useEffect(() => {
-    if (isInstalled || collapsedToCorner) return;
+    if (isInstalled || collapsedToCorner || showGuide) return;
     const timer = window.setTimeout(() => {
       collapseNow();
     }, TOP_BANNER_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [collapsedToCorner, isInstalled]);
+  }, [collapsedToCorner, isInstalled, showGuide]);
 
   if (isInstalled) {
     return null;

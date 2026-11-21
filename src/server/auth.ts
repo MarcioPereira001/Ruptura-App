@@ -83,7 +83,11 @@ export function extractTokenFromRequest(req: Request): string | null {
     const cookies = cookieHeader.split(';').map((c) => c.trim());
     for (const c of cookies) {
       if (c.startsWith('ruptura_token=')) {
-        return decodeURIComponent(c.slice('ruptura_token='.length));
+        try {
+          return decodeURIComponent(c.slice('ruptura_token='.length));
+        } catch {
+          return null;
+        }
       }
     }
   }
@@ -170,7 +174,11 @@ export function extractAdminTokenFromRequest(req: Request): string | null {
     const cookies = cookieHeader.split(';').map((c) => c.trim());
     for (const c of cookies) {
       if (c.startsWith('ruptura_admin_token=')) {
-        return decodeURIComponent(c.slice('ruptura_admin_token='.length));
+        try {
+          return decodeURIComponent(c.slice('ruptura_admin_token='.length));
+        } catch {
+          return null;
+        }
       }
     }
   }

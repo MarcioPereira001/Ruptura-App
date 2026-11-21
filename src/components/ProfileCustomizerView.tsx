@@ -654,7 +654,13 @@ export function ProfileCustomizerView({
             </div>
 
             <div className="flex flex-col gap-3 pt-3 sm:flex-row sm:items-center sm:justify-between">
-              {savedNotice ? <span className="text-xs font-medium text-accent">{savedNotice}</span> : <span className="hidden sm:inline" />}
+              {saveError ? (
+                <span className="text-xs font-semibold text-rose-400">{saveError}</span>
+              ) : savedNotice ? (
+                <span className="text-xs font-medium text-accent">{savedNotice}</span>
+              ) : (
+                <span className="hidden sm:inline" />
+              )}
               <button
                 type="submit"
                 disabled={saving}

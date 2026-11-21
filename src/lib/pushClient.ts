@@ -273,12 +273,11 @@ export async function unsubscribeFromWebPush(): Promise<void> {
   const sub = await getActivePushSubscription();
   if (!sub) return;
   const endpoint = sub.endpoint;
-  await sub.unsubscribe().catch(() => {});
   await apiFetch('/api/push/subscribe', {
     method: 'DELETE',
     body: JSON.stringify({ endpoint }),
   }).catch(() => {});
-  lastPushSyncAt = 0;
+  await sub.unsubscribe().catch(() => {});
 }
 
 export async function sendTestPushNotification(): Promise<{

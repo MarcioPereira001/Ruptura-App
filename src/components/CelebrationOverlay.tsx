@@ -189,7 +189,7 @@ export function CelebrationOverlay({ events, onDismiss }: CelebrationOverlayProp
       {/* Featured Non-Blocking Animated Celebration Pop-Up (Top-Right / Floating Overlay, Zero Layout Shift) */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed right-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-[55] flex w-[calc(100vw-1.5rem)] max-w-sm flex-col items-end gap-2.5 sm:right-6 sm:bottom-6"
+        className="pointer-events-none fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 z-[55] flex w-[calc(100vw-1.5rem)] max-w-sm flex-col items-end gap-2.5 sm:top-auto sm:right-6 sm:bottom-6"
       >
         <AnimatePresence mode="popLayout">
           {spotlightEvent && (

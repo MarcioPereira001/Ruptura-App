@@ -497,21 +497,21 @@ test('buildMilestoneMotivationalAlert produces contextual alerts for 50%, 100%, 
 });
 
 test('avatarCatalog exposes comprehensive options across all cute customization categories', () => {
-  assert.equal(FACE_SHAPE_OPTIONS.length, 6);
-  assert.equal(EYE_STYLE_OPTIONS.length, 8);
-  assert.equal(EYEBROW_STYLE_OPTIONS.length, 6);
-  assert.equal(NOSE_STYLE_OPTIONS.length, 6);
-  assert.equal(EAR_STYLE_OPTIONS.length, 6);
-  assert.equal(MOUTH_STYLE_OPTIONS.length, 8);
-  assert.equal(EXPRESSION_LINE_OPTIONS.length, 8);
-  assert.equal(HAIR_STYLE_OPTIONS.length, 22);
-  assert.equal(FACIAL_HAIR_OPTIONS.length, 10);
+  assert.equal(FACE_SHAPE_OPTIONS.length, 11);
+  assert.equal(EYE_STYLE_OPTIONS.length, 13);
+  assert.equal(EYEBROW_STYLE_OPTIONS.length, 11);
+  assert.equal(NOSE_STYLE_OPTIONS.length, 11);
+  assert.equal(EAR_STYLE_OPTIONS.length, 11);
+  assert.equal(MOUTH_STYLE_OPTIONS.length, 13);
+  assert.equal(EXPRESSION_LINE_OPTIONS.length, 13);
+  assert.equal(HAIR_STYLE_OPTIONS.length, 27);
+  assert.equal(FACIAL_HAIR_OPTIONS.length, 15);
   assert.equal(BODY_TYPE_OPTIONS.length, 6);
-  assert.equal(OUTFIT_STYLE_OPTIONS.length, 16);
-  assert.equal(SHOE_STYLE_OPTIONS.length, 7);
-  assert.equal(ACCESSORY_OPTIONS.length, 15);
-  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 10);
-  assert.equal(AURA_OPTIONS.length, 11);
+  assert.equal(OUTFIT_STYLE_OPTIONS.length, 21);
+  assert.equal(SHOE_STYLE_OPTIONS.length, 12);
+  assert.equal(ACCESSORY_OPTIONS.length, 20);
+  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 15);
+  assert.equal(AURA_OPTIONS.length, 16);
 });
 
 test('clampAvatarScale and normalizeAvatarConfig preserve legacy configs and enforce bounds', () => {

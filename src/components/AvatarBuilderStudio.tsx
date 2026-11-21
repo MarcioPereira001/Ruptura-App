@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import { DynamicColorPicker } from './DynamicColorPicker';
 import {
   ArrowRight,
   Check,
@@ -71,23 +72,41 @@ function ColorSwatchRow({
   selectedHex,
   colors,
   onSelect,
+  defaultOpenDynamic = false,
 }: {
   label: string;
   selectedHex?: string;
   colors: ReadonlyArray<{ hex: string; label: string }>;
   onSelect: (hex: string) => void;
+  defaultOpenDynamic?: boolean;
 }) {
+  const [showDynamic, setShowDynamic] = useState(defaultOpenDynamic);
+
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-semibold opacity-85">
           <Palette className="h-3.5 w-3.5 text-accent" />
           {label}
         </span>
-        <span className="font-mono-tabular text-[11px] opacity-65">
-          {colors.find((c) => c.hex.toLowerCase() === (selectedHex || '').toLowerCase())?.label ??
-            'Personalizado'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono-tabular text-[11px] opacity-65">
+            {colors.find((c) => c.hex.toLowerCase() === (selectedHex || '').toLowerCase())?.label ??
+              (selectedHex || 'Personalizado')}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowDynamic((v) => !v)}
+            className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition ${
+              showDynamic
+                ? 'border-accent bg-accent/20 text-accent'
+                : 'opacity-80 hover:border-accent hover:opacity-100'
+            }`}
+            style={!showDynamic ? { borderColor: 'var(--border-subtle)' } : undefined}
+          >
+            {showDynamic ? 'Fechar RGB' : 'RGB Dinâmico'}
+          </button>
+        </div>
       </div>
       <div className="flex flex-wrap gap-2">
         {colors.map((c) => {
@@ -122,11 +141,19 @@ function ColorSwatchRow({
           );
         })}
       </div>
+      {showDynamic && (
+        <DynamicColorPicker
+          label={`Tom personalizado · ${label}`}
+          value={selectedHex || colors[0]?.hex || '#F59E0B'}
+          onChange={onSelect}
+          compact
+        />
+      )}
     </div>
   );
 }
 
-function VisualPartTile({
+const VisualPartTile = memo(function VisualPartTile({
   label,
   active,
   onClick,
@@ -173,7 +200,7 @@ function VisualPartTile({
       </span>
     </button>
   );
-}
+});
 
 const STUDIO_TABS: Array<{ id: StudioTab; label: string; Icon: typeof User }> = [
   { id: 'rosto', label: 'Rosto', Icon: Heart },
@@ -632,6 +659,7 @@ export function AvatarBuilderStudio({
                 selectedHex={avatar.hairColor}
                 colors={AVATAR_HAIR_COLORS}
                 onSelect={(hex) => updateAvatar({ hairColor: hex })}
+                defaultOpenDynamic
               />
 
               <div>

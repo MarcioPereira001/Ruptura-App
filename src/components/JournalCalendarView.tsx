@@ -20,6 +20,7 @@ import {
 } from '../utils/miracleRules';
 
 interface JournalCalendarViewProps {
+  userId?: string;
   logs: DailyLog[];
   tasks: MorningTask[];
   journals: JournalEntry[];
@@ -75,6 +76,7 @@ const FEELING_PRESETS = [
 ];
 
 export function JournalCalendarView({
+  userId,
   logs,
   tasks,
   journals,
@@ -140,7 +142,7 @@ export function JournalCalendarView({
   const lastLoadedUpdatedAtRef = useRef<string | null>(null);
   const hydratingDraftRef = useRef(true);
 
-  const getDraftKey = (isoDate: string) => `ruptura_journal_draft:${isoDate}`;
+  const getDraftKey = (isoDate: string) => `ruptura_journal_draft:${userId || 'anon'}:${isoDate}`;
 
   useEffect(() => {
     const existing = journals.find((j) => j.date === selectedDate);
@@ -225,10 +227,13 @@ export function JournalCalendarView({
       setSavedMsg(null);
       setSaveError(null);
     }
-    window.setTimeout(() => {
+    const hydrateTimer = window.setTimeout(() => {
       hydratingDraftRef.current = false;
     }, 0);
-  }, [selectedDate, journals]);
+    return () => {
+      window.clearTimeout(hydrateTimer);
+    };
+  }, [selectedDate, journals, userId]);
 
   // Auto-save contínuo de rascunho enquanto o usuário digita (nunca perde texto em sincronizações ou reloads)
   useEffect(() => {

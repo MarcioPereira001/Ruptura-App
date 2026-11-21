@@ -5,18 +5,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Dumbbell,
+  Edit3,
   Eye,
   Feather,
-  Lock,
+  Image as ImageIcon,
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Wind,
   X,
 } from 'lucide-react';
-import type { AffirmationItem, GoalLevel10, MorningTask } from '../types/miracle';
+import type { AffirmationItem, GoalLevel10, MorningTask, VisionBoardConfig } from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
 
 interface MorningRunnerModalProps {
@@ -26,9 +28,13 @@ interface MorningRunnerModalProps {
   completedTaskIds: string[];
   affirmations: AffirmationItem[];
   goals: GoalLevel10[];
+  visionBoard?: VisionBoardConfig;
   onClose: () => void;
   onCompleteTask: (taskId: string, minutesFocused: number) => Promise<void>;
   onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
+  onCreateAffirmation?: (payload: Partial<AffirmationItem>) => Promise<void>;
+  onUpdateAffirmation?: (id: string, payload: Partial<AffirmationItem>) => Promise<void>;
+  onOpenVisionBoard?: (editMode?: boolean) => void;
   onOpenJournal: () => void;
 }
 
@@ -39,9 +45,13 @@ export function MorningRunnerModal({
   completedTaskIds,
   affirmations,
   goals,
+  visionBoard,
   onClose,
   onCompleteTask,
   onUpdateTask,
+  onCreateAffirmation,
+  onUpdateAffirmation,
+  onOpenVisionBoard,
   onOpenJournal,
 }: MorningRunnerModalProps) {
   const activeTasks = useMemo(
@@ -58,6 +68,22 @@ export function MorningRunnerModal({
   const [affirmationIdx, setAffirmationIdx] = useState(0);
   const [goalIdx, setGoalIdx] = useState(0);
   const endAtRef = useRef<number | null>(null);
+  const wasRunningBeforeEditRef = useRef(false);
+
+  // Inline Pause & Edit states (saved directly to Supabase)
+  const [editingTaskOpen, setEditingTaskOpen] = useState(false);
+  const [editTaskTitle, setEditTaskTitle] = useState('');
+  const [editTaskDesc, setEditTaskDesc] = useState('');
+  const [editTaskMinutes, setEditTaskMinutes] = useState(10);
+  const [editTaskMetricVal, setEditTaskMetricVal] = useState(10);
+  const [editTaskMetricLabel, setEditTaskMetricLabel] = useState('minutos');
+  const [savingInlineConfig, setSavingInlineConfig] = useState(false);
+
+  const [editingAffOpen, setEditingAffOpen] = useState(false);
+  const [editAffWant, setEditAffWant] = useState('');
+  const [editAffIdentity, setEditAffIdentity] = useState('');
+  const [editAffAction, setEditAffAction] = useState('');
+  const [savingInlineAff, setSavingInlineAff] = useState(false);
 
   const safeStepIndex = activeTasks.length > 0 ? Math.min(stepIndex, activeTasks.length - 1) : 0;
   const currentTask = activeTasks[safeStepIndex];
@@ -68,6 +94,8 @@ export function MorningRunnerModal({
       setStepError(null);
       setAffirmationIdx(0);
       setGoalIdx(0);
+      setEditingTaskOpen(false);
+      setEditingAffOpen(false);
     }
   }, [open]);
 
@@ -79,6 +107,8 @@ export function MorningRunnerModal({
     endAtRef.current = Date.now() + initialSeconds * 1000;
     setRunning(true);
     setStepError(null);
+    setEditingTaskOpen(false);
+    setEditingAffOpen(false);
   }, [open, safeStepIndex, mode, currentTask?.id]);
 
   useEffect(() => {
@@ -103,18 +133,24 @@ export function MorningRunnerModal({
     };
     document.addEventListener('visibilitychange', onVis);
 
+    let wakeLockCancelled = false;
     let wakeLockSentinel: { release: () => Promise<void> } | null = null;
     const navWake = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
     if (navWake?.request) {
       void navWake
         .request('screen')
         .then((s) => {
-          wakeLockSentinel = s;
+          if (wakeLockCancelled) {
+            void s.release().catch(() => {});
+          } else {
+            wakeLockSentinel = s;
+          }
         })
         .catch(() => {});
     }
 
     return () => {
+      wakeLockCancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
       void wakeLockSentinel?.release().catch(() => {});
@@ -215,11 +251,98 @@ export function MorningRunnerModal({
     }
   }
 
-  const canCompleteNow = isCompleted || secondsLeft <= 0;
+  function openInlineTaskEditor() {
+    if (!currentTask) return;
+    wasRunningBeforeEditRef.current = running;
+    setRunning(false);
+    setEditTaskTitle(currentTask.title);
+    setEditTaskDesc(currentTask.description || '');
+    setEditTaskMinutes(currentTask.durationMinutes);
+    setEditTaskMetricVal(currentTask.targetMetricValue);
+    setEditTaskMetricLabel(currentTask.targetMetricLabel || 'minutos');
+    setEditingAffOpen(false);
+    setEditingTaskOpen(true);
+  }
+
+  function closeInlineTaskEditor() {
+    setEditingTaskOpen(false);
+    if (wasRunningBeforeEditRef.current) setRunning(true);
+  }
+
+  async function saveInlineTaskEditor() {
+    if (!currentTask || !onUpdateTask || !editTaskTitle.trim()) return;
+    setSavingInlineConfig(true);
+    setStepError(null);
+    try {
+      const safeMins = Math.min(180, Math.max(1, Math.round(editTaskMinutes || 1)));
+      const safeMetric = Math.max(1, Math.round(editTaskMetricVal || 1));
+      await onUpdateTask(currentTask.id, {
+        title: editTaskTitle.trim().slice(0, 140),
+        description: editTaskDesc.trim().slice(0, 1000),
+        durationMinutes: safeMins,
+        targetMetricValue: safeMetric,
+        targetMetricLabel: (editTaskMetricLabel.trim() || 'minutos').slice(0, 40),
+      });
+      if (mode === 'full' && safeMins !== currentTask.durationMinutes) {
+        const nextSecs = safeMins * 60;
+        setSecondsLeft(nextSecs);
+        endAtRef.current = wasRunningBeforeEditRef.current ? Date.now() + nextSecs * 1000 : null;
+      }
+      setEditingTaskOpen(false);
+      if (wasRunningBeforeEditRef.current) setRunning(true);
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Erro ao salvar configuração da etapa.');
+    } finally {
+      setSavingInlineConfig(false);
+    }
+  }
+
+  function openInlineAffEditor() {
+    wasRunningBeforeEditRef.current = running;
+    setRunning(false);
+    setEditAffWant(currentAffirmation?.whatIWant || '');
+    setEditAffIdentity(currentAffirmation?.whoICommitToBe || '');
+    setEditAffAction(currentAffirmation?.whatICommitToDo || '');
+    setEditingTaskOpen(false);
+    setEditingAffOpen(true);
+  }
+
+  function closeInlineAffEditor() {
+    setEditingAffOpen(false);
+    if (wasRunningBeforeEditRef.current) setRunning(true);
+  }
+
+  async function saveInlineAffEditor() {
+    if (!editAffWant.trim()) return;
+    setSavingInlineAff(true);
+    setStepError(null);
+    try {
+      if (currentAffirmation && onUpdateAffirmation) {
+        await onUpdateAffirmation(currentAffirmation.id, {
+          whatIWant: editAffWant.trim(),
+          whoICommitToBe: editAffIdentity.trim(),
+          whatICommitToDo: editAffAction.trim(),
+        });
+      } else if (onCreateAffirmation) {
+        await onCreateAffirmation({
+          lifeArea: 'MENTALIDADE',
+          whatIWant: editAffWant.trim(),
+          whyIWantIt: 'Para evoluir todos os dias com clareza',
+          whoICommitToBe: editAffIdentity.trim() || 'Uma pessoa disciplinada e presente',
+          whatICommitToDo: editAffAction.trim() || 'Executar minha rotina matinal com foco',
+        });
+      }
+      setEditingAffOpen(false);
+      if (wasRunningBeforeEditRef.current) setRunning(true);
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Erro ao salvar afirmação.');
+    } finally {
+      setSavingInlineAff(false);
+    }
+  }
 
   async function handleFinishCurrentStep() {
     if (!currentTask) return;
-    if (!canCompleteNow) return;
     setSaving(true);
     setStepError(null);
     try {
@@ -227,6 +350,8 @@ export function MorningRunnerModal({
       if (!isCompleted) {
         await onCompleteTask(currentTask.id, focusedMins);
       }
+      setEditingTaskOpen(false);
+      setEditingAffOpen(false);
       if (safeStepIndex < activeTasks.length - 1) {
         setStepIndex(safeStepIndex + 1);
       } else {
@@ -315,8 +440,114 @@ export function MorningRunnerModal({
             >
               <RotateCcw className="h-4 w-4" />
             </button>
+            {onUpdateTask && (
+              <button
+                type="button"
+                onClick={openInlineTaskEditor}
+                title="Pausar e configurar esta etapa (salva no Supabase)"
+                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+                <span className="hidden sm:inline">Configurar</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Inline Task Configuration Drawer (Auto-pauses timer, saves to Supabase, resumes) */}
+        {editingTaskOpen && (
+          <div
+            className="surface-card mt-4 space-y-3 rounded-2xl border border-accent-glow p-4"
+            style={{ backgroundColor: 'var(--bg-surface)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold tracking-wider text-accent uppercase">
+                ⏸ Cronômetro pausado · Configurar esta etapa
+              </p>
+              <button
+                type="button"
+                onClick={closeInlineTaskEditor}
+                className="rounded-lg border p-1 opacity-75 hover:opacity-100"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <input
+                type="text"
+                value={editTaskTitle}
+                onChange={(e) => setEditTaskTitle(e.target.value)}
+                placeholder="Título da etapa"
+                className="rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)] sm:col-span-2"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+              <label className="space-y-1 text-[11px]">
+                <span className="opacity-75">Duração (minutos)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={editTaskMinutes}
+                  onChange={(e) => setEditTaskMinutes(Number(e.target.value))}
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1 text-[11px]">
+                  <span className="opacity-75">Meta</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editTaskMetricVal}
+                    onChange={(e) => setEditTaskMetricVal(Number(e.target.value))}
+                    className="w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </label>
+                <label className="space-y-1 text-[11px]">
+                  <span className="opacity-75">Unidade</span>
+                  <input
+                    type="text"
+                    value={editTaskMetricLabel}
+                    onChange={(e) => setEditTaskMetricLabel(e.target.value)}
+                    placeholder="min / págs"
+                    className="w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </label>
+              </div>
+              <textarea
+                rows={2}
+                value={editTaskDesc}
+                onChange={(e) => setEditTaskDesc(e.target.value)}
+                placeholder="Instrução / descrição da prática"
+                className="rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)] sm:col-span-2"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeInlineTaskEditor}
+                className="rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                Cancelar e Retomar
+              </button>
+              <button
+                type="button"
+                disabled={savingInlineConfig}
+                onClick={() => void saveInlineTaskEditor()}
+                className="accent-glow-btn rounded-xl px-4 py-1.5 text-xs font-bold disabled:opacity-50"
+              >
+                {savingInlineConfig ? 'Salvando...' : 'Salvar e Retomar'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Dynamic Interactive Pillar Guidance (ABOVE Subtasks) */}
         <div className="mt-5 space-y-4">
@@ -535,6 +766,89 @@ export function MorningRunnerModal({
                   “Eu ajo com clareza, disciplina e presença hoje. Cada pequena ação executada constrói minha melhor versão.”
                 </p>
               )}
+
+              {/* Pause & Edit Affirmations + Vision Board shortcut */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {(onUpdateAffirmation || onCreateAffirmation) && (
+                  <button
+                    type="button"
+                    onClick={openInlineAffEditor}
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <Edit3 className="h-3.5 w-3.5 text-accent" />
+                    Mudar minhas afirmações
+                  </button>
+                )}
+                {onOpenVisionBoard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRunning(false);
+                      onOpenVisionBoard(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent-glow bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition hover:opacity-90"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    Quadro de Visualizações
+                  </button>
+                )}
+              </div>
+
+              {editingAffOpen && (
+                <div
+                  className="space-y-2.5 rounded-2xl border border-accent-glow p-3.5"
+                  style={{ backgroundColor: 'var(--bg-surface)' }}
+                >
+                  <p className="text-[11px] font-bold text-accent uppercase">
+                    ⏸ Cronômetro pausado · Editar Afirmação (salva no Supabase)
+                  </p>
+                  <textarea
+                    rows={2}
+                    value={editAffWant}
+                    onChange={(e) => setEditAffWant(e.target.value)}
+                    placeholder="O que eu quero afirmar em voz alta..."
+                    className="w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={editAffIdentity}
+                      onChange={(e) => setEditAffIdentity(e.target.value)}
+                      placeholder="Quem eu escolho ser"
+                      className="rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    />
+                    <input
+                      type="text"
+                      value={editAffAction}
+                      onChange={(e) => setEditAffAction(e.target.value)}
+                      placeholder="Ação imediata hoje"
+                      className="rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={closeInlineAffEditor}
+                      className="rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-white/5"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingInlineAff || !editAffWant.trim()}
+                      onClick={() => void saveInlineAffEditor()}
+                      className="accent-glow-btn rounded-xl px-4 py-1.5 text-xs font-bold disabled:opacity-50"
+                    >
+                      {savingInlineAff ? 'Salvando...' : 'Salvar e Retomar'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -631,6 +945,55 @@ export function MorningRunnerModal({
                   </div>
                 ))}
               </div>
+
+              {/* Integrated Vision Board Collage Preview inside Visualization Pillar */}
+              {onOpenVisionBoard && (
+                <div
+                  className="rounded-2xl border p-3"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent">
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      {visionBoard?.title || 'Quadro de Visualizações'} ({visionBoard?.items.length ?? 0}/10)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRunning(false);
+                        onOpenVisionBoard(!visionBoard?.items.length);
+                      }}
+                      className="rounded-xl border border-accent-glow bg-accent-soft px-3 py-1 text-[11px] font-semibold text-accent transition hover:opacity-90"
+                    >
+                      {visionBoard?.items.length ? 'Abrir / Editar Quadro' : 'Montar meu Quadro'}
+                    </button>
+                  </div>
+                  {visionBoard && visionBoard.items.length > 0 && (
+                    <div className="mt-2.5 grid grid-cols-4 gap-1.5 sm:grid-cols-5">
+                      {visionBoard.items.slice(0, 5).map((img) => (
+                        <button
+                          key={img.id}
+                          type="button"
+                          onClick={() => {
+                            setRunning(false);
+                            onOpenVisionBoard(false);
+                          }}
+                          className="aspect-[4/3] overflow-hidden rounded-lg border border-white/15"
+                        >
+                          <img
+                            src={img.thumbUrl || img.url}
+                            alt={img.caption || img.title}
+                            className="h-full w-full object-cover transition hover:scale-105"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -800,8 +1163,8 @@ export function MorningRunnerModal({
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <button
               type="button"
-              disabled={stepIndex === 0}
-              onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+              disabled={safeStepIndex === 0}
+              onClick={() => setStepIndex(Math.max(0, safeStepIndex - 1))}
               className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-40 sm:min-h-0"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
@@ -809,8 +1172,8 @@ export function MorningRunnerModal({
             </button>
             <button
               type="button"
-              disabled={stepIndex >= activeTasks.length - 1}
-              onClick={() => setStepIndex((i) => Math.min(activeTasks.length - 1, i + 1))}
+              disabled={safeStepIndex >= activeTasks.length - 1}
+              onClick={() => setStepIndex(Math.min(activeTasks.length - 1, safeStepIndex + 1))}
               className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-40 sm:min-h-0"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
@@ -820,41 +1183,18 @@ export function MorningRunnerModal({
 
           <button
             type="button"
-            disabled={saving || !canCompleteNow}
+            disabled={saving}
             onClick={handleFinishCurrentStep}
-            title={
-              !canCompleteNow
-                ? `Aguarde o cronômetro terminar (${mins}:${secs}) para concluir esta etapa.`
-                : undefined
-            }
-            className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition sm:min-h-0 sm:w-auto ${
-              canCompleteNow
-                ? 'accent-glow-btn'
-                : 'cursor-not-allowed border opacity-55'
-            }`}
-            style={
-              !canCompleteNow
-                ? {
-                    borderColor: 'var(--border-strong)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }
-                : undefined
-            }
+            className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition sm:min-h-0 sm:w-auto"
           >
-            {canCompleteNow ? (
-              <Check className="h-4 w-4" />
-            ) : (
-              <Lock className="h-4 w-4 opacity-80" />
-            )}
-            {!canCompleteNow
-              ? `Aguarde ${mins}:${secs} para concluir`
-              : isCompleted
-                ? stepIndex < activeTasks.length - 1
-                  ? 'Próxima Etapa'
-                  : 'Concluir Guia'
-                : stepIndex < activeTasks.length - 1
-                  ? 'Concluir Etapa e Avançar'
-                  : 'Concluir Rotina Matinal'}
+            <Check className="h-4 w-4" />
+            {isCompleted
+              ? safeStepIndex < activeTasks.length - 1
+                ? 'Próxima Etapa'
+                : 'Concluir Guia'
+              : safeStepIndex < activeTasks.length - 1
+                ? 'Concluir Etapa e Avançar'
+                : 'Concluir Rotina Matinal'}
           </button>
         </div>
       </div>

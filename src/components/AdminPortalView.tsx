@@ -131,10 +131,11 @@ export const AdminPortalView: React.FC = () => {
 
   const pendingForceRef = useRef(false);
   const filterMountedRef = useRef(false);
+  const adminAuthedRef = useRef(Boolean(getStoredAdminToken()));
 
   const fetchOverview = useCallback(
     async (silent = false, forceSync = false) => {
-      if (!getStoredAdminToken()) return;
+      if (!adminAuthedRef.current && !getStoredAdminToken()) return;
       if (overviewInflightRef.current) {
         if (forceSync) pendingForceRef.current = true;
         return;
@@ -157,6 +158,7 @@ export const AdminPortalView: React.FC = () => {
           (err instanceof ApiError && err.status === 401) ||
           (err instanceof Error && err.message.includes('não autorizado'));
         if (isUnauth) {
+          adminAuthedRef.current = false;
           setStoredAdminToken(null);
           setAdminToken(null);
         } else if (!silent) {
@@ -174,21 +176,23 @@ export const AdminPortalView: React.FC = () => {
     [showNotice]
   );
 
-  // Check session ONCE on mount
+  // Check HttpOnly cookie session ONCE on mount (sem depender de localStorage)
   useEffect(() => {
-    const token = getStoredAdminToken();
-    if (!token) return;
     adminFetch<{ authenticated: boolean; email?: string }>('/api/admin/session')
       .then((res) => {
         if (!res.authenticated) {
+          adminAuthedRef.current = false;
           setStoredAdminToken(null);
           setAdminToken(null);
           return;
         }
+        adminAuthedRef.current = true;
+        setAdminToken((prev) => prev || 'cookie-session');
         setAdminEmail(res.email || '');
         void fetchOverview();
       })
       .catch(() => {
+        adminAuthedRef.current = false;
         setStoredAdminToken(null);
         setAdminToken(null);
       });
@@ -207,16 +211,16 @@ export const AdminPortalView: React.FC = () => {
     return () => window.clearTimeout(debounce);
   }, [adminToken, logLevelFilter, logSearch, fetchOverview]);
 
-  // Auto-refresh interval (15s, paused when tab is hidden)
+  // Auto-refresh interval (15s, paused when tab is hidden or viewport < desktop)
   useEffect(() => {
-    if (!adminToken || !autoRefresh) return;
+    if (!isDesktop || !adminToken || !autoRefresh) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         void fetchOverview(true, false);
       }
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [adminToken, autoRefresh, fetchOverview]);
+  }, [isDesktop, adminToken, autoRefresh, fetchOverview]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,6 +237,7 @@ export const AdminPortalView: React.FC = () => {
           }),
         }
       );
+      adminAuthedRef.current = true;
       setStoredAdminToken(res.adminToken);
       setAdminToken(res.adminToken);
       setAdminEmail(res.email);
@@ -251,6 +256,7 @@ export const AdminPortalView: React.FC = () => {
     } catch {
       // ignore
     }
+    adminAuthedRef.current = false;
     setStoredAdminToken(null);
     setAdminToken(null);
     setAdminEmail('');
@@ -259,6 +265,11 @@ export const AdminPortalView: React.FC = () => {
     setSelectedUserDetail(null);
     setAdminNoteDrafts({});
     setReleaseVersion('');
+    setLogLevelFilter('TODOS');
+    setLogSearch('');
+    setUserSearch('');
+    setFeedbackFilter('TODOS');
+    filterMountedRef.current = false;
     releaseInitializedRef.current = false;
   };
 

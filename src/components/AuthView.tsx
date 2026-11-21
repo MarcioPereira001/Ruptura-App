@@ -96,23 +96,6 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
     }
   }
 
-  async function handleDemoLogin() {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await apiFetch<{ token: string; workspace: WorkspacePayload }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ identifier: 'alex@ruptura.app', password: 'ruptura123' }),
-      });
-      setStoredToken(res.token);
-      onAuthenticated(res.workspace);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível entrar na conta demo.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
     <div
       className="safe-top-header safe-x-pad relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-6xl items-center pt-6 sm:pt-10"
@@ -531,18 +514,6 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 <ArrowRight className="h-4 w-4" />
               </button>
             </form>
-
-            <div className="mt-5 border-t pt-5" style={{ borderColor: 'var(--border-subtle)' }}>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleDemoLogin}
-                className="min-h-[42px] w-full rounded-xl border px-4 py-2.5 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-60"
-                style={{ borderColor: 'var(--border-strong)' }}
-              >
-                Explorar Conta Demonstração (Alexandro · alex.despertar)
-              </button>
-            </div>
           </div>
         </section>
 
