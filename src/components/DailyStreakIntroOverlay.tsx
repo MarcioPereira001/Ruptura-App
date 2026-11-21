@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Flame, Play, Sparkles } from 'lucide-react';
+import { Flame, Play, Sparkles, Volume2 } from 'lucide-react';
 import type { AvatarConfig } from '../types/miracle';
 import { Avatar2D3D } from './Avatar2D3D';
+import {
+  playStreakDefeatSound,
+  playStreakVictorySound,
+  stopNotificationSound,
+  unlockAudioContext,
+} from '../utils/soundEngine';
 
 interface DailyStreakIntroOverlayProps {
   open: boolean;
@@ -27,11 +33,15 @@ export function DailyStreakIntroOverlay({
   const [lightFaded, setLightFaded] = useState(false);
   // Para o caso avançando: alterna entre pose musculoso ('flex') e celebração ('victory')
   const [poseTick, setPoseTick] = useState(0);
+  const [soundPlayed, setSoundPlayed] = useState(false);
+  const soundPlayedRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     setLightFaded(false);
     setPoseTick(0);
+    setSoundPlayed(false);
+    soundPlayedRef.current = false;
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -39,11 +49,22 @@ export function DailyStreakIntroOverlay({
     let fadeTimer: number | null = null;
     let poseTimer: number | null = null;
 
+    const triggerIntroSound = (defeat: boolean) => {
+      if (soundPlayedRef.current) return;
+      const ok = defeat ? playStreakDefeatSound() : playStreakVictorySound();
+      if (ok) {
+        soundPlayedRef.current = true;
+        setSoundPlayed(true);
+      }
+    };
+
     if (lostStreak) {
       fadeTimer = window.setTimeout(() => {
         setLightFaded(true);
+        triggerIntroSound(true);
       }, 1350);
     } else {
+      triggerIntroSound(false);
       poseTimer = window.setInterval(() => {
         setPoseTick((t) => t + 1);
       }, 1900);
@@ -51,10 +72,23 @@ export function DailyStreakIntroOverlay({
 
     return () => {
       document.body.style.overflow = prevOverflow;
+      stopNotificationSound();
       if (fadeTimer !== null) window.clearTimeout(fadeTimer);
       if (poseTimer !== null) window.clearInterval(poseTimer);
     };
   }, [open, lostStreak]);
+
+  function handleReplaySound() {
+    void unlockAudioContext().then(() => {
+      soundPlayedRef.current = true;
+      setSoundPlayed(true);
+      if (lostStreak) {
+        playStreakDefeatSound();
+      } else {
+        playStreakVictorySound();
+      }
+    });
+  }
 
   if (!open) return null;
 
@@ -68,7 +102,12 @@ export function DailyStreakIntroOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Abertura diária de ofensiva"
-      className="fixed inset-0 z-[85] flex flex-col items-center justify-center overflow-y-auto px-5 py-6 text-white select-none"
+      onClick={() => {
+        if (!soundPlayedRef.current) {
+          handleReplaySound();
+        }
+      }}
+      className="fixed inset-0 z-[85] flex flex-col items-center justify-center overflow-x-hidden overflow-y-auto px-5 py-6 text-white select-none"
       style={{
         paddingTop: 'max(1.5rem, env(safe-area-inset-top))',
         paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))',
@@ -196,12 +235,31 @@ export function DailyStreakIntroOverlay({
           type="button"
           whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.96 }}
-          onClick={onStart}
+          onClick={(e) => {
+            e.stopPropagation();
+            void unlockAudioContext();
+            stopNotificationSound();
+            onStart();
+          }}
           className="accent-glow-btn mt-6 flex min-h-[52px] w-full max-w-[240px] items-center justify-center gap-2.5 rounded-2xl px-8 py-3.5 font-display text-base font-extrabold tracking-wide shadow-[0_12px_36px_rgba(245,158,11,0.4)]"
         >
           <Play className="h-5 w-5 fill-current" />
           Iniciar
         </motion.button>
+
+        {!soundPlayed && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleReplaySound();
+            }}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold text-white/85 transition hover:bg-white/20"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+            Ativar som da animação
+          </button>
+        )}
       </div>
     </div>
   );

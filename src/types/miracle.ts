@@ -311,7 +311,17 @@ export type AlarmSoundPreset =
   | 'gongo_imperial'
   | 'sino_igreja'
   | 'laser_futurista'
-  | 'gaita_festa';
+  | 'gaita_festa'
+  | 'despertador_galo'
+  | 'sirene_bombeiro'
+  | 'sino_boxe'
+  | 'corneta_exercito'
+  | 'radar_submarino'
+  | 'alarme_banco'
+  | 'guitarra_rock'
+  | 'batida_eletronica'
+  | 'cristal_tibetano'
+  | 'chuva_trovao';
 
 export type SmartAlarmCategory = 'wake' | 'medication' | 'routine' | 'hydration' | 'custom';
 

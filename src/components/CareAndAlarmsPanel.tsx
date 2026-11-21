@@ -58,6 +58,7 @@ interface CareAndAlarmsPanelProps {
   onCreateGoal?: (payload: Partial<GoalLevel10>) => Promise<void>;
   onSavePreferences: (prefs: UserPreferences) => Promise<void>;
   onTestAlarm: (alarm: SmartAlarm, startAngry?: boolean) => void;
+  onOpenPermissionsGuide?: () => void;
   onSkipOnboarding?: () => Promise<void>;
 }
 
@@ -114,6 +115,7 @@ export function CareAndAlarmsPanel({
   onCreateGoal,
   onSavePreferences,
   onTestAlarm,
+  onOpenPermissionsGuide,
   onSkipOnboarding,
 }: CareAndAlarmsPanelProps) {
   const [care, setCareState] = useState<CareProfile>(() => normalizeCareProfile(preferences.careProfile));
@@ -1328,11 +1330,41 @@ export function CareAndAlarmsPanel({
                     className="rounded-xl border px-2.5 py-1.5 font-mono text-lg font-extrabold"
                     style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
                   />
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold">{alarm.label}</p>
-                    <p className="text-[11px] opacity-70">
-                      Toque: {ALARM_SOUND_CATALOG.find((s) => s.id === alarm.sound)?.label || alarm.sound}
-                    </p>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <select
+                        value={alarm.sound}
+                        onChange={(e) => {
+                          const nextSound = e.target.value as AlarmSoundPreset;
+                          updateAlarmField(alarm.id, 'sound', nextSound);
+                          togglePlayAlarm(nextSound);
+                        }}
+                        aria-label={`Selecionar som do alarme ${alarm.label}`}
+                        className="max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
+                        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        {ALARM_SOUND_CATALOG.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label} {s.intensity === 'extremo' ? '🔊' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => togglePlayAlarm(alarm.sound)}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border hover:border-rose-400"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                        title={playingAlarmId === alarm.sound ? 'Pausar toque' : 'Ouvir toque'}
+                        aria-label={playingAlarmId === alarm.sound ? 'Pausar toque' : 'Ouvir toque'}
+                      >
+                        {playingAlarmId === alarm.sound ? (
+                          <Pause className="h-3.5 w-3.5 text-rose-400" />
+                        ) : (
+                          <Play className="h-3 w-3 text-accent" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1389,15 +1421,28 @@ export function CareAndAlarmsPanel({
                 calendário/despertador nativo do aparelho.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={care.alarms.filter((a) => a.enabled).length === 0}
-              onClick={handleExportAlarmsIcs}
-              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-accent/50 bg-accent/15 px-3.5 py-2 text-xs font-bold text-accent transition hover:bg-accent/25 disabled:opacity-40"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Sincronizar no Celular (.ics)
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenPermissionsGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenPermissionsGuide}
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition hover:border-accent hover:bg-white/5"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-accent" />
+                  Permissões do Celular
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={care.alarms.filter((a) => a.enabled).length === 0}
+                onClick={handleExportAlarmsIcs}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-accent/50 bg-accent/15 px-3.5 py-2 text-xs font-bold text-accent transition hover:bg-accent/25 disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Sincronizar no Celular (.ics)
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 gap-2.5 text-[11px] sm:grid-cols-2">
             <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)' }}>

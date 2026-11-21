@@ -125,6 +125,66 @@ export const ALARM_SOUND_CATALOG: SoundOption<AlarmSoundPreset>[] = [
     description: 'Toque de corneta alegre e alto para começar vencendo!',
     intensity: 'forte',
   },
+  {
+    id: 'despertador_galo',
+    label: 'Canto do Galo Matinal',
+    description: 'Chamado agudo característico da fazenda ao nascer do sol.',
+    intensity: 'forte',
+  },
+  {
+    id: 'sirene_bombeiro',
+    label: 'Sirene de Emergência Dupla',
+    description: 'Alternância aguda Hi-Lo contínua e penetrante.',
+    intensity: 'extremo',
+  },
+  {
+    id: 'sino_boxe',
+    label: 'Gongo de Ringue 3x',
+    description: 'Três batidas metálicas rápidas estilo início de luta.',
+    intensity: 'extremo',
+  },
+  {
+    id: 'corneta_exercito',
+    label: 'Toque de Alvorada Militar',
+    description: 'Clarim militar firme para levantar imediatamente.',
+    intensity: 'extremo',
+  },
+  {
+    id: 'radar_submarino',
+    label: 'Sonar de Submarino',
+    description: 'Ping ressonante limpo com eco metálico profundo.',
+    intensity: 'forte',
+  },
+  {
+    id: 'alarme_banco',
+    label: 'Alarme de Cofre Metálico',
+    description: 'Disparo industrial acelerado impossível de dormir junto.',
+    intensity: 'extremo',
+  },
+  {
+    id: 'guitarra_rock',
+    label: 'Riff Elétrico Acorda Já',
+    description: 'Power chords distorcidos em ritmo empolgante.',
+    intensity: 'forte',
+  },
+  {
+    id: 'batida_eletronica',
+    label: 'Drop Eletrônico 140 BPM',
+    description: 'Kick forte + synth pulsante estilo festival.',
+    intensity: 'forte',
+  },
+  {
+    id: 'cristal_tibetano',
+    label: 'Tigela Tibetana Firme',
+    description: 'Vibração harmônica profunda e contínua.',
+    intensity: 'suave',
+  },
+  {
+    id: 'chuva_trovao',
+    label: 'Impacto de Trovão',
+    description: 'Estrondo grave + estalo agudo energético.',
+    intensity: 'extremo',
+  },
 ];
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -491,6 +551,68 @@ function scheduleAlarmPattern(ctx: AudioContext, preset: AlarmSoundPreset): numb
       scheduleTone(ctx, { freq: 783.99, startOffset: 0.36, duration: 0.18, gainPeak: 0.22, type: 'sawtooth', trackForAlarm: true });
       scheduleTone(ctx, { freq: 1046.5, startOffset: 0.56, duration: 0.48, gainPeak: 0.24, type: 'sawtooth', trackForAlarm: true });
       return 1450;
+    case 'despertador_galo':
+      scheduleTone(ctx, { freq: 780, endFreq: 1320, startOffset: 0, duration: 0.18, gainPeak: 0.22, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 920, endFreq: 1480, startOffset: 0.2, duration: 0.14, gainPeak: 0.22, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 1580, endFreq: 1120, startOffset: 0.36, duration: 0.42, gainPeak: 0.24, type: 'sawtooth', trackForAlarm: true });
+      return 1350;
+    case 'sirene_bombeiro':
+      scheduleTone(ctx, { freq: 770, startOffset: 0, duration: 0.32, gainPeak: 0.25, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 960, startOffset: 0.33, duration: 0.32, gainPeak: 0.25, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 770, startOffset: 0.66, duration: 0.32, gainPeak: 0.25, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 960, startOffset: 0.99, duration: 0.32, gainPeak: 0.25, type: 'sawtooth', trackForAlarm: true });
+      return 1360;
+    case 'sino_boxe':
+      for (let i = 0; i < 3; i++) {
+        scheduleTone(ctx, { freq: 1180, endFreq: 1120, startOffset: i * 0.28, duration: 0.25, gainPeak: 0.25, type: 'square', trackForAlarm: true });
+        scheduleTone(ctx, { freq: 2360, startOffset: i * 0.28, duration: 0.18, gainPeak: 0.14, type: 'sine', trackForAlarm: true });
+      }
+      return 1250;
+    case 'corneta_exercito':
+      scheduleTone(ctx, { freq: 587.33, startOffset: 0, duration: 0.14, gainPeak: 0.23, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 783.99, startOffset: 0.15, duration: 0.14, gainPeak: 0.23, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 987.77, startOffset: 0.3, duration: 0.14, gainPeak: 0.24, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 783.99, startOffset: 0.45, duration: 0.14, gainPeak: 0.22, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 1174.66, startOffset: 0.6, duration: 0.45, gainPeak: 0.26, type: 'sawtooth', trackForAlarm: true });
+      return 1400;
+    case 'radar_submarino':
+      scheduleTone(ctx, { freq: 1320, startOffset: 0, duration: 0.45, gainPeak: 0.2, type: 'sine', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 1320, startOffset: 0.5, duration: 0.28, gainPeak: 0.08, type: 'sine', trackForAlarm: true });
+      return 1400;
+    case 'alarme_banco':
+      for (let i = 0; i < 8; i++) {
+        scheduleTone(ctx, {
+          freq: i % 2 === 0 ? 1850 : 1240,
+          startOffset: i * 0.11,
+          duration: 0.09,
+          gainPeak: 0.26,
+          type: 'square',
+          trackForAlarm: true,
+        });
+      }
+      return 1100;
+    case 'guitarra_rock':
+      scheduleTone(ctx, { freq: 220, startOffset: 0, duration: 0.18, gainPeak: 0.22, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 330, startOffset: 0, duration: 0.18, gainPeak: 0.16, type: 'square', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 261.63, startOffset: 0.22, duration: 0.18, gainPeak: 0.22, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 293.66, startOffset: 0.44, duration: 0.22, gainPeak: 0.24, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 329.63, startOffset: 0.7, duration: 0.35, gainPeak: 0.25, type: 'sawtooth', trackForAlarm: true });
+      return 1350;
+    case 'batida_eletronica':
+      for (let i = 0; i < 4; i++) {
+        scheduleTone(ctx, { freq: 160, endFreq: 48, startOffset: i * 0.28, duration: 0.18, gainPeak: 0.28, type: 'triangle', trackForAlarm: true });
+        scheduleTone(ctx, { freq: i % 2 === 0 ? 660 : 880, startOffset: i * 0.28 + 0.14, duration: 0.11, gainPeak: 0.18, type: 'sawtooth', trackForAlarm: true });
+      }
+      return 1150;
+    case 'cristal_tibetano':
+      scheduleTone(ctx, { freq: 528, startOffset: 0, duration: 1.4, gainPeak: 0.18, type: 'sine', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 792, startOffset: 0.04, duration: 1.15, gainPeak: 0.1, type: 'triangle', trackForAlarm: true });
+      return 1750;
+    case 'chuva_trovao':
+      scheduleTone(ctx, { freq: 140, endFreq: 42, startOffset: 0, duration: 0.75, gainPeak: 0.3, type: 'sawtooth', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 1650, endFreq: 380, startOffset: 0.06, duration: 0.16, gainPeak: 0.24, type: 'square', trackForAlarm: true });
+      scheduleTone(ctx, { freq: 110, endFreq: 38, startOffset: 0.55, duration: 0.65, gainPeak: 0.26, type: 'triangle', trackForAlarm: true });
+      return 1450;
     case 'despertar_suave':
     default:
       scheduleTone(ctx, { freq: 392.0, startOffset: 0, duration: 0.32, gainPeak: 0.1, type: 'sine', trackForAlarm: true });
@@ -514,17 +636,30 @@ function getAlarmCycleDurationMs(preset: AlarmSoundPreset): number {
     case 'despertador_metal':
     case 'turbo_eletrico':
       return 1200;
+    case 'alarme_banco':
+      return 1100;
+    case 'batida_eletronica':
+      return 1150;
     case 'sirene_militar':
+    case 'sino_boxe':
       return 1250;
     case 'laser_futurista':
       return 1300;
     case 'tambores_guerra':
+    case 'despertador_galo':
+    case 'guitarra_rock':
       return 1350;
+    case 'sirene_bombeiro':
+      return 1360;
     case 'buzina_navio':
+    case 'corneta_exercito':
+    case 'radar_submarino':
       return 1400;
     case 'gaita_festa':
+    case 'chuva_trovao':
       return 1450;
     case 'gongo_imperial':
+    case 'cristal_tibetano':
       return 1750;
     case 'sino_igreja':
       return 1850;
@@ -630,4 +765,30 @@ export function startAlarmLoop(preset: AlarmSoundPreset = 'despertar_suave'): ()
 
   activeAlarmTimer = globalThis.setInterval(triggerCycle, intervalMs);
   return () => stopActiveAlarmSound();
+}
+
+export function playStreakVictorySound(): boolean {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state !== 'running') return false;
+  stopNotificationSound();
+  // Fanfarra triunfal estilo jogo (C5 -> E5 -> G5 -> C6)
+  scheduleTone(ctx, { freq: 523.25, startOffset: 0.0, duration: 0.16, gainPeak: 0.14, type: 'triangle' });
+  scheduleTone(ctx, { freq: 659.25, startOffset: 0.13, duration: 0.16, gainPeak: 0.15, type: 'triangle' });
+  scheduleTone(ctx, { freq: 783.99, startOffset: 0.26, duration: 0.18, gainPeak: 0.16, type: 'triangle' });
+  scheduleTone(ctx, { freq: 1046.5, startOffset: 0.42, duration: 0.62, gainPeak: 0.18, type: 'sine' });
+  scheduleTone(ctx, { freq: 523.25, startOffset: 0.42, duration: 0.58, gainPeak: 0.08, type: 'triangle' });
+  scheduleTone(ctx, { freq: 783.99, startOffset: 0.42, duration: 0.58, gainPeak: 0.08, type: 'sine' });
+  return true;
+}
+
+export function playStreakDefeatSound(): boolean {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state !== 'running') return false;
+  stopNotificationSound();
+  // Descendente dramático estilo "chama apagou / game over" (E4 -> Eb4 -> D4 -> C4)
+  scheduleTone(ctx, { freq: 329.63, startOffset: 0.0, duration: 0.28, gainPeak: 0.14, type: 'triangle' });
+  scheduleTone(ctx, { freq: 311.13, startOffset: 0.28, duration: 0.28, gainPeak: 0.13, type: 'triangle' });
+  scheduleTone(ctx, { freq: 293.66, startOffset: 0.56, duration: 0.3, gainPeak: 0.13, type: 'triangle' });
+  scheduleTone(ctx, { freq: 261.63, endFreq: 196.0, startOffset: 0.86, duration: 0.72, gainPeak: 0.15, type: 'sine' });
+  return true;
 }

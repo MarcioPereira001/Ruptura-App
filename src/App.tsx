@@ -48,6 +48,10 @@ import {
 import { playNotificationSound } from './utils/soundEngine';
 import { isDarkTheme } from './utils/themes';
 import { AtmosphereBackground } from './components/AtmosphereBackground';
+import {
+  AlarmPermissionsModal,
+  shouldPromptAlarmPermissions,
+} from './components/AlarmPermissionsModal';
 import { AntiSabotageAlarmOverlay } from './components/AntiSabotageAlarmOverlay';
 import { Avatar2D3D } from './components/Avatar2D3D';
 import { AvatarBuilderStudio } from './components/AvatarBuilderStudio';
@@ -140,6 +144,7 @@ export default function App() {
   const [visionBoardEditMode, setVisionBoardEditMode] = useState(false);
   const [visionBoardIntroMode, setVisionBoardIntroMode] = useState(false);
   const [streakIntroOpen, setStreakIntroOpen] = useState(false);
+  const [alarmPermsOpen, setAlarmPermsOpen] = useState(false);
   const dailyIntroCheckedRef = useRef<string | null>(null);
 
   const uiTimersRef = useRef<Set<number>>(new Set());
@@ -353,8 +358,9 @@ export default function App() {
     };
   }, [workspace?.user.id, isAdminRoute]);
 
-  // Sequência de Abertura Diária Estilo Jogo:
-  // 1º Quadro de Visualizações (se configurado) com frase IA -> 2º Animação Isolada do Avatar de Ofensiva -> App
+  // Sequência de Abertura ao Entrar no App (Estilo Jogo):
+  // 1º Animação Isolada de Ofensivas Individuais (com som de vitória/derrota) ->
+  // 2º Quadro de Visualizações com frase IA (se o usuário já tiver criado seu quadro) -> Tela Inicial
   useEffect(() => {
     if (!workspace || isAdminRoute) return;
     const u = workspace.user;
@@ -362,38 +368,33 @@ export default function App() {
     const needsCare = !normalizeCareProfile(u.preferences.careProfile).careSetupDone;
     if (needsAvatar || needsCare) return;
 
-    const todayKey = `${u.id}:${getLocalIsoDate()}`;
-    if (dailyIntroCheckedRef.current === todayKey) return;
-    dailyIntroCheckedRef.current = todayKey;
+    if (dailyIntroCheckedRef.current === u.id) return;
+    dailyIntroCheckedRef.current = u.id;
 
-    const storageKey = `ruptura_daily_intro_seen:${todayKey}`;
-    try {
-      if (window.localStorage.getItem(storageKey) === '1') return;
-    } catch {
-      // ignore storage errors
-    }
+    setStreakIntroOpen(true);
+  }, [workspace, isAdminRoute]);
 
-    const vb = normalizeVisionBoard(u.preferences.visionBoard);
+  function handleStreakIntroStart() {
+    setStreakIntroOpen(false);
+    if (!workspace) return;
+    const vb = normalizeVisionBoard(workspace.user.preferences.visionBoard);
     if (vb.configured && vb.items.length > 0) {
       setVisionBoardEditMode(false);
       setVisionBoardIntroMode(true);
       setVisionBoardOpen(true);
-    } else {
-      setStreakIntroOpen(true);
+    } else if (shouldPromptAlarmPermissions()) {
+      setAlarmPermsOpen(true);
     }
-  }, [workspace, isAdminRoute]);
+  }
 
   function markDailyIntroDone() {
-    if (!workspace) return;
-    const todayKey = `${workspace.user.id}:${getLocalIsoDate()}`;
-    try {
-      window.localStorage.setItem(`ruptura_daily_intro_seen:${todayKey}`, '1');
-    } catch {
-      // ignore
-    }
+    const wasIntro = visionBoardIntroMode;
     setStreakIntroOpen(false);
     setVisionBoardIntroMode(false);
     setVisionBoardOpen(false);
+    if (wasIntro && shouldPromptAlarmPermissions()) {
+      setAlarmPermsOpen(true);
+    }
   }
 
   async function handleSaveVisionBoard(nextBoard: NonNullable<UserPreferences['visionBoard']>) {
@@ -761,6 +762,7 @@ export default function App() {
     setVisionBoardEditMode(false);
     setVisionBoardIntroMode(false);
     setStreakIntroOpen(false);
+    setAlarmPermsOpen(false);
     setJournalTargetDate(undefined);
     dailyIntroCheckedRef.current = null;
     setActiveTab('today');
@@ -1847,6 +1849,7 @@ export default function App() {
                 onTestAlarm={(alarm, startAngry) =>
                   setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
                 }
+                onOpenPermissionsGuide={() => setAlarmPermsOpen(true)}
               />
             )}
 
@@ -1986,31 +1989,19 @@ export default function App() {
         onOpenJournal={() => openJournalForDate(todayIso)}
       />
 
-      {/* 3D Dream Vision Board Modal (Manual or Daily Intro Step 1) */}
+      {/* 3D Dream Vision Board Modal (Manual or Step 2 after Streak Intro when configured) */}
       <VisionBoardModal
         open={visionBoardOpen}
         visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
         introMode={visionBoardIntroMode}
         initialEditMode={visionBoardEditMode}
         userFirstName={user.preferences.careProfile?.userNickname || user.fullName.split(' ')[0] || 'Praticante'}
-        onClose={() => {
-          if (visionBoardIntroMode) {
-            setVisionBoardOpen(false);
-            setVisionBoardIntroMode(false);
-            setStreakIntroOpen(true);
-          } else {
-            setVisionBoardOpen(false);
-          }
-        }}
-        onContinueIntro={() => {
-          setVisionBoardOpen(false);
-          setVisionBoardIntroMode(false);
-          setStreakIntroOpen(true);
-        }}
+        onClose={markDailyIntroDone}
+        onContinueIntro={markDailyIntroDone}
         onSaveVisionBoard={handleSaveVisionBoard}
       />
 
-      {/* Isolated Game-Style Daily Avatar Streak Animation Overlay (Step 2 -> "Iniciar") */}
+      {/* Isolated Game-Style Daily Avatar Streak Animation Overlay (Step 1 -> "Iniciar") */}
       <DailyStreakIntroOverlay
         open={streakIntroOpen}
         avatar={user.avatar}
@@ -2018,7 +2009,17 @@ export default function App() {
         streak={user.streak}
         bestStreak={user.bestStreak}
         lostStreak={user.streak === 0 && (user.bestStreak > 0 || user.totalCompletedDays > 0)}
-        onStart={markDailyIntroDone}
+        onStart={handleStreakIntroStart}
+      />
+
+      {/* Smart Mobile Permissions & Default Alarm Setup Assistant */}
+      <AlarmPermissionsModal
+        open={alarmPermsOpen}
+        onClose={() => setAlarmPermsOpen(false)}
+        onOpenAlarmsTab={() => {
+          setActiveTab('care');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
       {/* Full-Screen Anti-Sabotage Phone Alarm Overlay (Angry Avatar + Unstoppable Sound) */}
