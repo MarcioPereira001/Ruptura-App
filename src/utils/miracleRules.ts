@@ -101,7 +101,12 @@ export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CarePro
     city: typeof raw.city === 'string' ? raw.city.trim() : '',
     region: typeof raw.region === 'string' ? raw.region.trim() : '',
     country: typeof raw.country === 'string' && raw.country.trim() ? raw.country.trim() : 'Brasil',
-    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.slice(0, 20) : [],
+    lovedOnes: Array.isArray(raw.lovedOnes)
+      ? raw.lovedOnes.slice(0, 20).map((l) => ({
+          ...l,
+          isPublic: Boolean(l.isPublic),
+        }))
+      : [],
     wakeUpStartTime:
       typeof raw.wakeUpStartTime === 'string' && /^\d{2}:\d{2}$/.test(raw.wakeUpStartTime)
         ? raw.wakeUpStartTime
@@ -125,6 +130,9 @@ export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CarePro
           }))
         : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
     lastActiveAt: raw.lastActiveAt,
+    showBirthdayPublic: Boolean(raw.showBirthdayPublic),
+    showCityPublic: Boolean(raw.showCityPublic),
+    showPublicGroups: raw.showPublicGroups !== false,
   };
 }
 

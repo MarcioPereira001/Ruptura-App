@@ -39,6 +39,7 @@ import {
   computeLevelFromXp,
   evaluateUnlockedMedals,
   getLocalIsoDate,
+  normalizeCareProfile,
 } from '../utils/miracleRules';
 import { hashPassword } from './auth';
 import { isValidUuid } from './serverUtils';
@@ -1750,6 +1751,52 @@ export function getPublicProfile(targetUserId: string, viewerUserId: string): Pu
     | { streak: number }
     | undefined;
 
+  // Privacidade granular (opt-in): só expõe no perfil público o que o usuário explicitamente marcou como público
+  const care = normalizeCareProfile(user.preferences.careProfile);
+  const publicBirthday = care.showBirthdayPublic && care.userBirthday ? care.userBirthday : null;
+  const cityParts = [care.city, care.region].filter((s) => Boolean(s && s.trim()));
+  const publicCity = care.showCityPublic && cityParts.length > 0 ? cityParts.join(' · ') : null;
+  const publicLovedOnes = care.lovedOnes
+    .filter((lo) => Boolean(lo.isPublic))
+    .map((lo) => ({
+      id: lo.id,
+      name: lo.name,
+      nickname: lo.nickname && lo.nickname !== lo.name ? lo.nickname : undefined,
+      relationship: lo.relationship,
+      birthday: lo.birthday || undefined,
+    }));
+
+  // Apenas grupos PÚBLICOS ('open') — grupos privados NUNCA aparecem no perfil público
+  const publicGroups =
+    care.showPublicGroups !== false
+      ? (
+          db
+            .prepare(`
+              SELECT
+                ag.id,
+                ag.name,
+                ag.focus_area,
+                (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = ag.id) as members_count
+              FROM group_members gm
+              JOIN accountability_groups ag ON ag.id = gm.group_id
+              WHERE gm.user_id = ? AND COALESCE(ag.visibility, 'open') = 'open'
+              ORDER BY members_count DESC, ag.name ASC
+              LIMIT 12
+            `)
+            .all(targetUserId) as Array<{
+            id: string;
+            name: string;
+            focus_area: string;
+            members_count: number;
+          }>
+        ).map((g) => ({
+          id: String(g.id),
+          name: String(g.name),
+          focusArea: (g.focus_area as LifeArea) || 'MENTALIDADE',
+          membersCount: Number(g.members_count ?? 1),
+        }))
+      : [];
+
   return {
     id: user.id,
     username: user.username,
@@ -1770,6 +1817,10 @@ export function getPublicProfile(targetUserId: string, viewerUserId: string): Pu
     isFollowedByMe: Boolean(isFollowedRow),
     followsMe: Boolean(followsMeRow),
     sharedStreakWithMe: user.streak + Number(viewerRow?.streak ?? 0),
+    publicBirthday,
+    publicCity,
+    publicLovedOnes,
+    publicGroups,
   };
 }
 

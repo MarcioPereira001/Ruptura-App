@@ -15,6 +15,7 @@ import {
   Search,
   Send,
   Share2,
+  Sparkles,
   Target,
   Trophy,
   Upload,
@@ -2319,6 +2320,26 @@ export function CommunityHubView({
                       @{publicProfile.username} · {publicProfile.followersCount ?? 0} seguidor(es) ·{' '}
                       {publicProfile.followingCount ?? 0} seguindo
                     </p>
+                    {(publicProfile.publicBirthday || publicProfile.publicCity) && (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5 sm:justify-start">
+                        {publicProfile.publicBirthday && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            🎂 Aniversário: {publicProfile.publicBirthday.split('-').reverse().join('/')}
+                          </span>
+                        )}
+                        {publicProfile.publicCity && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            📍 {publicProfile.publicCity}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <p className="text-sm leading-relaxed opacity-85">{publicProfile.bio}</p>
 
                     <div className="grid grid-cols-3 gap-3 pt-2">
@@ -2379,6 +2400,101 @@ export function CommunityHubView({
                       ))}
                   </div>
                 </div>
+
+                {publicProfile.publicLovedOnes && publicProfile.publicLovedOnes.length > 0 && (
+                  <div>
+                    <h3 className="font-display mb-2.5 flex items-center gap-2 text-base font-semibold">
+                      <Heart className="h-4 w-4 text-rose-400" />
+                      Pessoas &amp; Pets que Inspiram
+                    </h3>
+                    <div className="flex flex-wrap gap-2">
+                      {publicProfile.publicLovedOnes.map((lo) => (
+                        <div
+                          key={lo.id}
+                          className="rounded-2xl border px-3.5 py-2 text-xs"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                          }}
+                        >
+                          <p className="font-semibold">
+                            ❤️ {lo.nickname || lo.name}
+                            {lo.nickname && lo.nickname !== lo.name ? ` (${lo.name})` : ''}
+                          </p>
+                          <p className="text-[11px] opacity-70 capitalize">
+                            {lo.relationship}
+                            {lo.birthday ? ` · 🎂 ${lo.birthday.split('-').reverse().join('/')}` : ''}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {publicProfile.publicGroups && publicProfile.publicGroups.length > 0 && (
+                  <div>
+                    <h3 className="font-display mb-2.5 flex items-center gap-2 text-base font-semibold">
+                      <Users className="h-4 w-4 text-accent" />
+                      Comunidades &amp; Grupos Públicos
+                    </h3>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {publicProfile.publicGroups.map((pg) => (
+                        <button
+                          key={pg.id}
+                          type="button"
+                          onClick={() => {
+                            setPublicProfile(null);
+                            setSelectedGroupBoardId(pg.id);
+                          }}
+                          className="flex items-center justify-between gap-2 rounded-2xl border p-3 text-left text-xs transition hover:border-[var(--accent)]"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold">{pg.name}</p>
+                            <p className="text-[10px] opacity-65">{pg.focusArea}</p>
+                          </div>
+                          <span className="shrink-0 font-mono-tabular text-[11px] text-accent">
+                            {pg.membersCount} membro(s)
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {publicProfile.recentPosts && publicProfile.recentPosts.length > 0 && (
+                  <div>
+                    <h3 className="font-display mb-2.5 flex items-center gap-2 text-base font-semibold">
+                      <Sparkles className="h-4 w-4 text-accent" />
+                      Conquistas Compartilhadas
+                    </h3>
+                    <div className="space-y-2">
+                      {publicProfile.recentPosts.slice(0, 4).map((post) => (
+                        <div
+                          key={post.id}
+                          className="rounded-2xl border p-3 text-xs"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-semibold">{post.title}</p>
+                            {post.badgeLabel && (
+                              <span className="rounded-full border border-accent-glow bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                                {post.badgeLabel}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 opacity-80">{post.message}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

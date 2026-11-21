@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Check, CheckCircle2, Edit3, Plus, Share2, Sparkles, Target, Trash2, X } from 'lucide-react';
 import type {
   AffirmationItem,
@@ -58,7 +58,22 @@ export function TasksGoalsManager({
   onUpdateAffirmation,
   onDeleteAffirmation,
 }: TasksGoalsManagerProps) {
-  const [subTab, setSubTab] = useState<'tasks' | 'goals' | 'affirmations'>('tasks');
+  const DRAFT_KEY = 'ruptura_tasks_manager_draft_v1';
+  const readDraft = (): Record<string, unknown> => {
+    try {
+      const raw = window.sessionStorage.getItem(DRAFT_KEY);
+      if (raw) return (JSON.parse(raw) as Record<string, unknown>) || {};
+    } catch {
+      // ignore
+    }
+    return {};
+  };
+  const initialDraft = readDraft();
+
+  const [subTab, setSubTab] = useState<'tasks' | 'goals' | 'affirmations'>(() => {
+    const saved = initialDraft.subTab;
+    return saved === 'goals' || saved === 'affirmations' ? saved : 'tasks';
+  });
   const [sharingKey, setSharingKey] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
 
@@ -75,53 +90,204 @@ export function TasksGoalsManager({
     }
   }
 
-  // Task Form State (collapsed behind button by default)
-  const [showTaskForm, setShowTaskForm] = useState(false);
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [taskTitle, setTaskTitle] = useState('');
-  const [taskDesc, setTaskDesc] = useState('');
-  const [saverType, setSaverType] = useState<SaverType>('CUSTOM');
-  const [fiee, setFiee] = useState<FieeDimension>('INTELECTUAL');
-  const [lifeArea, setLifeArea] = useState<LifeArea>('MENTALIDADE');
-  const [linkedGoalId, setLinkedGoalId] = useState<string>('');
-  const [durationMinutes, setDurationMinutes] = useState(10);
-  const [sixMinDurationSeconds, setSixMinDurationSeconds] = useState(60);
-  const [scheduledTime, setScheduledTime] = useState('06:35');
-  const [priority, setPriority] = useState<'essencial' | 'alta' | 'media'>('alta');
-  const [targetMetricLabel, setTargetMetricLabel] = useState('minutos');
-  const [targetMetricValue, setTargetMetricValue] = useState(10);
-  const [daysOfWeek, setDaysOfWeek] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
-  const [subtasksText, setSubtasksText] = useState('');
+  // Task Form State (collapsed behind button by default, restored from draft if open)
+  const [showTaskForm, setShowTaskForm] = useState(() => Boolean(initialDraft.showTaskForm));
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(() =>
+    typeof initialDraft.editingTaskId === 'string' ? initialDraft.editingTaskId : null
+  );
+  const [taskTitle, setTaskTitle] = useState(() =>
+    typeof initialDraft.taskTitle === 'string' ? initialDraft.taskTitle : ''
+  );
+  const [taskDesc, setTaskDesc] = useState(() =>
+    typeof initialDraft.taskDesc === 'string' ? initialDraft.taskDesc : ''
+  );
+  const [saverType, setSaverType] = useState<SaverType>(() =>
+    typeof initialDraft.saverType === 'string' ? (initialDraft.saverType as SaverType) : 'CUSTOM'
+  );
+  const [fiee, setFiee] = useState<FieeDimension>(() =>
+    typeof initialDraft.fiee === 'string' ? (initialDraft.fiee as FieeDimension) : 'INTELECTUAL'
+  );
+  const [lifeArea, setLifeArea] = useState<LifeArea>(() =>
+    typeof initialDraft.lifeArea === 'string' ? (initialDraft.lifeArea as LifeArea) : 'MENTALIDADE'
+  );
+  const [linkedGoalId, setLinkedGoalId] = useState<string>(() =>
+    typeof initialDraft.linkedGoalId === 'string' ? initialDraft.linkedGoalId : ''
+  );
+  const [durationMinutes, setDurationMinutes] = useState(() =>
+    typeof initialDraft.durationMinutes === 'number' ? initialDraft.durationMinutes : 10
+  );
+  const [sixMinDurationSeconds, setSixMinDurationSeconds] = useState(() =>
+    typeof initialDraft.sixMinDurationSeconds === 'number' ? initialDraft.sixMinDurationSeconds : 60
+  );
+  const [scheduledTime, setScheduledTime] = useState(() =>
+    typeof initialDraft.scheduledTime === 'string' ? initialDraft.scheduledTime : '06:35'
+  );
+  const [priority, setPriority] = useState<'essencial' | 'alta' | 'media'>(() =>
+    initialDraft.priority === 'essencial' || initialDraft.priority === 'media'
+      ? initialDraft.priority
+      : 'alta'
+  );
+  const [targetMetricLabel, setTargetMetricLabel] = useState(() =>
+    typeof initialDraft.targetMetricLabel === 'string' ? initialDraft.targetMetricLabel : 'minutos'
+  );
+  const [targetMetricValue, setTargetMetricValue] = useState(() =>
+    typeof initialDraft.targetMetricValue === 'number' ? initialDraft.targetMetricValue : 10
+  );
+  const [daysOfWeek, setDaysOfWeek] = useState<number[]>(() =>
+    Array.isArray(initialDraft.daysOfWeek) ? (initialDraft.daysOfWeek as number[]) : [0, 1, 2, 3, 4, 5, 6]
+  );
+  const [subtasksText, setSubtasksText] = useState(() =>
+    typeof initialDraft.subtasksText === 'string' ? initialDraft.subtasksText : ''
+  );
   const [savingTask, setSavingTask] = useState(false);
 
-  // Goal Form State (collapsed behind button by default)
-  const [showGoalForm, setShowGoalForm] = useState(false);
-  const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
-  const [goalTitle, setGoalTitle] = useState('');
-  const [goalArea, setGoalArea] = useState<LifeArea>('CARREIRA');
-  const [goalCurrentScore, setGoalCurrentScore] = useState(5);
-  const [goalWhy, setGoalWhy] = useState('');
-  const [goalIdentity, setGoalIdentity] = useState('');
-  const [goalAction, setGoalAction] = useState('');
-  const [goalFreq, setGoalFreq] = useState('Diário · Antes das 08:00');
+  // Goal Form State (collapsed behind button by default, restored from draft if open)
+  const [showGoalForm, setShowGoalForm] = useState(() => Boolean(initialDraft.showGoalForm));
+  const [editingGoalId, setEditingGoalId] = useState<string | null>(() =>
+    typeof initialDraft.editingGoalId === 'string' ? initialDraft.editingGoalId : null
+  );
+  const [goalTitle, setGoalTitle] = useState(() =>
+    typeof initialDraft.goalTitle === 'string' ? initialDraft.goalTitle : ''
+  );
+  const [goalArea, setGoalArea] = useState<LifeArea>(() =>
+    typeof initialDraft.goalArea === 'string' ? (initialDraft.goalArea as LifeArea) : 'CARREIRA'
+  );
+  const [goalCurrentScore, setGoalCurrentScore] = useState(() =>
+    typeof initialDraft.goalCurrentScore === 'number' ? initialDraft.goalCurrentScore : 5
+  );
+  const [goalWhy, setGoalWhy] = useState(() =>
+    typeof initialDraft.goalWhy === 'string' ? initialDraft.goalWhy : ''
+  );
+  const [goalIdentity, setGoalIdentity] = useState(() =>
+    typeof initialDraft.goalIdentity === 'string' ? initialDraft.goalIdentity : ''
+  );
+  const [goalAction, setGoalAction] = useState(() =>
+    typeof initialDraft.goalAction === 'string' ? initialDraft.goalAction : ''
+  );
+  const [goalFreq, setGoalFreq] = useState(() =>
+    typeof initialDraft.goalFreq === 'string' ? initialDraft.goalFreq : 'Diário · Antes das 08:00'
+  );
   const [goalDate, setGoalDate] = useState(() => {
+    if (typeof initialDraft.goalDate === 'string' && initialDraft.goalDate) return initialDraft.goalDate;
     const dt = new Date();
     dt.setDate(dt.getDate() + 30);
     return getLocalIsoDate(dt);
   });
-  const [goalProgress, setGoalProgress] = useState(20);
+  const [goalProgress, setGoalProgress] = useState(() =>
+    typeof initialDraft.goalProgress === 'number' ? initialDraft.goalProgress : 20
+  );
   const [savingGoal, setSavingGoal] = useState(false);
 
-  // Affirmation 5-step Form State (collapsed behind button by default)
-  const [showAffForm, setShowAffForm] = useState(false);
-  const [editingAffId, setEditingAffId] = useState<string | null>(null);
-  const [affArea, setAffArea] = useState<LifeArea>('MENTALIDADE');
-  const [whatIWant, setWhatIWant] = useState('');
-  const [whyIWantIt, setWhyIWantIt] = useState('');
-  const [whoICommitToBe, setWhoICommitToBe] = useState('');
-  const [whatICommitToDo, setWhatICommitToDo] = useState('');
-  const [inspiringQuote, setInspiringQuote] = useState('');
+  // Affirmation 5-step Form State (collapsed behind button by default, restored from draft if open)
+  const [showAffForm, setShowAffForm] = useState(() => Boolean(initialDraft.showAffForm));
+  const [editingAffId, setEditingAffId] = useState<string | null>(() =>
+    typeof initialDraft.editingAffId === 'string' ? initialDraft.editingAffId : null
+  );
+  const [affArea, setAffArea] = useState<LifeArea>(() =>
+    typeof initialDraft.affArea === 'string' ? (initialDraft.affArea as LifeArea) : 'MENTALIDADE'
+  );
+  const [whatIWant, setWhatIWant] = useState(() =>
+    typeof initialDraft.whatIWant === 'string' ? initialDraft.whatIWant : ''
+  );
+  const [whyIWantIt, setWhyIWantIt] = useState(() =>
+    typeof initialDraft.whyIWantIt === 'string' ? initialDraft.whyIWantIt : ''
+  );
+  const [whoICommitToBe, setWhoICommitToBe] = useState(() =>
+    typeof initialDraft.whoICommitToBe === 'string' ? initialDraft.whoICommitToBe : ''
+  );
+  const [whatICommitToDo, setWhatICommitToDo] = useState(() =>
+    typeof initialDraft.whatICommitToDo === 'string' ? initialDraft.whatICommitToDo : ''
+  );
+  const [inspiringQuote, setInspiringQuote] = useState(() =>
+    typeof initialDraft.inspiringQuote === 'string' ? initialDraft.inspiringQuote : ''
+  );
   const [savingAff, setSavingAff] = useState(false);
+
+  // Auto-save contínuo de rascunhos de criação/edição de Tarefas, Metas e Afirmações
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          subTab,
+          showTaskForm,
+          editingTaskId,
+          taskTitle,
+          taskDesc,
+          saverType,
+          fiee,
+          lifeArea,
+          linkedGoalId,
+          durationMinutes,
+          sixMinDurationSeconds,
+          scheduledTime,
+          priority,
+          targetMetricLabel,
+          targetMetricValue,
+          daysOfWeek,
+          subtasksText,
+          showGoalForm,
+          editingGoalId,
+          goalTitle,
+          goalArea,
+          goalCurrentScore,
+          goalWhy,
+          goalIdentity,
+          goalAction,
+          goalFreq,
+          goalDate,
+          goalProgress,
+          showAffForm,
+          editingAffId,
+          affArea,
+          whatIWant,
+          whyIWantIt,
+          whoICommitToBe,
+          whatICommitToDo,
+          inspiringQuote,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    subTab,
+    showTaskForm,
+    editingTaskId,
+    taskTitle,
+    taskDesc,
+    saverType,
+    fiee,
+    lifeArea,
+    linkedGoalId,
+    durationMinutes,
+    sixMinDurationSeconds,
+    scheduledTime,
+    priority,
+    targetMetricLabel,
+    targetMetricValue,
+    daysOfWeek,
+    subtasksText,
+    showGoalForm,
+    editingGoalId,
+    goalTitle,
+    goalArea,
+    goalCurrentScore,
+    goalWhy,
+    goalIdentity,
+    goalAction,
+    goalFreq,
+    goalDate,
+    goalProgress,
+    showAffForm,
+    editingAffId,
+    affArea,
+    whatIWant,
+    whyIWantIt,
+    whoICommitToBe,
+    whatICommitToDo,
+    inspiringQuote,
+  ]);
 
   function resetTaskForm() {
     setShowTaskForm(false);

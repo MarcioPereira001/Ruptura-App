@@ -70,16 +70,24 @@ export type AvatarExpressionLine =
 export type AvatarHairStyle =
   | 'short'
   | 'fade'
+  | 'pompadour'
+  | 'undercut'
+  | 'curtains'
+  | 'buzz'
   | 'spiky'
   | 'side_part'
   | 'wavy'
   | 'curly'
   | 'afro'
   | 'bob'
+  | 'pixie'
+  | 'wolf_cut'
   | 'bun'
   | 'twin_buns'
   | 'ponytail'
+  | 'high_ponytail'
   | 'pigtails'
+  | 'braids'
   | 'long'
   | 'bald';
 export type AvatarFacialHair =
@@ -88,8 +96,11 @@ export type AvatarFacialHair =
   | 'mustache'
   | 'goatee'
   | 'anchor'
+  | 'short_boxed'
+  | 'van_dyke'
   | 'beard'
-  | 'full_fluffy';
+  | 'full_fluffy'
+  | 'viking';
 export type AvatarExpression = 'serene' | 'focused' | 'determined' | 'radiant';
 export type AvatarOutfitStyle =
   | 'executive'
@@ -101,7 +112,13 @@ export type AvatarOutfitStyle =
   | 'varsity'
   | 'overalls'
   | 'dress'
-  | 'kimono';
+  | 'kimono'
+  | 'leather_jacket'
+  | 'cyber_tech'
+  | 'royal_cape'
+  | 'denim_jacket'
+  | 'sweater'
+  | 'sport_jersey';
 export type AvatarShoeStyle =
   | 'sneakers'
   | 'high_tops'
@@ -126,7 +143,18 @@ export type AvatarAccessory =
   | 'earrings'
   | 'scarf'
   | 'watch';
-export type AvatarAura = 'none' | 'dawn' | 'vital' | 'master' | 'sakura' | 'cosmos';
+export type AvatarAura =
+  | 'none'
+  | 'dawn'
+  | 'vital'
+  | 'master'
+  | 'sakura'
+  | 'cosmos'
+  | 'phoenix'
+  | 'frost'
+  | 'lightning'
+  | 'rainbow'
+  | 'angel';
 
 export interface AvatarConfig {
   gender?: AvatarGender;
@@ -175,6 +203,7 @@ export interface LovedOne {
   relationship: LovedOneRelationship;
   birthday?: string; // YYYY-MM-DD ou MM-DD
   note?: string;
+  isPublic?: boolean; // Privado por padrão (false); se true, aparece no perfil público
 }
 
 export type NotificationSoundPreset =
@@ -224,6 +253,9 @@ export interface CareProfile {
   quietHoursEnd?: string;
   alarms: SmartAlarm[];
   lastActiveAt?: string;
+  showBirthdayPublic?: boolean;
+  showCityPublic?: boolean;
+  showPublicGroups?: boolean;
 }
 
 export interface UserPreferences {
@@ -515,6 +547,21 @@ export interface PublicProfileData {
   isFollowedByMe?: boolean;
   followsMe?: boolean;
   sharedStreakWithMe?: number;
+  publicBirthday?: string | null;
+  publicCity?: string | null;
+  publicLovedOnes?: Array<{
+    id: string;
+    name: string;
+    nickname?: string;
+    relationship: LovedOneRelationship;
+    birthday?: string;
+  }>;
+  publicGroups?: Array<{
+    id: string;
+    name: string;
+    focusArea: LifeArea;
+    membersCount: number;
+  }>;
 }
 
 export interface ShareableAchievement {

@@ -504,14 +504,14 @@ test('avatarCatalog exposes comprehensive options across all cute customization 
   assert.equal(EAR_STYLE_OPTIONS.length, 6);
   assert.equal(MOUTH_STYLE_OPTIONS.length, 8);
   assert.equal(EXPRESSION_LINE_OPTIONS.length, 8);
-  assert.equal(HAIR_STYLE_OPTIONS.length, 14);
-  assert.equal(FACIAL_HAIR_OPTIONS.length, 7);
+  assert.equal(HAIR_STYLE_OPTIONS.length, 22);
+  assert.equal(FACIAL_HAIR_OPTIONS.length, 10);
   assert.equal(BODY_TYPE_OPTIONS.length, 6);
-  assert.equal(OUTFIT_STYLE_OPTIONS.length, 10);
+  assert.equal(OUTFIT_STYLE_OPTIONS.length, 16);
   assert.equal(SHOE_STYLE_OPTIONS.length, 7);
   assert.equal(ACCESSORY_OPTIONS.length, 15);
   assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 10);
-  assert.equal(AURA_OPTIONS.length, 6);
+  assert.equal(AURA_OPTIONS.length, 11);
 });
 
 test('clampAvatarScale and normalizeAvatarConfig preserve legacy configs and enforce bounds', () => {

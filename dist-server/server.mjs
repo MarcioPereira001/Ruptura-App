@@ -247,7 +247,10 @@ function normalizeCareProfile(raw) {
     city: typeof raw.city === "string" ? raw.city.trim() : "",
     region: typeof raw.region === "string" ? raw.region.trim() : "",
     country: typeof raw.country === "string" && raw.country.trim() ? raw.country.trim() : "Brasil",
-    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.slice(0, 20) : [],
+    lovedOnes: Array.isArray(raw.lovedOnes) ? raw.lovedOnes.slice(0, 20).map((l) => ({
+      ...l,
+      isPublic: Boolean(l.isPublic)
+    })) : [],
     wakeUpStartTime: typeof raw.wakeUpStartTime === "string" && /^\d{2}:\d{2}$/.test(raw.wakeUpStartTime) ? raw.wakeUpStartTime : "07:00",
     wakeUpGoalTime: typeof raw.wakeUpGoalTime === "string" && /^\d{2}:\d{2}$/.test(raw.wakeUpGoalTime) ? raw.wakeUpGoalTime : "05:30",
     notificationSound: raw.notificationSound || "brisa_suave",
@@ -261,7 +264,10 @@ function normalizeCareProfile(raw) {
       antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
       daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6]
     })) : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
-    lastActiveAt: raw.lastActiveAt
+    lastActiveAt: raw.lastActiveAt,
+    showBirthdayPublic: Boolean(raw.showBirthdayPublic),
+    showCityPublic: Boolean(raw.showCityPublic),
+    showPublicGroups: raw.showPublicGroups !== false
   };
 }
 var DEFAULT_PREFERENCES = {
@@ -2249,6 +2255,34 @@ function getPublicProfile(targetUserId, viewerUserId) {
   const isFollowedRow = db.prepare("SELECT 1 as ok FROM user_follows WHERE follower_id = ? AND following_id = ?").get(viewerUserId, targetUserId);
   const followsMeRow = db.prepare("SELECT 1 as ok FROM user_follows WHERE follower_id = ? AND following_id = ?").get(targetUserId, viewerUserId);
   const viewerRow = db.prepare("SELECT streak FROM users WHERE id = ?").get(viewerUserId);
+  const care = normalizeCareProfile(user.preferences.careProfile);
+  const publicBirthday = care.showBirthdayPublic && care.userBirthday ? care.userBirthday : null;
+  const cityParts = [care.city, care.region].filter((s) => Boolean(s && s.trim()));
+  const publicCity = care.showCityPublic && cityParts.length > 0 ? cityParts.join(" \xB7 ") : null;
+  const publicLovedOnes = care.lovedOnes.filter((lo) => Boolean(lo.isPublic)).map((lo) => ({
+    id: lo.id,
+    name: lo.name,
+    nickname: lo.nickname && lo.nickname !== lo.name ? lo.nickname : void 0,
+    relationship: lo.relationship,
+    birthday: lo.birthday || void 0
+  }));
+  const publicGroups = care.showPublicGroups !== false ? db.prepare(`
+              SELECT
+                ag.id,
+                ag.name,
+                ag.focus_area,
+                (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.group_id = ag.id) as members_count
+              FROM group_members gm
+              JOIN accountability_groups ag ON ag.id = gm.group_id
+              WHERE gm.user_id = ? AND COALESCE(ag.visibility, 'open') = 'open'
+              ORDER BY members_count DESC, ag.name ASC
+              LIMIT 12
+            `).all(targetUserId).map((g) => ({
+    id: String(g.id),
+    name: String(g.name),
+    focusArea: g.focus_area || "MENTALIDADE",
+    membersCount: Number(g.members_count ?? 1)
+  })) : [];
   return {
     id: user.id,
     username: user.username,
@@ -2268,7 +2302,11 @@ function getPublicProfile(targetUserId, viewerUserId) {
     followingCount: Number(followingRow?.c ?? 0),
     isFollowedByMe: Boolean(isFollowedRow),
     followsMe: Boolean(followsMeRow),
-    sharedStreakWithMe: user.streak + Number(viewerRow?.streak ?? 0)
+    sharedStreakWithMe: user.streak + Number(viewerRow?.streak ?? 0),
+    publicBirthday,
+    publicCity,
+    publicLovedOnes,
+    publicGroups
   };
 }
 var SUPABASE_MANAGED_PASSWORD_SENTINEL = "!supabase-auth-managed!";
@@ -4841,16 +4879,24 @@ var EXPRESSION_LINE_OPTIONS = [
 var HAIR_STYLE_OPTIONS = [
   { id: "short", label: "Curto Cl\xE1ssico", genderHint: "male" },
   { id: "fade", label: "Degrad\xEA Topete", genderHint: "male" },
+  { id: "pompadour", label: "Topete Cl\xE1ssico 3D", genderHint: "male" },
+  { id: "undercut", label: "Undercut Moderno", genderHint: "male" },
+  { id: "curtains", label: "Repartido K-Pop", genderHint: "unisex" },
+  { id: "buzz", label: "Raspado Navalhado", genderHint: "male" },
   { id: "spiky", label: "Espetado Jovem", genderHint: "male" },
   { id: "side_part", label: "Franja Lateral", genderHint: "unisex" },
   { id: "curly", label: "Cacheado Fofo", genderHint: "unisex" },
   { id: "afro", label: "Black Power", genderHint: "unisex" },
   { id: "wavy", label: "Ondulado M\xE9dio", genderHint: "female" },
+  { id: "wolf_cut", label: "Wolf Cut Repicado", genderHint: "unisex" },
+  { id: "pixie", label: "Pixie Moderno", genderHint: "female" },
   { id: "bob", label: "Channel Fofo", genderHint: "female" },
   { id: "bun", label: "Coque Alto", genderHint: "female" },
   { id: "twin_buns", label: "Dois Coques", genderHint: "female" },
   { id: "ponytail", label: "Rabo de Cavalo", genderHint: "female" },
+  { id: "high_ponytail", label: "Rabo Alto Volumoso", genderHint: "female" },
   { id: "pigtails", label: "Maria-Chiquinha", genderHint: "female" },
+  { id: "braids", label: "Tran\xE7as Duplas", genderHint: "female" },
   { id: "long", label: "Longo Fluido", genderHint: "female" },
   { id: "bald", label: "Careca Brilhante", genderHint: "unisex" }
 ];
@@ -4860,8 +4906,11 @@ var FACIAL_HAIR_OPTIONS = [
   { id: "mustache", label: "Bigode Fofo" },
   { id: "goatee", label: "Cavanhaque" },
   { id: "anchor", label: "\xC2ncora" },
+  { id: "short_boxed", label: "Barba Desenhada" },
+  { id: "van_dyke", label: "Van Dyke Estiloso" },
   { id: "beard", label: "Barba Cheia" },
-  { id: "full_fluffy", label: "Barba Lenhador" }
+  { id: "full_fluffy", label: "Barba Lenhador" },
+  { id: "viking", label: "Barba \xC9pica" }
 ];
 var BODY_TYPE_OPTIONS = [
   { id: "petite", label: "Mignon / Fofo" },
@@ -4873,6 +4922,12 @@ var BODY_TYPE_OPTIONS = [
 ];
 var OUTFIT_STYLE_OPTIONS = [
   { id: "hoodie", label: "Moletom Fofo", genderHint: "unisex" },
+  { id: "leather_jacket", label: "Jaqueta de Couro", genderHint: "unisex" },
+  { id: "denim_jacket", label: "Jaqueta Jeans", genderHint: "unisex" },
+  { id: "cyber_tech", label: "Techwear Neon", genderHint: "unisex" },
+  { id: "royal_cape", label: "Manto de \xC1pice", genderHint: "unisex" },
+  { id: "sweater", label: "Su\xE9ter Tric\xF4", genderHint: "unisex" },
+  { id: "sport_jersey", label: "Camisa Esportiva", genderHint: "unisex" },
   { id: "athlete", label: "Treino Matinal", genderHint: "unisex" },
   { id: "executive", label: "Blazer & Gravata", genderHint: "unisex" },
   { id: "cardigan", label: "Cardig\xE3 Aconchego", genderHint: "unisex" },
@@ -4927,7 +4982,12 @@ var AURA_OPTIONS = [
   { id: "vital", label: "Vitalidade Verde" },
   { id: "master", label: "Ouro Supremo" },
   { id: "sakura", label: "P\xE9talas Sakura" },
-  { id: "cosmos", label: "Cosmos Violeta" }
+  { id: "cosmos", label: "Cosmos Violeta" },
+  { id: "phoenix", label: "Chama F\xEAnix" },
+  { id: "frost", label: "Cristal Glacial" },
+  { id: "lightning", label: "Raio El\xE9trico" },
+  { id: "rainbow", label: "Prisma Arco-\xCDris" },
+  { id: "angel", label: "Halo Celestial" }
 ];
 function clampAvatarScale(scale) {
   if (typeof scale !== "number" || Number.isNaN(scale)) return 1;

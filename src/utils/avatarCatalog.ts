@@ -25,10 +25,12 @@ export interface AvatarCatalogOption<T extends string> {
 }
 
 export const AVATAR_SKIN_TONES = [
+  { hex: '#FFF0E5', label: 'Marfim Suave' },
   { hex: '#FCE2D0', label: 'Porcelana' },
   { hex: '#F5D0B5', label: 'Claro Quente' },
   { hex: '#F0C4B4', label: 'Rosado' },
   { hex: '#E8B89A', label: 'Pêssego' },
+  { hex: '#DDA882', label: 'Areia Dourada' },
   { hex: '#D9A077', label: 'Mel Dourado' },
   { hex: '#C6865C', label: 'Caramelo' },
   { hex: '#A96B42', label: 'Bronze' },
@@ -41,39 +43,59 @@ export const AVATAR_EYE_COLORS = [
   { hex: '#1E293B', label: 'Ônix' },
   { hex: '#4A2C18', label: 'Castanho' },
   { hex: '#854D0E', label: 'Âmbar Mel' },
+  { hex: '#A16207', label: 'Avelã Dourado' },
   { hex: '#15803D', label: 'Esmeralda' },
+  { hex: '#0D9488', label: 'Turquesa Jade' },
   { hex: '#0284C7', label: 'Azul Céu' },
+  { hex: '#1D4ED8', label: 'Safira' },
   { hex: '#4338CA', label: 'Índigo' },
   { hex: '#7E22CE', label: 'Violeta' },
   { hex: '#BE185D', label: 'Rubi Fofo' },
+  { hex: '#64748B', label: 'Cinza Prata' },
 ] as const;
 
 export const AVATAR_HAIR_COLORS = [
+  { hex: '#0B1120', label: 'Preto Meia-Noite' },
   { hex: '#111827', label: 'Preto Noite' },
+  { hex: '#1E293B', label: 'Preto Azulado' },
+  { hex: '#2A1810', label: 'Espresso' },
   { hex: '#3B2314', label: 'Castanho Escuro' },
   { hex: '#6D4C2F', label: 'Chocolate' },
+  { hex: '#8B5A2B', label: 'Castanho Mel' },
   { hex: '#B45309', label: 'Caramelo Ruivo' },
-  { hex: '#D97706', label: 'Loiro Mel' },
-  { hex: '#FDE047', label: 'Loiro Solar' },
+  { hex: '#C2410C', label: 'Ruivo Cobre' },
   { hex: '#DC2626', label: 'Ruivo Cereja' },
+  { hex: '#881337', label: 'Vinho Borgonha' },
+  { hex: '#D97706', label: 'Loiro Mel' },
+  { hex: '#EAB308', label: 'Loiro Dourado' },
+  { hex: '#FDE047', label: 'Loiro Solar' },
+  { hex: '#FEF3C7', label: 'Platinado' },
+  { hex: '#F8FAFC', label: 'Branco Neve' },
+  { hex: '#CBD5E1', label: 'Prata Luar' },
   { hex: '#F472B6', label: 'Rosa Sakura' },
   { hex: '#A78BFA', label: 'Lilás Pastel' },
+  { hex: '#6D28D9', label: 'Roxo Galáxia' },
   { hex: '#38BDF8', label: 'Azul Céu' },
-  { hex: '#34D399', label: 'Menta' },
-  { hex: '#CBD5E1', label: 'Prata Luar' },
+  { hex: '#059669', label: 'Verde Esmeralda' },
 ] as const;
 
 export const AVATAR_OUTFIT_COLORS = [
   { hex: '#D97706', label: 'Âmbar' },
   { hex: '#0F766E', label: 'Esmeralda' },
   { hex: '#2563EB', label: 'Cobalto' },
+  { hex: '#1E3A8A', label: 'Marinho Real' },
   { hex: '#BE123C', label: 'Carmesim' },
+  { hex: '#881337', label: 'Vinho Nobre' },
   { hex: '#EC4899', label: 'Rosa Chiclete' },
   { hex: '#7C3AED', label: 'Lavanda Viva' },
   { hex: '#0EA5E9', label: 'Turquesa' },
-  { hex: '#334155', label: 'Grafite' },
-  { hex: '#F59E0B', label: 'Girassol' },
   { hex: '#10B981', label: 'Menta' },
+  { hex: '#4D7C0F', label: 'Verde Oliva' },
+  { hex: '#EA580C', label: 'Terracota' },
+  { hex: '#F59E0B', label: 'Girassol' },
+  { hex: '#334155', label: 'Grafite' },
+  { hex: '#111827', label: 'Preto Fosco' },
+  { hex: '#F1F5F9', label: 'Branco Neve' },
 ] as const;
 
 export const AVATAR_PANTS_COLORS = [
@@ -183,16 +205,24 @@ export const EXPRESSION_LINE_OPTIONS: AvatarCatalogOption<AvatarExpressionLine>[
 export const HAIR_STYLE_OPTIONS: AvatarCatalogOption<AvatarHairStyle>[] = [
   { id: 'short', label: 'Curto Clássico', genderHint: 'male' },
   { id: 'fade', label: 'Degradê Topete', genderHint: 'male' },
+  { id: 'pompadour', label: 'Topete Clássico 3D', genderHint: 'male' },
+  { id: 'undercut', label: 'Undercut Moderno', genderHint: 'male' },
+  { id: 'curtains', label: 'Repartido K-Pop', genderHint: 'unisex' },
+  { id: 'buzz', label: 'Raspado Navalhado', genderHint: 'male' },
   { id: 'spiky', label: 'Espetado Jovem', genderHint: 'male' },
   { id: 'side_part', label: 'Franja Lateral', genderHint: 'unisex' },
   { id: 'curly', label: 'Cacheado Fofo', genderHint: 'unisex' },
   { id: 'afro', label: 'Black Power', genderHint: 'unisex' },
   { id: 'wavy', label: 'Ondulado Médio', genderHint: 'female' },
+  { id: 'wolf_cut', label: 'Wolf Cut Repicado', genderHint: 'unisex' },
+  { id: 'pixie', label: 'Pixie Moderno', genderHint: 'female' },
   { id: 'bob', label: 'Channel Fofo', genderHint: 'female' },
   { id: 'bun', label: 'Coque Alto', genderHint: 'female' },
   { id: 'twin_buns', label: 'Dois Coques', genderHint: 'female' },
   { id: 'ponytail', label: 'Rabo de Cavalo', genderHint: 'female' },
+  { id: 'high_ponytail', label: 'Rabo Alto Volumoso', genderHint: 'female' },
   { id: 'pigtails', label: 'Maria-Chiquinha', genderHint: 'female' },
+  { id: 'braids', label: 'Tranças Duplas', genderHint: 'female' },
   { id: 'long', label: 'Longo Fluido', genderHint: 'female' },
   { id: 'bald', label: 'Careca Brilhante', genderHint: 'unisex' },
 ];
@@ -203,8 +233,11 @@ export const FACIAL_HAIR_OPTIONS: AvatarCatalogOption<AvatarFacialHair>[] = [
   { id: 'mustache', label: 'Bigode Fofo' },
   { id: 'goatee', label: 'Cavanhaque' },
   { id: 'anchor', label: 'Âncora' },
+  { id: 'short_boxed', label: 'Barba Desenhada' },
+  { id: 'van_dyke', label: 'Van Dyke Estiloso' },
   { id: 'beard', label: 'Barba Cheia' },
   { id: 'full_fluffy', label: 'Barba Lenhador' },
+  { id: 'viking', label: 'Barba Épica' },
 ];
 
 export const BODY_TYPE_OPTIONS: AvatarCatalogOption<AvatarBodyType>[] = [
@@ -218,6 +251,12 @@ export const BODY_TYPE_OPTIONS: AvatarCatalogOption<AvatarBodyType>[] = [
 
 export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
   { id: 'hoodie', label: 'Moletom Fofo', genderHint: 'unisex' },
+  { id: 'leather_jacket', label: 'Jaqueta de Couro', genderHint: 'unisex' },
+  { id: 'denim_jacket', label: 'Jaqueta Jeans', genderHint: 'unisex' },
+  { id: 'cyber_tech', label: 'Techwear Neon', genderHint: 'unisex' },
+  { id: 'royal_cape', label: 'Manto de Ápice', genderHint: 'unisex' },
+  { id: 'sweater', label: 'Suéter Tricô', genderHint: 'unisex' },
+  { id: 'sport_jersey', label: 'Camisa Esportiva', genderHint: 'unisex' },
   { id: 'athlete', label: 'Treino Matinal', genderHint: 'unisex' },
   { id: 'executive', label: 'Blazer & Gravata', genderHint: 'unisex' },
   { id: 'cardigan', label: 'Cardigã Aconchego', genderHint: 'unisex' },
@@ -277,6 +316,11 @@ export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
   { id: 'master', label: 'Ouro Supremo' },
   { id: 'sakura', label: 'Pétalas Sakura' },
   { id: 'cosmos', label: 'Cosmos Violeta' },
+  { id: 'phoenix', label: 'Chama Fênix' },
+  { id: 'frost', label: 'Cristal Glacial' },
+  { id: 'lightning', label: 'Raio Elétrico' },
+  { id: 'rainbow', label: 'Prisma Arco-Íris' },
+  { id: 'angel', label: 'Halo Celestial' },
 ];
 
 export function clampAvatarScale(scale?: number): number {

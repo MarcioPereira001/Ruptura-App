@@ -138,18 +138,55 @@ export function JournalCalendarView({
   const [saveError, setSaveError] = useState<string | null>(null);
   const lastLoadedDateRef = useRef<string | null>(null);
   const lastLoadedUpdatedAtRef = useRef<string | null>(null);
+  const hydratingDraftRef = useRef(true);
+
+  const getDraftKey = (isoDate: string) => `ruptura_journal_draft:${isoDate}`;
 
   useEffect(() => {
     const existing = journals.find((j) => j.date === selectedDate);
     const sameDate = lastLoadedDateRef.current === selectedDate;
     const sameRevision = (existing?.updatedAt ?? null) === lastLoadedUpdatedAtRef.current;
-    // Evita sobrescrever texto em digitação quando `journals` atualiza em background para outras datas
+    // Evita sobrescrever texto em digitação quando `journals` atualiza em background
     if (sameDate && sameRevision) {
       return;
     }
+
+    hydratingDraftRef.current = true;
     lastLoadedDateRef.current = selectedDate;
     lastLoadedUpdatedAtRef.current = existing?.updatedAt ?? null;
-    if (existing) {
+
+    // Se existir rascunho não salvo localmente para esta data (ex: após reload inesperado), restaura sem perder nada
+    let draft: Record<string, unknown> | null = null;
+    try {
+      const raw = window.localStorage.getItem(getDraftKey(selectedDate));
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          draft = parsed;
+        }
+      }
+    } catch {
+      draft = null;
+    }
+
+    if (draft) {
+      setDominantFeeling(typeof draft.dominantFeeling === 'string' ? draft.dominantFeeling : existing?.dominantFeeling || 'Gratidão');
+      setMoodScore(typeof draft.moodScore === 'number' ? draft.moodScore : existing?.moodScore ?? 8);
+      setEnergyScore(typeof draft.energyScore === 'number' ? draft.energyScore : existing?.energyScore ?? 8);
+      setGratitude(typeof draft.gratitude === 'string' ? draft.gratitude : existing?.gratitude || '');
+      setAccomplishments(typeof draft.accomplishments === 'string' ? draft.accomplishments : existing?.accomplishments || '');
+      setImprovements(typeof draft.improvements === 'string' ? draft.improvements : existing?.improvements || '');
+      setCommitments(typeof draft.commitments === 'string' ? draft.commitments : existing?.commitments || '');
+      setWhatIDid(typeof draft.whatIDid === 'string' ? draft.whatIDid : existing?.whatIDid || '');
+      setLikedMost(typeof draft.likedMost === 'string' ? draft.likedMost : existing?.likedMost || '');
+      setDislikedMost(typeof draft.dislikedMost === 'string' ? draft.dislikedMost : existing?.dislikedMost || '');
+      setFeelingsNotes(typeof draft.feelingsNotes === 'string' ? draft.feelingsNotes : existing?.feelingsNotes || '');
+      setPrivateDiaryText(typeof draft.privateDiaryText === 'string' ? draft.privateDiaryText : existing?.privateDiaryText || '');
+      setDailySynopsis(typeof draft.dailySynopsis === 'string' ? draft.dailySynopsis : existing?.dailySynopsis || '');
+      setPagesRead(typeof draft.pagesRead === 'number' ? draft.pagesRead : existing?.pagesRead ?? 10);
+      setBookTitle(typeof draft.bookTitle === 'string' ? draft.bookTitle : existing?.bookTitle || 'Leitura de Alta Performance & Foco');
+      setSharedToFeed(typeof draft.sharedToFeed === 'boolean' ? draft.sharedToFeed : existing?.sharedToFeed ?? false);
+    } else if (existing) {
       setDominantFeeling(existing.dominantFeeling || 'Gratidão');
       setMoodScore(existing.moodScore);
       setEnergyScore(existing.energyScore);
@@ -188,7 +225,74 @@ export function JournalCalendarView({
       setSavedMsg(null);
       setSaveError(null);
     }
+    window.setTimeout(() => {
+      hydratingDraftRef.current = false;
+    }, 0);
   }, [selectedDate, journals]);
+
+  // Auto-save contínuo de rascunho enquanto o usuário digita (nunca perde texto em sincronizações ou reloads)
+  useEffect(() => {
+    if (hydratingDraftRef.current) return;
+    const hasAnyContent = Boolean(
+      gratitude.trim() ||
+        accomplishments.trim() ||
+        improvements.trim() ||
+        commitments.trim() ||
+        whatIDid.trim() ||
+        likedMost.trim() ||
+        dislikedMost.trim() ||
+        feelingsNotes.trim() ||
+        privateDiaryText.trim() ||
+        dailySynopsis.trim()
+    );
+    try {
+      if (hasAnyContent) {
+        window.localStorage.setItem(
+          getDraftKey(selectedDate),
+          JSON.stringify({
+            dominantFeeling,
+            moodScore,
+            energyScore,
+            gratitude,
+            accomplishments,
+            improvements,
+            commitments,
+            whatIDid,
+            likedMost,
+            dislikedMost,
+            feelingsNotes,
+            privateDiaryText,
+            dailySynopsis,
+            pagesRead,
+            bookTitle,
+            sharedToFeed,
+          })
+        );
+      } else {
+        window.localStorage.removeItem(getDraftKey(selectedDate));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    selectedDate,
+    dominantFeeling,
+    moodScore,
+    energyScore,
+    gratitude,
+    accomplishments,
+    improvements,
+    commitments,
+    whatIDid,
+    likedMost,
+    dislikedMost,
+    feelingsNotes,
+    privateDiaryText,
+    dailySynopsis,
+    pagesRead,
+    bookTitle,
+    sharedToFeed,
+  ]);
 
   const calendarCells = useMemo(() => {
     const year = monthCursor.getFullYear();
@@ -277,6 +381,11 @@ export function JournalCalendarView({
         bookTitle: bookTitle.slice(0, 160),
         sharedToFeed: shareEnabled && sharedToFeed,
       });
+      try {
+        window.localStorage.removeItem(getDraftKey(selectedDate));
+      } catch {
+        // ignore
+      }
       setSavedMsg('Seu diário pessoal foi salvo com privacidade total.');
     } catch (err) {
       setSaveError(

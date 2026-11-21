@@ -996,3 +996,98 @@ begin
 end;
 $$;
 
+-- ============================================================================
+-- 20. HARDENING ADICIONAL: ÍNDICES DE FK, CONSTRAINTS, FILA DE IA & MANUTENÇÃO
+-- ============================================================================
+create index if not exists idx_system_logs_user_id
+  on public.system_logs (user_id)
+  where user_id is not null;
+
+create index if not exists idx_post_likes_user_id
+  on public.post_likes (user_id);
+
+update public.morning_tasks set duration_minutes = 1 where duration_minutes < 1;
+update public.morning_tasks set six_min_duration_seconds = 15 where six_min_duration_seconds < 15;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'morning_tasks_duration_positive'
+  ) then
+    alter table public.morning_tasks
+      add constraint morning_tasks_duration_positive check (duration_minutes between 1 and 180);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint where conname = 'morning_tasks_six_min_positive'
+  ) then
+    alter table public.morning_tasks
+      add constraint morning_tasks_six_min_positive check (six_min_duration_seconds between 15 and 300);
+  end if;
+end $$;
+
+drop policy if exists "Groups: creator update" on public.accountability_groups;
+create policy "Groups: creator update" on public.accountability_groups
+  for update to authenticated
+  using ((select auth.uid()) = creator_id)
+  with check ((select auth.uid()) = creator_id);
+
+drop policy if exists "Groups: creator delete" on public.accountability_groups;
+create policy "Groups: creator delete" on public.accountability_groups
+  for delete to authenticated
+  using ((select auth.uid()) = creator_id);
+
+drop policy if exists "Challenges: creator update" on public.community_challenges;
+create policy "Challenges: creator update" on public.community_challenges
+  for update to authenticated
+  using ((select auth.uid()) = creator_id)
+  with check ((select auth.uid()) = creator_id);
+
+drop policy if exists "Challenges: creator delete" on public.community_challenges;
+create policy "Challenges: creator delete" on public.community_challenges
+  for delete to authenticated
+  using ((select auth.uid()) = creator_id);
+
+create table if not exists public.ai_pregenerated_queue (
+  cache_key text primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  trigger_type text not null,
+  title text not null,
+  body text not null,
+  angry_phrase text,
+  source text not null default 'gemini',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_ai_pregen_user_created
+  on public.ai_pregenerated_queue (user_id, created_at desc);
+
+alter table public.ai_pregenerated_queue enable row level security;
+
+drop policy if exists "AI pregen queue: service role only" on public.ai_pregenerated_queue;
+create policy "AI pregen queue: service role only" on public.ai_pregenerated_queue
+  for all to service_role
+  using (true)
+  with check (true);
+
+create or replace function public.prune_old_operational_logs(p_days integer default 30)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_days integer := greatest(7, least(365, coalesce(p_days, 30)));
+begin
+  delete from public.system_logs
+    where created_at < now() - make_interval(days => v_days);
+  delete from public.ai_care_log
+    where created_at < now() - make_interval(days => v_days);
+  delete from public.ai_pregenerated_queue
+    where created_at < now() - interval '3 days';
+end;
+$$;
+
+revoke all on function public.prune_old_operational_logs(integer) from public, anon, authenticated;
+grant execute on function public.prune_old_operational_logs(integer) to service_role;
+

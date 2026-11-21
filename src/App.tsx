@@ -77,8 +77,45 @@ export default function App() {
   );
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<AppTab>('today');
-  const [journalTargetDate, setJournalTargetDate] = useState<string | undefined>(undefined);
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    try {
+      const saved = window.sessionStorage.getItem('ruptura_active_tab_v1') as AppTab | null;
+      if (saved && ['today', 'tasks', 'care', 'journal', 'community', 'profile'].includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'today';
+  });
+  const [journalTargetDate, setJournalTargetDate] = useState<string | undefined>(() => {
+    try {
+      return window.sessionStorage.getItem('ruptura_journal_date_v1') || undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const lastWorkspaceSigRef = useRef<string>('');
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem('ruptura_active_tab_v1', activeTab);
+    } catch {
+      // ignore
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      if (journalTargetDate) {
+        window.sessionStorage.setItem('ruptura_journal_date_v1', journalTargetDate);
+      } else {
+        window.sessionStorage.removeItem('ruptura_journal_date_v1');
+      }
+    } catch {
+      // ignore
+    }
+  }, [journalTargetDate]);
   const [runnerOpen, setRunnerOpen] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
   const [motivationalAlert, setMotivationalAlert] = useState<{ title: string; body: string } | null>(
@@ -314,8 +351,12 @@ export default function App() {
   const loadWorkspace = useCallback(async () => {
     try {
       const data = await apiFetch<WorkspacePayload>('/api/workspace');
-      setWorkspace(data);
-      persistOfflineWorkspace(data);
+      const nextSig = JSON.stringify(data);
+      if (nextSig !== lastWorkspaceSigRef.current) {
+        lastWorkspaceSigRef.current = nextSig;
+        setWorkspace(data);
+        persistOfflineWorkspace(data);
+      }
       if (typeof data.onlineCount === 'number') {
         setOnlineCount(data.onlineCount);
       }
@@ -587,6 +628,14 @@ export default function App() {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setStoredToken(null);
     persistOfflineWorkspace(null);
+    lastWorkspaceSigRef.current = '';
+    try {
+      window.sessionStorage.removeItem('ruptura_active_tab_v1');
+      window.sessionStorage.removeItem('ruptura_journal_date_v1');
+      window.sessionStorage.removeItem('ruptura_tasks_manager_draft_v1');
+    } catch {
+      // ignore
+    }
     setWorkspace(null);
     setToastQueue([]);
     setCelebrations([]);

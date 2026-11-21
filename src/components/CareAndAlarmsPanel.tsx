@@ -142,6 +142,7 @@ export function CareAndAlarmsPanel({
   const [lovedRel, setLovedRel] = useState<LovedOneRelationship>('filha');
   const [lovedBday, setLovedBday] = useState('');
   const [lovedNote, setLovedNote] = useState('');
+  const [lovedIsPublic, setLovedIsPublic] = useState(false);
 
   // Onboarding Step 5: Quick Task & Goal creation (collapsed behind buttons by default)
   const [showQuickTask, setShowQuickTask] = useState(false);
@@ -285,6 +286,7 @@ export function CareAndAlarmsPanel({
       relationship: lovedRel,
       birthday: lovedBday.trim() || undefined,
       note: lovedNote.trim().slice(0, 200) || undefined,
+      isPublic: lovedIsPublic,
     };
     setCare((prev) => ({ ...prev, lovedOnes: [...prev.lovedOnes.slice(0, 19), item] }));
     setHasUnsavedChanges(true);
@@ -292,7 +294,18 @@ export function CareAndAlarmsPanel({
     setLovedNick('');
     setLovedBday('');
     setLovedNote('');
+    setLovedIsPublic(false);
     setShowNewLovedOne(false);
+  }
+
+  function toggleLovedOnePublic(id: string) {
+    setCare((prev) => ({
+      ...prev,
+      lovedOnes: prev.lovedOnes.map((l) =>
+        l.id === id ? { ...l, isPublic: !l.isPublic } : l
+      ),
+    }));
+    setHasUnsavedChanges(true);
   }
 
   function removeLovedOne(id: string) {
@@ -473,6 +486,48 @@ export function CareAndAlarmsPanel({
           />
         </label>
       </div>
+
+      {/* Privacidade granular do Perfil Público (Privado por padrão) */}
+      <div
+        className="space-y-2 rounded-2xl border p-3.5"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <p className="text-xs font-bold text-accent">
+          🔒 Privacidade no seu Perfil Público (você escolhe o que aparece)
+        </p>
+        <p className="text-[11px] opacity-75">
+          Por padrão seus dados pessoais ficam <strong>100% privados</strong>. Marque apenas o que quiser exibir no seu perfil na Comunidade:
+        </p>
+        <div className="space-y-2 pt-1">
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs">
+            <input
+              type="checkbox"
+              checked={Boolean(care.showBirthdayPublic)}
+              onChange={(e) => setCare((p) => ({ ...p, showBirthdayPublic: e.target.checked }))}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Exibir minha <strong>data de aniversário</strong> no perfil público</span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs">
+            <input
+              type="checkbox"
+              checked={Boolean(care.showCityPublic)}
+              onChange={(e) => setCare((p) => ({ ...p, showCityPublic: e.target.checked }))}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Exibir minha <strong>cidade / estado</strong> no perfil público</span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-2.5 text-xs">
+            <input
+              type="checkbox"
+              checked={care.showPublicGroups !== false}
+              onChange={(e) => setCare((p) => ({ ...p, showPublicGroups: e.target.checked }))}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Exibir minhas <strong>comunidades e grupos públicos</strong> no perfil (grupos privados nunca aparecem)</span>
+          </label>
+        </div>
+      </div>
     </div>
   );
 
@@ -562,6 +617,17 @@ export function CareAndAlarmsPanel({
               <Plus className="h-4 w-4" /> Salvar Vínculo
             </button>
           </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs opacity-85">
+            <input
+              type="checkbox"
+              checked={lovedIsPublic}
+              onChange={(e) => setLovedIsPublic(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>
+              Tornar este vínculo <strong>público no meu perfil</strong> (desmarcado = 100% privado só para você e sua IA)
+            </span>
+          </label>
         </div>
       )}
 
@@ -593,6 +659,21 @@ export function CareAndAlarmsPanel({
                     {item.birthday ? ` · 🎂 ${item.birthday.split('-').reverse().join('/')}` : ''}
                   </p>
                   {item.note && <p className="mt-1 text-[11px] italic opacity-75">“{item.note}”</p>}
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleLovedOnePublic(item.id)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                        item.isPublic
+                          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                          : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={!item.isPublic ? { borderColor: 'var(--border-subtle)' } : undefined}
+                      title="Clique para alternar visibilidade individual no perfil público"
+                    >
+                      {item.isPublic ? '🌐 Público no perfil' : '🔒 Privado'}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="button"
