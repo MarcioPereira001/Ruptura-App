@@ -187,20 +187,6 @@ export function MorningGameArena({
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
-
-  useEffect(() => {
-    if (!streakCalendarOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setStreakCalendarOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [streakCalendarOpen]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -2911,6 +2897,9 @@ export function MorningGameArena({
                               ? {
                                   ...user.avatar,
                                   ...(shopItem.accessoryId ? { accessory: shopItem.accessoryId } : {}),
+                                  ...(shopItem.defaultAccessoryColor
+                                    ? { accessoryColor: shopItem.defaultAccessoryColor }
+                                    : {}),
                                   ...(shopItem.petId ? { pet: shopItem.petId } : {}),
                                 }
                               : user.avatar;

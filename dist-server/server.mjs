@@ -4317,6 +4317,7 @@ function getAllPushSubscriptionsForScheduler() {
       SELECT ps.*, u.full_name, u.streak, u.preferences_json
       FROM push_subscriptions ps
       JOIN users u ON u.id = ps.user_id
+      ORDER BY ps.updated_at DESC
     `).all();
   return rows.map((r) => ({
     id: String(r.id),
@@ -6380,6 +6381,38 @@ async function fetchActiveReleaseFromSupabase() {
     return null;
   }
 }
+async function fetchPregeneratedAiMessageFromSupabase(cacheKey) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !cacheKey) return null;
+  try {
+    const { data, error } = await admin.from("ai_pregenerated_queue").select("cache_key, user_id, trigger_type, title, body, angry_phrase, source, created_at").eq("cache_key", cacheKey).maybeSingle();
+    if (error || !data || !data.body) return null;
+    return {
+      cacheKey: String(data.cache_key),
+      userId: String(data.user_id),
+      triggerType: String(data.trigger_type || "daily_welcome"),
+      title: String(data.title || ""),
+      body: String(data.body || ""),
+      angryPhrase: data.angry_phrase ? String(data.angry_phrase) : null,
+      source: data.source === "gemini" ? "gemini" : "fallback",
+      createdAt: String(data.created_at || (/* @__PURE__ */ new Date()).toISOString())
+    };
+  } catch {
+    return null;
+  }
+}
+async function hasCareNotificationInSupabase(userId, eventKey, withinMinutes) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId) || !eventKey) return false;
+  try {
+    const cutoffIso = new Date(Date.now() - withinMinutes * 6e4).toISOString();
+    const { data, error } = await admin.from("ai_care_log").select("id").eq("user_id", userId).eq("event_key", eventKey).gte("created_at", cutoffIso).limit(1);
+    if (error || !data) return false;
+    return data.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 // src/utils/visionBoardCatalog.ts
 var u = (photoId, w = 800) => `https://images.unsplash.com/photo-${photoId}?auto=format&fit=crop&w=${w}&q=80`;
@@ -7301,23 +7334,6 @@ function markLocalUserWrite(userId) {
       if (ts < cutoff) recentLocalWriteByUser.delete(k);
     }
   }
-}
-function savePregeneratedAndSync(params) {
-  savePregeneratedAiMessage(params);
-  void syncRecordToSupabase(
-    "ai_pregenerated_queue",
-    {
-      cache_key: params.cacheKey,
-      user_id: params.userId,
-      trigger_type: params.triggerType,
-      title: params.title,
-      body: params.body,
-      angry_phrase: params.angryPhrase ?? "",
-      source: params.source,
-      created_at: (/* @__PURE__ */ new Date()).toISOString()
-    },
-    "cache_key"
-  );
 }
 function broadcastWs(payload) {
   const serialized = JSON.stringify(payload);
@@ -9899,6 +9915,31 @@ var dailyWelcomeRateLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1e3,
   maxRequests: 20
 });
+var inFlightAiGenerations = /* @__PURE__ */ new Map();
+async function getOrFetchCachedAiMessage(cacheKey) {
+  const local = getPregeneratedAiMessage(cacheKey);
+  if (local && local.body) return local;
+  if (!isSupabaseConfigured()) return null;
+  const remote = await fetchPregeneratedAiMessageFromSupabase(cacheKey);
+  if (remote && remote.body) {
+    savePregeneratedAiMessage({
+      cacheKey: remote.cacheKey,
+      userId: remote.userId,
+      triggerType: remote.triggerType,
+      title: remote.title,
+      body: remote.body,
+      angryPhrase: remote.angryPhrase ?? void 0,
+      source: remote.source
+    });
+    return {
+      title: remote.title,
+      body: remote.body,
+      angryPhrase: remote.angryPhrase ?? void 0,
+      source: remote.source
+    };
+  }
+  return null;
+}
 app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
   const userId = req.userId;
   const limitCheck = dailyWelcomeRateLimiter.check(`daily-welcome:${userId}`);
@@ -9909,11 +9950,13 @@ app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
     });
     return;
   }
-  const requestedDate = sanitizeIsoDate(req.query.date);
-  const dateDiffMs = Math.abs(Date.parse(`${requestedDate}T12:00:00Z`) - Date.now());
-  const dateKey = Number.isFinite(dateDiffMs) && dateDiffMs <= 36 * 60 * 60 * 1e3 ? requestedDate : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const tzRaw = Number(req.query.tzOffset);
   const tz = Number.isFinite(tzRaw) ? Math.max(-840, Math.min(840, Math.round(tzRaw))) : 180;
+  const fallbackLocalIso = computeLocalTimeAtOffset(/* @__PURE__ */ new Date(), tz).isoDate;
+  const hasExplicitDate = typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date.trim());
+  const requestedDate = hasExplicitDate ? req.query.date.toString().trim() : fallbackLocalIso;
+  const dateDiffMs = Math.abs(Date.parse(`${requestedDate}T12:00:00Z`) - Date.now());
+  const dateKey = Number.isFinite(dateDiffMs) && dateDiffMs <= 36 * 60 * 60 * 1e3 ? requestedDate : fallbackLocalIso;
   const ctx = buildUserAiCareContext(userId, tz);
   if (!ctx) {
     res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
@@ -9929,37 +9972,68 @@ app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
     })
   ).digest("hex").slice(0, 10);
   const cacheKey = `daily-welcome:${userId}:${dateKey}:${prefsSig}`;
-  const cached = getPregeneratedAiMessage(cacheKey);
-  if (cached && cached.body) {
-    const [themeEmoji = "\u2728", themeLabel = "Mensagem do Dia", preferenceId = "gratidao", selectionReason = "Personalizada para voc\xEA"] = (cached.title || "").split("||");
-    res.json({
-      message: cached.body,
-      themeEmoji,
-      themeLabel,
-      preferenceId,
-      selectionReason,
-      source: cached.source,
-      date: dateKey
-    });
-    return;
-  }
-  const generated = await generateDailyWelcomeMessage(ctx);
-  if (generated.source === "gemini") {
-    savePregeneratedAndSync({
+  const resolveWelcome = async () => {
+    const cached = await getOrFetchCachedAiMessage(cacheKey);
+    if (cached && cached.body) {
+      const [
+        themeEmoji = "\u2728",
+        themeLabel = "Mensagem do Dia",
+        preferenceId = "gratidao",
+        selectionReason = "Personalizada para voc\xEA"
+      ] = (cached.title || "").split("||");
+      return {
+        message: cached.body,
+        themeEmoji,
+        themeLabel,
+        preferenceId,
+        selectionReason,
+        source: cached.source,
+        date: dateKey
+      };
+    }
+    const generated = await generateDailyWelcomeMessage(ctx);
+    const titlePacked = [
+      generated.themeEmoji,
+      generated.themeLabel,
+      generated.preferenceId,
+      generated.selectionReason
+    ].join("||");
+    savePregeneratedAiMessage({
       cacheKey,
       userId,
       triggerType: "daily_welcome",
-      title: [
-        generated.themeEmoji,
-        generated.themeLabel,
-        generated.preferenceId,
-        generated.selectionReason
-      ].join("||"),
+      title: titlePacked,
       body: generated.message,
       source: generated.source
     });
+    if (isValidUuid(userId)) {
+      await syncRecordToSupabase(
+        "ai_pregenerated_queue",
+        {
+          cache_key: cacheKey,
+          user_id: userId,
+          trigger_type: "daily_welcome",
+          title: titlePacked,
+          body: generated.message,
+          angry_phrase: null,
+          source: generated.source,
+          created_at: (/* @__PURE__ */ new Date()).toISOString()
+        },
+        "cache_key"
+      ).catch(() => {
+      });
+    }
+    return generated;
+  };
+  let pending = inFlightAiGenerations.get(cacheKey);
+  if (!pending) {
+    pending = resolveWelcome().finally(() => {
+      inFlightAiGenerations.delete(cacheKey);
+    });
+    inFlightAiGenerations.set(cacheKey, pending);
   }
-  res.json(generated);
+  const payload = await pending;
+  res.json(payload);
 });
 app.post("/api/care/ping", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -10103,16 +10177,41 @@ app.post("/api/shop/purchase", requireAuth, async (req, res) => {
     ownedItemIds: [...wallet.ownedItemIds, shopItem.id],
     equippedCelebration: shopItem.celebrationId ? shopItem.celebrationId : wallet.equippedCelebration
   };
-  const nextAvatar = normalizeAvatarConfig({
+  const updatedAvatarDraft = {
     ...current.avatar,
     ...shopItem.outfitId ? { outfit: shopItem.outfitId } : {},
     ...shopItem.defaultOutfitColor ? { outfitColor: shopItem.defaultOutfitColor } : {},
-    ...shopItem.accessoryId ? { accessory: shopItem.accessoryId } : {},
-    ...shopItem.defaultAccessoryColor ? { accessoryColor: shopItem.defaultAccessoryColor } : {},
     ...shopItem.auraId ? { aura: shopItem.auraId } : {},
     ...shopItem.vehicleId ? { vehicle: shopItem.vehicleId } : {},
     ...shopItem.petId ? { pet: shopItem.petId } : {}
-  });
+  };
+  if (shopItem.accessoryId) {
+    const wristSet = /* @__PURE__ */ new Set(["watch", "ruptura_bracelet"]);
+    const neckSet = /* @__PURE__ */ new Set(["scarf", "ruptura_necklace"]);
+    const targetAcc = shopItem.accessoryId;
+    const isWrist = wristSet.has(targetAcc);
+    const isNeck = neckSet.has(targetAcc);
+    const sameZone = (existing) => Boolean(
+      existing && existing !== "none" && (isWrist && wristSet.has(existing) || isNeck && neckSet.has(existing))
+    );
+    if (updatedAvatarDraft.accessory === targetAcc || sameZone(updatedAvatarDraft.accessory)) {
+      updatedAvatarDraft.accessory = targetAcc;
+      if (shopItem.defaultAccessoryColor) updatedAvatarDraft.accessoryColor = shopItem.defaultAccessoryColor;
+    } else if (updatedAvatarDraft.accessory2 === targetAcc || sameZone(updatedAvatarDraft.accessory2)) {
+      updatedAvatarDraft.accessory2 = targetAcc;
+      if (shopItem.defaultAccessoryColor) updatedAvatarDraft.accessory2Color = shopItem.defaultAccessoryColor;
+    } else if (!updatedAvatarDraft.accessory || updatedAvatarDraft.accessory === "none") {
+      updatedAvatarDraft.accessory = targetAcc;
+      if (shopItem.defaultAccessoryColor) updatedAvatarDraft.accessoryColor = shopItem.defaultAccessoryColor;
+    } else if ((isWrist || isNeck) && (!updatedAvatarDraft.accessory2 || updatedAvatarDraft.accessory2 === "none")) {
+      updatedAvatarDraft.accessory2 = targetAcc;
+      if (shopItem.defaultAccessoryColor) updatedAvatarDraft.accessory2Color = shopItem.defaultAccessoryColor;
+    } else {
+      updatedAvatarDraft.accessory = targetAcc;
+      if (shopItem.defaultAccessoryColor) updatedAvatarDraft.accessoryColor = shopItem.defaultAccessoryColor;
+    }
+  }
+  const nextAvatar = normalizeAvatarConfig(updatedAvatarDraft);
   const nextPrefs = {
     ...current.preferences,
     goldWallet: nextWallet
@@ -10395,7 +10494,7 @@ app.get("/api/vision-board/daily-phrase", requireAuth, async (req, res) => {
   const reqMs = Date.parse(`${requestedIso}T12:00:00Z`);
   const todayIso = Number.isFinite(reqMs) && Math.abs(reqMs - nowUtcMs) <= 36 * 60 * 6e4 ? requestedIso : new Date(nowUtcMs).toISOString().slice(0, 10);
   const cacheKey = `pregen:vision_phrase:${userId}:${todayIso}`;
-  const cached = getPregeneratedAiMessage(cacheKey);
+  const cached = await getOrFetchCachedAiMessage(cacheKey);
   if (cached) {
     res.json({ phrase: cached.body, source: cached.source, date: todayIso });
     return;
@@ -10410,22 +10509,47 @@ app.get("/api/vision-board/daily-phrase", requireAuth, async (req, res) => {
   const firstName = (user?.preferences.careProfile?.userNickname || user?.fullName || "Praticante").trim().split(/\s+/)[0] || "Praticante";
   const vb = normalizeVisionBoard(user?.preferences.visionBoard);
   const dreamTitles = vb.items.map((it) => it.caption || it.title).filter(Boolean).slice(0, 5);
-  const generated = await generateDailyVisionPhrase({
-    firstName,
-    streak: user?.streak ?? 0,
-    boardTitle: vb.title,
-    dreamTitles
-  });
-  if (generated.source === "gemini") {
-    savePregeneratedAndSync({
-      cacheKey,
-      userId,
-      triggerType: "vision_daily_phrase",
-      title: "Frase do Dia \xB7 Quadro dos Sonhos",
-      body: generated.phrase,
-      source: generated.source
+  let pendingPhrase = inFlightAiGenerations.get(cacheKey);
+  if (!pendingPhrase) {
+    pendingPhrase = (async () => {
+      const generated2 = await generateDailyVisionPhrase({
+        firstName,
+        streak: user?.streak ?? 0,
+        boardTitle: vb.title,
+        dreamTitles
+      });
+      savePregeneratedAiMessage({
+        cacheKey,
+        userId,
+        triggerType: "vision_daily_phrase",
+        title: "Frase do Dia \xB7 Quadro dos Sonhos",
+        body: generated2.phrase,
+        source: generated2.source
+      });
+      if (isValidUuid(userId)) {
+        await syncRecordToSupabase(
+          "ai_pregenerated_queue",
+          {
+            cache_key: cacheKey,
+            user_id: userId,
+            trigger_type: "vision_daily_phrase",
+            title: "Frase do Dia \xB7 Quadro dos Sonhos",
+            body: generated2.phrase,
+            angry_phrase: null,
+            source: generated2.source,
+            created_at: (/* @__PURE__ */ new Date()).toISOString()
+          },
+          "cache_key"
+        ).catch(() => {
+        });
+      }
+      return generated2;
+    })().finally(() => {
+      inFlightAiGenerations.delete(cacheKey);
     });
+    inFlightAiGenerations.set(cacheKey, pendingPhrase);
   }
+  const generated = await pendingPhrase;
   res.json({ phrase: generated.phrase, source: generated.source, date: todayIso });
 });
 app.get("/api/account/export", requireAuth, (req, res) => {
@@ -10776,20 +10900,18 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
   lastRemoteReleaseCheckAt = Date.now();
   if (isSupabaseConfigured()) {
     try {
-      const deactivated = await deactivateOtherReleasesInSupabase(release.versionTag);
-      if (deactivated) {
-        await syncRecordToSupabase(
-          "app_releases",
-          {
-            version_tag: release.versionTag,
-            notes: release.notes,
-            validated_by: release.validatedBy,
-            is_active: true,
-            validated_at: release.validatedAt
-          },
-          "version_tag"
-        );
-      }
+      await deactivateOtherReleasesInSupabase(release.versionTag).catch(() => false);
+      await syncRecordToSupabase(
+        "app_releases",
+        {
+          version_tag: release.versionTag,
+          notes: release.notes,
+          validated_by: release.validatedBy,
+          is_active: true,
+          validated_at: release.validatedAt
+        },
+        "version_tag"
+      );
     } catch (syncErr) {
       console.warn("[AdminRelease] Falha ao sincronizar app_releases no Supabase:", syncErr);
     }
@@ -10853,28 +10975,52 @@ function startPushReminderScheduler() {
   let isSchedulerTickRunning = false;
   let isPreGenRunning = false;
   async function resolvePreGeneratedOrFallback(cacheKey, ctx, trigger) {
-    const cached = getPregeneratedAiMessage(cacheKey);
-    if (cached) {
+    const existing = await getOrFetchCachedAiMessage(cacheKey);
+    if (existing) {
       return {
-        title: cached.title,
-        body: cached.body,
-        angryPhrase: cached.angryPhrase,
-        source: cached.source
+        title: existing.title,
+        body: existing.body,
+        angryPhrase: existing.angryPhrase,
+        source: existing.source
       };
     }
-    const generated = await generateAiCareNotification(ctx, trigger);
-    if (generated.source === "gemini") {
-      savePregeneratedAndSync({
-        cacheKey,
-        userId: ctx.userId,
-        triggerType: trigger,
-        title: generated.title,
-        body: generated.body,
-        angryPhrase: generated.angryPhrase,
-        source: generated.source
+    let pending = inFlightAiGenerations.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const generated = await generateAiCareNotification(ctx, trigger);
+        savePregeneratedAiMessage({
+          cacheKey,
+          userId: ctx.userId,
+          triggerType: trigger,
+          title: generated.title,
+          body: generated.body,
+          angryPhrase: generated.angryPhrase,
+          source: generated.source
+        });
+        if (isValidUuid(ctx.userId)) {
+          await syncRecordToSupabase(
+            "ai_pregenerated_queue",
+            {
+              cache_key: cacheKey,
+              user_id: ctx.userId,
+              trigger_type: trigger,
+              title: generated.title,
+              body: generated.body,
+              angry_phrase: generated.angryPhrase ?? null,
+              source: generated.source,
+              created_at: (/* @__PURE__ */ new Date()).toISOString()
+            },
+            "cache_key"
+          ).catch(() => {
+          });
+        }
+        return generated;
+      })().finally(() => {
+        inFlightAiGenerations.delete(cacheKey);
       });
+      inFlightAiGenerations.set(cacheKey, pending);
     }
-    return generated;
+    return pending;
   }
   const runAiPreGenerationBatch = async () => {
     if (isPreGenRunning || !isGeminiCareConfigured()) return;
@@ -10907,20 +11053,10 @@ function startPushReminderScheduler() {
         const { isoDate, hhmm, dayOfWeek: localDayOfWeek } = computeLocalTimeAtOffset(now, tz);
         if (u2.preferences.reminderEnabled && tzByUser.has(u2.userId)) {
           const dailyKey = `pregen:daily:${u2.userId}:${isoDate}`;
-          if (!getPregeneratedAiMessage(dailyKey)) {
+          if (!await getOrFetchCachedAiMessage(dailyKey)) {
             const ctx2 = buildUserAiCareContext(u2.userId, tz);
             if (ctx2) {
-              const msg = await generateAiCareNotification(ctx2, "scheduled_reminder");
-              if (msg.source === "gemini") {
-                savePregeneratedAndSync({
-                  cacheKey: dailyKey,
-                  userId: u2.userId,
-                  triggerType: "scheduled_reminder",
-                  title: msg.title,
-                  body: msg.body,
-                  source: msg.source
-                });
-              }
+              await resolvePreGeneratedOrFallback(dailyKey, ctx2, "scheduled_reminder");
               generatedCount += 1;
               if (generatedCount >= MAX_PER_BATCH) break;
             }
@@ -10930,21 +11066,10 @@ function startPushReminderScheduler() {
           if (generatedCount >= MAX_PER_BATCH) break;
           if (!alarm.enabled || !alarm.daysOfWeek.includes(localDayOfWeek)) continue;
           const alarmCacheKey = `pregen:alarm:${u2.userId}:${alarm.id}:${isoDate}`;
-          if (!getPregeneratedAiMessage(alarmCacheKey)) {
+          if (!await getOrFetchCachedAiMessage(alarmCacheKey)) {
             const ctx2 = buildUserAiCareContext(u2.userId, tz, alarm.id);
             if (ctx2) {
-              const msg = await generateAiCareNotification(ctx2, "alarm");
-              if (msg.source === "gemini") {
-                savePregeneratedAndSync({
-                  cacheKey: alarmCacheKey,
-                  userId: u2.userId,
-                  triggerType: "alarm",
-                  title: msg.title,
-                  body: msg.body,
-                  angryPhrase: msg.angryPhrase || alarm.angryPhrase,
-                  source: msg.source
-                });
-              }
+              await resolvePreGeneratedOrFallback(alarmCacheKey, ctx2, "alarm");
               generatedCount += 1;
             }
           }
@@ -10955,18 +11080,8 @@ function startPushReminderScheduler() {
         const detected = detectContextualEvents(ctx);
         if (detected.hasBirthday || detected.isFriday13) {
           const specialKey = `pregen:special:${u2.userId}:${isoDate}`;
-          if (!getPregeneratedAiMessage(specialKey)) {
-            const msg = await generateAiCareNotification(ctx, "birthday_or_seasonal");
-            if (msg.source === "gemini") {
-              savePregeneratedAndSync({
-                cacheKey: specialKey,
-                userId: u2.userId,
-                triggerType: "birthday_or_seasonal",
-                title: msg.title,
-                body: msg.body,
-                source: msg.source
-              });
-            }
+          if (!await getOrFetchCachedAiMessage(specialKey)) {
+            await resolvePreGeneratedOrFallback(specialKey, ctx, "birthday_or_seasonal");
             generatedCount += 1;
             continue;
           }
@@ -10979,18 +11094,8 @@ function startPushReminderScheduler() {
         const isAbsence = ctx.hoursSinceLastActive >= 18;
         const trigger = isAbsence ? "absence_rescue" : "spontaneous_care";
         const slotKey = isAbsence ? `pregen:absence:${u2.userId}:${isoDate}:${slot}` : `pregen:spontaneous:${u2.userId}:${isoDate}:${slot}`;
-        if (!getPregeneratedAiMessage(slotKey)) {
-          const msg = await generateAiCareNotification(ctx, trigger);
-          if (msg.source === "gemini") {
-            savePregeneratedAndSync({
-              cacheKey: slotKey,
-              userId: u2.userId,
-              triggerType: trigger,
-              title: msg.title,
-              body: msg.body,
-              source: msg.source
-            });
-          }
+        if (!await getOrFetchCachedAiMessage(slotKey)) {
+          await resolvePreGeneratedOrFallback(slotKey, ctx, trigger);
           generatedCount += 1;
         }
       }
@@ -11005,6 +11110,11 @@ function startPushReminderScheduler() {
     pruneOldPregeneratedAiMessages(2);
   } catch {
   }
+  async function hasCareSentLocalOrRemote(userId, eventKey, withinMinutes) {
+    if (hasCareNotificationSentRecently(userId, eventKey, withinMinutes)) return true;
+    if (!isSupabaseConfigured()) return false;
+    return hasCareNotificationInSupabase(userId, eventKey, withinMinutes);
+  }
   const runTick = async () => {
     if (isSchedulerTickRunning) return;
     isSchedulerTickRunning = true;
@@ -11017,102 +11127,116 @@ function startPushReminderScheduler() {
         subsByUser.set(s.userId, list);
       }
       const now = /* @__PURE__ */ new Date();
-      const loggedDailyReminderUsers = /* @__PURE__ */ new Set();
-      for (const sub of subs) {
+      for (const [targetUserId, userSubs] of subsByUser.entries()) {
         try {
-          const { hhmm, isoDate } = computeLocalTimeAtOffset(now, sub.timezoneOffsetMinutes);
-          const logRow = db.prepare("SELECT completed_task_ids_json, nma_score, routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?").get(sub.userId, isoDate);
+          if (userSubs.length === 0) continue;
+          const primarySub = userSubs[0];
+          const { hhmm, isoDate } = computeLocalTimeAtOffset(now, primarySub.timezoneOffsetMinutes);
+          const logRow = db.prepare(
+            "SELECT completed_task_ids_json, nma_score, routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?"
+          ).get(targetUserId, isoDate);
           const routineCompleted = Boolean(logRow?.routine_completed);
-          if (!shouldFireScheduledReminder({
-            reminderEnabled: sub.preferences.reminderEnabled,
-            reminderTime: sub.preferences.reminderTime || "05:35",
-            currentTimeHHMM: hhmm,
-            todayIso: isoDate,
-            lastFiredDate: sub.lastSentDate,
-            routineCompleted
-          })) {
-            continue;
-          }
-          const aiCtx = buildUserAiCareContext(sub.userId, sub.timezoneOffsetMinutes);
+          const dueSubs = userSubs.filter(
+            (sub) => shouldFireScheduledReminder({
+              reminderEnabled: sub.preferences.reminderEnabled,
+              reminderTime: sub.preferences.reminderTime || "05:35",
+              currentTimeHHMM: hhmm,
+              todayIso: isoDate,
+              lastFiredDate: sub.lastSentDate,
+              routineCompleted
+            })
+          );
+          if (dueSubs.length === 0) continue;
+          const dailyEventKey = `daily-reminder:${isoDate}`;
+          const alreadyLoggedLocal = hasCareNotificationSentRecently(targetUserId, dailyEventKey, 18 * 60);
+          const alreadyLoggedRemote = !alreadyLoggedLocal && isSupabaseConfigured() ? await hasCareNotificationInSupabase(targetUserId, dailyEventKey, 18 * 60) : false;
+          const aiCtx = buildUserAiCareContext(targetUserId, primarySub.timezoneOffsetMinutes);
           let headline = "Ruptura \u2014 Hora do seu Ritual Matinal";
           let enrichedBody = "Seu Protocolo de Ativa\xE7\xE3o est\xE1 pronto para acolher seu dia.";
           if (aiCtx && aiCtx.careProfile.aiNudgesEnabled) {
             const aiMsg = await resolvePreGeneratedOrFallback(
-              `pregen:daily:${sub.userId}:${isoDate}`,
+              `pregen:daily:${targetUserId}:${isoDate}`,
               aiCtx,
               "scheduled_reminder"
             );
             headline = aiMsg.title;
             enrichedBody = aiMsg.body;
-            const dailyLogKey = `${sub.userId}:${isoDate}`;
-            if (!loggedDailyReminderUsers.has(dailyLogKey)) {
-              loggedDailyReminderUsers.add(dailyLogKey);
+            if (!alreadyLoggedLocal && !alreadyLoggedRemote) {
               recordCareLogAndSync({
-                userId: sub.userId,
+                userId: targetUserId,
                 triggerType: "scheduled_reminder",
-                eventKey: `daily-reminder:${isoDate}`,
+                eventKey: dailyEventKey,
                 title: headline,
                 body: enrichedBody,
                 source: aiMsg.source
               });
             }
           } else {
-            const activeTasks = db.prepare("SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(sub.userId);
+            const activeTasks = db.prepare(
+              "SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC"
+            ).all(targetUserId);
             const completedIds = new Set(
               logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
             );
             const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
             const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
             const msg = evaluateContextualReminder({
-              userName: sub.fullName,
+              userName: primarySub.fullName,
               completedCount,
               totalCount: activeTasks.length,
               nmaScore: Number(logRow?.nma_score ?? 1),
-              streak: sub.streak,
+              streak: primarySub.streak,
               nextPendingTitle: nextPending?.title
             });
             headline = msg.headline;
             enrichedBody = msg.body;
           }
-          markPushSubscriptionSentDate(sub.id, isoDate);
-          void syncRecordToSupabase(
-            "push_subscriptions",
-            {
-              id: sub.id,
-              user_id: sub.userId,
-              endpoint: sub.endpoint,
-              p256dh: sub.p256dh,
-              auth: sub.auth,
-              timezone_offset_minutes: sub.timezoneOffsetMinutes,
-              last_sent_date: isoDate,
-              created_at: sub.createdAt,
-              updated_at: (/* @__PURE__ */ new Date()).toISOString()
-            },
-            "endpoint"
-          );
-          try {
-            await webpush.sendNotification(
+          const pushJson = JSON.stringify({
+            title: headline,
+            body: enrichedBody,
+            url: "/",
+            tag: `ruptura-daily-${isoDate}`,
+            soundPreset: aiCtx?.careProfile.notificationSound || "brisa_suave"
+          });
+          for (const sub of dueSubs) {
+            markPushSubscriptionSentDate(sub.id, isoDate);
+            void syncRecordToSupabase(
+              "push_subscriptions",
               {
+                id: sub.id,
+                user_id: sub.userId,
                 endpoint: sub.endpoint,
-                keys: { p256dh: sub.p256dh, auth: sub.auth }
+                p256dh: sub.p256dh,
+                auth: sub.auth,
+                timezone_offset_minutes: sub.timezoneOffsetMinutes,
+                last_sent_date: isoDate,
+                created_at: sub.createdAt,
+                updated_at: (/* @__PURE__ */ new Date()).toISOString()
               },
-              JSON.stringify({
-                title: headline,
-                body: enrichedBody,
-                url: "/",
-                tag: `ruptura-daily-${isoDate}`,
-                soundPreset: aiCtx?.careProfile.notificationSound || "brisa_suave"
-              })
+              "endpoint"
             );
-          } catch (err) {
-            const statusCode = err?.statusCode;
-            if (statusCode === 404 || statusCode === 410) {
-              deletePushSubscriptionByEndpoint(sub.endpoint);
-              void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+            try {
+              await webpush.sendNotification(
+                {
+                  endpoint: sub.endpoint,
+                  keys: { p256dh: sub.p256dh, auth: sub.auth }
+                },
+                pushJson
+              );
+            } catch (err) {
+              const statusCode = err?.statusCode;
+              if (statusCode === 404 || statusCode === 410) {
+                deletePushSubscriptionByEndpoint(sub.endpoint);
+                void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+              }
             }
           }
         } catch (subErr) {
-          console.warn("[Scheduler] Daily reminder error for user:", sub.userId, subErr instanceof Error ? subErr.message : String(subErr));
+          console.warn(
+            "[Scheduler] Daily reminder error for user:",
+            targetUserId,
+            subErr instanceof Error ? subErr.message : String(subErr)
+          );
         }
       }
       const onlineUserIds = /* @__PURE__ */ new Set();
@@ -11148,7 +11272,7 @@ function startPushReminderScheduler() {
                   if (hhmm === preHHMM) {
                     const targetAlarmIsoDate = wrapsMidnight ? computeLocalTimeAtOffset(new Date(now.getTime() + 864e5), tz).isoDate : isoDate;
                     const preKey = `pre-alarm-msg:${targetAlarmIsoDate}`;
-                    if (!hasCareNotificationSentRecently(u2.userId, preKey, 18 * 60)) {
+                    if (!await hasCareSentLocalOrRemote(u2.userId, preKey, 18 * 60)) {
                       const preCtx = buildUserAiCareContext(u2.userId, tz, alarm.id);
                       if (preCtx) {
                         preCtx.localIsoDate = targetAlarmIsoDate;
@@ -11182,7 +11306,7 @@ function startPushReminderScheduler() {
             if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
             if (alarm.time !== hhmm) continue;
             const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
-            if (hasCareNotificationSentRecently(u2.userId, alarmEventKey, 2)) continue;
+            if (await hasCareSentLocalOrRemote(u2.userId, alarmEventKey, 2)) continue;
             const ctx2 = buildUserAiCareContext(u2.userId, tz, alarm.id);
             if (!ctx2) continue;
             const aiAlarm = careProfile.aiNudgesEnabled ? await resolvePreGeneratedOrFallback(
@@ -11221,7 +11345,7 @@ function startPushReminderScheduler() {
           const detected = detectContextualEvents(ctx);
           if (detected.hasBirthday || detected.isFriday13) {
             const specialKey = `special:${isoDate}`;
-            if (!hasCareNotificationSentRecently(u2.userId, specialKey, 24 * 60)) {
+            if (!await hasCareSentLocalOrRemote(u2.userId, specialKey, 24 * 60)) {
               const specialMsg = await resolvePreGeneratedOrFallback(
                 `pregen:special:${u2.userId}:${isoDate}`,
                 ctx,
@@ -11257,7 +11381,7 @@ function startPushReminderScheduler() {
           if (ctx.hoursSinceLastActive >= 18) {
             const rescueSlot = Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours);
             const rescueKey = `absence:${isoDate}:${Math.floor(ctx.hoursSinceLastActive / 12)}`;
-            if (!hasCareNotificationSentRecently(u2.userId, rescueKey, cooldownHours * 60)) {
+            if (!await hasCareSentLocalOrRemote(u2.userId, rescueKey, cooldownHours * 60)) {
               const rescueMsg = await resolvePreGeneratedOrFallback(
                 `pregen:absence:${u2.userId}:${isoDate}:${rescueSlot}`,
                 ctx,
@@ -11284,7 +11408,7 @@ function startPushReminderScheduler() {
           }
           const spontSlot = Math.floor(Number(hhmm.slice(0, 2)) / cooldownHours);
           const spontaneousKey = `spontaneous:${isoDate}:${spontSlot}`;
-          if (!hasCareNotificationSentRecently(u2.userId, spontaneousKey, cooldownHours * 60)) {
+          if (!await hasCareSentLocalOrRemote(u2.userId, spontaneousKey, cooldownHours * 60)) {
             const careMsg = await resolvePreGeneratedOrFallback(
               `pregen:spontaneous:${u2.userId}:${isoDate}:${spontSlot}`,
               ctx,

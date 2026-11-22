@@ -46,48 +46,19 @@ export function MandatoryUpdateOverlay({
       await sleep(220);
       setProgress(22);
 
-      // 1) Atualiza Service Workers registrados (aguardando inclusive worker em estado installing)
-      let waitingWorker: ServiceWorker | null = null;
+      // 1) Desregistra Service Workers antigos para evitar precache inconsistente ou SW zumbi
       if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(
-          regs.map(async (r) => {
-            try {
-              await r.update();
-            } catch {
-              // ignore update network hiccup
-            }
-            if (r.waiting) {
-              waitingWorker = r.waiting;
-            } else if (r.installing) {
-              const installing = r.installing;
-              await new Promise<void>((resolve) => {
-                let done = false;
-                const finish = () => {
-                  if (done) return;
-                  done = true;
-                  installing.removeEventListener('statechange', onState);
-                  resolve();
-                };
-                const onState = () => {
-                  if (installing.state === 'installed') {
-                    waitingWorker = r.waiting || installing;
-                    finish();
-                  } else if (installing.state === 'redundant') {
-                    finish();
-                  }
-                };
-                installing.addEventListener('statechange', onState);
-                window.setTimeout(finish, 3000);
-              });
-            }
-          })
-        );
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+        } catch {
+          // ignore sw unregister errors
+        }
       }
 
-      setProgress(45);
+      setProgress(48);
       setStageLabel('Limpando cache antigo e preparando novo layout...');
-      await sleep(280);
+      await sleep(260);
 
       // 2) Limpa todos os caches antigos do navegador/PWA
       if ('caches' in window) {
@@ -99,30 +70,9 @@ export function MandatoryUpdateOverlay({
         }
       }
 
-      setProgress(70);
+      setProgress(76);
       setStageLabel('Ativando nova versão no aplicativo...');
-
-      // 3) Ativa novo SW aguardando (se existir) e espera controllerchange com timeout seguro
-      if ('serviceWorker' in navigator && waitingWorker) {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const done = () => {
-            if (settled) return;
-            settled = true;
-            navigator.serviceWorker.removeEventListener('controllerchange', done);
-            resolve();
-          };
-          navigator.serviceWorker.addEventListener('controllerchange', done);
-          try {
-            waitingWorker?.postMessage({ type: 'SKIP_WAITING' });
-          } catch {
-            done();
-          }
-          window.setTimeout(done, 2400);
-        });
-      } else {
-        await sleep(320);
-      }
+      await sleep(280);
 
       setProgress(90);
       setStageLabel('Sincronizando versão instalada e validando integridade...');

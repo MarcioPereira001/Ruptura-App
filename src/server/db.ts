@@ -2573,6 +2573,7 @@ export function getAllPushSubscriptionsForScheduler(): Array<
       SELECT ps.*, u.full_name, u.streak, u.preferences_json
       FROM push_subscriptions ps
       JOIN users u ON u.id = ps.user_id
+      ORDER BY ps.updated_at DESC
     `)
     .all() as Array<Record<string, unknown>>;
   return rows.map((r) => ({

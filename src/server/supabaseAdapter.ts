@@ -1583,3 +1583,62 @@ export async function fetchActiveReleaseFromSupabase(): Promise<{
     return null;
   }
 }
+
+export async function fetchPregeneratedAiMessageFromSupabase(cacheKey: string): Promise<{
+  cacheKey: string;
+  userId: string;
+  triggerType: string;
+  title: string;
+  body: string;
+  angryPhrase: string | null;
+  source: 'gemini' | 'fallback';
+  createdAt: string;
+} | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !cacheKey) return null;
+  try {
+    const { data, error } = await admin
+      .from('ai_pregenerated_queue')
+      .select('cache_key, user_id, trigger_type, title, body, angry_phrase, source, created_at')
+      .eq('cache_key', cacheKey)
+      .maybeSingle();
+
+    if (error || !data || !data.body) return null;
+    return {
+      cacheKey: String(data.cache_key),
+      userId: String(data.user_id),
+      triggerType: String(data.trigger_type || 'daily_welcome'),
+      title: String(data.title || ''),
+      body: String(data.body || ''),
+      angryPhrase: data.angry_phrase ? String(data.angry_phrase) : null,
+      source: data.source === 'gemini' ? 'gemini' : 'fallback',
+      createdAt: String(data.created_at || new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function hasCareNotificationInSupabase(
+  userId: string,
+  eventKey: string,
+  withinMinutes: number
+): Promise<boolean> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId) || !eventKey) return false;
+  try {
+    const cutoffIso = new Date(Date.now() - withinMinutes * 60_000).toISOString();
+    const { data, error } = await admin
+      .from('ai_care_log')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('event_key', eventKey)
+      .gte('created_at', cutoffIso)
+      .limit(1);
+
+    if (error || !data) return false;
+    return data.length > 0;
+  } catch {
+    return false;
+  }
+}

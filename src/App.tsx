@@ -104,9 +104,12 @@ import { normalizeAvatarConfig } from './utils/avatarCatalog';
 import { GOLD_REWARDS, normalizeGoldWallet } from './utils/goldShopCatalog';
 import { CARE_SETUP_CURRENT_VERSION } from './utils/dailyMessageCatalog';
 
+declare const __APP_BUILD_ID__: string;
+
 type AppTab = 'today' | 'tasks' | 'care' | 'journal' | 'community' | 'shop' | 'profile';
 
 const INSTALLED_RELEASE_KEY = 'ruptura_installed_release';
+const CLIENT_BUILD_ID = typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__ : '';
 
 export default function App() {
   const prefersReducedMotion = useReducedMotion();
@@ -241,7 +244,10 @@ export default function App() {
   }, []);
 
   const evaluateValidatedRelease = useCallback(
-    async (release?: ValidatedReleaseInfo | null, opts?: { forceBlock?: boolean }) => {
+    async (
+      release?: ValidatedReleaseInfo | null,
+      opts?: { forceBlock?: boolean }
+    ) => {
       if (!release || !release.versionTag) return;
       let installed: string | null = null;
       let storageWritable = true;
@@ -261,6 +267,8 @@ export default function App() {
         if (!storageWritable && !opts?.forceBlock) {
           return;
         }
+        // Só trava na 1ª execução se o release veio via push ao vivo do Admin (forceBlock)
+        // ou se já existe um Service Worker pendente aguardando ativação.
         let hasPendingSw = false;
         if ('serviceWorker' in navigator) {
           try {
@@ -286,6 +294,7 @@ export default function App() {
         return;
       }
 
+      // Gate estrito: só trava quando o Admin validar/liberar uma nova versionTag
       if (installed !== release.versionTag) {
         setPendingRelease(release);
       }
@@ -293,8 +302,8 @@ export default function App() {
     []
   );
 
-  // Checagem prioritária de atualização validada pelo Admin antes mesmo de abrir o app
-  // e também sempre que o dispositivo volta do segundo plano (iOS/Android/Desktop).
+  // Checagem prioritária de atualização validada pelo Admin antes mesmo de abrir o app,
+  // com polling leve a cada 25s + focus + online + visibilitychange (iOS/Android/Desktop).
   useEffect(() => {
     if (isAdminRoute) {
       setReleaseCheckDone(true);
@@ -339,11 +348,24 @@ export default function App() {
         void checkActiveRelease();
       }
     };
+    const onFocusOrOnline = () => {
+      void checkActiveRelease();
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkActiveRelease();
+      }
+    }, 25_000);
 
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+      window.clearInterval(pollTimer);
     };
   }, [isAdminRoute, evaluateValidatedRelease]);
 
@@ -355,12 +377,12 @@ export default function App() {
       }
     }
     if (workspace?.validatedRelease) {
-      evaluateValidatedRelease(workspace.validatedRelease);
+      void evaluateValidatedRelease(workspace.validatedRelease);
     }
   }, [
     workspace?.user.id,
     workspace?.user.preferences.reminderEnabled,
-    workspace?.validatedRelease,
+    workspace?.validatedRelease?.versionTag,
     evaluateValidatedRelease,
   ]);
 
@@ -473,6 +495,7 @@ export default function App() {
   // 1º Mensagem do Dia Personalizada pela IA entre "" (1ª vez que abre o app no dia) -> "Iniciar meu dia"
   // 2º Animação Isolada de Ofensivas Individuais (sempre inicia com o app) ->
   // 3º Quadro dos Sonhos flutuante (sempre inicia com o app se o usuário tiver criado seu quadro) -> Tela Inicial
+  const currentLocalDateKey = getLocalIsoDate();
   useEffect(() => {
     if (!workspace || isAdminRoute || activeAlarmModal || launchedFromAlarmRef.current) return;
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('alarmId')) {
@@ -486,7 +509,7 @@ export default function App() {
       (normalizedCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION;
     if (needsAvatar || needsCare) return;
 
-    const todayKey = getLocalIsoDate();
+    const todayKey = currentLocalDateKey;
     const checkSig = `${u.id}:${todayKey}`;
     if (dailyIntroCheckedRef.current === checkSig) return;
     dailyIntroCheckedRef.current = checkSig;
@@ -504,7 +527,7 @@ export default function App() {
     } else {
       setStreakIntroOpen(true);
     }
-  }, [workspace, isAdminRoute, activeAlarmModal]);
+  }, [workspace, isAdminRoute, activeAlarmModal, currentLocalDateKey]);
 
   function handleDailyWelcomeStart() {
     setDailyWelcomeOpen(false);
@@ -1837,6 +1860,83 @@ export default function App() {
     streak: user.streak,
     bestStreak: user.bestStreak,
   });
+
+  // Zero pisca-pisca na entrada (Desktop & Mobile):
+  // Enquanto a sequência de abertura (Mensagem do Dia -> Ofensiva -> Quadro dos Sonhos)
+  // estiver pendente ou em exibição, NÃO monta a tela inicial atrás (evita flash de 1 frame e flicker de GPU).
+  const introCheckSig = `${user.id}:${todayIso}`;
+  const hasUrlAlarm =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('alarmId');
+  const isIntroPending =
+    !activeAlarmModal &&
+    !launchedFromAlarmRef.current &&
+    !hasUrlAlarm &&
+    dailyIntroCheckedRef.current !== introCheckSig;
+  const isIntroSequenceActive =
+    isIntroPending ||
+    (dailyWelcomeOpen && !dailyWelcomeReviewOnly) ||
+    streakIntroOpen ||
+    (visionBoardOpen && visionBoardIntroMode);
+
+  if (isIntroSequenceActive) {
+    return (
+      <div
+        className="fixed inset-0 z-[80] overflow-hidden"
+        style={{ backgroundColor: '#070b18' }}
+      >
+        <DailyWelcomeMessageOverlay
+          open={dailyWelcomeOpen}
+          reviewMode={false}
+          userFirstName={
+            user.preferences.careProfile?.userNickname ||
+            user.fullName.split(' ')[0] ||
+            'Praticante'
+          }
+          careProfile={normalizeCareProfile(user.preferences.careProfile)}
+          affirmationText={
+            affirmations.find((a) => a.active)?.whatIWant || affirmations[0]?.whatIWant
+          }
+          topGoalTitle={
+            goals.find((g) => g.status === 'active')?.title || goals[0]?.title
+          }
+          recentGratitude={journals[0]?.gratitude}
+          recentFeeling={journals[0]?.dominantFeeling}
+          recentMoodScore={journals[0]?.moodScore}
+          streak={user.streak}
+          onStartMyDay={handleDailyWelcomeStart}
+        />
+
+        <DailyStreakIntroOverlay
+          open={streakIntroOpen}
+          avatar={user.avatar}
+          userFirstName={
+            user.preferences.careProfile?.userNickname ||
+            user.fullName.split(' ')[0] ||
+            'Praticante'
+          }
+          streak={user.streak}
+          bestStreak={user.bestStreak}
+          lostStreak={user.streak === 0 && (user.bestStreak > 0 || user.totalCompletedDays > 0)}
+          onStart={handleStreakIntroStart}
+        />
+
+        <VisionBoardModal
+          open={visionBoardOpen}
+          visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
+          introMode={visionBoardIntroMode}
+          initialEditMode={visionBoardEditMode}
+          userFirstName={
+            user.preferences.careProfile?.userNickname ||
+            user.fullName.split(' ')[0] ||
+            'Praticante'
+          }
+          onClose={markDailyIntroDone}
+          onContinueIntro={markDailyIntroDone}
+          onSaveVisionBoard={handleSaveVisionBoard}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="relative min-h-[100dvh] pb-28 md:pb-12">

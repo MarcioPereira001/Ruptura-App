@@ -127,8 +127,12 @@ function getFocusViewBox(focusPart: AvatarFocusPart, cfg: AvatarConfig): string 
       return '8 10 204 260';
     case 'vehicle':
       return '34 218 152 56';
-    case 'pet':
-      return '124 140 96 132';
+    case 'pet': {
+      if (cfg.pet === 'robo_buddy' || cfg.pet === 'bird_phoenix') {
+        return '124 118 96 76';
+      }
+      return '124 188 96 84';
+    }
     default:
       return '0 0 220 280';
   }
@@ -683,12 +687,12 @@ const Avatar2D3DInner = ({
         const bx = isHanging
           ? shoulderL - 7.5
           : isFlex
-            ? shoulderL - 21.5
+            ? shoulderL - 23.5
             : isVictory
               ? shoulderL - 7.5
               : shoulderL - 0.5;
         const by = isHanging ? 188 : isFlex ? 105 : isVictory ? 170 : 181;
-        const wristAngle = isHanging ? 16 : isFlex ? -22 : isVictory ? 20 : -8;
+        const wristAngle = isHanging ? 16 : isFlex ? 18 : isVictory ? 20 : -8;
         const pendantFill = color || '#f59e0b';
         return (
           <g transform={`translate(${bx}, ${by}) rotate(${wristAngle})`}>

@@ -5,7 +5,14 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const appBuildId =
+    process.env.RENDER_GIT_COMMIT?.slice(0, 7) ||
+    `v10-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(appBuildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -60,6 +67,10 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api/, /^\/ws/, /^\/admin/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
