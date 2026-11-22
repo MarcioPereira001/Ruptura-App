@@ -1,0 +1,97 @@
+name: Build Android APK & AAB (Play Store)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'android/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'index.html'
+      - '.github/workflows/build-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets and sync Capacitor Android
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Prepare release signing keystore (if configured) or debug fallback
+        id: signing
+        run: |
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/release-keystore.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Android APK & AAB
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            ./gradlew assembleRelease bundleRelease \
+              -Pandroid.injected.signing.store.file="${{ github.workspace }}/android/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" \
+              -Pandroid.injected.signing.key.alias="${{ secrets.ANDROID_KEY_ALIAS }}" \
+              -Pandroid.injected.signing.key.password="${{ secrets.ANDROID_KEY_PASSWORD }}"
+            cp app/build/outputs/apk/release/app-release.apk ../Ruptura-Android.apk
+            cp app/build/outputs/bundle/release/app-release.aab ../Ruptura-Android.aab
+          else
+            ./gradlew assembleDebug bundleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../Ruptura-Android.apk
+            cp app/build/outputs/bundle/debug/app-debug.aab ../Ruptura-Android.aab
+          fi
+
+      - name: Upload APK & AAB as Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruptura-android-builds
+          path: |
+            Ruptura-Android.apk
+            Ruptura-Android.aab
+
+      - name: Publish direct download release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: Ruptura Android (APK & AAB)
+          body: |
+            Build oficial automático do **Ruptura Android** (commit `${{ github.sha }}`):
+            - **Ruptura-Android.apk**: instalação direta no celular Android (com Alarme Exato, Tela Cheia sobre bloqueio e Segundo Plano).
+            - **Ruptura-Android.aab**: pacote Android App Bundle pronto para upload na Google Play Store.
+          make_latest: true
+          files: |
+            Ruptura-Android.apk
+            Ruptura-Android.aab

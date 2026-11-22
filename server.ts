@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -204,7 +205,25 @@ try {
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use((_req, res, next) => {
+const CAPACITOR_NATIVE_ORIGINS = new Set([
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+]);
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-admin-token');
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -569,7 +588,7 @@ function notifyFollowersOfUser(
 
 wss.on('connection', (socket: HeartbeatWebSocket, req) => {
   if (process.env.NODE_ENV === 'production' && req.headers.origin) {
-    const allowedOrigins = new Set<string>();
+    const allowedOrigins = new Set<string>(CAPACITOR_NATIVE_ORIGINS);
     for (const candidate of [process.env.APP_URL, process.env.RENDER_EXTERNAL_URL]) {
       if (candidate) {
         try {
@@ -989,6 +1008,26 @@ function handleKeepAlive(_req: Request, res: Response): void {
     supabaseConfigured: isSupabaseConfigured(),
   });
 }
+
+app.get('/api/downloads/android-apk', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const localCandidates = [
+    path.resolve(process.cwd(), 'public', 'downloads', 'Ruptura-Android.apk'),
+    path.resolve(process.cwd(), 'Ruptura-Android.apk'),
+  ];
+  for (const candidate of localCandidates) {
+    if (fs.existsSync(candidate)) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="Ruptura-Android.apk"');
+      res.sendFile(candidate);
+      return;
+    }
+  }
+  const fallbackUrl =
+    (process.env.ANDROID_APK_DOWNLOAD_URL || '').trim() ||
+    'https://github.com/MarcioPereira001/Ruptura-App/releases/latest/download/Ruptura-Android.apk';
+  res.redirect(302, fallbackUrl);
+});
 
 app.get(['/api/health', '/api/cron/keep-alive', '/api/ping'], handleKeepAlive);
 app.head(['/api/health', '/api/cron/keep-alive', '/api/ping'], (_req, res) => {

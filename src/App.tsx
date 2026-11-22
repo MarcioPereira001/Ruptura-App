@@ -44,6 +44,13 @@ import {
   showNativeNotification,
   unsubscribeFromWebPush,
 } from './lib/pushClient';
+import {
+  addNativeAlarmNotificationListener,
+  consumePendingNativeAlarmLaunch,
+  isNativePlatformApp,
+  stopNativeAlarmSound,
+  syncAlarmsWithNativeDevice,
+} from './lib/nativeAlarmBridge';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import {
@@ -399,6 +406,13 @@ export default function App() {
   const careProfileRef = useRef(workspace?.user.preferences.careProfile);
   careProfileRef.current = workspace?.user.preferences.careProfile;
 
+  // Sincroniza alarmes automaticamente com o AlarmManager nativo (Android) / LocalNotifications (iOS)
+  useEffect(() => {
+    if (!workspace?.user.id || isAdminRoute || !isNativePlatformApp()) return;
+    const care = normalizeCareProfile(workspace.user.preferences.careProfile);
+    void syncAlarmsWithNativeDevice(care.alarms);
+  }, [workspace?.user.id, workspace?.user.preferences.careProfile, isAdminRoute]);
+
   // Activity ping for Absence-Rescue AI + ServiceWorker / URL Alarm Listener
   useEffect(() => {
     const activeUserId = workspace?.user.id;
@@ -409,10 +423,46 @@ export default function App() {
     };
     pingActivity();
 
+    const checkPendingNativeAlarm = () => {
+      if (!isNativePlatformApp()) return;
+      void consumePendingNativeAlarmLaunch().then((nativeAlarmId) => {
+        if (!nativeAlarmId) return;
+        launchedFromAlarmRef.current = true;
+        const care = normalizeCareProfile(careProfileRef.current);
+        const found = care.alarms.find((a) => a.id === nativeAlarmId) || care.alarms[0];
+        if (found) {
+          setActiveAlarmModal({
+            alarm: found,
+            startInAngryMode: false,
+          });
+        }
+      });
+    };
+
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') pingActivity();
+      if (document.visibilityState === 'visible') {
+        pingActivity();
+        checkPendingNativeAlarm();
+      }
+    };
+    const onWindowFocus = () => {
+      checkPendingNativeAlarm();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onWindowFocus);
+
+    const removeNativeNotifListener = addNativeAlarmNotificationListener(({ alarmId, angryPhrase }) => {
+      launchedFromAlarmRef.current = true;
+      const care = normalizeCareProfile(careProfileRef.current);
+      const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+      if (found) {
+        setActiveAlarmModal({
+          alarm: found,
+          startInAngryMode: false,
+          customAngryPhrase: angryPhrase,
+        });
+      }
+    });
 
     // Check URL query ?alarmId=...&snooze=1 (when opened from Push Notification "Soneca" trap)
     const params = new URLSearchParams(window.location.search);
@@ -428,6 +478,8 @@ export default function App() {
         });
       }
       window.history.replaceState({}, '', window.location.pathname);
+    } else {
+      checkPendingNativeAlarm();
     }
 
     // Listen for ServiceWorker postMessage when clicking "Soneca" on Push while tab is open
@@ -486,6 +538,8 @@ export default function App() {
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onWindowFocus);
+      removeNativeNotifListener();
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       window.clearInterval(alarmTimer);
     };
@@ -1831,6 +1885,7 @@ export default function App() {
             customAngryPhrase={activeAlarmModal.customAngryPhrase}
             startInAngryMode={activeAlarmModal.startInAngryMode}
             onConfirmDone={async () => {
+              void stopNativeAlarmSound();
               setActiveAlarmModal(null);
             }}
           />
@@ -2516,6 +2571,7 @@ export default function App() {
           customAngryPhrase={activeAlarmModal.customAngryPhrase}
           startInAngryMode={activeAlarmModal.startInAngryMode}
           onConfirmDone={async () => {
+            void stopNativeAlarmSound();
             const doneAlarm = activeAlarmModal.alarm;
             setActiveAlarmModal(null);
             let earnedXp = 0;

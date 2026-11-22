@@ -1,6 +1,7 @@
 // server.ts
 import "dotenv/config";
 import crypto3 from "node:crypto";
+import fs2 from "node:fs";
 import http from "node:http";
 import path2 from "node:path";
 import express from "express";
@@ -7164,7 +7165,24 @@ try {
 var app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
-app.use((_req, res, next) => {
+var CAPACITOR_NATIVE_ORIGINS = /* @__PURE__ */ new Set([
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost"
+]);
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-admin-token");
+    res.setHeader("Vary", "Origin");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+  }
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -7422,7 +7440,7 @@ function notifyFollowersOfUser(actorUserId, title, body, category = "social") {
 }
 wss.on("connection", (socket, req) => {
   if (process.env.NODE_ENV === "production" && req.headers.origin) {
-    const allowedOrigins = /* @__PURE__ */ new Set();
+    const allowedOrigins = new Set(CAPACITOR_NATIVE_ORIGINS);
     for (const candidate of [process.env.APP_URL, process.env.RENDER_EXTERNAL_URL]) {
       if (candidate) {
         try {
@@ -7756,6 +7774,23 @@ function handleKeepAlive(_req, res) {
     supabaseConfigured: isSupabaseConfigured()
   });
 }
+app.get("/api/downloads/android-apk", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  const localCandidates = [
+    path2.resolve(process.cwd(), "public", "downloads", "Ruptura-Android.apk"),
+    path2.resolve(process.cwd(), "Ruptura-Android.apk")
+  ];
+  for (const candidate of localCandidates) {
+    if (fs2.existsSync(candidate)) {
+      res.setHeader("Content-Type", "application/vnd.android.package-archive");
+      res.setHeader("Content-Disposition", 'attachment; filename="Ruptura-Android.apk"');
+      res.sendFile(candidate);
+      return;
+    }
+  }
+  const fallbackUrl = (process.env.ANDROID_APK_DOWNLOAD_URL || "").trim() || "https://github.com/MarcioPereira001/Ruptura-App/releases/latest/download/Ruptura-Android.apk";
+  res.redirect(302, fallbackUrl);
+});
 app.get(["/api/health", "/api/cron/keep-alive", "/api/ping"], handleKeepAlive);
 app.head(["/api/health", "/api/cron/keep-alive", "/api/ping"], (_req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
@@ -11576,9 +11611,9 @@ async function startServer() {
         return;
       }
       try {
-        const fs2 = await import("node:fs");
+        const fs3 = await import("node:fs");
         const indexHtmlPath = path2.resolve(process.cwd(), "index.html");
-        let template = fs2.readFileSync(indexHtmlPath, "utf-8");
+        let template = fs3.readFileSync(indexHtmlPath, "utf-8");
         template = await vite.transformIndexHtml(req.originalUrl, template);
         res.status(200).set({ "Content-Type": "text/html" }).end(template);
       } catch (e) {

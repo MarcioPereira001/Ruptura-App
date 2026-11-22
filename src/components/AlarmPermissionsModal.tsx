@@ -12,6 +12,7 @@ import {
 import { getActivePushSubscription, isWebPushSupported, subscribeToWebPush } from '../lib/pushClient';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isAudioContextRunning, playNotificationSound, unlockAudioContext } from '../utils/soundEngine';
+import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
 
 export const ALARM_PERMS_ACK_KEY = 'ruptura_alarm_perms_configured_v1';
 
@@ -152,6 +153,9 @@ export function AlarmPermissionsModal({
 
         {/* Checklist Body */}
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
+          {/* Permissões Nativas do Sistema (Android APK/AAB e iOS) */}
+          <NativeAlarmPermissionsCard compact onRequestWebPush={handleRequestPush} />
+
           {/* 1. Push & Notificações */}
           <div
             className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"

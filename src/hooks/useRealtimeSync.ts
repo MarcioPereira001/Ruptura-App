@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { getStoredToken, resolveApiUrl } from '../lib/api';
+import { isNativePlatformApp } from '../lib/nativeAlarmBridge';
 import type { FeedPost, InAppNotificationToast, ValidatedReleaseInfo } from '../types/miracle';
 import type { LeaderboardEntry } from '../lib/api';
 
@@ -71,9 +73,17 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
 
       detachSocket(socket);
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      // Autenticação via cookie HttpOnly no handshake same-origin (evita vazar token na URL/logs)
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
+      let wsUrl: string;
+      if (isNativePlatformApp()) {
+        const httpUrl = resolveApiUrl('/ws');
+        const token = getStoredToken();
+        const baseWs = httpUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+        wsUrl = token ? `${baseWs}?token=${encodeURIComponent(token)}` : baseWs;
+      } else {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        // Autenticação via cookie HttpOnly no handshake same-origin (evita vazar token na URL/logs)
+        wsUrl = `${protocol}//${window.location.host}/ws`;
+      }
       const currentSocket = new WebSocket(wsUrl);
       socket = currentSocket;
 

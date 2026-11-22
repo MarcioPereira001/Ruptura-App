@@ -1,0 +1,280 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlarmClock,
+  BatteryCharging,
+  Bell,
+  CheckCircle2,
+  ExternalLink,
+  Layers,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+} from 'lucide-react';
+import {
+  getNativeAlarmPermissions,
+  openNativePermissionScreen,
+  type NativeAlarmPermissionStatus,
+  type NativePermissionTarget,
+} from '../lib/nativeAlarmBridge';
+
+interface NativeAlarmPermissionsCardProps {
+  compact?: boolean;
+  onRequestWebPush?: () => Promise<void> | void;
+}
+
+export function NativeAlarmPermissionsCard({
+  compact = false,
+  onRequestWebPush,
+}: NativeAlarmPermissionsCardProps) {
+  const [status, setStatus] = useState<NativeAlarmPermissionStatus | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refreshStatus = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const next = await getNativeAlarmPermissions();
+      setStatus(next);
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, [refreshStatus]);
+
+  async function handleOpen(target: NativePermissionTarget) {
+    if (status && !status.isNativeApp && target === 'notifications' && onRequestWebPush) {
+      await onRequestWebPush();
+      await refreshStatus();
+      return;
+    }
+    await openNativePermissionScreen(target);
+    window.setTimeout(() => {
+      void refreshStatus();
+    }, 800);
+  }
+
+  const isAndroid = Boolean(status?.isNativeAndroid);
+  const isIos = Boolean(status?.isNativeIos);
+  const isNative = Boolean(status?.isNativeApp);
+
+  const items: Array<{
+    key: NativePermissionTarget;
+    title: string;
+    benefit: string;
+    granted: boolean;
+    buttonLabel: string;
+    Icon: typeof AlarmClock;
+    androidOnly?: boolean;
+  }> = [
+    {
+      key: 'exact_alarm',
+      title: '1. Alarme Padrão & Disparo Exato (Sem Atraso)',
+      benefit:
+        'Permite que o Ruptura substitua o alarme do sistema e dispare no segundo exato — mesmo sem internet ou com a tela desligada.',
+      granted: Boolean(status?.exactAlarm),
+      buttonLabel: isAndroid
+        ? 'Liberar Alarmes Exatos no Android'
+        : isIos
+          ? 'Autorizar Alarmes Locais no iOS'
+          : 'Ativar Notificações de Alarme',
+      Icon: AlarmClock,
+    },
+    {
+      key: 'overlay',
+      title: '2. Sobrepor Todos os Apps & Acordar Tela Bloqueada',
+      benefit:
+        'Faz o Ruptura acender a tela bloqueada e abrir em tela cheia por cima de qualquer aplicativo na hora do alarme (muito além de uma notificação comum).',
+      granted: Boolean(status?.overlay),
+      buttonLabel: 'Abrir "Sobrepor Outros Apps" no Sistema',
+      Icon: Layers,
+      androidOnly: true,
+    },
+    ...(isAndroid && status && !status.fullScreenIntent
+      ? [
+          {
+            key: 'full_screen_intent' as NativePermissionTarget,
+            title: '2B. Intenção de Tela Cheia (Android 14+)',
+            benefit:
+              'Autoriza o Android 14/15/16 a abrir a tela do despertador diretamente sobre a tela de bloqueio.',
+            granted: Boolean(status.fullScreenIntent),
+            buttonLabel: 'Liberar Tela Cheia no Android 14+',
+            Icon: Smartphone,
+            androidOnly: true,
+          },
+        ]
+      : []),
+    {
+      key: 'battery',
+      title: '3. Funcionar Sempre em Segundo Plano (Bateria Livre)',
+      benefit:
+        'Impede que o sistema desligue o Ruptura durante a madrugada, garantindo que alarmes, IA e lembretes fiquem 100% interligados e ativos.',
+      granted: Boolean(status?.batteryOptimizationIgnored),
+      buttonLabel: 'Liberar Segundo Plano (Sem Restrição)',
+      Icon: BatteryCharging,
+      androidOnly: true,
+    },
+    {
+      key: 'notifications',
+      title: isAndroid ? '4. Notificações & Canal de Alarme de Alta Prioridade' : '2. Notificações Sensíveis ao Tempo',
+      benefit:
+        'Ativa o canal sonoro de alarme com prioridade máxima para tocar mesmo com o aparelho em modo Foco/Não Perturbe.',
+      granted: Boolean(status?.notifications),
+      buttonLabel: isNative ? 'Configurar Notificações no Sistema' : 'Permitir Notificações Agora',
+      Icon: Bell,
+    },
+  ];
+
+  const visibleItems = items.filter((it) => (!it.androidOnly ? true : !isIos));
+  const grantedCount = visibleItems.filter((it) => it.granted).length;
+
+  return (
+    <div
+      className={`rounded-3xl border ${compact ? 'p-3.5 sm:p-4' : 'p-4 sm:p-6'} space-y-3.5`}
+      style={{
+        borderColor: 'rgba(245, 158, 11, 0.35)',
+        backgroundColor: 'var(--bg-card)',
+      }}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-400 uppercase">
+            <ShieldCheck className="h-3 w-3" />
+            <span>
+              {isAndroid
+                ? 'Modo App Nativo Android · Controle Real do Sistema'
+                : isIos
+                  ? 'Modo App Nativo iOS · Alarmes Locais Offline'
+                  : 'Permissões do Sistema · Alarme em Segundo Plano'}
+            </span>
+          </div>
+          <h3 className="font-display mt-1.5 text-base font-extrabold sm:text-lg">
+            Transforme o Ruptura no seu Alarme Real do Celular
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed opacity-80">
+            Configuração opcional, mas altamente recomendada: ao liberar essas permissões no sistema do
+            celular, o Ruptura deixa de depender apenas de notificações comuns e passa a operar em
+            segundo plano, acordando a tela na hora exata do seu ritual.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void refreshStatus()}
+          disabled={refreshing}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold opacity-85 transition hover:opacity-100"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          {grantedCount}/{visibleItems.length} ativas
+        </button>
+      </div>
+
+      {!isNative && (
+        <div className="rounded-2xl border border-sky-400/35 bg-sky-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed">
+          <p className="font-bold text-sky-300">
+            <Smartphone className="mr-1 inline h-3.5 w-3.5" />
+            Você está acessando via Navegador/PWA
+          </p>
+          <p className="mt-0.5 opacity-85">
+            No aplicativo instalado pela <strong>Play Store / APK Android</strong>, os botões abaixo
+            abrem diretamente as telas oficiais do sistema Android (*Sobrepor outros apps*, *Bateria
+            sem restrições* e *Alarmes exatos*) para acordar a tela bloqueada por cima de tudo. No
+            navegador, ative as notificações abaixo e instale o app na tela inicial.
+          </p>
+        </div>
+      )}
+
+      {isIos && (
+        <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed">
+          <p className="font-bold text-amber-300">Limite Oficial do iOS (iPhone)</p>
+          <p className="mt-0.5 opacity-85">
+            A Apple não permite que apps de terceiros abram em tela cheia sobre a tela bloqueada sem
+            toque. Ativando as notificações locais abaixo, o Ruptura agenda alarmes offline no seu
+            iPhone com prioridade <strong>Sensível ao Tempo</strong> atravessando o modo Foco.
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {visibleItems.map((item) => {
+          const Icon = item.Icon;
+          return (
+            <div
+              key={item.key}
+              className={`flex flex-col justify-between gap-2.5 rounded-2xl border p-3 transition ${
+                item.granted
+                  ? 'border-emerald-500/45 bg-emerald-500/10'
+                  : 'border-white/10 bg-black/15'
+              }`}
+            >
+              <div className="space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        item.granted ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    />
+                    <p className="text-xs font-extrabold leading-snug">{item.title}</p>
+                  </div>
+                  {item.granted ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Ativo
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                      Pendente
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed opacity-80">{item.benefit}</p>
+              </div>
+
+              <button
+                type="button"
+                disabled={!isNative && item.key !== 'notifications'}
+                onClick={() => void handleOpen(item.key)}
+                className={`inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  item.granted
+                    ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'accent-glow-btn'
+                }`}
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                <span>{item.granted ? 'Revisar no Sistema' : item.buttonLabel}</span>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {isNative && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => void handleOpen('app_settings')}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold opacity-80 transition hover:opacity-100"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Abrir Todas as Configurações do App no Sistema
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

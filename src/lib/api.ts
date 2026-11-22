@@ -85,16 +85,33 @@ export interface WorkspacePayload {
   newlyUnlockedMedals?: string[];
 }
 
+import { isNativePlatformApp } from './nativeAlarmBridge';
+
+const DEFAULT_NATIVE_API_ORIGIN =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL) ||
+  'https://ruptura-app.onrender.com';
+
+export function resolveApiUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  if (isNativePlatformApp()) {
+    const base = DEFAULT_NATIVE_API_ORIGIN.replace(/\/$/, '');
+    return `${base}${url.startsWith('/') ? url : `/${url}`}`;
+  }
+  return url;
+}
+
 const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
 
 async function fetchWithTimeout(url: string, options: RequestInit): Promise<Response> {
+  const resolvedUrl = resolveApiUrl(url);
   if (options.signal) {
-    return fetch(url, options);
+    return fetch(resolvedUrl, options);
   }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(resolvedUrl, { ...options, signal: controller.signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiError('Tempo limite de conexão esgotado. Tente novamente.', 408);
@@ -300,7 +317,7 @@ export async function fetchActiveRelease(): Promise<{
   validatedRelease: ValidatedReleaseInfo | null;
   currentBuildId: string;
 }> {
-  const res = await fetch('/api/release/active', {
+  const res = await fetchWithTimeout('/api/release/active', {
     cache: 'no-store',
     credentials: 'include',
   });

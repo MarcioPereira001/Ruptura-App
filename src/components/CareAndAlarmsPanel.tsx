@@ -38,6 +38,7 @@ import type {
 } from '../types/miracle';
 import { apiFetch } from '../lib/api';
 import { getActivePushSubscription, subscribeToWebPush } from '../lib/pushClient';
+import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
 import {
   CARE_SETUP_CURRENT_VERSION,
   DAILY_MESSAGE_PREFERENCE_GROUPS,
@@ -1392,6 +1393,14 @@ export function CareAndAlarmsPanel({
 
   const sectionAlarmsAndSounds = (
     <div className="space-y-5">
+      {/* Permissões Nativas do Sistema: Alarme Padrão, Sobrepor Apps & Segundo Plano (Opcional) */}
+      <NativeAlarmPermissionsCard
+        compact={onboardingMode}
+        onRequestWebPush={async () => {
+          await subscribeToWebPush();
+        }}
+      />
+
       {/* Gentle Notification Sounds */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">

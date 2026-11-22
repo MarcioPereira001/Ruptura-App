@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { CheckCircle2, Download, RefreshCw, ShieldCheck, Sparkles, Sunrise } from 'lucide-react';
 import type { ValidatedReleaseInfo } from '../types/miracle';
+import { resolveApiUrl } from '../lib/api';
+import { getNativePlatformName, isNativePlatformApp } from '../lib/nativeAlarmBridge';
 
 interface MandatoryUpdateOverlayProps {
   release: ValidatedReleaseInfo;
@@ -90,10 +92,27 @@ export function MandatoryUpdateOverlay({
 
       await sleep(260);
       setProgress(100);
+
+      // Em App Nativo (APK Android / iOS), baixa o novo pacote instalador em vez de recarregar localhost
+      if (isNativePlatformApp()) {
+        const nativePlatform = getNativePlatformName();
+        setStageLabel(
+          nativePlatform === 'android'
+            ? 'Baixando nova versão do Ruptura Android (.APK)...'
+            : 'Nova versão disponível! Atualize o aplicativo.'
+        );
+        await sleep(320);
+        if (nativePlatform === 'android') {
+          window.open(resolveApiUrl('/api/downloads/android-apk'), '_system');
+        }
+        window.location.reload();
+        return;
+      }
+
       setStageLabel('Atualização concluída! Reiniciando o Ruptura...');
       await sleep(380);
 
-      // 5) Reinicia o app com cache-bust para renderizar 100% do novo bundle
+      // 5) Reinicia o app Web/PWA com cache-bust para renderizar 100% do novo bundle
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.set('v', release.versionTag);
       window.location.replace(nextUrl.toString());
