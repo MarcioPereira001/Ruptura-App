@@ -2081,10 +2081,9 @@ export default function App() {
       <main className="safe-x-pad relative mx-auto max-w-7xl py-4 sm:py-7 lg:py-8">
         <motion.div
           key={activeTab}
-          initial={prefersReducedMotion ? false : { opacity: 0.01, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
+          initial={prefersReducedMotion ? false : { opacity: 0.01 }}
+          animate={{ opacity: 1 }}
           transition={{ duration: 0.14, ease: 'easeOut' }}
-          className="will-change-[opacity,transform]"
         >
             <Suspense fallback={lazyTabFallback}>
             {activeTab === 'today' && (

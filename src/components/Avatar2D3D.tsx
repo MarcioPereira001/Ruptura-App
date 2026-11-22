@@ -110,15 +110,15 @@ function getFocusViewBox(focusPart: AvatarFocusPart, cfg: AvatarConfig): string 
     case 'shoes':
       return '62 224 96 46';
     case 'accessory': {
-      if (cfg.accessory === 'watch' || cfg.accessory === 'ruptura_bracelet') return '45 148 70 70';
-      if (cfg.accessory === 'scarf' || cfg.accessory === 'ruptura_necklace') return '58 92 104 72';
+      if (cfg.accessory === 'watch' || cfg.accessory === 'ruptura_bracelet') return '48 152 68 62';
+      if (cfg.accessory === 'scarf' || cfg.accessory === 'ruptura_necklace') return '72 104 76 58';
       if (cfg.accessory === 'king_scepter_badge') return '44 104 132 64';
       if (cfg.accessory === 'floating_crystals' || cfg.accessory === 'halo_ring') return '48 0 124 114';
       return '48 16 124 114';
     }
     case 'accessory2': {
-      if (cfg.accessory2 === 'watch' || cfg.accessory2 === 'ruptura_bracelet') return '45 148 70 70';
-      if (cfg.accessory2 === 'scarf' || cfg.accessory2 === 'ruptura_necklace') return '58 92 104 72';
+      if (cfg.accessory2 === 'watch' || cfg.accessory2 === 'ruptura_bracelet') return '48 152 68 62';
+      if (cfg.accessory2 === 'scarf' || cfg.accessory2 === 'ruptura_necklace') return '72 104 76 58';
       if (cfg.accessory2 === 'king_scepter_badge') return '44 104 132 64';
       if (cfg.accessory2 === 'floating_crystals' || cfg.accessory2 === 'halo_ring') return '48 0 124 114';
       return '48 16 124 114';
@@ -679,104 +679,230 @@ const Avatar2D3DInner = ({
           </g>
         );
       case 'ruptura_bracelet': {
+        // Encaixe anatômico preciso no pulso esquerdo acompanhando o ângulo do antebraço em cada pose
         const bx = isHanging
-          ? shoulderL - 10
+          ? shoulderL - 7.5
           : isFlex
-            ? shoulderL - 21
+            ? shoulderL - 21.5
             : isVictory
-              ? shoulderL - 8
-              : shoulderL - 1;
-        const by = isHanging ? 189 : isFlex ? 105 : isVictory ? 170 : 182;
+              ? shoulderL - 7.5
+              : shoulderL - 0.5;
+        const by = isHanging ? 188 : isFlex ? 105 : isVictory ? 170 : 181;
+        const wristAngle = isHanging ? 16 : isFlex ? -22 : isVictory ? 20 : -8;
+        const pendantFill = color || '#f59e0b';
         return (
-          <g transform={`translate(${bx}, ${by})`}>
-            {/* Metallic Silver/Chrome Bracelet Band */}
-            <rect
-              x="-7"
-              y="-3.2"
-              width="14"
-              height="5.5"
-              rx="2.6"
-              fill="#e2e8f0"
-              stroke="#475569"
-              strokeWidth="1.1"
+          <g transform={`translate(${bx}, ${by}) rotate(${wristAngle})`}>
+            {/* Sombra anatômica sobre a pele do pulso */}
+            <ellipse cx="0" cy="2.6" rx="7.6" ry="2.2" fill="rgba(15,23,42,0.42)" />
+
+            {/* Pulseira Metálica Articulada (Elos Prata/Titânio 3D envoltos no braço) */}
+            <path
+              d="M -7.6 -1.4 Q 0 -3.4 7.6 -1.4 L 7.2 2.5 Q 0 4.2 -7.2 2.5 Z"
+              fill="#cbd5e1"
+              stroke="#334155"
+              strokeWidth="0.95"
+              strokeLinejoin="round"
             />
-            <line x1="-5" y1="-1" x2="5" y2="-1" stroke="#ffffff" strokeWidth="1.1" />
-            {/* Hanging Golden "R" Medallion Pendant */}
-            <line x1="0" y1="2.2" x2="0" y2="5.2" stroke="#94a3b8" strokeWidth="1.4" />
-            <circle cx="0" cy="9.5" r="6.2" fill="#fde047" opacity="0.28">
-              <animate attributeName="r" values="5.4;7.8;5.4" dur="1.8s" repeatCount="indefinite" />
-            </circle>
-            <circle
-              cx="0"
-              cy="9.5"
-              r="5.2"
-              fill={color || '#f59e0b'}
-              stroke="#fef08a"
-              strokeWidth="1.2"
+            {/* Faixa interna cromada de alto brilho */}
+            <path
+              d="M -6.4 -0.6 Q 0 -2.2 6.4 -0.6 L 6.1 1.4 Q 0 2.8 -6.1 1.4 Z"
+              fill="#f8fafc"
+              opacity="0.92"
             />
-            <text
-              x="0"
-              y="12.2"
-              textAnchor="middle"
-              fontSize="7.4"
-              fontWeight="900"
-              fill="#0f172a"
-              fontFamily="sans-serif"
-            >
-              R
-            </text>
+            {/* Divisórias de elos metálicos detalhados */}
+            <line x1="-4.2" y1="-2.1" x2="-4" y2="2.6" stroke="#64748b" strokeWidth="0.7" />
+            <line x1="-1.4" y1="-2.4" x2="-1.4" y2="2.9" stroke="#64748b" strokeWidth="0.7" />
+            <line x1="1.4" y1="-2.4" x2="1.4" y2="2.9" stroke="#64748b" strokeWidth="0.7" />
+            <line x1="4.2" y1="-2.1" x2="4" y2="2.6" stroke="#64748b" strokeWidth="0.7" />
+            {/* Friso dourado central da pulseira */}
+            <path
+              d="M -6.6 0.4 Q 0 1.8 6.6 0.4"
+              fill="none"
+              stroke="#fbbf24"
+              strokeWidth="1.05"
+              strokeLinecap="round"
+            />
+            {/* Brilho especular superior */}
+            <path
+              d="M -5.2 -1.2 Q 0 -2.5 5.2 -1.2"
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="0.9"
+              strokeLinecap="round"
+            />
+
+            {/* Argola de conexão + Pingente Medalhão "R" pendente sempre alinhado pela gravidade */}
+            <g transform={`rotate(${-wristAngle} 0 2.6)`}>
+              <ellipse
+                cx="0"
+                cy="4.4"
+                rx="1.6"
+                ry="2.2"
+                fill="none"
+                stroke="#fde047"
+                strokeWidth="1.15"
+              />
+              {/* Halo dourado suave pulsando */}
+              <circle cx="0" cy="10.2" r="6.4" fill="#fde047" opacity="0.26">
+                <animate attributeName="r" values="5.4;7.6;5.4" dur="2s" repeatCount="indefinite" />
+                <animate attributeName="opacity" values="0.18;0.34;0.18" dur="2s" repeatCount="indefinite" />
+              </circle>
+              {/* Aro externo biselado do medalhão */}
+              <circle
+                cx="0"
+                cy="10.2"
+                r="5.6"
+                fill="#78350f"
+                stroke="#fef08a"
+                strokeWidth="1.35"
+              />
+              {/* Face dourada polida */}
+              <circle cx="0" cy="10.2" r="4.6" fill={pendantFill} stroke="#fde68a" strokeWidth="0.6" />
+              {/* Reflexo diagonal de joia */}
+              <path d="M -3.2 7.8 Q -1.2 6.2 1.6 7.0" fill="none" stroke="#ffffff" strokeWidth="0.9" opacity="0.85" strokeLinecap="round" />
+              {/* Monograma "R" em alto relevo */}
+              <text
+                x="0"
+                y="12.7"
+                textAnchor="middle"
+                fontSize="7.2"
+                fontWeight="900"
+                fill="#0f172a"
+                fontFamily="sans-serif"
+              >
+                R
+              </text>
+              {/* Estrelinha de brilho metálico */}
+              <path
+                d="M 4.5 6.3 L 5.1 7.6 L 6.4 8.2 L 5.1 8.8 L 4.5 10.1 L 3.9 8.8 L 2.6 8.2 L 3.9 7.6 Z"
+                fill="#ffffff"
+              >
+                <animate attributeName="opacity" values="0.25;1;0.25" dur="1.6s" repeatCount="indefinite" />
+              </path>
+            </g>
           </g>
         );
       }
-      case 'ruptura_necklace':
+      case 'ruptura_necklace': {
+        const pendantFill = color || '#f59e0b';
         return (
           <g>
-            {/* Metallic Silver/Gold V-Chain around Neck */}
+            {/* Sombra suave da corrente no pescoço/colo */}
             <path
-              d="M 96 116 Q 110 136 124 116"
+              d="M 94 116 C 98 128, 104 134, 110 135 C 116 134, 122 128, 126 116"
+              fill="none"
+              stroke="rgba(15,23,42,0.42)"
+              strokeWidth="3.6"
+              strokeLinecap="round"
+              transform="translate(0, 1.3)"
+            />
+            {/* Corrente Metálica Prata/Ouro Branco com caimento anatômico em V suave */}
+            <path
+              d="M 94 115.5 C 98 127.5, 104 133.5, 110 134.5 C 116 133.5, 122 127.5, 126 115.5"
+              fill="none"
+              stroke="#475569"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 94 115.5 C 98 127.5, 104 133.5, 110 134.5 C 116 133.5, 122 127.5, 126 115.5"
               fill="none"
               stroke="#e2e8f0"
               strokeWidth="2.2"
               strokeLinecap="round"
             />
+            {/* Textura de elos finos dourados entrelaçados */}
             <path
-              d="M 97 116 Q 110 135 123 116"
+              d="M 95 116.5 C 99 127.5, 104.5 133, 110 134 C 115.5 133, 121 127.5, 125 116.5"
               fill="none"
               stroke="#fde047"
-              strokeWidth="1"
-              strokeDasharray="2 2"
+              strokeWidth="1.2"
+              strokeDasharray="1.8 2.2"
+              strokeLinecap="round"
             />
-            {/* Radiant "R" Pendant on Upper Chest */}
-            <circle cx="110" cy="134" r="9" fill="#fde047" opacity="0.3">
-              <animate attributeName="r" values="7.5;11;7.5" dur="1.7s" repeatCount="indefinite" />
+            {/* Brilho especular na corrente */}
+            <path
+              d="M 96 118 C 99 125, 103 129, 107 132"
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="0.85"
+              opacity="0.85"
+              strokeLinecap="round"
+            />
+
+            {/* Argola / Bail cravejado que segura o pingente */}
+            <path
+              d="M 108.2 133.2 L 111.8 133.2 L 111.1 137.4 L 108.9 137.4 Z"
+              fill="#f8fafc"
+              stroke="#64748b"
+              strokeWidth="0.8"
+            />
+            <circle cx="110" cy="135.2" r="0.9" fill="#fde047" />
+
+            {/* Halo radiante atrás do medalhão */}
+            <circle cx="110" cy="142.8" r="9.8" fill="#fde047" opacity="0.28">
+              <animate attributeName="r" values="8.4;11.8;8.4" dur="1.8s" repeatCount="indefinite" />
+              <animate attributeName="opacity" values="0.18;0.36;0.18" dur="1.8s" repeatCount="indefinite" />
             </circle>
+
+            {/* Medalhão "R" em formato escudo circular de joalheria com dupla borda */}
             <circle
               cx="110"
-              cy="134"
-              r="6.8"
-              fill={color || '#f59e0b'}
+              cy="142.8"
+              r="7.4"
+              fill="#78350f"
               stroke="#fef08a"
-              strokeWidth="1.5"
+              strokeWidth="1.4"
             />
+            <circle
+              cx="110"
+              cy="142.8"
+              r="6.2"
+              fill={pendantFill}
+              stroke="#fde68a"
+              strokeWidth="0.75"
+            />
+            {/* Aro interno gravado */}
+            <circle
+              cx="110"
+              cy="142.8"
+              r="5.1"
+              fill="none"
+              stroke="rgba(255,255,255,0.45)"
+              strokeWidth="0.6"
+              strokeDasharray="1.4 1.2"
+            />
+            {/* Brilho diagonal polido */}
+            <path
+              d="M 105.6 139.6 Q 108.5 137.4 112.4 138.4"
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="1.05"
+              opacity="0.85"
+              strokeLinecap="round"
+            />
+            {/* Letra "R" central em destaque */}
             <text
               x="110"
-              y="137.2"
+              y="146.1"
               textAnchor="middle"
-              fontSize="9.2"
+              fontSize="9.4"
               fontWeight="900"
               fill="#0f172a"
               fontFamily="sans-serif"
             >
               R
             </text>
+            {/* Estrela de brilho animado na borda do pingente */}
             <path
-              d="M 118 127 L 119 130 L 122 131 L 119 132 L 118 135 L 117 132 L 114 131 L 117 130 Z"
+              d="M 116.8 135.2 L 117.7 137.4 L 119.9 138.3 L 117.7 139.2 L 116.8 141.4 L 115.9 139.2 L 113.7 138.3 L 115.9 137.4 Z"
               fill="#ffffff"
             >
-              <animate attributeName="opacity" values="0.35;1;0.35" dur="1.4s" repeatCount="indefinite" />
+              <animate attributeName="opacity" values="0.3;1;0.3" dur="1.4s" repeatCount="indefinite" />
             </path>
           </g>
         );
+      }
       default:
         return null;
     }

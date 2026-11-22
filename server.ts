@@ -3993,27 +3993,7 @@ app.post('/api/rewards/streak-calendar/claim', requireAuth, async (req: AuthedRe
     const foundItem = GOLD_SHOP_ITEMS.find((i) => i.id === spec.bonusItemId) ?? null;
     if (itemRes.unlockedItemId && foundItem) {
       unlockedItem = foundItem;
-      if (foundItem.accessoryId) {
-        if (!nextAvatar.accessory || nextAvatar.accessory === 'none') {
-          nextAvatar = {
-            ...nextAvatar,
-            accessory: foundItem.accessoryId,
-            ...(foundItem.defaultAccessoryColor ? { accessoryColor: foundItem.defaultAccessoryColor } : {}),
-          };
-        } else if (!nextAvatar.accessory2 || nextAvatar.accessory2 === 'none') {
-          nextAvatar = {
-            ...nextAvatar,
-            accessory2: foundItem.accessoryId,
-            ...(foundItem.defaultAccessoryColor ? { accessory2Color: foundItem.defaultAccessoryColor } : {}),
-          };
-        }
-      }
-      if (foundItem.petId && (!nextAvatar.pet || nextAvatar.pet === 'none')) {
-        nextAvatar = { ...nextAvatar, pet: foundItem.petId };
-      }
-      if (foundItem.celebrationId && (!nextWallet.equippedCelebration || nextWallet.equippedCelebration === 'classic')) {
-        nextWallet = { ...nextWallet, equippedCelebration: foundItem.celebrationId };
-      }
+      // O item é desbloqueado no inventário para o usuário escolher vestir ou não na Loja Gold / Perfil
     }
   }
 

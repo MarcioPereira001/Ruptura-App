@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlarmClock,
@@ -186,6 +187,20 @@ export function MorningGameArena({
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!streakCalendarOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStreakCalendarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [streakCalendarOpen]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -2763,386 +2778,377 @@ export function MorningGameArena({
         )}
       </AnimatePresence>
 
-      {/* Modal do Calendário de 14 Dias (Dia 01 ao Dia 14) com Risquinho Animado & Saque de Recompensas */}
-      <AnimatePresence>
-        {streakCalendarOpen && (() => {
-          const wallet = normalizeGoldWallet(user.preferences.goldWallet, {
-            xp: user.xp,
-            totalCompletedDays: user.totalCompletedDays,
-            streak: user.streak,
-            bestStreak: user.bestStreak,
-          });
-          const cycleState = getStreakCalendarCycleState({
-            streak: user.streak,
-            totalCompletedDays: user.totalCompletedDays,
-            rewardedKeys: wallet.rewardedKeys,
-          });
-          const nextTargetCycleDay = allTasksDone
-            ? cycleState.completedInCycle
-            : Math.min(14, cycleState.completedInCycle + 1);
+      {/* Modal do Calendário de 14 Dias (Dia 01 ao Dia 14) via Portal — 100% centralizado na viewport Mobile & Desktop */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {streakCalendarOpen &&
+              (() => {
+                const wallet = normalizeGoldWallet(user.preferences.goldWallet, {
+                  xp: user.xp,
+                  totalCompletedDays: user.totalCompletedDays,
+                  streak: user.streak,
+                  bestStreak: user.bestStreak,
+                });
+                const cycleState = getStreakCalendarCycleState({
+                  streak: user.streak,
+                  totalCompletedDays: user.totalCompletedDays,
+                  rewardedKeys: wallet.rewardedKeys,
+                });
+                const nextTargetCycleDay = allTasksDone
+                  ? cycleState.completedInCycle
+                  : Math.min(14, cycleState.completedInCycle + 1);
 
-          return (
-            <motion.div
-              key="streak-calendar-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setStreakCalendarOpen(false)}
-              className="fixed inset-0 z-[75] flex items-end justify-center bg-black/85 p-0 backdrop-blur-md sm:items-center sm:p-4"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Calendário de 14 Dias — Ofensiva e Recompensas"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.94, y: 18 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: 10 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                onClick={(e) => e.stopPropagation()}
-                className="surface-elevated mobile-sheet-pad flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
-                style={{ borderColor: 'var(--border-strong)' }}
-              >
-                {/* Header */}
-                <div
-                  className="flex items-start justify-between gap-3 border-b px-4 py-3.5 sm:px-6 sm:py-4"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
-                  <div className="min-w-0">
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-400 uppercase">
-                      <Calendar className="h-3 w-3" />
-                      <span>Ciclo #{cycleState.cycleNumber} · Dias 1 a 14</span>
-                    </div>
-                    <h2 className="font-display mt-1 text-lg font-extrabold sm:text-2xl">
-                      Calendário de Ofensiva &amp; Recompensas
-                    </h2>
-                    <p className="mt-0.5 text-xs opacity-75">
-                      Cumpra 100% da rotina matinal para riscar o dia no calendário e toque em{' '}
-                      <strong className="text-amber-300">Receber</strong> para sacar seu Gold e itens raros.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
+                return (
+                  <motion.div
+                    key="streak-calendar-backdrop"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
                     onClick={() => setStreakCalendarOpen(false)}
-                    aria-label="Fechar calendário de ofensiva"
-                    className="shrink-0 rounded-xl border p-2 opacity-80 transition hover:opacity-100"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {/* Top Status Strip */}
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 sm:px-6"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                >
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-400 sm:px-3 sm:py-1.5 sm:text-xs">
-                      <Flame className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      Ofensiva: {user.streak} {user.streak === 1 ? 'dia' : 'dias'}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-extrabold text-amber-300 sm:px-3 sm:py-1.5 sm:text-xs">
-                      <GoldNuggetIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      {wallet.balance.toLocaleString('pt-BR')} Gold
-                    </span>
-                    <span
-                      className="rounded-xl border px-2.5 py-1 text-[11px] font-semibold opacity-80 sm:py-1.5"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      Cumpridos: {cycleState.completedInCycle}/14
-                    </span>
-                  </div>
-
-                  {cycleState.claimableDays.length > 0 && (
-                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-3 py-1 text-[11px] font-extrabold text-emerald-300">
-                      <Gift className="h-3.5 w-3.5" />
-                      {cycleState.claimableDays.length}{' '}
-                      {cycleState.claimableDays.length === 1
-                        ? 'recompensa pronta para sacar'
-                        : 'recompensas prontas para sacar'}
-                    </span>
-                  )}
-                </div>
-
-                {/* 14-Day Calendar Grid (Dia 1 ao Dia 14) */}
-                <div className="flex-1 overflow-y-auto p-3.5 sm:p-5">
-                  {claimError && (
-                    <div className="mb-3 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-300">
-                      {claimError}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2.5 min-[420px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-7">
-                    {STREAK_CALENDAR_REWARDS.map((spec, idx) => {
-                      const shopItem = spec.bonusItemId
-                        ? GOLD_SHOP_ITEMS.find((i) => i.id === spec.bonusItemId)
-                        : undefined;
-                      const isCompleted = spec.cycleDay <= cycleState.completedInCycle;
-                      const isClaimed = cycleState.claimedDays.has(spec.cycleDay);
-                      const canClaim = isCompleted && !isClaimed;
-                      const isTodayTarget = !allTasksDone && nextTargetCycleDay === spec.cycleDay;
-                      const isBusy = claimingDay === spec.cycleDay;
-                      const rarity = RARITY_META[spec.rarity];
-
-                      const previewAvatar = shopItem
-                        ? {
-                            ...user.avatar,
-                            ...(shopItem.accessoryId ? { accessory: shopItem.accessoryId } : {}),
-                            ...(shopItem.petId ? { pet: shopItem.petId } : {}),
-                          }
-                        : user.avatar;
-
-                      return (
-                        <div
-                          key={spec.cycleDay}
-                          className={`relative flex flex-col justify-between overflow-hidden rounded-2xl border p-2.5 text-center transition ${
-                            canClaim
-                              ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/55 shadow-[0_0_24px_rgba(245,158,11,0.22)]'
-                              : isClaimed
-                                ? 'border-emerald-500/50 bg-emerald-500/12'
-                                : isTodayTarget
-                                  ? 'border-sky-400/70 bg-sky-500/10 ring-1 ring-sky-400/40'
-                                  : 'opacity-85'
-                          }`}
-                          style={
-                            !canClaim && !isClaimed && !isTodayTarget
-                              ? {
-                                  borderColor: 'var(--border-subtle)',
-                                  backgroundColor: 'var(--bg-card)',
-                                }
-                              : undefined
-                          }
-                        >
-                          {/* Calendar Day Number Header + Animated Strike-through Check */}
-                          <div className="flex items-center justify-between gap-1">
-                            <div className="relative inline-flex items-center gap-1">
-                              <span
-                                className={`font-mono-tabular text-xs font-black ${
-                                  isCompleted ? 'text-emerald-300' : 'opacity-85'
-                                }`}
-                              >
-                                Dia {String(spec.cycleDay).padStart(2, '0')}
-                              </span>
-                              {isCompleted && (
-                                <svg
-                                  viewBox="0 0 46 16"
-                                  className="pointer-events-none absolute -inset-x-1 top-1/2 h-4 w-[calc(100%+8px)] -translate-y-1/2 overflow-visible"
-                                  aria-hidden="true"
-                                >
-                                  <motion.path
-                                    d="M 2 11 Q 22 4 44 6"
-                                    fill="none"
-                                    stroke={isClaimed ? '#34d399' : '#fbbf24'}
-                                    strokeWidth="2.8"
-                                    strokeLinecap="round"
-                                    initial={{ pathLength: 0, opacity: 0 }}
-                                    animate={{ pathLength: 1, opacity: 1 }}
-                                    transition={{
-                                      duration: 0.45,
-                                      delay: Math.min(0.65, idx * 0.045),
-                                      ease: 'easeOut',
-                                    }}
-                                  />
-                                </svg>
-                              )}
-                            </div>
-
-                            <span
-                              className={`rounded-full border px-1.5 py-0.5 text-[8px] font-extrabold uppercase ${rarity.textClass} ${rarity.borderClass} ${rarity.bgClass}`}
-                            >
-                              {spec.bonusItemId ? 'Item' : 'Gold'}
-                            </span>
-                          </div>
-
-                          {/* Visual Icon or Item Avatar Preview + Animated Check Slash on Completed */}
-                          <div className="relative my-2 flex min-h-[62px] flex-col items-center justify-center rounded-xl border border-white/10 bg-black/25 p-1.5">
-                            {shopItem && (shopItem.accessoryId || shopItem.petId) ? (
-                              <Avatar2D3D
-                                config={previewAvatar}
-                                size="tile"
-                                focusPart={shopItem.petId ? 'pet' : 'accessory'}
-                              />
-                            ) : shopItem && shopItem.celebrationId ? (
-                              <div className="flex flex-col items-center gap-0.5">
-                                <div className="flex items-center gap-0.5">
-                                  <GoldNuggetIcon className="h-4 w-4" />
-                                  <Sparkles className="h-4 w-4 text-amber-300" />
-                                  <GoldNuggetIcon className="h-4 w-4" />
-                                </div>
-                                <span className="text-[9px] font-extrabold text-amber-300">
-                                  Chuva de Ouro
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="flex flex-col items-center gap-0.5">
-                                <GoldNuggetIcon
-                                  className={
-                                    spec.goldAmount >= 160 ? 'h-7 w-7 drop-shadow' : 'h-5 w-5'
-                                  }
-                                />
-                                <span className="font-mono-tabular text-xs font-black text-amber-400">
-                                  +{spec.goldAmount}
-                                </span>
-                              </div>
-                            )}
-
-                            {/* Animated Diagonal Check Mark Badge for Completed Days */}
-                            {isCompleted && (
-                              <motion.span
-                                initial={{ scale: 0, rotate: -18 }}
-                                animate={{ scale: 1, rotate: 0 }}
-                                transition={{
-                                  type: 'spring',
-                                  stiffness: 420,
-                                  damping: 20,
-                                  delay: Math.min(0.7, idx * 0.045 + 0.12),
-                                }}
-                                className={`absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-md ${
-                                  isClaimed
-                                    ? 'border-emerald-300 bg-emerald-500 text-slate-950'
-                                    : 'border-amber-200 bg-amber-400 text-slate-950'
-                                }`}
-                                title={isClaimed ? 'Dia cumprido e sacado' : 'Dia cumprido — pronto para sacar'}
-                              >
-                                <svg viewBox="0 0 16 16" className="h-3 w-3" aria-hidden="true">
-                                  <motion.path
-                                    d="M 3 8.5 L 6.5 12 L 13 4.5"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2.4"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    initial={{ pathLength: 0 }}
-                                    animate={{ pathLength: 1 }}
-                                    transition={{
-                                      duration: 0.35,
-                                      delay: Math.min(0.75, idx * 0.045 + 0.18),
-                                    }}
-                                  />
-                                </svg>
-                              </motion.span>
-                            )}
-                          </div>
-
-                          {/* Label & Claim Action */}
-                          <div>
-                            <p className="line-clamp-2 min-h-[26px] text-[10px] font-extrabold leading-tight">
-                              {spec.bonusItemName || `+${spec.goldAmount} Gold`}
-                            </p>
-                            {spec.bonusItemId && (
-                              <p className="text-[9px] font-semibold text-amber-300">
-                                +{spec.goldAmount} Gold
-                              </p>
-                            )}
-
-                            <div className="mt-2">
-                              {canClaim ? (
-                                <button
-                                  type="button"
-                                  disabled={isBusy || !onClaimCalendarReward}
-                                  onClick={async () => {
-                                    if (!onClaimCalendarReward || isBusy) return;
-                                    setClaimError(null);
-                                    setClaimingDay(spec.cycleDay);
-                                    try {
-                                      await onClaimCalendarReward(spec.cycleDay);
-                                    } catch (err) {
-                                      setClaimError(
-                                        err instanceof Error
-                                          ? err.message
-                                          : 'Não foi possível sacar esta recompensa agora.'
-                                      );
-                                    } finally {
-                                      setClaimingDay(null);
-                                    }
-                                  }}
-                                  className="accent-glow-btn inline-flex min-h-[30px] w-full items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black transition active:scale-95 disabled:opacity-60"
-                                >
-                                  <Gift className="h-3 w-3" />
-                                  {isBusy ? 'Sacando...' : 'Receber'}
-                                </button>
-                              ) : isClaimed ? (
-                                <span className="inline-flex min-h-[30px] w-full items-center justify-center gap-1 rounded-lg bg-emerald-500/25 px-2 py-1 text-[10px] font-extrabold text-emerald-300">
-                                  <Check className="h-3 w-3" />
-                                  Sacado
-                                </span>
-                              ) : isTodayTarget ? (
-                                <span className="inline-flex min-h-[30px] w-full items-center justify-center gap-1 rounded-lg bg-sky-400/20 px-2 py-1 text-[10px] font-black text-sky-300">
-                                  <Flame className="h-3 w-3" />
-                                  Meta Hoje
-                                </span>
-                              ) : (
-                                <span className="inline-flex min-h-[30px] w-full items-center justify-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] font-semibold opacity-60">
-                                  <Lock className="h-2.5 w-2.5" />
-                                  Bloqueado
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Summary Explanation Box */}
-                  <div
-                    className="mt-4 rounded-2xl border p-3 text-xs"
+                    className="fixed inset-0 z-[105] flex items-center justify-center bg-black/85 p-2.5 backdrop-blur-md sm:p-4"
                     style={{
-                      borderColor: 'var(--border-subtle)',
-                      backgroundColor: 'var(--bg-surface)',
+                      paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
+                      paddingBottom: 'max(0.65rem, env(safe-area-inset-bottom))',
                     }}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Calendário de 14 Dias — Ofensiva e Recompensas"
                   >
-                    <p className="font-bold text-amber-400">
-                      ⚡ Como funciona o Calendário de 14 Dias:
-                    </p>
-                    <ul className="mt-1.5 space-y-1 text-[11px] opacity-85">
-                      <li>
-                        • <strong>Cada tarefa concluída:</strong> credita imediatamente{' '}
-                        <strong>+{GOLD_REWARDS.TASK_COMPLETED} Gold</strong> no saldo.
-                      </li>
-                      <li>
-                        • <strong>Dia cumprido = risquinho no calendário:</strong> ao fechar 100% da rotina do dia, o dia é riscado e libera o botão <strong>Receber</strong> para você sacar o Gold e os itens raros dos dias 4, 7, 11 e 14.
-                      </li>
-                    </ul>
-                  </div>
-                </div>
-
-                {/* Footer */}
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-6"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
-                  {onOpenShopTab ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStreakCalendarOpen(false);
-                        onOpenShopTab();
-                      }}
-                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-2 text-xs font-extrabold text-amber-300 transition hover:bg-amber-500/25"
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.94, y: 12 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                      transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="surface-elevated flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border shadow-2xl sm:rounded-3xl"
+                      style={{ borderColor: 'var(--border-strong)' }}
                     >
-                      <GoldNuggetIcon className="h-4 w-4" />
-                      Ver Loja Gold
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setStreakCalendarOpen(false)}
-                    className="accent-glow-btn min-h-[40px] rounded-xl px-5 py-2 text-xs font-extrabold"
-                  >
-                    Continuar Escalada
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          );
-        })()}
-      </AnimatePresence>
+                      {/* Header Compacto */}
+                      <div
+                        className="flex items-start justify-between gap-2 border-b px-3.5 py-2.5 sm:px-5 sm:py-3.5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="min-w-0">
+                          <div className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[9px] font-extrabold text-amber-400 uppercase sm:text-[10px]">
+                            <Calendar className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                            <span>Ciclo #{cycleState.cycleNumber} · Dias 1 a 14</span>
+                          </div>
+                          <h2 className="font-display mt-0.5 text-base font-extrabold leading-tight sm:text-xl">
+                            Calendário de Premiação
+                          </h2>
+                          <p className="mt-0.5 text-[10px] leading-snug opacity-75 sm:text-xs">
+                            Feche 100% da rotina para riscar o dia e toque em{' '}
+                            <strong className="text-amber-300">Receber</strong> para sacar Gold e itens raros.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStreakCalendarOpen(false)}
+                          aria-label="Fechar calendário de ofensiva"
+                          className="shrink-0 rounded-xl border p-1.5 opacity-80 transition hover:opacity-100 sm:p-2"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {/* Top Status Strip Compacta */}
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-1.5 border-b px-3.5 py-2 sm:px-5"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-400 sm:px-2.5 sm:py-1 sm:text-xs">
+                            <Flame className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                            {user.streak}d
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-extrabold text-amber-300 sm:px-2.5 sm:py-1 sm:text-xs">
+                            <GoldNuggetIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                            {wallet.balance.toLocaleString('pt-BR')}
+                          </span>
+                          <span
+                            className="rounded-lg border px-2 py-0.5 text-[10px] font-semibold opacity-80 sm:px-2.5 sm:py-1 sm:text-xs"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            {cycleState.completedInCycle}/14 dias
+                          </span>
+                        </div>
+
+                        {cycleState.claimableDays.length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300 sm:px-2.5 sm:py-1">
+                            <Gift className="h-3 w-3" />
+                            {cycleState.claimableDays.length}{' '}
+                            {cycleState.claimableDays.length === 1 ? 'pronto' : 'prontos'}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* 14-Day Calendar Grid (3 cols mobile, 4 sm, 7 desktop) */}
+                      <div className="flex-1 overflow-y-auto p-2.5 sm:p-4">
+                        {claimError && (
+                          <div className="mb-2.5 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-300">
+                            {claimError}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-7">
+                          {STREAK_CALENDAR_REWARDS.map((spec, idx) => {
+                            const shopItem = spec.bonusItemId
+                              ? GOLD_SHOP_ITEMS.find((i) => i.id === spec.bonusItemId)
+                              : undefined;
+                            const isCompleted = spec.cycleDay <= cycleState.completedInCycle;
+                            const isClaimed = cycleState.claimedDays.has(spec.cycleDay);
+                            const canClaim = isCompleted && !isClaimed;
+                            const isTodayTarget = !allTasksDone && nextTargetCycleDay === spec.cycleDay;
+                            const isBusy = claimingDay === spec.cycleDay;
+                            const rarity = RARITY_META[spec.rarity];
+
+                            const previewAvatar = shopItem
+                              ? {
+                                  ...user.avatar,
+                                  ...(shopItem.accessoryId ? { accessory: shopItem.accessoryId } : {}),
+                                  ...(shopItem.petId ? { pet: shopItem.petId } : {}),
+                                }
+                              : user.avatar;
+
+                            return (
+                              <div
+                                key={spec.cycleDay}
+                                className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-1.5 text-center transition sm:rounded-2xl sm:p-2 ${
+                                  canClaim
+                                    ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/60 shadow-[0_0_18px_rgba(245,158,11,0.22)]'
+                                    : isClaimed
+                                      ? 'border-emerald-500/50 bg-emerald-500/12'
+                                      : isTodayTarget
+                                        ? 'border-sky-400/70 bg-sky-500/10 ring-1 ring-sky-400/40'
+                                        : 'opacity-85'
+                                }`}
+                                style={
+                                  !canClaim && !isClaimed && !isTodayTarget
+                                    ? {
+                                        borderColor: 'var(--border-subtle)',
+                                        backgroundColor: 'var(--bg-card)',
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {/* Calendar Day Number Header + Animated Strike-through */}
+                                <div className="flex items-center justify-between gap-0.5">
+                                  <div className="relative inline-flex items-center">
+                                    <span
+                                      className={`font-mono-tabular text-[10px] font-black sm:text-[11px] ${
+                                        isCompleted ? 'text-emerald-300' : 'opacity-85'
+                                      }`}
+                                    >
+                                      D{String(spec.cycleDay).padStart(2, '0')}
+                                    </span>
+                                    {isCompleted && (
+                                      <svg
+                                        viewBox="0 0 32 14"
+                                        className="pointer-events-none absolute -inset-x-0.5 top-1/2 h-3.5 w-[calc(100%+4px)] -translate-y-1/2 overflow-visible"
+                                        aria-hidden="true"
+                                      >
+                                        <motion.path
+                                          d="M 1 10 Q 16 3 31 5"
+                                          fill="none"
+                                          stroke={isClaimed ? '#34d399' : '#fbbf24'}
+                                          strokeWidth="2.4"
+                                          strokeLinecap="round"
+                                          initial={{ pathLength: 0, opacity: 0 }}
+                                          animate={{ pathLength: 1, opacity: 1 }}
+                                          transition={{
+                                            duration: 0.42,
+                                            delay: Math.min(0.6, idx * 0.04),
+                                            ease: 'easeOut',
+                                          }}
+                                        />
+                                      </svg>
+                                    )}
+                                  </div>
+
+                                  <span
+                                    className={`rounded-full border px-1 py-0.2 text-[7px] font-extrabold uppercase sm:px-1.5 sm:text-[8px] ${rarity.textClass} ${rarity.borderClass} ${rarity.bgClass}`}
+                                  >
+                                    {spec.bonusItemId ? 'Item' : 'Gold'}
+                                  </span>
+                                </div>
+
+                                {/* Compact Visual Preview */}
+                                <div className="relative my-1.5 flex min-h-[46px] flex-col items-center justify-center rounded-lg border border-white/10 bg-black/25 p-1 sm:min-h-[56px] sm:rounded-xl">
+                                  {shopItem && (shopItem.accessoryId || shopItem.petId) ? (
+                                    <Avatar2D3D
+                                      config={previewAvatar}
+                                      size="tile"
+                                      focusPart={shopItem.petId ? 'pet' : 'accessory'}
+                                      className="h-11 w-11 sm:h-14 sm:w-14"
+                                    />
+                                  ) : shopItem && shopItem.celebrationId ? (
+                                    <div className="flex flex-col items-center gap-0.5">
+                                      <div className="flex items-center gap-0.5">
+                                        <GoldNuggetIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                                        <Sparkles className="h-3.5 w-3.5 text-amber-300 sm:h-4 sm:w-4" />
+                                      </div>
+                                      <span className="text-[8px] font-extrabold text-amber-300 sm:text-[9px]">
+                                        Chuva Ouro
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-col items-center gap-0.5">
+                                      <GoldNuggetIcon
+                                        className={
+                                          spec.goldAmount >= 160
+                                            ? 'h-5 w-5 drop-shadow sm:h-6 sm:w-6'
+                                            : 'h-4 w-4 sm:h-5 sm:w-5'
+                                        }
+                                      />
+                                      <span className="font-mono-tabular text-[11px] font-black text-amber-400 sm:text-xs">
+                                        +{spec.goldAmount}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {/* Animated Check Badge */}
+                                  {isCompleted && (
+                                    <motion.span
+                                      initial={{ scale: 0, rotate: -18 }}
+                                      animate={{ scale: 1, rotate: 0 }}
+                                      transition={{
+                                        type: 'spring',
+                                        stiffness: 420,
+                                        damping: 20,
+                                        delay: Math.min(0.65, idx * 0.04 + 0.1),
+                                      }}
+                                      className={`absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border shadow sm:h-4.5 sm:w-4.5 ${
+                                        isClaimed
+                                          ? 'border-emerald-300 bg-emerald-500 text-slate-950'
+                                          : 'border-amber-200 bg-amber-400 text-slate-950'
+                                      }`}
+                                      title={
+                                        isClaimed
+                                          ? 'Dia cumprido e sacado'
+                                          : 'Dia cumprido — pronto para sacar'
+                                      }
+                                    >
+                                      <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" aria-hidden="true">
+                                        <motion.path
+                                          d="M 3 8.5 L 6.5 12 L 13 4.5"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth="2.6"
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                          initial={{ pathLength: 0 }}
+                                          animate={{ pathLength: 1 }}
+                                          transition={{
+                                            duration: 0.32,
+                                            delay: Math.min(0.7, idx * 0.04 + 0.16),
+                                          }}
+                                        />
+                                      </svg>
+                                    </motion.span>
+                                  )}
+                                </div>
+
+                                {/* Label & Action */}
+                                <div>
+                                  <p className="line-clamp-2 min-h-[22px] text-[9px] font-extrabold leading-tight sm:text-[10px]">
+                                    {spec.bonusItemName || `+${spec.goldAmount} Gold`}
+                                  </p>
+                                  {spec.bonusItemId && (
+                                    <p className="text-[8px] font-semibold text-amber-300 sm:text-[9px]">
+                                      +{spec.goldAmount} Gold
+                                    </p>
+                                  )}
+
+                                  <div className="mt-1.5">
+                                    {canClaim ? (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy || !onClaimCalendarReward}
+                                        onClick={async () => {
+                                          if (!onClaimCalendarReward || isBusy) return;
+                                          setClaimError(null);
+                                          setClaimingDay(spec.cycleDay);
+                                          try {
+                                            await onClaimCalendarReward(spec.cycleDay);
+                                          } catch (err) {
+                                            setClaimError(
+                                              err instanceof Error
+                                                ? err.message
+                                                : 'Não foi possível sacar esta recompensa agora.'
+                                            );
+                                          } finally {
+                                            setClaimingDay(null);
+                                          }
+                                        }}
+                                        className="accent-glow-btn inline-flex min-h-[26px] w-full items-center justify-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[9px] font-black transition active:scale-95 disabled:opacity-60 sm:min-h-[28px] sm:text-[10px]"
+                                      >
+                                        <Gift className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                                        {isBusy ? '...' : 'Receber'}
+                                      </button>
+                                    ) : isClaimed ? (
+                                      <span className="inline-flex min-h-[24px] w-full items-center justify-center gap-0.5 rounded-lg bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-300 sm:min-h-[26px] sm:text-[10px]">
+                                        <Check className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                                        Sacado
+                                      </span>
+                                    ) : isTodayTarget ? (
+                                      <span className="inline-flex min-h-[24px] w-full items-center justify-center gap-0.5 rounded-lg bg-sky-400/20 px-1.5 py-0.5 text-[9px] font-black text-sky-300 sm:min-h-[26px] sm:text-[10px]">
+                                        <Flame className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                                        Hoje
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex min-h-[24px] w-full items-center justify-center gap-0.5 rounded-lg border border-white/10 px-1.5 py-0.5 text-[9px] font-semibold opacity-60 sm:min-h-[26px] sm:text-[10px]">
+                                        <Lock className="h-2.5 w-2.5" />
+                                        Dia {spec.cycleDay}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Footer Compacto */}
+                      <div
+                        className="flex items-center justify-between gap-2 border-t px-3.5 py-2.5 sm:px-5 sm:py-3"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        {onOpenShopTab ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStreakCalendarOpen(false);
+                              onOpenShopTab();
+                            }}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-extrabold text-amber-300 transition hover:bg-amber-500/25 sm:min-h-[40px] sm:px-4 sm:text-xs"
+                          >
+                            <GoldNuggetIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                            Loja Gold
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setStreakCalendarOpen(false)}
+                          className="accent-glow-btn min-h-[36px] rounded-xl px-4 py-1.5 text-[11px] font-extrabold sm:min-h-[40px] sm:px-5 sm:text-xs"
+                        >
+                          Continuar
+                        </button>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                );
+              })()}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 }
