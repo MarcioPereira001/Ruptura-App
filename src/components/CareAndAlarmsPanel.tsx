@@ -747,19 +747,19 @@ export function CareAndAlarmsPanel({
   ) : null;
 
   const sectionDailyMessagePreferences = (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-2.5">
-        <div className="min-w-0 flex-1">
+    <div className="w-full min-w-0 space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="flex items-center gap-2 font-display text-lg font-bold">
-              <Sparkles className="h-5 w-5 text-amber-400" />
-              Preferências de Mensagens do Dia &amp; Crenças
+            <h3 className="flex items-center gap-2 font-display text-base font-bold leading-snug sm:text-lg">
+              <Sparkles className="h-4.5 w-4.5 shrink-0 text-amber-400 sm:h-5 sm:w-5" />
+              <span>Preferências de Mensagens do Dia &amp; Crenças</span>
             </h3>
             <button
               type="button"
               onClick={() => setShowAiInfoModal(true)}
               title="Entenda por que preencher e como a IA gera suas mensagens personalizadas"
-              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
             >
               <span className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 font-serif text-[11px] font-black text-slate-950">
                 i
@@ -767,25 +767,25 @@ export function CareAndAlarmsPanel({
               <span>Como funciona a IA</span>
             </button>
           </div>
-          <p className="mt-1 text-xs opacity-75">
+          <p className="mt-1.5 w-full text-xs leading-relaxed opacity-80">
             Escolha uma, várias ou todas as sabedorias abaixo. A IA enviará notificações (inclusive antes do seu
             alarme tocar) e uma mensagem entre &ldquo;aspas&rdquo; ao abrir o app no dia, rotacionando em looping
             1 tema por dia ou priorizando o tema com mais força na data.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:items-center sm:gap-1.5">
           <button
             type="button"
             onClick={selectAllMessagePreferences}
-            className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
+            className="flex min-h-[38px] items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-center text-[11px] font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-95 sm:whitespace-nowrap sm:px-3"
           >
             Selecionar Todas ({DAILY_MESSAGE_PREFERENCES.length})
           </button>
           <button
             type="button"
             onClick={resetDefaultMessagePreferences}
-            className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold opacity-75 transition hover:bg-white/5 hover:opacity-100"
+            className="flex min-h-[38px] items-center justify-center rounded-xl border px-2.5 py-1.5 text-center text-[11px] font-semibold opacity-80 transition hover:bg-white/5 hover:opacity-100 sm:whitespace-nowrap"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             Padrão Essencial
@@ -2085,48 +2085,50 @@ export function CareAndAlarmsPanel({
     return (
       <div className="safe-x-pad mx-auto max-w-3xl py-5 sm:py-10">
         {aiPersonalizationInfoModal}
-        <div className="surface-card rounded-3xl p-4 sm:p-7">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-            <div>
+        <div className="surface-card w-full min-w-0 rounded-3xl p-4 sm:p-7">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="w-full min-w-0 flex-1">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-300">
-                <Heart className="h-3.5 w-3.5" />{' '}
+                <Heart className="h-3.5 w-3.5 shrink-0" />{' '}
                 {isExistingUserUpdating
-                  ? `Nova Atualização de Mensagens do Dia · Passo ${step + 1} de ${steps.length}`
-                  : `Configuração Inicial Completa · Passo ${step + 1} de ${steps.length}`}
+                  ? `Nova Atualização · Passo ${step + 1} de ${steps.length}`
+                  : `Configuração Inicial · Passo ${step + 1} de ${steps.length}`}
               </span>
-              <h2 className="mt-2 font-display text-xl font-extrabold tracking-tight sm:text-2xl">
+              <h2 className="mt-2 font-display text-lg font-extrabold leading-tight tracking-tight sm:text-2xl">
                 {isExistingUserUpdating
                   ? 'Atualize suas Preferências de Mensagens do Dia'
                   : 'Personalize seu Ruptura antes de começar'}
               </h2>
-              <p className="mt-1 text-xs opacity-75">
+              <p className="mt-1.5 w-full text-xs leading-relaxed opacity-80">
                 {isExistingUserUpdating
                   ? 'Escolha os temas das suas mensagens personalizadas pela IA (Deus, Horóscopo, Numerologia, Ciência, Estoicismo, Física Quântica, Lei da Atração e mais) e revise seus dados.'
                   : 'Configure suas preferências de mensagens do dia, vínculos, notificações, horários, alarmes, hábitos e metas para liberar todas as funções do app.'}
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              {isExistingUserUpdating && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void persistAll(true)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-emerald-400 active:scale-95 disabled:opacity-50"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  {saving ? 'Salvando...' : 'Salvar & Iniciar Meu Dia'}
-                </button>
-              )}
-              {onSkipOnboarding && (
-                <button
-                  type="button"
-                  onClick={() => void onSkipOnboarding()}
-                  className="rounded-xl px-2.5 py-1.5 text-xs font-semibold opacity-70 transition hover:bg-white/5 hover:opacity-100"
-                >
-                  Configurar depois
-                </button>
-              )}
-            </div>
+            {(isExistingUserUpdating || onSkipOnboarding) && (
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+                {isExistingUserUpdating && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void persistAll(true)}
+                    className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-emerald-400 active:scale-95 disabled:opacity-50 sm:flex-none"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {saving ? 'Salvando...' : 'Salvar & Iniciar Meu Dia'}
+                  </button>
+                )}
+                {onSkipOnboarding && (
+                  <button
+                    type="button"
+                    onClick={() => void onSkipOnboarding()}
+                    className="rounded-xl px-2.5 py-1.5 text-xs font-semibold opacity-70 transition hover:bg-white/5 hover:opacity-100"
+                  >
+                    Configurar depois
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Responsive Progress pills */}
@@ -2158,18 +2160,18 @@ export function CareAndAlarmsPanel({
             </div>
           )}
 
-          <div className="mt-6 flex items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
             <button
               type="button"
               disabled={step === 0}
               onClick={() => setStep((s) => Math.max(0, s - 1))}
-              className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border px-4 py-2 text-xs font-bold transition hover:bg-white/5 active:scale-95 disabled:opacity-35"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition hover:bg-white/5 active:scale-95 disabled:opacity-35 sm:px-4"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <ChevronLeft className="h-4 w-4" /> Anterior
             </button>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {step < steps.length - 1 ? (
                 <>
                   {step === 0 && (
@@ -2177,10 +2179,10 @@ export function CareAndAlarmsPanel({
                       type="button"
                       disabled={saving}
                       onClick={() => void persistAll(true)}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-2 text-xs font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95 disabled:opacity-50"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 py-2 text-xs font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95 disabled:opacity-50 sm:px-3.5"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      {saving ? 'Salvando...' : 'Salvar Preferências'}
+                      {saving ? 'Salvando...' : 'Salvar'}
                     </button>
                   )}
                   <button

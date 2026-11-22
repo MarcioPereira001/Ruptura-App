@@ -540,8 +540,9 @@ export function VisionBoardModal({
         style={{
           paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
           paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
-          background:
-            'radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.25) 0%, rgba(15, 23, 42, 0.96) 58%, #050811 100%)',
+          backgroundColor: '#060812',
+          backgroundImage:
+            'radial-gradient(circle at 50% 24%, rgba(245, 158, 11, 0.28) 0%, transparent 52%), radial-gradient(circle at 15% 84%, rgba(168, 85, 247, 0.22) 0%, transparent 48%), radial-gradient(circle at 85% 74%, rgba(234, 88, 12, 0.20) 0%, transparent 48%), linear-gradient(160deg, #16100b 0%, #101326 52%, #060812 100%)',
         }}
       >
         <div className="relative z-10 my-auto flex w-full max-w-4xl flex-col items-center text-center">

@@ -112,9 +112,10 @@ export function DailyStreakIntroOverlay({
       style={{
         paddingTop: 'max(1.5rem, env(safe-area-inset-top))',
         paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))',
-        background: isPowerActive
-          ? 'radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.28) 0%, rgba(15, 23, 42, 0.96) 58%, #050811 100%)'
-          : 'radial-gradient(circle at 50% 42%, rgba(51, 65, 85, 0.25) 0%, rgba(10, 14, 24, 0.98) 62%, #04060c 100%)',
+        backgroundColor: isPowerActive ? '#060913' : '#04060d',
+        backgroundImage: isPowerActive
+          ? 'radial-gradient(circle at 50% 34%, rgba(245, 158, 11, 0.34) 0%, transparent 54%), radial-gradient(circle at 18% 82%, rgba(234, 88, 12, 0.24) 0%, transparent 50%), radial-gradient(circle at 82% 20%, rgba(16, 185, 129, 0.16) 0%, transparent 45%), linear-gradient(165deg, #1b1106 0%, #110d20 52%, #060913 100%)'
+          : 'radial-gradient(circle at 50% 36%, rgba(56, 189, 248, 0.16) 0%, transparent 52%), radial-gradient(circle at 50% 85%, rgba(51, 65, 85, 0.28) 0%, transparent 55%), linear-gradient(165deg, #0d1526 0%, #090d1a 55%, #04060d 100%)',
       }}
     >
       {/* Divine radial rays when power is active */}

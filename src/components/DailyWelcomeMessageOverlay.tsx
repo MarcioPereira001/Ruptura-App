@@ -100,23 +100,7 @@ export function DailyWelcomeMessageOverlay({
       document.body.style.overflow = prevOverflow;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    open,
-    todayIso,
-    userFirstName,
-    careProfile.userNickname,
-    careProfile.userBirthday,
-    prefsKey,
-    careProfile.customBeliefTopic,
-    careProfile.notificationSound,
-    affirmationText,
-    topGoalTitle,
-    recentGratitude,
-    recentFeeling,
-    recentMoodScore,
-    firstLovedName,
-    streak,
-  ]);
+  }, [open, todayIso, prefsKey]);
 
   if (!open) return null;
 
@@ -127,12 +111,13 @@ export function DailyWelcomeMessageOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Mensagem personalizada do dia"
-      className="fixed inset-0 z-[88] flex flex-col items-center justify-center overflow-x-hidden overflow-y-auto px-6 py-8 text-white select-none"
+      className="fixed inset-0 z-[88] flex flex-col items-center justify-center overflow-x-hidden overflow-y-auto px-5 py-8 text-white select-none"
       style={{
         paddingTop: 'max(1.5rem, env(safe-area-inset-top))',
         paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))',
-        background:
-          'radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.26) 0%, rgba(15, 23, 42, 0.96) 58%, #050811 100%)',
+        backgroundColor: '#070b18',
+        backgroundImage:
+          'radial-gradient(circle at 50% 34%, rgba(245, 158, 11, 0.30) 0%, transparent 52%), radial-gradient(circle at 16% 80%, rgba(139, 92, 246, 0.24) 0%, transparent 48%), radial-gradient(circle at 86% 22%, rgba(56, 189, 248, 0.20) 0%, transparent 45%), linear-gradient(160deg, #0b1026 0%, #181131 48%, #070b18 100%)',
       }}
     >
       {/* Subtle Rotating Celestial Halo in the Background (Frameless Game Aesthetic) */}

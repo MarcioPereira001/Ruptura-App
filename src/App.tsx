@@ -1525,29 +1525,34 @@ export default function App() {
   if (needsAvatarOnboarding) {
     const onboardingLevel = computeLevelFromXp(user.xp).level;
     return (
-      <div className="relative min-h-[100dvh] pb-10">
-        <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
+      <div
+        className="relative min-h-[100dvh] pb-10"
+        style={{
+          backgroundColor: '#070b16',
+          backgroundImage:
+            'radial-gradient(circle at 20% 15%, rgba(245, 158, 11, 0.20) 0%, transparent 48%), radial-gradient(circle at 82% 78%, rgba(139, 92, 246, 0.18) 0%, transparent 48%), linear-gradient(165deg, #0c1224 0%, #070b16 100%)',
+        }}
+      >
         <PWAFloatingInstallPrompt isAuthenticated />
 
         <header
           className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-2xl"
           style={{
-            backgroundColor: 'var(--bg-surface)',
+            backgroundColor: 'rgba(11, 16, 30, 0.92)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="safe-x-pad mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 sm:h-16">
-            <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className="safe-x-pad mx-auto flex h-[56px] max-w-6xl items-center justify-between gap-3 sm:h-16">
+            <span
+              aria-label="Ruptura"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft shadow-sm"
+            >
               <Sunrise className="h-5 w-5 shrink-0 text-accent" />
-              <span className="font-display text-base font-bold tracking-tight sm:text-lg">
-                Ruptura
-              </span>
-            </div>
+            </span>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:opacity-100"
-              style={{ borderColor: 'var(--border-subtle)' }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/12 px-3 py-1.5 text-xs font-bold text-rose-300 transition hover:bg-rose-500/20 active:scale-95"
             >
               <LogOut className="h-3.5 w-3.5" />
               Sair
@@ -1600,28 +1605,33 @@ export default function App() {
     (normalizedUserCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION;
   if (needsCareOnboarding) {
     return (
-      <div className="relative min-h-[100dvh] pb-10">
-        <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
+      <div
+        className="relative min-h-[100dvh] pb-10"
+        style={{
+          backgroundColor: '#070b16',
+          backgroundImage:
+            'radial-gradient(circle at 22% 16%, rgba(245, 158, 11, 0.20) 0%, transparent 48%), radial-gradient(circle at 82% 76%, rgba(244, 63, 94, 0.16) 0%, transparent 48%), linear-gradient(165deg, #0d1224 0%, #070b16 100%)',
+        }}
+      >
         <PWAFloatingInstallPrompt isAuthenticated />
         <header
           className="safe-top-header sticky top-0 z-30 border-b backdrop-blur-2xl"
           style={{
-            backgroundColor: 'var(--bg-surface)',
+            backgroundColor: 'rgba(11, 16, 30, 0.92)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="safe-x-pad mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-3 sm:h-16">
-            <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className="safe-x-pad mx-auto flex h-[56px] max-w-6xl items-center justify-between gap-3 sm:h-16">
+            <span
+              aria-label="Ruptura"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft shadow-sm"
+            >
               <Sunrise className="h-5 w-5 shrink-0 text-accent" />
-              <span className="font-display text-base font-bold tracking-tight sm:text-lg">
-                Ruptura
-              </span>
-            </div>
+            </span>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:opacity-100"
-              style={{ borderColor: 'var(--border-subtle)' }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/12 px-3 py-1.5 text-xs font-bold text-rose-300 transition hover:bg-rose-500/20 active:scale-95"
             >
               <LogOut className="h-3.5 w-3.5" />
               Sair
@@ -1717,20 +1727,19 @@ export default function App() {
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="safe-x-pad mx-auto flex h-[60px] max-w-7xl items-center justify-between gap-2 sm:h-16 sm:gap-3">
+        <div className="safe-x-pad mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-1.5 sm:h-16 sm:gap-3">
           <button
             type="button"
+            aria-label="Ruptura — Início"
+            title="Ruptura — Início"
             onClick={() => {
               setActiveTab('today');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
-            className="group flex min-w-0 shrink-0 items-center gap-1.5 text-left whitespace-nowrap sm:gap-2.5"
+            className="group flex shrink-0 items-center justify-center rounded-xl transition active:scale-95"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft transition group-hover:scale-105">
-              <Sunrise className="h-4.5 w-4.5 shrink-0 text-accent" />
-            </span>
-            <span className="font-display hidden text-base font-extrabold tracking-tight min-[375px]:inline sm:text-lg">
-              Ruptura
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-amber-400/35 bg-accent-soft shadow-sm transition group-hover:scale-105 sm:h-9 sm:w-9">
+              <Sunrise className="h-4.5 w-4.5 shrink-0 text-accent sm:h-5 sm:w-5" />
             </span>
           </button>
 
@@ -1775,20 +1784,20 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {/* XP & Level Top Counter */}
+          <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
+            {/* XP & Level Top Counter (Compact Mobile Game HUD) */}
             <div
               title={`Nível ${userLevelInfo.level} · ${userLevelInfo.title}`}
-              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-1.5 py-1 text-[11px] font-extrabold whitespace-nowrap sm:min-h-[40px] sm:px-2.5 sm:text-xs"
+              className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg border px-1.5 text-[10px] font-extrabold whitespace-nowrap sm:h-10 sm:gap-1 sm:rounded-xl sm:px-2.5 sm:text-xs"
               style={{
                 borderColor: 'var(--border-subtle)',
                 backgroundColor: 'var(--bg-card)',
               }}
             >
-              <Zap className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <Zap className="h-3 w-3 shrink-0 text-sky-400 sm:h-3.5 sm:w-3.5" />
               <span className="font-mono-tabular">
-                {user.xp.toLocaleString('pt-BR')}{' '}
-                <span className="hidden text-[10px] opacity-75 min-[400px]:inline">XP</span>
+                {user.xp.toLocaleString('pt-BR')}
+                <span className="ml-0.5 hidden text-[10px] opacity-75 sm:inline">XP</span>
               </span>
             </div>
 
@@ -1801,16 +1810,16 @@ export default function App() {
               }}
               aria-label={`Saldo de ${userGoldWallet.balance} Gold — Abrir Loja Gold`}
               title="Pepitas de Ouro (Gold) — Toque para abrir a Loja Gold"
-              className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-1.5 py-1 text-[11px] font-extrabold whitespace-nowrap transition active:scale-95 sm:min-h-[40px] sm:px-2.5 sm:text-xs ${
+              className={`flex h-8 shrink-0 items-center gap-0.5 rounded-lg border px-1.5 text-[10px] font-extrabold whitespace-nowrap transition active:scale-95 sm:h-10 sm:gap-1 sm:rounded-xl sm:px-2.5 sm:text-xs ${
                 activeTab === 'shop'
                   ? 'border-amber-400 bg-amber-500/25 text-amber-400 shadow-[0_0_16px_rgba(245,158,11,0.3)] dark:text-amber-200'
                   : 'border-amber-400/45 bg-amber-500/12 text-amber-500 hover:bg-amber-500/20 dark:text-amber-300'
               }`}
             >
-              <GoldNuggetIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <GoldNuggetIcon className="h-3 w-3 sm:h-4 sm:w-4" />
               <span className="font-mono-tabular">
-                {userGoldWallet.balance.toLocaleString('pt-BR')}{' '}
-                <span className="hidden text-[10px] font-bold min-[400px]:inline">Gold</span>
+                {userGoldWallet.balance.toLocaleString('pt-BR')}
+                <span className="ml-0.5 hidden text-[10px] font-bold sm:inline">Gold</span>
               </span>
             </button>
 
@@ -1822,16 +1831,16 @@ export default function App() {
               }}
               aria-label="Abrir Cuidado, Vínculos e Alarmes Anti-Sabotagem"
               title="Cuidado, Vínculos & Alarmes"
-              className={`relative flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-1.5 py-1.5 text-xs font-semibold transition active:scale-95 md:hidden ${
+              className={`relative flex h-8 shrink-0 items-center gap-0.5 rounded-lg border px-1.5 text-[10px] font-semibold transition active:scale-95 md:hidden ${
                 activeTab === 'care'
                   ? 'border-rose-400/60 bg-rose-500/15 text-rose-300 shadow-sm'
-                  : 'opacity-85 hover:bg-white/5 hover:opacity-100'
+                  : 'opacity-90 hover:bg-white/5 hover:opacity-100'
               }`}
               style={activeTab !== 'care' ? { borderColor: 'var(--border-subtle)' } : undefined}
             >
               <AlarmClock className="h-3.5 w-3.5 text-rose-400" />
               {armedAlarmsCount > 0 && (
-                <span className="flex h-4 min-w-[15px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-tabular text-[9px] font-bold text-white">
+                <span className="flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-tabular text-[9px] font-bold text-white">
                   {armedAlarmsCount}
                 </span>
               )}
@@ -1843,7 +1852,7 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'auto' });
               }}
               aria-label="Abrir Perfil e Personalização"
-              className={`flex min-h-[38px] shrink-0 items-center gap-2 rounded-xl border px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap transition active:scale-95 sm:min-h-[40px] sm:px-3 sm:py-1 ${
+              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-1 py-0.5 text-xs font-semibold whitespace-nowrap transition active:scale-95 sm:h-10 sm:gap-2 sm:rounded-xl sm:px-3 sm:py-1 ${
                 activeTab === 'profile' ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/5'
               }`}
               style={activeTab !== 'profile' ? { borderColor: 'var(--border-subtle)' } : undefined}
@@ -1855,10 +1864,10 @@ export default function App() {
               type="button"
               onClick={handleLogout}
               aria-label="Sair da conta"
-              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border p-1.5 opacity-75 transition hover:bg-white/5 hover:opacity-100 active:scale-95 sm:min-h-[40px] sm:min-w-[40px] sm:p-2"
-              style={{ borderColor: 'var(--border-subtle)' }}
+              title="Sair da conta"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-400/45 bg-rose-500/15 text-rose-500 shadow-xs transition hover:bg-rose-500/25 active:scale-95 sm:h-10 sm:w-10 sm:rounded-xl dark:text-rose-300"
             >
-              <LogOut className="h-4 w-4" />
+              <LogOut className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
           </div>
         </div>

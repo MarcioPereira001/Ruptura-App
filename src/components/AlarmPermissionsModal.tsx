@@ -109,7 +109,12 @@ export function AlarmPermissionsModal({
       aria-modal="true"
       aria-label="Permissões e configuração do alarme padrão no celular"
       onClick={onClose}
-      className="fixed inset-0 z-[82] flex items-end justify-center bg-black/80 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-[82] flex items-end justify-center p-0 sm:items-center sm:p-4"
+      style={{
+        backgroundColor: '#080c18',
+        backgroundImage:
+          'radial-gradient(circle at 50% 18%, rgba(245, 158, 11, 0.20) 0%, transparent 52%), radial-gradient(circle at 80% 85%, rgba(56, 189, 248, 0.14) 0%, transparent 48%), linear-gradient(165deg, #0d1324 0%, #080c18 100%)',
+      }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
