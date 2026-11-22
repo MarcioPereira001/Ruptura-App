@@ -6,6 +6,48 @@ import {initPWAInstallListener} from './lib/pwaInstallStore';
 
 initPWAInstallListener();
 
+// Trava nativa estilo aplicativo mobile: bloqueia pinch-to-zoom (2 dedos) e double-tap zoom
+// no iOS Safari 10+ (que ignora user-scalable=no) e Android, preservando 100% da rolagem fluida com 1 dedo.
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const blockGesture = (e: Event) => {
+    e.preventDefault();
+  };
+  document.addEventListener('gesturestart', blockGesture, { passive: false });
+  document.addEventListener('gesturechange', blockGesture, { passive: false });
+  document.addEventListener('gestureend', blockGesture, { passive: false });
+  document.addEventListener(
+    'touchmove',
+    (e: TouchEvent) => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+  let lastTouchEndAt = 0;
+  document.addEventListener(
+    'touchend',
+    (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastTouchEndAt <= 280) {
+        e.preventDefault();
+      }
+      lastTouchEndAt = now;
+    },
+    { passive: false }
+  );
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   const isAdminPath =
     window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/');

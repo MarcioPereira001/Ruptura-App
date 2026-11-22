@@ -98,22 +98,34 @@
   --accent-glow: rgba(234, 88, 12, 0.3);
 }
 
-html,
-body {
+html {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: contain;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
   overflow-x: clip;
-  overscroll-behavior-y: none;
   min-height: 100dvh;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
   -webkit-tap-highlight-color: transparent;
 }
 
 #root {
   min-height: 100dvh;
+  overflow-x: clip;
 }
 
 /* Universal fluid grid/flex overflow shield for square monitors, tablets, split-screen & phones */
@@ -234,15 +246,12 @@ textarea {
   -webkit-backdrop-filter: blur(16px);
 }
 
-/* Mobile GPU compositor shield: evita piscar (flicker) de múltiplos backdrop-blur empilhados no iOS/Android */
+/* Mobile 60fps scroll boost: desativa backdrop-filter pesado em cards roláveis no iOS/Android */
 @media (max-width: 768px) {
-  .surface-card {
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-  }
+  .surface-card,
   .surface-elevated {
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }
 

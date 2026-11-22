@@ -712,6 +712,8 @@ export function MorningGameArena({
   );
 
   function handleAvatarPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    // No mobile (touch), preserva 100% da rolagem fluida com 1 dedo; tocar nas estações move o avatar
+    if (e.pointerType === 'touch') return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const stageEl = stageRef.current;
     if (!stageEl || points.length === 0) return;
@@ -1946,7 +1948,7 @@ export function MorningGameArena({
                       tabIndex={0}
                       aria-label="Segurar avatar pela camisa para mover pela escalada"
                       className="pointer-events-auto relative flex w-max -translate-x-1/2 -translate-y-full cursor-grab flex-col items-center select-none active:cursor-grabbing"
-                      style={{ touchAction: 'none' }}
+                      style={{ touchAction: 'pan-x pan-y' }}
                     >
                       <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
                         {horizon === 'day' && allTasksDone ? '🏆 Ápice Concluído' : firstName}
