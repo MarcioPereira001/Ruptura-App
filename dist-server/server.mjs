@@ -651,6 +651,576 @@ function shouldFireScheduledReminder(params) {
   return nowMins >= targetMins;
 }
 
+// src/utils/goldShopCatalog.ts
+var GOLD_REWARDS = {
+  TASK_COMPLETED: 8,
+  STREAK_DAY_COMPLETED: 80,
+  GOAL_BASE_PER_MONTH: 80,
+  WAKE_STEP_COMPLETED: 4,
+  JOURNAL_SAVED: 15,
+  ALARM_VICTORY: 12,
+  COMMUNITY_SHARE: 10,
+  CHALLENGE_CONTRIBUTION: 15,
+  MEDAL_BRONZE: 40,
+  MEDAL_SILVER: 80,
+  MEDAL_GOLD: 160,
+  MEDAL_PLATINUM: 320
+};
+var GOLD_SHOP_ITEMS = [
+  // 1. ROUPAS ESTILOSAS, FIGURINOS & FANTASIAS COM BRILHO E EFEITOS
+  {
+    id: "shop-outfit-neon-overlord",
+    category: "outfits",
+    name: "Jaqueta Cyber LED Neon",
+    subtitle: "Traje futurista com circuitos luminosos pulsantes e gola hologr\xE1fica",
+    priceGold: 1950,
+    rarity: "epico",
+    badge: "Efeito LED Neon",
+    outfitId: "neon_overlord",
+    defaultOutfitColor: "#0EA5E9"
+  },
+  {
+    id: "shop-outfit-superhero",
+    category: "outfits",
+    name: "Fantasia Super-Her\xF3i Solar",
+    subtitle: "Traje heroico com capa esvoa\xE7ante, emblema de raio dourado e cinto t\xE1tico",
+    priceGold: 2850,
+    rarity: "epico",
+    badge: "Fantasia Heroica",
+    outfitId: "superhero_suit",
+    defaultOutfitColor: "#DC2626"
+  },
+  {
+    id: "shop-outfit-wizard-robe",
+    category: "outfits",
+    name: "Manto Mago Arcano Estelar",
+    subtitle: "Figurino m\xEDstico bordado com constela\xE7\xF5es douradas e runas brilhantes",
+    priceGold: 4100,
+    rarity: "lendario",
+    badge: "Brilho Astral",
+    outfitId: "wizard_robe",
+    defaultOutfitColor: "#4C1D95"
+  },
+  {
+    id: "shop-outfit-diamond-suit",
+    category: "outfits",
+    name: "Traje Diamante Hologr\xE1fico",
+    subtitle: "Alfaiataria cristalina com reflexos prism\xE1ticos e lapela cravejada",
+    priceGold: 5450,
+    rarity: "lendario",
+    badge: "Reflexo Cristal",
+    outfitId: "diamond_suit",
+    defaultOutfitColor: "#38BDF8"
+  },
+  {
+    id: "shop-outfit-golden-armor",
+    category: "outfits",
+    name: "Armadura Real de Ouro",
+    subtitle: "Peitoral forjado em ouro polido com ombreiras imperiais e brilho solar",
+    priceGold: 8200,
+    rarity: "mitico",
+    badge: "Ouro Reluzente",
+    outfitId: "golden_armor",
+    defaultOutfitColor: "#F59E0B"
+  },
+  {
+    id: "shop-outfit-dragon-king",
+    category: "outfits",
+    name: "Armadura Soberano Drag\xE3o",
+    subtitle: "Fantasia lend\xE1ria com escamas drac\xF4nicas, bras\xE3o de fogo e acabamento real",
+    priceGold: 10500,
+    rarity: "mitico",
+    badge: "Fantasia M\xEDtica",
+    outfitId: "dragon_king",
+    defaultOutfitColor: "#991B1B"
+  },
+  // 2. SKATES, PATINS, PRANCHAS & VEÍCULOS VOADORES
+  {
+    id: "shop-vehicle-skateboard",
+    category: "vehicles",
+    name: "Skate Street Pro",
+    subtitle: "Shape maple com rodas neon de alta rota\xE7\xE3o sob os p\xE9s do Avatar",
+    priceGold: 520,
+    rarity: "raro",
+    badge: "Radical",
+    vehicleId: "skateboard"
+  },
+  {
+    id: "shop-vehicle-rollerblades",
+    category: "vehicles",
+    name: "Patins Inline Neon",
+    subtitle: "Rodas luminosas LED acopladas aos p\xE9s com rastro de velocidade",
+    priceGold: 760,
+    rarity: "raro",
+    badge: "Rodas LED",
+    vehicleId: "rollerblades"
+  },
+  {
+    id: "shop-vehicle-scooter",
+    category: "vehicles",
+    name: "Patinete El\xE9trico Turbo",
+    subtitle: "Deck met\xE1lico com guid\xE3o esportivo e farol frontal de LED",
+    priceGold: 1450,
+    rarity: "epico",
+    badge: "El\xE9trico",
+    vehicleId: "scooter"
+  },
+  {
+    id: "shop-vehicle-surfboard",
+    category: "vehicles",
+    name: "Prancha de Surf Tropical",
+    subtitle: "Prancha aerodin\xE2mica com ondas cristalinas e espuma do mar na base",
+    priceGold: 1780,
+    rarity: "epico",
+    badge: "Onda & Mar",
+    vehicleId: "surfboard"
+  },
+  {
+    id: "shop-vehicle-hoverboard",
+    category: "vehicles",
+    name: "Prancha Voadora Hoverboard",
+    subtitle: "Flutua acima do ch\xE3o com propulsores antigravidade e an\xE9is de plasma",
+    priceGold: 4350,
+    rarity: "lendario",
+    badge: "Antigravidade",
+    vehicleId: "hoverboard"
+  },
+  {
+    id: "shop-vehicle-skyboard",
+    category: "vehicles",
+    name: "Skyboard Jato C\xF3smico",
+    subtitle: "Asa voadora supers\xF4nica com turbinas duplas e trilha de luz estelar",
+    priceGold: 5600,
+    rarity: "lendario",
+    badge: "Voo Turbo",
+    vehicleId: "skyboard"
+  },
+  {
+    id: "shop-vehicle-flame-board",
+    category: "vehicles",
+    name: "Prancha de Chamas Solares",
+    subtitle: "Prancha vulc\xE2nica envolta em labaredas vivas e brasas douradas",
+    priceGold: 7400,
+    rarity: "mitico",
+    badge: "Fogo Vivo",
+    vehicleId: "flame_board"
+  },
+  {
+    id: "shop-vehicle-golden-cloud",
+    category: "vehicles",
+    name: "Nuvem Voadora Dourada",
+    subtitle: "Nuvem m\xEDstica reluzente que levita seu Avatar com fa\xEDscas celestiais",
+    priceGold: 9500,
+    rarity: "mitico",
+    badge: "Levita\xE7\xE3o M\xEDtica",
+    vehicleId: "golden_cloud"
+  },
+  // 3. PETS COMPANHEIROS (AO LADO DO AVATAR)
+  {
+    id: "shop-pet-cat-mystic",
+    category: "pets",
+    name: "Gatinho M\xEDstico Estelar",
+    subtitle: "Gatinho fofo com olhos brilhantes e pingente de lua crescente",
+    priceGold: 980,
+    rarity: "raro",
+    badge: "M\xEDstico & Fofo",
+    petId: "cat_mystic"
+  },
+  {
+    id: "shop-pet-dog-golden",
+    category: "pets",
+    name: "Dog Golden Retriever",
+    subtitle: "C\xE3ozinho fiel sorridente com coleira dourada ao lado do seu Avatar",
+    priceGold: 1120,
+    rarity: "raro",
+    badge: "Melhor Amigo",
+    petId: "dog_golden"
+  },
+  {
+    id: "shop-pet-panda-zen",
+    category: "pets",
+    name: "Mini Panda Zen",
+    subtitle: "Ursinho panda carism\xE1tico com bambu da sorte ao lado do Avatar",
+    priceGold: 2680,
+    rarity: "epico",
+    badge: "Mestre Zen",
+    petId: "panda_zen"
+  },
+  {
+    id: "shop-pet-dino-rex",
+    category: "pets",
+    name: "Mini Dino T-Rex",
+    subtitle: "Dinossauro baby escamoso super simp\xE1tico e cheio de energia",
+    priceGold: 3150,
+    rarity: "epico",
+    badge: "Jur\xE1ssico",
+    petId: "dino_rex"
+  },
+  {
+    id: "shop-pet-fox-spirit",
+    category: "pets",
+    name: "Raposinha de Fogo",
+    subtitle: "Raposa espiritual com cauda flamejante e aura acolhedora",
+    priceGold: 4600,
+    rarity: "lendario",
+    badge: "Esp\xEDrito Solar",
+    petId: "fox_spirit"
+  },
+  {
+    id: "shop-pet-robo-buddy",
+    category: "pets",
+    name: "Rob\xF4zinho Flutuante IA",
+    subtitle: "Drone companheiro inteligente que levita ao lado do seu ombro",
+    priceGold: 5280,
+    rarity: "lendario",
+    badge: "Drone IA",
+    petId: "robo_buddy"
+  },
+  {
+    id: "shop-pet-bird-phoenix",
+    category: "pets",
+    name: "P\xE1ssaro F\xEAnix Dourado",
+    subtitle: "Ave lend\xE1ria de penas reluzentes voando ao lado do seu Avatar",
+    priceGold: 8650,
+    rarity: "mitico",
+    badge: "Voo Lend\xE1rio",
+    petId: "bird_phoenix"
+  },
+  {
+    id: "shop-pet-dragon-baby",
+    category: "pets",
+    name: "Beb\xEA Drag\xE3o Esmeralda",
+    subtitle: "Guardi\xE3o drac\xF4nico alado com chifrinhos dourados e sopro de luz",
+    priceGold: 9850,
+    rarity: "mitico",
+    badge: "Guardi\xE3o M\xEDtico",
+    petId: "dragon_baby"
+  },
+  // 4. AURAS ANIMADAS COM EFEITOS ESPECIAIS
+  {
+    id: "shop-aura-crystal-prism",
+    category: "auras",
+    name: "Tempestade de Cristais",
+    subtitle: "Fragmentos de diamante e prismas orbitando seu Avatar em 3D",
+    priceGold: 2350,
+    rarity: "epico",
+    badge: "Prisma 3D",
+    auraId: "crystal_prism"
+  },
+  {
+    id: "shop-aura-quantum-portal",
+    category: "auras",
+    name: "Portal Qu\xE2ntico",
+    subtitle: "An\xE9is conc\xEAntricos de energia multidimensional e part\xEDculas neon",
+    priceGold: 2980,
+    rarity: "epico",
+    badge: "Multidimensional",
+    auraId: "quantum_portal"
+  },
+  {
+    id: "shop-aura-thunder-god",
+    category: "auras",
+    name: "Rel\xE2mpagos & Orbes de Plasma",
+    subtitle: "Arcos voltaicos intensos e esferas de eletricidade pura ao redor do corpo",
+    priceGold: 5150,
+    rarity: "lendario",
+    badge: "Alta Voltagem",
+    auraId: "thunder_god"
+  },
+  {
+    id: "shop-aura-dragon-flame",
+    category: "auras",
+    name: "Espiral de Fogo Drac\xF4nico",
+    subtitle: "Chamas ascendentes carmesim e ouro envoltas em energia de batalha",
+    priceGold: 5850,
+    rarity: "lendario",
+    badge: "Chama Suprema",
+    auraId: "dragon_flame"
+  },
+  {
+    id: "shop-aura-celestial-wings",
+    category: "auras",
+    name: "Asas Celestiais & Plumas de Luz",
+    subtitle: "Grandes asas luminosas douradas abertas atr\xE1s do seu Avatar",
+    priceGold: 9100,
+    rarity: "mitico",
+    badge: "Asas de Luz",
+    auraId: "celestial_wings"
+  },
+  {
+    id: "shop-aura-supernova-gold",
+    category: "auras",
+    name: "Supernova de Pepitas de Ouro",
+    subtitle: "Explos\xE3o cont\xEDnua de pepitas de ouro, raios solares e poeira estelar",
+    priceGold: 10200,
+    rarity: "mitico",
+    badge: "Aura M\xEDtica Gold",
+    auraId: "supernova_gold"
+  },
+  // 5. ACESSÓRIOS ELEVADOS COM DIFERENCIAIS E EFEITOS
+  {
+    id: "shop-acc-cyber-wings-visor",
+    category: "accessories",
+    name: "Visor Laser Hologr\xE1fico",
+    subtitle: "\xD3culos sci-fi transl\xFAcido com HUD luminoso e aletas laterais de energia",
+    priceGold: 580,
+    rarity: "raro",
+    badge: "HUD Laser",
+    accessoryId: "cyber_wings_visor",
+    defaultAccessoryColor: "#38BDF8"
+  },
+  {
+    id: "shop-acc-neon-halo-headphones",
+    category: "accessories",
+    name: "Headset DJ Hologr\xE1fico",
+    subtitle: "Fones studio com an\xE9is de LED equalizadores e ondas sonoras flutuantes",
+    priceGold: 1600,
+    rarity: "epico",
+    badge: "Ondas de Som",
+    accessoryId: "neon_halo_headphones",
+    defaultAccessoryColor: "#A855F7"
+  },
+  {
+    id: "shop-acc-golden-laurel",
+    category: "accessories",
+    name: "Coroa de Louros Imperador",
+    subtitle: "Folhas de ouro maci\xE7o entrela\xE7adas com brilho de vit\xF3ria cl\xE1ssica",
+    priceGold: 2500,
+    rarity: "epico",
+    badge: "Imperador",
+    accessoryId: "golden_laurel",
+    defaultAccessoryColor: "#F59E0B"
+  },
+  {
+    id: "shop-acc-floating-crystals",
+    category: "accessories",
+    name: "Cristais Orbitais Flutuantes",
+    subtitle: "Tr\xEAs gemas de poder que levitam ao redor da cabe\xE7a com brilho pr\xF3prio",
+    priceGold: 3750,
+    rarity: "lendario",
+    badge: "Levita\xE7\xE3o",
+    accessoryId: "floating_crystals",
+    defaultAccessoryColor: "#06B6D4"
+  },
+  {
+    id: "shop-acc-king-scepter-badge",
+    category: "accessories",
+    name: "Ins\xEDgnia & Ombreiras Reais",
+    subtitle: "Ombreiras douradas de comandante com medalh\xE3o de rubi no peito",
+    priceGold: 4980,
+    rarity: "lendario",
+    badge: "Realeza",
+    accessoryId: "king_scepter_badge",
+    defaultAccessoryColor: "#F59E0B"
+  },
+  {
+    id: "shop-acc-flame-crown",
+    category: "accessories",
+    name: "Coroa de Fogo Solar",
+    subtitle: "Coroa lend\xE1ria forjada em chamas vivas e rubis incandescentes",
+    priceGold: 6900,
+    rarity: "mitico",
+    badge: "Coroa M\xEDtica",
+    accessoryId: "flame_crown",
+    defaultAccessoryColor: "#F97316"
+  },
+  // 6. COMEMORAÇÕES NOVAS APÓS VITÓRIAS
+  {
+    id: "shop-cel-gold-rain",
+    category: "celebrations",
+    name: "Chuva de Pepitas de Ouro",
+    subtitle: "Substitui o confete comum por pepitas de ouro reluzentes e fa\xEDscas douradas",
+    priceGold: 680,
+    rarity: "raro",
+    badge: "Efeito de Vit\xF3ria",
+    celebrationId: "gold_rain"
+  },
+  {
+    id: "shop-cel-fireworks",
+    category: "celebrations",
+    name: "Show de Fogos de Artif\xEDcio",
+    subtitle: "M\xFAltiplas explos\xF5es estelares multicoloridas a cada tarefa e meta vencida",
+    priceGold: 2150,
+    rarity: "epico",
+    badge: "Festival",
+    celebrationId: "fireworks_festival"
+  },
+  {
+    id: "shop-cel-lightning-storm",
+    category: "celebrations",
+    name: "Tempestade El\xE9trica de Poder",
+    subtitle: "Raios dourados e azuis com ondas de choque energ\xE9ticas nas suas conquistas",
+    priceGold: 3450,
+    rarity: "lendario",
+    badge: "Impacto El\xE9trico",
+    celebrationId: "lightning_storm"
+  },
+  {
+    id: "shop-cel-cosmic-supernova",
+    category: "celebrations",
+    name: "Supernova Gal\xE1ctica & Cristais",
+    subtitle: "Explos\xE3o estelar neon com an\xE9is c\xF3smicos e diamantes flutuantes",
+    priceGold: 4850,
+    rarity: "lendario",
+    badge: "C\xF3smico",
+    celebrationId: "cosmic_supernova"
+  },
+  {
+    id: "shop-cel-champion-trophy",
+    category: "celebrations",
+    name: "Chuva Imperial de Trof\xE9us & Coroas",
+    subtitle: "Comemora\xE7\xE3o suprema com estrelas reais, part\xEDculas de ouro e aura de campe\xE3o",
+    priceGold: 6400,
+    rarity: "mitico",
+    badge: "Supremo Campe\xE3o",
+    celebrationId: "champion_trophy"
+  }
+];
+function computeGoalGoldReward(goal, referenceIsoDate) {
+  const text = `${goal.title || ""} ${goal.frequencyLabel || ""}`.toLowerCase();
+  const yearMatch = /(\d+)\s*ano/.exec(text);
+  if (yearMatch) {
+    const years = Math.max(1, Math.min(3, Number(yearMatch[1]) || 1));
+    const months = years * 12;
+    return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
+  }
+  const monthMatch = /(\d+)\s*m[eê]s/.exec(text);
+  if (monthMatch) {
+    const months = Math.max(1, Math.min(24, Number(monthMatch[1]) || 1));
+    return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
+  }
+  const dayMatch = /(\d+)\s*dias/.exec(text);
+  if (dayMatch) {
+    const days = Number(dayMatch[1]) || 30;
+    const months = Math.max(1, Math.min(24, Math.round(days / 30)));
+    return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
+  }
+  if (goal.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(goal.targetDate)) {
+    const refMs = referenceIsoDate && /^\d{4}-\d{2}-\d{2}$/.test(referenceIsoDate) ? Date.parse(`${referenceIsoDate}T12:00:00Z`) : Date.now();
+    const targetMs = Date.parse(`${goal.targetDate}T12:00:00Z`);
+    if (Number.isFinite(targetMs) && Number.isFinite(refMs)) {
+      const diffDays = Math.abs(targetMs - refMs) / (1e3 * 60 * 60 * 24);
+      const months = Math.max(1, Math.min(24, Math.round(diffDays / 30) || 1));
+      return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
+    }
+  }
+  return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
+}
+var PERMANENT_REWARD_KEY_PREFIXES = ["medal:", "goal:", "share:"];
+function compactRewardedKeys(keys) {
+  const unique = Array.from(new Set(keys.filter((k) => typeof k === "string")));
+  const permanent = unique.filter(
+    (k) => PERMANENT_REWARD_KEY_PREFIXES.some((prefix) => k.startsWith(prefix))
+  );
+  const transient = unique.filter((k) => !PERMANENT_REWARD_KEY_PREFIXES.some((prefix) => k.startsWith(prefix))).slice(-2e3);
+  return [...permanent, ...transient];
+}
+function sanitizeAvatarAgainstWallet(candidate, fallback, ownedItemIds) {
+  const ownedSet = new Set(ownedItemIds);
+  const next = { ...candidate };
+  const outfitItem = GOLD_SHOP_ITEMS.find((i) => i.outfitId && i.outfitId === next.outfit);
+  if (outfitItem && !ownedSet.has(outfitItem.id)) {
+    const fbItem = GOLD_SHOP_ITEMS.find((i) => i.outfitId && i.outfitId === fallback.outfit);
+    next.outfit = fbItem && !ownedSet.has(fbItem.id) ? "hoodie" : fallback.outfit;
+  }
+  const acc1Item = GOLD_SHOP_ITEMS.find((i) => i.accessoryId && i.accessoryId === next.accessory);
+  if (acc1Item && !ownedSet.has(acc1Item.id)) {
+    const fbAcc1 = GOLD_SHOP_ITEMS.find((i) => i.accessoryId && i.accessoryId === fallback.accessory);
+    next.accessory = fbAcc1 && !ownedSet.has(fbAcc1.id) ? "none" : fallback.accessory;
+  }
+  const acc2Item = GOLD_SHOP_ITEMS.find((i) => i.accessoryId && i.accessoryId === next.accessory2);
+  if (acc2Item && !ownedSet.has(acc2Item.id)) {
+    const fbAcc2 = GOLD_SHOP_ITEMS.find((i) => i.accessoryId && i.accessoryId === fallback.accessory2);
+    next.accessory2 = fbAcc2 && !ownedSet.has(fbAcc2.id) ? "none" : fallback.accessory2 ?? "none";
+  }
+  const auraItem = GOLD_SHOP_ITEMS.find((i) => i.auraId && i.auraId === next.aura);
+  if (auraItem && !ownedSet.has(auraItem.id)) {
+    const fbAura = GOLD_SHOP_ITEMS.find((i) => i.auraId && i.auraId === fallback.aura);
+    next.aura = fbAura && !ownedSet.has(fbAura.id) ? "none" : fallback.aura;
+  }
+  const vehicleItem = GOLD_SHOP_ITEMS.find((i) => i.vehicleId && i.vehicleId === next.vehicle);
+  if (vehicleItem && !ownedSet.has(vehicleItem.id)) {
+    const fbVeh = GOLD_SHOP_ITEMS.find((i) => i.vehicleId && i.vehicleId === fallback.vehicle);
+    next.vehicle = fbVeh && !ownedSet.has(fbVeh.id) ? "none" : fallback.vehicle ?? "none";
+  }
+  const petItem = GOLD_SHOP_ITEMS.find((i) => i.petId && i.petId === next.pet);
+  if (petItem && !ownedSet.has(petItem.id)) {
+    const fbPet = GOLD_SHOP_ITEMS.find((i) => i.petId && i.petId === fallback.pet);
+    next.pet = fbPet && !ownedSet.has(fbPet.id) ? "none" : fallback.pet ?? "none";
+  }
+  return next;
+}
+function mergeGoldWallets(localWallet, remoteWallet, userStats) {
+  const normLocal = normalizeGoldWallet(localWallet, userStats);
+  const normRemote = normalizeGoldWallet(remoteWallet, userStats);
+  if (!localWallet?.initialized && remoteWallet?.initialized) return normRemote;
+  if (localWallet?.initialized && !remoteWallet?.initialized) return normLocal;
+  const mergedOwned = Array.from(/* @__PURE__ */ new Set([...normLocal.ownedItemIds, ...normRemote.ownedItemIds]));
+  const mergedKeys = compactRewardedKeys([...normLocal.rewardedKeys, ...normRemote.rewardedKeys]);
+  const primary = normLocal.ownedItemIds.length > normRemote.ownedItemIds.length || normLocal.rewardedKeys.length > normRemote.rewardedKeys.length || normLocal.lifetimeEarned > normRemote.lifetimeEarned ? normLocal : normRemote;
+  return {
+    initialized: true,
+    balance: primary.balance,
+    lifetimeEarned: Math.max(normLocal.lifetimeEarned, normRemote.lifetimeEarned),
+    ownedItemIds: mergedOwned,
+    rewardedKeys: mergedKeys,
+    equippedCelebration: primary.equippedCelebration
+  };
+}
+function normalizeGoldWallet(raw, userStats) {
+  const validCelebrations = [
+    "classic",
+    "gold_rain",
+    "fireworks_festival",
+    "lightning_storm",
+    "cosmic_supernova",
+    "champion_trophy"
+  ];
+  const ownedItemIds = Array.isArray(raw?.ownedItemIds) ? Array.from(new Set(raw.ownedItemIds.filter((id) => typeof id === "string"))) : [];
+  const rewardedKeys = Array.isArray(raw?.rewardedKeys) ? compactRewardedKeys(raw.rewardedKeys) : [];
+  const equippedCelebration = raw?.equippedCelebration && validCelebrations.includes(raw.equippedCelebration) ? raw.equippedCelebration : "classic";
+  if (raw?.initialized) {
+    const balance = Math.max(0, Math.floor(Number(raw.balance ?? 0)));
+    const lifetimeEarned = Math.max(balance, Math.floor(Number(raw.lifetimeEarned ?? balance)));
+    return {
+      initialized: true,
+      balance,
+      lifetimeEarned,
+      ownedItemIds,
+      rewardedKeys,
+      equippedCelebration
+    };
+  }
+  const completedDays = Math.max(0, Math.floor(Number(userStats?.totalCompletedDays ?? 0)));
+  const xp = Math.max(0, Math.floor(Number(userStats?.xp ?? 0)));
+  const initialGold = completedDays * GOLD_REWARDS.STREAK_DAY_COMPLETED + Math.floor(xp / 5);
+  return {
+    initialized: true,
+    balance: initialGold,
+    lifetimeEarned: initialGold,
+    ownedItemIds,
+    rewardedKeys,
+    equippedCelebration
+  };
+}
+function awardGoldOnce(wallet, rewardKey, amount) {
+  const cleanAmount = Math.max(0, Math.floor(amount));
+  if (cleanAmount <= 0 || wallet.rewardedKeys.includes(rewardKey)) {
+    return { wallet, awarded: 0 };
+  }
+  const nextKeys = compactRewardedKeys([...wallet.rewardedKeys, rewardKey]);
+  return {
+    awarded: cleanAmount,
+    wallet: {
+      ...wallet,
+      initialized: true,
+      balance: wallet.balance + cleanAmount,
+      lifetimeEarned: wallet.lifetimeEarned + cleanAmount,
+      rewardedKeys: nextKeys
+    }
+  };
+}
+
 // src/server/serverUtils.ts
 var UUID_V1_TO_V5_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUuid(value) {
@@ -1497,20 +2067,29 @@ function seedCommunityIfEmpty() {
   }
 }
 function mapUserRow(row) {
+  const xp = Number(row.xp ?? 0);
+  const totalCompletedDays = Number(row.total_completed_days ?? 0);
+  const rawPrefs = { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || "{}")) };
+  const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, { xp, totalCompletedDays });
+  const preferences = {
+    ...rawPrefs,
+    goldWallet
+  };
   return {
     id: String(row.id),
     username: String(row.username),
     email: String(row.email),
     fullName: String(row.full_name),
     bio: String(row.bio ?? ""),
-    xp: Number(row.xp ?? 0),
+    xp,
+    gold: goldWallet.balance,
     streak: Number(row.streak ?? 0),
     bestStreak: Number(row.best_streak ?? 0),
-    totalCompletedDays: Number(row.total_completed_days ?? 0),
+    totalCompletedDays,
     totalPagesRead: Number(row.total_pages_read ?? 0),
     totalJournalEntries: Number(row.total_journal_entries ?? 0),
     avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || "{}")) },
-    preferences: { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || "{}")) },
+    preferences,
     createdAt: String(row.created_at)
   };
 }
@@ -2251,8 +2830,17 @@ function cleanupConflictingStubUser(id, username, email) {
   }
 }
 function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
-  const existingRow = db.prepare("SELECT password_hash FROM users WHERE id = ?").get(hydrated.uid);
+  const existingRow = db.prepare("SELECT password_hash, preferences_json FROM users WHERE id = ?").get(hydrated.uid);
   const passHash = typeof rawPassword === "string" && rawPassword.length > 0 ? hashPassword(rawPassword) : existingRow?.password_hash || SUPABASE_MANAGED_PASSWORD_SENTINEL;
+  const localPrefs = existingRow?.preferences_json ? JSON.parse(String(existingRow.preferences_json || "{}")) : void 0;
+  const mergedPreferences = {
+    ...hydrated.preferences,
+    goldWallet: mergeGoldWallets(
+      localPrefs?.goldWallet,
+      hydrated.preferences.goldWallet,
+      { xp: hydrated.xp, totalCompletedDays: hydrated.totalCompletedDays }
+    )
+  };
   const tx = db.transaction(() => {
     cleanupConflictingStubUser(hydrated.uid, hydrated.username, hydrated.email);
     db.prepare(`
@@ -2286,7 +2874,7 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
       hydrated.totalPagesRead,
       hydrated.totalJournalEntries,
       JSON.stringify(hydrated.avatar),
-      JSON.stringify(hydrated.preferences),
+      JSON.stringify(mergedPreferences),
       hydrated.createdAt
     );
     const goalIds = new Set(hydrated.goals.map((g) => g.id));
@@ -2504,6 +3092,16 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
 }
 function upsertCommunityProfileRow(p) {
   cleanupConflictingStubUser(p.id, p.username, p.email);
+  const existingRow = db.prepare("SELECT preferences_json FROM users WHERE id = ?").get(p.id);
+  const localPrefs = existingRow?.preferences_json ? JSON.parse(String(existingRow.preferences_json || "{}")) : void 0;
+  const mergedPreferences = {
+    ...p.preferences,
+    goldWallet: mergeGoldWallets(
+      localPrefs?.goldWallet,
+      p.preferences.goldWallet,
+      { xp: p.xp, totalCompletedDays: p.totalCompletedDays }
+    )
+  };
   db.prepare(`
     INSERT INTO users (
       id, username, email, password_hash, full_name, bio, xp, streak, best_streak,
@@ -2537,7 +3135,7 @@ function upsertCommunityProfileRow(p) {
     p.totalPagesRead,
     p.totalJournalEntries,
     JSON.stringify(p.avatar),
-    JSON.stringify(p.preferences),
+    JSON.stringify(mergedPreferences),
     p.createdAt
   );
 }
@@ -3069,7 +3667,7 @@ function getUserRecentJournalsForAi(userId, limit = 3) {
   }));
 }
 function touchUserLastActive(userId) {
-  const row = db.prepare("SELECT preferences_json FROM users WHERE id = ?").get(userId);
+  const row = db.prepare("SELECT xp, total_completed_days, preferences_json FROM users WHERE id = ?").get(userId);
   if (!row) return null;
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   try {
@@ -3077,6 +3675,10 @@ function touchUserLastActive(userId) {
     const nextPrefs = {
       ...DEFAULT_PREFERENCES,
       ...parsed,
+      goldWallet: normalizeGoldWallet(parsed.goldWallet, {
+        xp: Number(row.xp ?? 0),
+        totalCompletedDays: Number(row.total_completed_days ?? 0)
+      }),
       careProfile: {
         ...DEFAULT_PREFERENCES.careProfile,
         ...parsed.careProfile || {},
@@ -3375,6 +3977,7 @@ function getAdminUsersSummaryList() {
       fullName: user.fullName,
       bio: user.bio,
       xp: user.xp,
+      gold: user.gold,
       level: computeLevelFromXp(user.xp).level,
       streak: user.streak,
       bestStreak: user.bestStreak,
@@ -3951,7 +4554,14 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       avatar: { ...DEFAULT_AVATAR, ...profile.avatar_config || {} },
       preferences: {
         ...DEFAULT_PREFERENCES,
-        ...profile.preferences || {}
+        ...profile.preferences || {},
+        goldWallet: normalizeGoldWallet(
+          (profile.preferences || {}).goldWallet,
+          {
+            xp: Number(profile.xp ?? 0),
+            totalCompletedDays: Number(profile.total_completed_days ?? 0)
+          }
+        )
       },
       createdAt: String(profile.created_at || (/* @__PURE__ */ new Date()).toISOString()),
       goals: (goals || []).map((g) => ({
@@ -5247,7 +5857,13 @@ var OUTFIT_STYLE_OPTIONS = [
   { id: "astronaut", label: "Traje Astronauta", genderHint: "unisex" },
   { id: "streetwear", label: "Streetwear Oversized", genderHint: "unisex" },
   { id: "polo", label: "Polo Premium", genderHint: "unisex" },
-  { id: "samurai", label: "Armadura Samurai", genderHint: "unisex" }
+  { id: "samurai", label: "Armadura Samurai", genderHint: "unisex" },
+  { id: "diamond_suit", label: "Traje Diamante Hologr\xE1fico \u2728", genderHint: "unisex", shopOnly: true },
+  { id: "golden_armor", label: "Armadura Real de Ouro \u{1F451}", genderHint: "unisex", shopOnly: true },
+  { id: "neon_overlord", label: "Jaqueta Cyber LED Neon \u26A1", genderHint: "unisex", shopOnly: true },
+  { id: "superhero_suit", label: "Fantasia Super-Her\xF3i \u{1F9B8}", genderHint: "unisex", shopOnly: true },
+  { id: "wizard_robe", label: "Manto Mago Arcano \u{1F52E}", genderHint: "unisex", shopOnly: true },
+  { id: "dragon_king", label: "Armadura Soberano Drag\xE3o \u{1F409}", genderHint: "unisex", shopOnly: true }
 ];
 var SHOE_STYLE_OPTIONS = [
   { id: "sneakers", label: "T\xEAnis Chunky" },
@@ -5283,7 +5899,13 @@ var ACCESSORY_OPTIONS = [
   { id: "visor", label: "Visor Futurista", genderHint: "unisex" },
   { id: "flower_crown", label: "Coroa de Flores", genderHint: "female" },
   { id: "halo_ring", label: "Aur\xE9ola Dourada", genderHint: "unisex" },
-  { id: "tiara", label: "Tiara de Cristal", genderHint: "female" }
+  { id: "tiara", label: "Tiara de Cristal", genderHint: "female" },
+  { id: "cyber_wings_visor", label: "Visor Laser Hologr\xE1fico \u26A1", genderHint: "unisex", shopOnly: true },
+  { id: "golden_laurel", label: "Coroa de Louros Imperador \u{1F451}", genderHint: "unisex", shopOnly: true },
+  { id: "floating_crystals", label: "Cristais Orbitais Flutuantes \u{1F48E}", genderHint: "unisex", shopOnly: true },
+  { id: "flame_crown", label: "Coroa de Fogo Solar \u{1F525}", genderHint: "unisex", shopOnly: true },
+  { id: "neon_halo_headphones", label: "Headset DJ Hologr\xE1fico \u{1F3A7}", genderHint: "unisex", shopOnly: true },
+  { id: "king_scepter_badge", label: "Ins\xEDgnia & Ombreiras Reais \u{1F6E1}\uFE0F", genderHint: "unisex", shopOnly: true }
 ];
 var SECONDARY_ACCESSORY_OPTIONS = [
   { id: "none", label: "Nenhum" },
@@ -5300,7 +5922,13 @@ var SECONDARY_ACCESSORY_OPTIONS = [
   { id: "visor", label: "Visor" },
   { id: "flower_crown", label: "Coroa Flores" },
   { id: "halo_ring", label: "Aur\xE9ola" },
-  { id: "tiara", label: "Tiara" }
+  { id: "tiara", label: "Tiara" },
+  { id: "cyber_wings_visor", label: "Visor Laser \u26A1", shopOnly: true },
+  { id: "golden_laurel", label: "Louros Ouro \u{1F451}", shopOnly: true },
+  { id: "floating_crystals", label: "Cristais \u{1F48E}", shopOnly: true },
+  { id: "flame_crown", label: "Coroa Fogo \u{1F525}", shopOnly: true },
+  { id: "neon_halo_headphones", label: "Headset DJ \u{1F3A7}", shopOnly: true },
+  { id: "king_scepter_badge", label: "Ombreiras Reais \u{1F6E1}\uFE0F", shopOnly: true }
 ];
 var AURA_OPTIONS = [
   { id: "none", label: "Sem Aura" },
@@ -5318,7 +5946,35 @@ var AURA_OPTIONS = [
   { id: "emerald_mist", label: "N\xE9voa Esmeralda" },
   { id: "blood_moon", label: "Lua Rubi" },
   { id: "gold_sparks", label: "Fa\xEDscas de Ouro" },
-  { id: "neon_cyber", label: "Circuito Neon" }
+  { id: "neon_cyber", label: "Circuito Neon" },
+  { id: "supernova_gold", label: "Supernova de Pepitas de Ouro \u2728", shopOnly: true },
+  { id: "dragon_flame", label: "Espiral de Fogo Drac\xF4nico \u{1F525}", shopOnly: true },
+  { id: "quantum_portal", label: "Portal Qu\xE2ntico Multidimensional \u{1F300}", shopOnly: true },
+  { id: "crystal_prism", label: "Tempestade de Cristais Estelares \u{1F48E}", shopOnly: true },
+  { id: "thunder_god", label: "Rel\xE2mpagos & Orbes de Plasma \u26A1", shopOnly: true },
+  { id: "celestial_wings", label: "Asas Celestiais & Plumas de Luz \u{1FABD}", shopOnly: true }
+];
+var VEHICLE_OPTIONS = [
+  { id: "none", label: "Sem Ve\xEDculo" },
+  { id: "skateboard", label: "Skate Street Pro \u{1F6F9}", shopOnly: true },
+  { id: "rollerblades", label: "Patins Inline Neon \u{1F6FC}", shopOnly: true },
+  { id: "scooter", label: "Patinete El\xE9trico Turbo \u{1F6F4}", shopOnly: true },
+  { id: "surfboard", label: "Prancha de Surf Tropical \u{1F3C4}", shopOnly: true },
+  { id: "hoverboard", label: "Prancha Voadora Hoverboard \u26A1", shopOnly: true },
+  { id: "skyboard", label: "Skyboard Jato C\xF3smico \u{1F680}", shopOnly: true },
+  { id: "flame_board", label: "Prancha de Chamas Solares \u{1F525}", shopOnly: true },
+  { id: "golden_cloud", label: "Nuvem Voadora Dourada \u2601\uFE0F", shopOnly: true }
+];
+var PET_OPTIONS = [
+  { id: "none", label: "Sem Pet" },
+  { id: "dog_golden", label: "Dog Golden Retriever \u{1F436}", shopOnly: true },
+  { id: "cat_mystic", label: "Gatinho M\xEDstico Estelar \u{1F431}", shopOnly: true },
+  { id: "dino_rex", label: "Mini Dino T-Rex \u{1F996}", shopOnly: true },
+  { id: "bird_phoenix", label: "P\xE1ssaro F\xEAnix Dourado \u{1F985}", shopOnly: true },
+  { id: "panda_zen", label: "Mini Panda Zen \u{1F43C}", shopOnly: true },
+  { id: "fox_spirit", label: "Raposinha de Fogo \u{1F98A}", shopOnly: true },
+  { id: "dragon_baby", label: "Beb\xEA Drag\xE3o Esmeralda \u{1F409}", shopOnly: true },
+  { id: "robo_buddy", label: "Rob\xF4zinho Flutuante IA \u{1F916}", shopOnly: true }
 ];
 function clampAvatarScale(scale) {
   if (typeof scale !== "number" || !Number.isFinite(scale)) return 1;
@@ -5368,7 +6024,9 @@ function normalizeAvatarConfig(raw) {
     accessory,
     accessoryColor: validHex(merged.accessoryColor, "#F59E0B"),
     accessory2: rawAccessory2 === accessory ? "none" : rawAccessory2,
-    accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? "#38BDF8")
+    accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? "#38BDF8"),
+    vehicle: validEnum(merged.vehicle, VEHICLE_OPTIONS, "none"),
+    pet: validEnum(merged.pet, PET_OPTIONS, "none")
   };
 }
 
@@ -5568,6 +6226,11 @@ function sanitizeIsoDate(raw) {
     return raw.trim();
   }
   return getLocalIsoDate();
+}
+function isWithinRewardDateWindow(isoDate) {
+  const parsedMs = Date.parse(`${isoDate}T12:00:00Z`);
+  if (!Number.isFinite(parsedMs)) return false;
+  return Math.abs(parsedMs - Date.now()) <= 48 * 60 * 6e4;
 }
 function recordCareLogAndSync(params) {
   const saved = recordCareNotificationLog(params);
@@ -6003,17 +6666,58 @@ function refreshUserStreakIfStale(userId) {
     recomputeUserConsistencyStats(userId, today);
   }
 }
+function grantUserGold(userId, awards) {
+  if (awards.length === 0) return 0;
+  const row = db.prepare("SELECT xp, total_completed_days, preferences_json FROM users WHERE id = ?").get(userId);
+  if (!row) return 0;
+  const rawPrefs = {
+    ...DEFAULT_PREFERENCES,
+    ...JSON.parse(String(row.preferences_json || "{}"))
+  };
+  let wallet = normalizeGoldWallet(rawPrefs.goldWallet, {
+    xp: Number(row.xp ?? 0),
+    totalCompletedDays: Number(row.total_completed_days ?? 0)
+  });
+  let totalAwarded = 0;
+  for (const item of awards) {
+    const res = awardGoldOnce(wallet, item.key, item.amount);
+    wallet = res.wallet;
+    totalAwarded += res.awarded;
+  }
+  if (totalAwarded > 0 || !rawPrefs.goldWallet?.initialized) {
+    markLocalUserWrite(userId);
+    const nextPrefs = {
+      ...rawPrefs,
+      goldWallet: wallet
+    };
+    db.prepare("UPDATE users SET preferences_json = ? WHERE id = ?").run(
+      JSON.stringify(nextPrefs),
+      userId
+    );
+    void syncRecordToSupabase("profiles", {
+      id: userId,
+      preferences: nextPrefs,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  return totalAwarded;
+}
 function awardMedalsAndNotify(userId, allowAutoShare) {
   const newMedals = syncUserMedals(userId);
   if (newMedals.length > 0) {
     const unlockedIso = (/* @__PURE__ */ new Date()).toISOString();
+    const medalGoldAwards = [];
     for (const code of newMedals) {
       void syncRecordToSupabase(
         "user_medals",
         { user_id: userId, medal_code: code, unlocked_at: unlockedIso },
         "user_id,medal_code"
       );
+      const medalInfo = MEDAL_CATALOG.find((m) => m.code === code);
+      const tierGold = medalInfo?.tier === "platina" ? GOLD_REWARDS.MEDAL_PLATINUM : medalInfo?.tier === "ouro" ? GOLD_REWARDS.MEDAL_GOLD : medalInfo?.tier === "prata" ? GOLD_REWARDS.MEDAL_SILVER : GOLD_REWARDS.MEDAL_BRONZE;
+      medalGoldAwards.push({ key: `medal:${code}`, amount: tierGold });
     }
+    grantUserGold(userId, medalGoldAwards);
   }
   if (newMedals.length > 0 && allowAutoShare) {
     for (const code of newMedals) {
@@ -6389,7 +7093,16 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
   const { fullName, bio, avatar, preferences } = req.body;
   const nextFullName = typeof fullName === "string" && fullName.trim().length >= 2 ? fullName.trim().slice(0, 80) : current.fullName;
   const nextBio = typeof bio === "string" ? bio.trim().slice(0, 320) : current.bio;
-  const nextAvatar = avatar ? normalizeAvatarConfig({ ...current.avatar, ...avatar }) : current.avatar;
+  const currentWallet = normalizeGoldWallet(current.preferences.goldWallet, {
+    xp: current.xp,
+    totalCompletedDays: current.totalCompletedDays
+  });
+  const rawNextAvatar = avatar ? normalizeAvatarConfig({ ...current.avatar, ...avatar }) : current.avatar;
+  const nextAvatar = sanitizeAvatarAgainstWallet(
+    rawNextAvatar,
+    current.avatar,
+    currentWallet.ownedItemIds
+  );
   const nextPrefs = (() => {
     if (!preferences || typeof preferences !== "object") return current.preferences;
     const p = preferences;
@@ -6419,6 +7132,17 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
     }
     if (p.visionBoard && typeof p.visionBoard === "object") {
       merged.visionBoard = normalizeVisionBoard(p.visionBoard);
+    }
+    if (p.goldWallet && typeof p.goldWallet === "object") {
+      const gw = p.goldWallet;
+      if (typeof gw.equippedCelebration === "string") {
+        const nextCel = gw.equippedCelebration;
+        const shopCel = GOLD_SHOP_ITEMS.find((i) => i.celebrationId === nextCel);
+        if (nextCel === "classic" || shopCel && currentWallet.ownedItemIds.includes(shopCel.id)) {
+          currentWallet.equippedCelebration = nextCel;
+        }
+      }
+      merged.goldWallet = currentWallet;
     }
     return merged;
   })();
@@ -6733,9 +7457,26 @@ app.patch("/api/goals/:id", requireAuth, (req, res) => {
     progress_pct: nextProgress,
     status: nextStatus
   });
+  let goldGain = 0;
+  let goalMonths = 1;
+  const wasAchieved = String(existing.status) === "achieved" || Number(existing.progress_pct ?? 0) >= 100;
+  if (!wasAchieved && (nextStatus === "achieved" || nextProgress >= 100)) {
+    const reward = computeGoalGoldReward({
+      targetDate: nextDate,
+      frequencyLabel: nextFreq,
+      title: nextTitle
+    });
+    goalMonths = reward.months;
+    goldGain = grantUserGold(userId, [{ key: `goal:${req.params.id}`, amount: reward.gold }]);
+  }
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "goals_level10" });
-  res.json({ goals: workspace?.goals ?? [] });
+  res.json({
+    goals: workspace?.goals ?? [],
+    user: workspace?.user,
+    goldGain,
+    goalMonths
+  });
 });
 app.delete("/api/goals/:id", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -6860,11 +7601,14 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   const completedActiveCount = Array.from(prevIds).filter((id) => activeSet.has(id)).length;
   const wasRoutineDone = Boolean(logRow.routine_completed);
   const isRoutineDoneNow = activeSet.size > 0 && completedActiveCount >= activeSet.size;
+  const canRewardDate = isWithinRewardDateWindow(targetDate);
   let xpDelta = 0;
-  if (!wasCompleted && shouldComplete) xpDelta += 20;
-  if (wasCompleted && !shouldComplete) xpDelta -= 20;
-  if (!wasRoutineDone && isRoutineDoneNow) xpDelta += 60;
-  if (wasRoutineDone && !isRoutineDoneNow) xpDelta -= 60;
+  if (canRewardDate) {
+    if (!wasCompleted && shouldComplete) xpDelta += 20;
+    if (wasCompleted && !shouldComplete) xpDelta -= 20;
+    if (!wasRoutineDone && isRoutineDoneNow) xpDelta += 60;
+    if (wasRoutineDone && !isRoutineDoneNow) xpDelta -= 60;
+  }
   const nextMinutes = Math.max(
     0,
     Number(logRow.minutes_focused ?? 0) + (typeof addedMinutes === "number" ? addedMinutes : !wasCompleted && shouldComplete ? taskRow.duration_minutes : wasCompleted && !shouldComplete ? -taskRow.duration_minutes : 0)
@@ -6886,8 +7630,26 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     userId,
     targetDate
   );
-  db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
+  if (xpDelta !== 0) {
+    db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
+  }
   recomputeUserConsistencyStats(userId, targetDate);
+  const goldAwards = [];
+  if (canRewardDate) {
+    if (!wasCompleted && shouldComplete) {
+      goldAwards.push({
+        key: `task:${targetDate}:${taskId}`,
+        amount: GOLD_REWARDS.TASK_COMPLETED
+      });
+    }
+    if (!wasRoutineDone && isRoutineDoneNow) {
+      goldAwards.push({
+        key: `streak_day:${targetDate}`,
+        amount: GOLD_REWARDS.STREAK_DAY_COMPLETED
+      });
+    }
+  }
+  const goldGain = grantUserGold(userId, goldAwards);
   if (!wasRoutineDone && isRoutineDoneNow) {
     const routineChallengeKey = `challenge-routine:${targetDate}`;
     if (!hasCareNotificationSentRecently(userId, routineChallengeKey, 24 * 60)) {
@@ -6948,7 +7710,8 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   broadcastToUser(userId, { type: "workspace:sync", table: "daily_logs" });
   res.json({
     ...workspace,
-    newlyUnlockedMedals: newMedals
+    newlyUnlockedMedals: newMedals,
+    goldGain
   });
 });
 app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
@@ -6983,8 +7746,15 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
     targetDate
   );
   markLocalUserWrite(userId);
+  const canRewardWakeDate = isWithinRewardDateWindow(targetDate);
+  let goldGain = 0;
   if (!had) {
-    db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+    if (canRewardWakeDate) {
+      db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+      goldGain = grantUserGold(userId, [
+        { key: `wake:${targetDate}:${step}`, amount: GOLD_REWARDS.WAKE_STEP_COMPLETED }
+      ]);
+    }
     if (nmaScore === 6) {
       const wakeChallengeKey = `challenge-wake:${targetDate}`;
       if (!hasCareNotificationSentRecently(userId, wakeChallengeKey, 24 * 60)) {
@@ -6999,7 +7769,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
         autoAdvanceUserChallenges(userId, ["shared_goal"], 1);
       }
     }
-  } else {
+  } else if (canRewardWakeDate) {
     db.prepare("UPDATE users SET xp = MAX(0, xp - 10) WHERE id = ?").run(userId);
   }
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
@@ -7024,7 +7794,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
   void syncRecordToSupabase("profiles", { id: userId, xp: user.xp, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
   const workspace = buildFullWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "daily_logs" });
-  res.json({ ...workspace, newlyUnlockedMedals: newMedals });
+  res.json({ ...workspace, newlyUnlockedMedals: newMedals, goldGain });
 });
 app.post("/api/journal", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -7102,7 +7872,9 @@ app.post("/api/journal", requireAuth, (req, res) => {
       sharedToFeed ? 1 : 0,
       nowIso
     );
-    db.prepare("UPDATE users SET xp = xp + 25 WHERE id = ?").run(userId);
+    if (isWithinRewardDateWindow(targetDate)) {
+      db.prepare("UPDATE users SET xp = xp + 25 WHERE id = ?").run(userId);
+    }
   }
   const logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
   if (logRow) {
@@ -7133,6 +7905,9 @@ app.post("/api/journal", requireAuth, (req, res) => {
   }
   markLocalUserWrite(userId);
   recomputeUserConsistencyStats(userId, targetDate);
+  const goldGain = isWithinRewardDateWindow(targetDate) ? grantUserGold(userId, [
+    { key: `journal:${targetDate}`, amount: GOLD_REWARDS.JOURNAL_SAVED }
+  ]) : 0;
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const user = mapUserRow(userRow);
   const cleanSynopsis = String(b.dailySynopsis || "").trim();
@@ -7191,7 +7966,8 @@ app.post("/api/journal", requireAuth, (req, res) => {
   broadcastToUser(userId, { type: "workspace:sync", table: "journal_entries" });
   res.json({
     ...workspace,
-    newlyUnlockedMedals: newMedals
+    newlyUnlockedMedals: newMedals,
+    goldGain
   });
 });
 app.post("/api/community/posts", requireAuth, (req, res) => {
@@ -7261,6 +8037,9 @@ app.post("/api/community/posts", requireAuth, (req, res) => {
     badge_label: achievement.badgeLabel,
     created_at: nowIso
   });
+  const goldGain = grantUserGold(userId, [
+    { key: `share:${cleanKey}`, amount: GOLD_REWARDS.COMMUNITY_SHARE }
+  ]);
   const newMedals = awardMedalsAndNotify(userId, false);
   const updatedFeed = getCommunityFeed(userId);
   const post = updatedFeed.find((p) => p.id === postId);
@@ -7273,11 +8052,14 @@ app.post("/api/community/posts", requireAuth, (req, res) => {
       "social"
     );
   }
+  const refreshedWorkspace = getUserWorkspace(userId);
   res.status(201).json({
     post,
     communityFeed: updatedFeed,
-    medals: getUserWorkspace(userId)?.medals ?? workspace.medals,
-    newlyUnlockedMedals: newMedals
+    user: refreshedWorkspace?.user,
+    medals: refreshedWorkspace?.medals ?? workspace.medals,
+    newlyUnlockedMedals: newMedals,
+    goldGain
   });
 });
 app.post("/api/community/posts/:id/like", requireAuth, (req, res) => {
@@ -7845,14 +8627,18 @@ app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
   `).run(challengeId, userId, nextValue, joinedAt, nowIso);
   const xpEventKey = `challenge-xp:${challengeId}:${getLocalIsoDate()}`;
   const alreadyAwardedXpToday = hasCareNotificationSentRecently(userId, xpEventKey, 24 * 60);
+  let goldGain = 0;
   if (!alreadyAwardedXpToday) {
     db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+    goldGain = grantUserGold(userId, [
+      { key: xpEventKey, amount: GOLD_REWARDS.CHALLENGE_CONTRIBUTION }
+    ]);
     recordCareLogAndSync({
       userId,
       triggerType: "challenge_xp",
       eventKey: xpEventKey,
       title: "Avan\xE7o em meta coletiva",
-      body: "+10 XP",
+      body: `+10 XP \xB7 +${GOLD_REWARDS.CHALLENGE_CONTRIBUTION} Gold`,
       source: "user"
     });
   }
@@ -7894,7 +8680,8 @@ app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
   res.json({
     challenges,
     user: updatedUser,
-    leaderboard: getLeaderboard(12)
+    leaderboard: getLeaderboard(12),
+    goldGain
   });
 });
 app.get("/api/users/:id/public", requireAuth, async (req, res) => {
@@ -8136,10 +8923,14 @@ app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
   const userId = req.userId;
   const body = req.body || {};
   const dateKey = sanitizeIsoDate(body.clientDate);
+  const canRewardAlarmDate = isWithinRewardDateWindow(dateKey);
   const eventKey = `alarm-done:${body.alarmId || "manual"}:${dateKey}`;
-  const alreadyRewarded = hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
+  const alreadyRewarded = !canRewardAlarmDate || hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
   const xpGain = alreadyRewarded ? 0 : 15;
   const result = xpGain > 0 ? grantAlarmAntiSabotageXp(userId, xpGain) : null;
+  const goldGain = alreadyRewarded ? 0 : grantUserGold(userId, [
+    { key: `alarm:${dateKey}:${body.alarmId || "manual"}`, amount: GOLD_REWARDS.ALARM_VICTORY }
+  ]);
   const touched = touchUserLastActive(userId);
   if (touched) {
     syncLastActiveThrottled(userId, touched.preferences);
@@ -8169,7 +8960,79 @@ app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
   res.json({
     ok: true,
     xpGain,
+    goldGain,
     user: mapUserRow(userRow)
+  });
+});
+app.post("/api/shop/purchase", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const { itemId } = req.body || {};
+  const cleanId = typeof itemId === "string" ? itemId.trim() : "";
+  const shopItem = GOLD_SHOP_ITEMS.find((i) => i.id === cleanId);
+  if (!shopItem) {
+    res.status(404).json({ error: "Item n\xE3o encontrado no cat\xE1logo da Loja Gold." });
+    return;
+  }
+  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!row) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const current = mapUserRow(row);
+  const wallet = normalizeGoldWallet(current.preferences.goldWallet, {
+    xp: current.xp,
+    totalCompletedDays: current.totalCompletedDays
+  });
+  if (wallet.ownedItemIds.includes(shopItem.id)) {
+    res.status(409).json({ error: "Voc\xEA j\xE1 possui este item desbloqueado na sua cole\xE7\xE3o." });
+    return;
+  }
+  if (wallet.balance < shopItem.priceGold) {
+    res.status(400).json({
+      error: `Saldo insuficiente. Voc\xEA tem ${wallet.balance} Gold e este item custa ${shopItem.priceGold} Gold.`
+    });
+    return;
+  }
+  const nextWallet = {
+    ...wallet,
+    initialized: true,
+    balance: wallet.balance - shopItem.priceGold,
+    ownedItemIds: [...wallet.ownedItemIds, shopItem.id],
+    equippedCelebration: shopItem.celebrationId ? shopItem.celebrationId : wallet.equippedCelebration
+  };
+  const nextAvatar = normalizeAvatarConfig({
+    ...current.avatar,
+    ...shopItem.outfitId ? { outfit: shopItem.outfitId } : {},
+    ...shopItem.defaultOutfitColor ? { outfitColor: shopItem.defaultOutfitColor } : {},
+    ...shopItem.accessoryId ? { accessory: shopItem.accessoryId } : {},
+    ...shopItem.defaultAccessoryColor ? { accessoryColor: shopItem.defaultAccessoryColor } : {},
+    ...shopItem.auraId ? { aura: shopItem.auraId } : {},
+    ...shopItem.vehicleId ? { vehicle: shopItem.vehicleId } : {},
+    ...shopItem.petId ? { pet: shopItem.petId } : {}
+  });
+  const nextPrefs = {
+    ...current.preferences,
+    goldWallet: nextWallet
+  };
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET avatar_json = ?, preferences_json = ? WHERE id = ?").run(
+    JSON.stringify(nextAvatar),
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    avatar_config: nextAvatar,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : current;
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(201).json({
+    user: updatedUser,
+    item: shopItem
   });
 });
 var visionSearchCache = /* @__PURE__ */ new Map();

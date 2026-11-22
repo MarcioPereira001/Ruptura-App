@@ -235,6 +235,15 @@ export async function fetchDailyVisionPhrase(
   return apiFetch(`/api/vision-board/daily-phrase?date=${encodeURIComponent(date)}`);
 }
 
+export async function purchaseGoldShopItem(
+  itemId: string
+): Promise<{ user: UserProfile; item: { id: string; name: string; priceGold: number } }> {
+  return apiFetch('/api/shop/purchase', {
+    method: 'POST',
+    body: JSON.stringify({ itemId }),
+  });
+}
+
 export async function adminFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredAdminToken();
   const headers = new Headers(options.headers || {});

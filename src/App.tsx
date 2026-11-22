@@ -8,11 +8,13 @@ import {
   Heart,
   LogOut,
   Rocket,
+  ShoppingBag,
   Sparkles,
   Sunrise,
   User,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AffirmationItem,
@@ -24,9 +26,17 @@ import type {
   SmartAlarm,
   UserPreferences,
   ValidatedReleaseInfo,
+  VictoryCelebrationStyle,
 } from './types/miracle';
 import type { WorkspacePayload } from './lib/api';
-import { ApiError, apiFetch, fetchHistoryRange, fetchMoreCommunityFeed, setStoredToken } from './lib/api';
+import {
+  ApiError,
+  apiFetch,
+  fetchHistoryRange,
+  fetchMoreCommunityFeed,
+  purchaseGoldShopItem,
+  setStoredToken,
+} from './lib/api';
 import {
   ensurePushSubscriptionSynced,
   resetPushSyncState,
@@ -57,7 +67,8 @@ import { Avatar2D3D } from './components/Avatar2D3D';
 import { AvatarBuilderStudio } from './components/AvatarBuilderStudio';
 import { AuthView } from './components/AuthView';
 import { CareAndAlarmsPanel } from './components/CareAndAlarmsPanel';
-import { CelebrationOverlay } from './components/CelebrationOverlay';
+import { CelebrationOverlay, GoldNuggetIcon } from './components/CelebrationOverlay';
+import { GoldShopView } from './components/GoldShopView';
 import { MorningGameArena } from './components/MorningGameArena';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
 import { VisionBoardModal } from './components/VisionBoardModal';
@@ -70,8 +81,9 @@ import { AdminPortalView } from './components/AdminPortalView';
 import { OfflineIndicator, PWAFloatingInstallPrompt } from './components/PWAControls';
 import { computeLevelFromXp } from './utils/miracleRules';
 import { normalizeAvatarConfig } from './utils/avatarCatalog';
+import { GOLD_REWARDS, normalizeGoldWallet } from './utils/goldShopCatalog';
 
-type AppTab = 'today' | 'tasks' | 'care' | 'journal' | 'community' | 'profile';
+type AppTab = 'today' | 'tasks' | 'care' | 'journal' | 'community' | 'shop' | 'profile';
 
 const INSTALLED_RELEASE_KEY = 'ruptura_installed_release';
 
@@ -87,7 +99,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     try {
       const saved = window.sessionStorage.getItem('ruptura_active_tab_v1') as AppTab | null;
-      if (saved && ['today', 'tasks', 'care', 'journal', 'community', 'profile'].includes(saved)) {
+      if (
+        saved &&
+        ['today', 'tasks', 'care', 'journal', 'community', 'shop', 'profile'].includes(saved)
+      ) {
         return saved;
       }
     } catch {
@@ -785,7 +800,7 @@ export default function App() {
     const prevCompletedCount = Array.from(prevCompletedIds).filter((id) => activeIds.has(id)).length;
     const taskObj = activeTasks.find((t) => t.id === taskId) || workspace?.tasks.find((t) => t.id === taskId);
 
-    const updated = await apiFetch<WorkspacePayload>('/api/daily-logs/toggle-task', {
+    const updated = await apiFetch<WorkspacePayload & { goldGain?: number }>('/api/daily-logs/toggle-task', {
       method: 'POST',
       body: JSON.stringify({ taskId, date, addedMinutes }),
     });
@@ -804,6 +819,10 @@ export default function App() {
         subtitle: `Todas as ${activeIds.size} práticas do Protocolo de Ativação concluídas! Ofensiva atual: ${updated.user.streak} dia(s).`,
         badgeText: 'Ritual 100% Vencido',
         xpReward: 80,
+        goldReward:
+          typeof updated.goldGain === 'number' && updated.goldGain > 0
+            ? updated.goldGain
+            : GOLD_REWARDS.STREAK_DAY_COMPLETED + GOLD_REWARDS.TASK_COMPLETED,
         confetti: true,
         avatars: [
           {
@@ -830,6 +849,10 @@ export default function App() {
         title: `Etapa Concluída: ${taskObj.title}`,
         subtitle: `${nextCompletedCount}/${activeIds.size} práticas matinais finalizadas (${Math.round((nextCompletedCount / Math.max(1, activeIds.size)) * 100)}%).`,
         xpReward: 20,
+        goldReward:
+          typeof updated.goldGain === 'number' && updated.goldGain > 0
+            ? updated.goldGain
+            : GOLD_REWARDS.TASK_COMPLETED,
       });
     }
 
@@ -850,7 +873,7 @@ export default function App() {
   async function handleToggleWakeStep(step: number, date: string) {
     const prevLog = workspace?.logs.find((l) => l.date === date);
     const hadStep = (prevLog?.wakeStepsCompleted ?? []).includes(step);
-    const updated = await apiFetch<WorkspacePayload>('/api/daily-logs/wake-step', {
+    const updated = await apiFetch<WorkspacePayload & { goldGain?: number }>('/api/daily-logs/wake-step', {
       method: 'POST',
       body: JSON.stringify({ step, date }),
     });
@@ -867,6 +890,10 @@ export default function App() {
           ? 'Todos os 5 passos do Protocolo de Ignição executados com disciplina máxima!'
           : `Índice de Despertar Ativo subiu para ${nextLog?.nmaScore ?? 1}/6.`,
         xpReward: 10,
+        goldReward:
+          typeof updated.goldGain === 'number' && updated.goldGain > 0
+            ? updated.goldGain
+            : GOLD_REWARDS.WAKE_STEP_COMPLETED,
         confetti: isNmaMax,
       });
     }
@@ -928,11 +955,24 @@ export default function App() {
 
   async function handleUpdateGoal(id: string, payload: Partial<GoalLevel10>) {
     const existingGoal = workspace?.goals.find((g) => g.id === id);
-    const res = await apiFetch<{ goals: GoalLevel10[] }>(`/api/goals/${id}`, {
+    const res = await apiFetch<{
+      goals: GoalLevel10[];
+      user?: WorkspacePayload['user'];
+      goldGain?: number;
+      goalMonths?: number;
+    }>(`/api/goals/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
-    setWorkspace((prev) => (prev ? { ...prev, goals: res.goals } : prev));
+    setWorkspace((prev) =>
+      prev
+        ? {
+            ...prev,
+            goals: res.goals,
+            user: res.user ?? prev.user,
+          }
+        : prev
+    );
 
     const updatedGoal = res.goals.find((g) => g.id === id);
     if (
@@ -941,11 +981,19 @@ export default function App() {
       existingGoal.status !== 'achieved' &&
       updatedGoal?.status === 'achieved'
     ) {
+      const months = res.goalMonths ?? 1;
+      const earnedGold =
+        typeof res.goldGain === 'number' && res.goldGain > 0
+          ? res.goldGain
+          : months * GOLD_REWARDS.GOAL_BASE_PER_MONTH;
       triggerCelebration({
         kind: 'goal_achieved',
         title: 'Meta de Ápice Cumprida! 🚀',
-        subtitle: `Você atingiu 100% em "${updatedGoal.title}". Evolução real consolidada!`,
+        subtitle: `Você atingiu 100% em "${updatedGoal.title}" (${months} ${
+          months === 1 ? 'mês' : 'meses'
+        } de jornada · +${earnedGold} Gold)!`,
         badgeText: 'Meta Alcançada',
+        goldReward: earnedGold,
         confetti: true,
         avatars: [
           {
@@ -1020,17 +1068,19 @@ export default function App() {
     sharedToFeed: boolean;
   }) {
     const isFirstForDate = !(workspace?.journals ?? []).some((j) => j.date === payload.date);
-    const updated = await apiFetch<WorkspacePayload>('/api/journal', {
+    const updated = await apiFetch<WorkspacePayload & { goldGain?: number }>('/api/journal', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    setWorkspace((prev) => (prev ? { ...prev, ...updated } : prev));
+    setWorkspace((prev) => (prev ? { ...prev, ...updated } : updated));
     notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
     triggerCelebration({
       kind: 'task_done',
       title: 'Diário Pessoal Sincronizado ✍️',
       subtitle: `Registro de ${payload.date.split('-').reverse().join('/')} salvo com criptografia e privacidade.`,
       xpReward: isFirstForDate ? 25 : undefined,
+      goldReward:
+        typeof updated.goldGain === 'number' && updated.goldGain > 0 ? updated.goldGain : undefined,
     });
   }
 
@@ -1053,8 +1103,10 @@ export default function App() {
   async function handleShareAchievement(achievementKey: string) {
     const res = await apiFetch<{
       communityFeed: WorkspacePayload['communityFeed'];
+      user?: WorkspacePayload['user'];
       medals?: WorkspacePayload['medals'];
       newlyUnlockedMedals?: string[];
+      goldGain?: number;
     }>('/api/community/posts', {
       method: 'POST',
       body: JSON.stringify({ achievementKey, clientDate: getLocalIsoDate() }),
@@ -1063,6 +1115,7 @@ export default function App() {
       prev
         ? {
             ...prev,
+            user: res.user ?? prev.user,
             communityFeed: res.communityFeed,
             medals: res.medals ?? prev.medals,
           }
@@ -1075,6 +1128,7 @@ export default function App() {
       subtitle: 'Seus seguidores e parceiros de ofensiva já podem comemorar com você!',
       badgeText: 'Conquista Compartilhada',
       xpReward: 15,
+      goldReward: typeof res.goldGain === 'number' && res.goldGain > 0 ? res.goldGain : undefined,
       confetti: true,
       avatars: workspace?.user
         ? [
@@ -1534,6 +1588,11 @@ export default function App() {
   const armedAlarmsCount = normalizeCareProfile(user.preferences.careProfile).alarms.filter(
     (a) => a.enabled
   ).length;
+  const userLevelInfo = computeLevelFromXp(user.xp);
+  const userGoldWallet = normalizeGoldWallet(user.preferences.goldWallet, {
+    xp: user.xp,
+    totalCompletedDays: user.totalCompletedDays,
+  });
 
   return (
     <div className="relative min-h-[100dvh] pb-28 md:pb-12">
@@ -1547,19 +1606,19 @@ export default function App() {
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="safe-x-pad mx-auto flex h-[60px] max-w-7xl items-center justify-between gap-2.5 sm:h-16 sm:gap-4">
+        <div className="safe-x-pad mx-auto flex h-[60px] max-w-7xl items-center justify-between gap-2 sm:h-16 sm:gap-3">
           <button
             type="button"
             onClick={() => {
               setActiveTab('today');
               window.scrollTo({ top: 0, behavior: 'auto' });
             }}
-            className="group flex min-w-0 shrink-0 items-center gap-2 text-left whitespace-nowrap sm:gap-2.5"
+            className="group flex min-w-0 shrink-0 items-center gap-1.5 text-left whitespace-nowrap sm:gap-2.5"
           >
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft transition group-hover:scale-105">
               <Sunrise className="h-4.5 w-4.5 shrink-0 text-accent" />
             </span>
-            <span className="font-display text-base font-extrabold tracking-tight sm:text-lg">
+            <span className="font-display hidden text-base font-extrabold tracking-tight min-[375px]:inline sm:text-lg">
               Ruptura
             </span>
           </button>
@@ -1576,6 +1635,7 @@ export default function App() {
                 { id: 'care', label: 'Cuidado & Alarmes', shortLabel: 'Cuidado' },
                 { id: 'journal', label: 'Diário Pessoal', shortLabel: 'Diário' },
                 { id: 'community', label: 'Comunidade', shortLabel: 'Hub' },
+                { id: 'shop', label: 'Loja Gold', shortLabel: 'Loja' },
               ] as const
             ).map((item) => {
               const active = activeTab === item.id;
@@ -1604,7 +1664,45 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {/* XP & Level Top Counter */}
+            <div
+              title={`Nível ${userLevelInfo.level} · ${userLevelInfo.title}`}
+              className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-1.5 py-1 text-[11px] font-extrabold whitespace-nowrap sm:min-h-[40px] sm:px-2.5 sm:text-xs"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-card)',
+              }}
+            >
+              <Zap className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span className="font-mono-tabular">
+                {user.xp.toLocaleString('pt-BR')}{' '}
+                <span className="hidden text-[10px] opacity-75 min-[400px]:inline">XP</span>
+              </span>
+            </div>
+
+            {/* Gold (Pepitas de Ouro) Top Counter -> Click opens Gold Shop */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('shop');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }}
+              aria-label={`Saldo de ${userGoldWallet.balance} Gold — Abrir Loja Gold`}
+              title="Pepitas de Ouro (Gold) — Toque para abrir a Loja Gold"
+              className={`flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-1.5 py-1 text-[11px] font-extrabold whitespace-nowrap transition active:scale-95 sm:min-h-[40px] sm:px-2.5 sm:text-xs ${
+                activeTab === 'shop'
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-400 shadow-[0_0_16px_rgba(245,158,11,0.3)] dark:text-amber-200'
+                  : 'border-amber-400/45 bg-amber-500/12 text-amber-500 hover:bg-amber-500/20 dark:text-amber-300'
+              }`}
+            >
+              <GoldNuggetIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="font-mono-tabular">
+                {userGoldWallet.balance.toLocaleString('pt-BR')}{' '}
+                <span className="hidden text-[10px] font-bold min-[400px]:inline">Gold</span>
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -1613,17 +1711,16 @@ export default function App() {
               }}
               aria-label="Abrir Cuidado, Vínculos e Alarmes Anti-Sabotagem"
               title="Cuidado, Vínculos & Alarmes"
-              className={`relative flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 md:hidden ${
+              className={`relative flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border px-1.5 py-1.5 text-xs font-semibold transition active:scale-95 md:hidden ${
                 activeTab === 'care'
                   ? 'border-rose-400/60 bg-rose-500/15 text-rose-300 shadow-sm'
                   : 'opacity-85 hover:bg-white/5 hover:opacity-100'
               }`}
               style={activeTab !== 'care' ? { borderColor: 'var(--border-subtle)' } : undefined}
             >
-              <AlarmClock className="h-4 w-4 text-rose-400" />
-              <Heart className="h-3.5 w-3.5 text-amber-400" />
+              <AlarmClock className="h-3.5 w-3.5 text-rose-400" />
               {armedAlarmsCount > 0 && (
-                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-tabular text-[10px] font-bold text-white">
+                <span className="flex h-4 min-w-[15px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono-tabular text-[9px] font-bold text-white">
                   {armedAlarmsCount}
                 </span>
               )}
@@ -1635,7 +1732,7 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'auto' });
               }}
               aria-label="Abrir Perfil e Personalização"
-              className={`flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl border px-2 py-0.5 text-xs font-semibold whitespace-nowrap transition active:scale-95 sm:px-3 sm:py-1 ${
+              className={`flex min-h-[38px] shrink-0 items-center gap-2 rounded-xl border px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap transition active:scale-95 sm:min-h-[40px] sm:px-3 sm:py-1 ${
                 activeTab === 'profile' ? 'border-accent-glow bg-accent-soft' : 'hover:bg-white/5'
               }`}
               style={activeTab !== 'profile' ? { borderColor: 'var(--border-subtle)' } : undefined}
@@ -1647,7 +1744,7 @@ export default function App() {
               type="button"
               onClick={handleLogout}
               aria-label="Sair da conta"
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border p-2 opacity-75 transition hover:bg-white/5 hover:opacity-100 active:scale-95"
+              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border p-1.5 opacity-75 transition hover:bg-white/5 hover:opacity-100 active:scale-95 sm:min-h-[40px] sm:min-w-[40px] sm:p-2"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <LogOut className="h-4 w-4" />
@@ -1782,7 +1879,11 @@ export default function App() {
       </div>
 
       {/* Epic Celebrations, Confetti Canvas, Victory & Duo/Group Animated Pop-ups */}
-      <CelebrationOverlay events={celebrations} onDismiss={dismissCelebration} />
+      <CelebrationOverlay
+        events={celebrations}
+        celebrationStyle={userGoldWallet.equippedCelebration}
+        onDismiss={dismissCelebration}
+      />
 
       {/* Main Content Workspace with Smooth Flicker-Free Tab Transitions */}
       <main className="safe-x-pad relative mx-auto max-w-7xl py-4 sm:py-7 lg:py-8">
@@ -1892,6 +1993,62 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'shop' && (
+              <GoldShopView
+                user={user}
+                onPurchaseItem={async (itemId) => {
+                  const res = await purchaseGoldShopItem(itemId);
+                  setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+                  triggerCelebration({
+                    kind: 'victory_day',
+                    title: `Novo Item Desbloqueado: ${res.item.name}! ✨`,
+                    subtitle: 'Seu novo item exclusivo já foi equipado no seu Avatar!',
+                    badgeText: 'Loja Gold',
+                    confetti: true,
+                    avatars: [
+                      {
+                        name: res.user.fullName.split(' ')[0],
+                        avatar: res.user.avatar,
+                        streak: res.user.streak,
+                      },
+                    ],
+                  });
+                }}
+                onEquipAvatarConfig={async (nextAvatar, nextCelebration) => {
+                  const nextPrefs: UserPreferences = nextCelebration
+                    ? {
+                        ...user.preferences,
+                        goldWallet: {
+                          ...userGoldWallet,
+                          equippedCelebration: nextCelebration,
+                        },
+                      }
+                    : user.preferences;
+                  await handleSaveProfile({
+                    avatar: nextAvatar,
+                    preferences: nextCelebration ? nextPrefs : undefined,
+                  });
+                }}
+                onPreviewCelebration={(style: VictoryCelebrationStyle, title: string) => {
+                  triggerCelebration({
+                    kind: 'victory_day',
+                    title,
+                    subtitle: 'Efeito visual de vitória ativo nas suas conquistas!',
+                    badgeText: 'Comemoração Especial',
+                    celebrationStyle: style,
+                    confetti: true,
+                    avatars: [
+                      {
+                        name: user.fullName.split(' ')[0],
+                        avatar: user.avatar,
+                        streak: user.streak,
+                      },
+                    ],
+                  });
+                }}
+              />
+            )}
+
             {activeTab === 'profile' && (
               <ProfileCustomizerView
                 user={user}
@@ -1928,11 +2085,12 @@ export default function App() {
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="mx-auto grid max-w-lg grid-cols-5 items-stretch gap-0.5">
+        <div className="mx-auto grid max-w-lg grid-cols-6 items-stretch gap-0.5">
         {(
           [
             { id: 'today', label: 'Hoje', Icon: Sunrise },
             { id: 'tasks', label: 'Rotina', Icon: CheckSquare },
+            { id: 'shop', label: 'Loja', Icon: ShoppingBag },
             { id: 'journal', label: 'Diário', Icon: CalendarDays },
             { id: 'community', label: 'Hub', Icon: Users },
             { id: 'profile', label: 'Perfil', Icon: User },
@@ -1948,7 +2106,7 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'auto' });
               }}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-2xl px-1 py-1 text-[11px] font-semibold transition active:scale-95 ${
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-2xl px-0.5 py-1 text-[10px] font-semibold transition active:scale-95 min-[375px]:px-1 min-[375px]:text-[11px] ${
                 active ? 'text-accent' : 'opacity-70 hover:opacity-100'
               }`}
             >
@@ -1960,7 +2118,7 @@ export default function App() {
                 />
               )}
               <span
-                className={`flex h-7 w-11 items-center justify-center rounded-xl transition ${
+                className={`flex h-7 w-9 items-center justify-center rounded-xl transition min-[380px]:w-11 ${
                   active ? 'bg-accent-soft shadow-sm' : ''
                 }`}
               >
@@ -2036,8 +2194,14 @@ export default function App() {
             const doneAlarm = activeAlarmModal.alarm;
             setActiveAlarmModal(null);
             let earnedXp = 0;
+            let earnedGold = 0;
             try {
-              const res = await apiFetch<{ ok: boolean; xpGain: number; user?: WorkspacePayload['user'] }>(
+              const res = await apiFetch<{
+                ok: boolean;
+                xpGain: number;
+                goldGain?: number;
+                user?: WorkspacePayload['user'];
+              }>(
                 '/api/care/alarm-complete',
                 {
                   method: 'POST',
@@ -2049,6 +2213,7 @@ export default function App() {
                 }
               );
               earnedXp = Number(res.xpGain ?? 0);
+              earnedGold = Number(res.goldGain ?? 0);
               if (res.user) {
                 setWorkspace((prev) => (prev ? { ...prev, user: res.user! } : prev));
               }
@@ -2061,6 +2226,7 @@ export default function App() {
               subtitle: `Você venceu o alarme "${doneAlarm.label}" sem cair na soneca!`,
               badgeText: 'Vitória Anti-Sabotagem',
               xpReward: earnedXp > 0 ? earnedXp : undefined,
+              goldReward: earnedGold > 0 ? earnedGold : undefined,
               confetti: true,
               avatars: [{ name: user.fullName.split(' ')[0], avatar: user.avatar, streak: user.streak }],
             });

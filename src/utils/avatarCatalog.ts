@@ -14,7 +14,9 @@ import type {
   AvatarMouthStyle,
   AvatarNoseStyle,
   AvatarOutfitStyle,
+  AvatarPet,
   AvatarShoeStyle,
+  AvatarVehicle,
 } from '../types/miracle';
 import { DEFAULT_AVATAR } from './miracleRules';
 
@@ -22,6 +24,7 @@ export interface AvatarCatalogOption<T extends string> {
   id: T;
   label: string;
   genderHint?: 'male' | 'female' | 'unisex';
+  shopOnly?: boolean;
 }
 
 export const AVATAR_SKIN_TONES = [
@@ -316,6 +319,12 @@ export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
   { id: 'streetwear', label: 'Streetwear Oversized', genderHint: 'unisex' },
   { id: 'polo', label: 'Polo Premium', genderHint: 'unisex' },
   { id: 'samurai', label: 'Armadura Samurai', genderHint: 'unisex' },
+  { id: 'diamond_suit', label: 'Traje Diamante Holográfico ✨', genderHint: 'unisex', shopOnly: true },
+  { id: 'golden_armor', label: 'Armadura Real de Ouro 👑', genderHint: 'unisex', shopOnly: true },
+  { id: 'neon_overlord', label: 'Jaqueta Cyber LED Neon ⚡', genderHint: 'unisex', shopOnly: true },
+  { id: 'superhero_suit', label: 'Fantasia Super-Herói 🦸', genderHint: 'unisex', shopOnly: true },
+  { id: 'wizard_robe', label: 'Manto Mago Arcano 🔮', genderHint: 'unisex', shopOnly: true },
+  { id: 'dragon_king', label: 'Armadura Soberano Dragão 🐉', genderHint: 'unisex', shopOnly: true },
 ];
 
 export const SHOE_STYLE_OPTIONS: AvatarCatalogOption<AvatarShoeStyle>[] = [
@@ -354,6 +363,12 @@ export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
   { id: 'flower_crown', label: 'Coroa de Flores', genderHint: 'female' },
   { id: 'halo_ring', label: 'Auréola Dourada', genderHint: 'unisex' },
   { id: 'tiara', label: 'Tiara de Cristal', genderHint: 'female' },
+  { id: 'cyber_wings_visor', label: 'Visor Laser Holográfico ⚡', genderHint: 'unisex', shopOnly: true },
+  { id: 'golden_laurel', label: 'Coroa de Louros Imperador 👑', genderHint: 'unisex', shopOnly: true },
+  { id: 'floating_crystals', label: 'Cristais Orbitais Flutuantes 💎', genderHint: 'unisex', shopOnly: true },
+  { id: 'flame_crown', label: 'Coroa de Fogo Solar 🔥', genderHint: 'unisex', shopOnly: true },
+  { id: 'neon_halo_headphones', label: 'Headset DJ Holográfico 🎧', genderHint: 'unisex', shopOnly: true },
+  { id: 'king_scepter_badge', label: 'Insígnia & Ombreiras Reais 🛡️', genderHint: 'unisex', shopOnly: true },
 ];
 
 export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
@@ -372,6 +387,12 @@ export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[]
   { id: 'flower_crown', label: 'Coroa Flores' },
   { id: 'halo_ring', label: 'Auréola' },
   { id: 'tiara', label: 'Tiara' },
+  { id: 'cyber_wings_visor', label: 'Visor Laser ⚡', shopOnly: true },
+  { id: 'golden_laurel', label: 'Louros Ouro 👑', shopOnly: true },
+  { id: 'floating_crystals', label: 'Cristais 💎', shopOnly: true },
+  { id: 'flame_crown', label: 'Coroa Fogo 🔥', shopOnly: true },
+  { id: 'neon_halo_headphones', label: 'Headset DJ 🎧', shopOnly: true },
+  { id: 'king_scepter_badge', label: 'Ombreiras Reais 🛡️', shopOnly: true },
 ];
 
 export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
@@ -391,6 +412,36 @@ export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [
   { id: 'blood_moon', label: 'Lua Rubi' },
   { id: 'gold_sparks', label: 'Faíscas de Ouro' },
   { id: 'neon_cyber', label: 'Circuito Neon' },
+  { id: 'supernova_gold', label: 'Supernova de Pepitas de Ouro ✨', shopOnly: true },
+  { id: 'dragon_flame', label: 'Espiral de Fogo Dracônico 🔥', shopOnly: true },
+  { id: 'quantum_portal', label: 'Portal Quântico Multidimensional 🌀', shopOnly: true },
+  { id: 'crystal_prism', label: 'Tempestade de Cristais Estelares 💎', shopOnly: true },
+  { id: 'thunder_god', label: 'Relâmpagos & Orbes de Plasma ⚡', shopOnly: true },
+  { id: 'celestial_wings', label: 'Asas Celestiais & Plumas de Luz 🪽', shopOnly: true },
+];
+
+export const VEHICLE_OPTIONS: AvatarCatalogOption<AvatarVehicle>[] = [
+  { id: 'none', label: 'Sem Veículo' },
+  { id: 'skateboard', label: 'Skate Street Pro 🛹', shopOnly: true },
+  { id: 'rollerblades', label: 'Patins Inline Neon 🛼', shopOnly: true },
+  { id: 'scooter', label: 'Patinete Elétrico Turbo 🛴', shopOnly: true },
+  { id: 'surfboard', label: 'Prancha de Surf Tropical 🏄', shopOnly: true },
+  { id: 'hoverboard', label: 'Prancha Voadora Hoverboard ⚡', shopOnly: true },
+  { id: 'skyboard', label: 'Skyboard Jato Cósmico 🚀', shopOnly: true },
+  { id: 'flame_board', label: 'Prancha de Chamas Solares 🔥', shopOnly: true },
+  { id: 'golden_cloud', label: 'Nuvem Voadora Dourada ☁️', shopOnly: true },
+];
+
+export const PET_OPTIONS: AvatarCatalogOption<AvatarPet>[] = [
+  { id: 'none', label: 'Sem Pet' },
+  { id: 'dog_golden', label: 'Dog Golden Retriever 🐶', shopOnly: true },
+  { id: 'cat_mystic', label: 'Gatinho Místico Estelar 🐱', shopOnly: true },
+  { id: 'dino_rex', label: 'Mini Dino T-Rex 🦖', shopOnly: true },
+  { id: 'bird_phoenix', label: 'Pássaro Fênix Dourado 🦅', shopOnly: true },
+  { id: 'panda_zen', label: 'Mini Panda Zen 🐼', shopOnly: true },
+  { id: 'fox_spirit', label: 'Raposinha de Fogo 🦊', shopOnly: true },
+  { id: 'dragon_baby', label: 'Bebê Dragão Esmeralda 🐉', shopOnly: true },
+  { id: 'robo_buddy', label: 'Robôzinho Flutuante IA 🤖', shopOnly: true },
 ];
 
 export function clampAvatarScale(scale?: number): number {
@@ -455,6 +506,8 @@ export function normalizeAvatarConfig(raw?: Partial<AvatarConfig> | null): Avata
     accessoryColor: validHex(merged.accessoryColor, '#F59E0B'),
     accessory2: rawAccessory2 === accessory ? 'none' : rawAccessory2,
     accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? '#38BDF8'),
+    vehicle: validEnum(merged.vehicle, VEHICLE_OPTIONS, 'none'),
+    pet: validEnum(merged.pet, PET_OPTIONS, 'none'),
   };
 }
 
@@ -465,19 +518,20 @@ function pickRandom<T>(arr: readonly T[]): T {
 export function randomizeAvatarConfig(genderOverride?: AvatarGender): AvatarConfig {
   const gender: AvatarGender = genderOverride ?? (Math.random() > 0.5 ? 'female' : 'male');
   const hairPool = HAIR_STYLE_OPTIONS.filter(
-    (h) => h.id !== 'bald' && (h.genderHint === 'unisex' || h.genderHint === gender)
+    (h) => !h.shopOnly && h.id !== 'bald' && (h.genderHint === 'unisex' || h.genderHint === gender)
   );
   const accPool = ACCESSORY_OPTIONS.filter(
-    (a) => a.id !== 'none' && (a.genderHint === 'unisex' || a.genderHint === gender)
+    (a) => !a.shopOnly && a.id !== 'none' && (a.genderHint === 'unisex' || a.genderHint === gender)
   );
   const outfitPool = OUTFIT_STYLE_OPTIONS.filter(
-    (o) => o.genderHint === 'unisex' || o.genderHint === gender
+    (o) => !o.shopOnly && (o.genderHint === 'unisex' || o.genderHint === gender)
   );
+  const auraPool = AURA_OPTIONS.filter((a) => !a.shopOnly);
 
   const outfitColor = pickRandom(AVATAR_OUTFIT_COLORS).hex;
   const chosenAccessory = pickRandom(accPool).id;
   const secondaryPool = SECONDARY_ACCESSORY_OPTIONS.filter(
-    (s) => s.id !== 'none' && s.id !== chosenAccessory
+    (s) => !s.shopOnly && s.id !== 'none' && s.id !== chosenAccessory
   );
   return {
     gender,
@@ -511,6 +565,8 @@ export function randomizeAvatarConfig(genderOverride?: AvatarGender): AvatarConf
         ? pickRandom(secondaryPool).id
         : 'none',
     accessory2Color: pickRandom(AVATAR_ACCESSORY_COLORS).hex,
-    aura: pickRandom(AURA_OPTIONS).id,
+    aura: pickRandom(auraPool).id,
+    vehicle: 'none',
+    pet: 'none',
   };
 }

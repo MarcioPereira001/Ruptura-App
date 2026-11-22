@@ -12,6 +12,8 @@ import type {
 } from '../types/miracle';
 import { FIEE_LABELS, LIFE_AREA_LABELS, SAVER_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
+import { GOLD_REWARDS, computeGoalGoldReward } from '../utils/goldShopCatalog';
+import { GoldNuggetIcon } from './CelebrationOverlay';
 
 interface TasksGoalsManagerProps {
   userId?: string;
@@ -848,6 +850,10 @@ export function TasksGoalsManager({
                             {SAVER_LABELS[task.saverType].letter}
                           </span>
                           <h3 className="text-sm font-semibold">{task.title}</h3>
+                          <span className="font-mono-tabular inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-500 dark:text-amber-300">
+                            <GoldNuggetIcon className="h-3 w-3" />
+                            +{GOLD_REWARDS.TASK_COMPLETED} Gold
+                          </span>
                           <span className="font-mono-tabular text-xs opacity-65">
                             {task.scheduledTime} · {task.durationMinutes} min · {FIEE_LABELS[task.fiee]}
                           </span>
@@ -1120,6 +1126,11 @@ export function TasksGoalsManager({
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             {goals.map((g) => {
               const shareGoal = shareableAchievements.find((a) => a.goalId === g.id);
+              const goalReward = computeGoalGoldReward({
+                targetDate: g.targetDate,
+                frequencyLabel: g.frequencyLabel,
+                title: g.title,
+              });
               return (
                 <div
                   key={g.id}
@@ -1128,9 +1139,15 @@ export function TasksGoalsManager({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="font-mono-tabular text-xs text-accent">
-                        {LIFE_AREA_LABELS[g.lifeArea]} · Nota {g.currentScore}/10 → {g.targetScore}/10 · Prazo {g.targetDate}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-mono-tabular text-xs text-accent">
+                          {LIFE_AREA_LABELS[g.lifeArea]} · Nota {g.currentScore}/10 → {g.targetScore}/10 · Prazo {g.targetDate}
+                        </p>
+                        <span className="font-mono-tabular inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-500 dark:text-amber-300">
+                          <GoldNuggetIcon className="h-3 w-3" />
+                          +{goalReward.gold} Gold ({goalReward.months} {goalReward.months === 1 ? 'mês' : 'meses'})
+                        </span>
+                      </div>
                       <h3 className="mt-0.5 text-base font-semibold">{g.title}</h3>
                     </div>
                     <div className="flex items-center gap-1.5">

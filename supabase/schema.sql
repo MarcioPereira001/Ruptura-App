@@ -14,6 +14,7 @@ create table if not exists public.profiles (
   full_name text not null,
   bio text not null default '',
   xp integer not null default 0,
+  gold integer not null default 0,
   streak integer not null default 0,
   best_streak integer not null default 0,
   total_completed_days integer not null default 0,
@@ -1096,4 +1097,54 @@ $$;
 
 revoke all on function public.prune_old_operational_logs(integer) from public, anon, authenticated;
 grant execute on function public.prune_old_operational_logs(integer) to service_role;
+
+-- ============================================================================
+-- MIGRAÇÃO GOLD (PEPITAS DE OURO) & LOJA DO AVATAR — 100% IDEMPOTENTE
+-- ============================================================================
+alter table public.profiles
+  add column if not exists gold integer not null default 0;
+
+-- Inicializa retroativamente a carteira goldWallet e a coluna gold para perfis existentes
+update public.profiles
+set
+  gold = greatest(0, coalesce(total_completed_days, 0) * 80 + floor(coalesce(xp, 0) / 5.0)::integer),
+  preferences = jsonb_set(
+    coalesce(preferences, '{}'::jsonb),
+    '{goldWallet}',
+    jsonb_build_object(
+      'initialized', true,
+      'balance', greatest(0, coalesce(total_completed_days, 0) * 80 + floor(coalesce(xp, 0) / 5.0)::integer),
+      'lifetimeEarned', greatest(0, coalesce(total_completed_days, 0) * 80 + floor(coalesce(xp, 0) / 5.0)::integer),
+      'ownedItemIds', '[]'::jsonb,
+      'rewardedKeys', '[]'::jsonb,
+      'equippedCelebration', 'classic'
+    ),
+    true
+  )
+where coalesce((preferences->'goldWallet'->>'initialized')::boolean, false) = false;
+
+-- Trigger automático para manter a coluna public.profiles.gold sempre sincronizada com preferences->goldWallet->balance
+create or replace function public.sync_profile_gold_from_preferences()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_balance integer;
+begin
+  if new.preferences is not null and jsonb_typeof(new.preferences->'goldWallet'->'balance') = 'number' then
+    v_balance := greatest(0, floor((new.preferences->'goldWallet'->>'balance')::numeric)::integer);
+    new.gold := v_balance;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_profile_gold on public.profiles;
+create trigger trg_sync_profile_gold
+  before insert or update of preferences on public.profiles
+  for each row
+  execute function public.sync_profile_gold_from_preferences();
+
 

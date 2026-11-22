@@ -10,6 +10,7 @@ import type {
   UserPreferences,
 } from '../types/miracle';
 import { DEFAULT_AVATAR, DEFAULT_PREFERENCES } from '../utils/miracleRules';
+import { normalizeGoldWallet } from '../utils/goldShopCatalog';
 import { computeRetryDelayMs, hasNonUuidKeys, isValidUuid } from './serverUtils';
 
 let supabaseAdmin: SupabaseClient | null = null;
@@ -412,6 +413,13 @@ export async function fetchFullUserWorkspaceFromSupabase(
       preferences: {
         ...DEFAULT_PREFERENCES,
         ...((profile.preferences as Partial<UserPreferences>) || {}),
+        goldWallet: normalizeGoldWallet(
+          ((profile.preferences as Partial<UserPreferences>) || {}).goldWallet,
+          {
+            xp: Number(profile.xp ?? 0),
+            totalCompletedDays: Number(profile.total_completed_days ?? 0),
+          }
+        ),
       },
       createdAt: String(profile.created_at || new Date().toISOString()),
       goals: (goals || []).map((g) => ({

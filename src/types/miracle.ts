@@ -186,7 +186,13 @@ export type AvatarOutfitStyle =
   | 'astronaut'
   | 'streetwear'
   | 'polo'
-  | 'samurai';
+  | 'samurai'
+  | 'diamond_suit'
+  | 'golden_armor'
+  | 'neon_overlord'
+  | 'superhero_suit'
+  | 'wizard_robe'
+  | 'dragon_king';
 export type AvatarShoeStyle =
   | 'sneakers'
   | 'high_tops'
@@ -220,7 +226,13 @@ export type AvatarAccessory =
   | 'visor'
   | 'flower_crown'
   | 'halo_ring'
-  | 'tiara';
+  | 'tiara'
+  | 'cyber_wings_visor'
+  | 'golden_laurel'
+  | 'floating_crystals'
+  | 'flame_crown'
+  | 'neon_halo_headphones'
+  | 'king_scepter_badge';
 export type AvatarAura =
   | 'none'
   | 'dawn'
@@ -237,7 +249,43 @@ export type AvatarAura =
   | 'emerald_mist'
   | 'blood_moon'
   | 'gold_sparks'
-  | 'neon_cyber';
+  | 'neon_cyber'
+  | 'supernova_gold'
+  | 'dragon_flame'
+  | 'quantum_portal'
+  | 'crystal_prism'
+  | 'thunder_god'
+  | 'celestial_wings';
+
+export type AvatarVehicle =
+  | 'none'
+  | 'skateboard'
+  | 'rollerblades'
+  | 'surfboard'
+  | 'hoverboard'
+  | 'scooter'
+  | 'skyboard'
+  | 'flame_board'
+  | 'golden_cloud';
+
+export type AvatarPet =
+  | 'none'
+  | 'dog_golden'
+  | 'cat_mystic'
+  | 'dino_rex'
+  | 'bird_phoenix'
+  | 'dragon_baby'
+  | 'fox_spirit'
+  | 'panda_zen'
+  | 'robo_buddy';
+
+export type VictoryCelebrationStyle =
+  | 'classic'
+  | 'gold_rain'
+  | 'fireworks_festival'
+  | 'lightning_storm'
+  | 'cosmic_supernova'
+  | 'champion_trophy';
 
 export interface AvatarConfig {
   gender?: AvatarGender;
@@ -266,6 +314,8 @@ export interface AvatarConfig {
   accessory2?: AvatarAccessory;
   accessory2Color?: string;
   aura: AvatarAura;
+  vehicle?: AvatarVehicle;
+  pet?: AvatarPet;
 }
 
 export type LovedOneRelationship =
@@ -376,6 +426,15 @@ export interface VisionBoardConfig {
   items: VisionBoardItem[];
 }
 
+export interface GoldWallet {
+  initialized?: boolean;
+  balance: number;
+  lifetimeEarned: number;
+  ownedItemIds: string[];
+  rewardedKeys: string[];
+  equippedCelebration?: VictoryCelebrationStyle;
+}
+
 export interface UserPreferences {
   theme: ThemePreset;
   accent: AccentPreset;
@@ -388,6 +447,7 @@ export interface UserPreferences {
   avatarSetupDone?: boolean;
   careProfile?: CareProfile;
   visionBoard?: VisionBoardConfig;
+  goldWallet?: GoldWallet;
 }
 
 export interface UserProfile {
@@ -397,6 +457,7 @@ export interface UserProfile {
   fullName: string;
   bio: string;
   xp: number;
+  gold?: number;
   streak: number;
   bestStreak: number;
   totalCompletedDays: number;
@@ -761,6 +822,7 @@ export interface AdminUserSummary {
   fullName: string;
   bio: string;
   xp: number;
+  gold?: number;
   level: number;
   streak: number;
   bestStreak: number;
@@ -826,6 +888,8 @@ export interface CelebrationEvent {
   subtitle: string;
   badgeText?: string;
   xpReward?: number;
+  goldReward?: number;
+  celebrationStyle?: VictoryCelebrationStyle;
   confetti?: boolean;
   avatars?: CelebrationAvatarBadge[];
   medalTier?: AchievementMedal['tier'];

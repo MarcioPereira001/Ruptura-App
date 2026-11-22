@@ -41,6 +41,7 @@ import {
   getLocalIsoDate,
   normalizeCareProfile,
 } from '../utils/miracleRules';
+import { mergeGoldWallets, normalizeGoldWallet } from '../utils/goldShopCatalog';
 import { hashPassword } from './auth';
 import { isValidUuid } from './serverUtils';
 import type {
@@ -658,20 +659,29 @@ function seedCommunityIfEmpty(): void {
 }
 
 export function mapUserRow(row: Record<string, unknown>): UserProfile {
+  const xp = Number(row.xp ?? 0);
+  const totalCompletedDays = Number(row.total_completed_days ?? 0);
+  const rawPrefs = { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || '{}')) } as UserPreferences;
+  const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, { xp, totalCompletedDays });
+  const preferences: UserPreferences = {
+    ...rawPrefs,
+    goldWallet,
+  };
   return {
     id: String(row.id),
     username: String(row.username),
     email: String(row.email),
     fullName: String(row.full_name),
     bio: String(row.bio ?? ''),
-    xp: Number(row.xp ?? 0),
+    xp,
+    gold: goldWallet.balance,
     streak: Number(row.streak ?? 0),
     bestStreak: Number(row.best_streak ?? 0),
-    totalCompletedDays: Number(row.total_completed_days ?? 0),
+    totalCompletedDays,
     totalPagesRead: Number(row.total_pages_read ?? 0),
     totalJournalEntries: Number(row.total_journal_entries ?? 0),
     avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || '{}')) },
-    preferences: { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || '{}')) },
+    preferences,
     createdAt: String(row.created_at),
   };
 }
@@ -1694,13 +1704,25 @@ export function upsertHydratedUserFromSupabase(
   rawPassword?: string
 ): void {
   const existingRow = db
-    .prepare('SELECT password_hash FROM users WHERE id = ?')
-    .get(hydrated.uid) as { password_hash: string } | undefined;
+    .prepare('SELECT password_hash, preferences_json FROM users WHERE id = ?')
+    .get(hydrated.uid) as { password_hash: string; preferences_json?: string } | undefined;
 
   const passHash =
     typeof rawPassword === 'string' && rawPassword.length > 0
       ? hashPassword(rawPassword)
       : existingRow?.password_hash || SUPABASE_MANAGED_PASSWORD_SENTINEL;
+
+  const localPrefs = existingRow?.preferences_json
+    ? (JSON.parse(String(existingRow.preferences_json || '{}')) as Partial<UserPreferences>)
+    : undefined;
+  const mergedPreferences: UserPreferences = {
+    ...hydrated.preferences,
+    goldWallet: mergeGoldWallets(
+      localPrefs?.goldWallet,
+      hydrated.preferences.goldWallet,
+      { xp: hydrated.xp, totalCompletedDays: hydrated.totalCompletedDays }
+    ),
+  };
 
   const tx = db.transaction(() => {
     cleanupConflictingStubUser(hydrated.uid, hydrated.username, hydrated.email);
@@ -1736,7 +1758,7 @@ export function upsertHydratedUserFromSupabase(
       hydrated.totalPagesRead,
       hydrated.totalJournalEntries,
       JSON.stringify(hydrated.avatar),
-      JSON.stringify(hydrated.preferences),
+      JSON.stringify(mergedPreferences),
       hydrated.createdAt
     );
 
@@ -1980,6 +2002,21 @@ function upsertCommunityProfileRow(
   p: CommunitySupabaseSnapshot['profiles'][number]
 ): void {
   cleanupConflictingStubUser(p.id, p.username, p.email);
+  const existingRow = db
+    .prepare('SELECT preferences_json FROM users WHERE id = ?')
+    .get(p.id) as { preferences_json?: string } | undefined;
+  const localPrefs = existingRow?.preferences_json
+    ? (JSON.parse(String(existingRow.preferences_json || '{}')) as Partial<UserPreferences>)
+    : undefined;
+  const mergedPreferences: UserPreferences = {
+    ...p.preferences,
+    goldWallet: mergeGoldWallets(
+      localPrefs?.goldWallet,
+      p.preferences.goldWallet,
+      { xp: p.xp, totalCompletedDays: p.totalCompletedDays }
+    ),
+  };
+
   db.prepare(`
     INSERT INTO users (
       id, username, email, password_hash, full_name, bio, xp, streak, best_streak,
@@ -2013,7 +2050,7 @@ function upsertCommunityProfileRow(
     p.totalPagesRead,
     p.totalJournalEntries,
     JSON.stringify(p.avatar),
-    JSON.stringify(p.preferences),
+    JSON.stringify(mergedPreferences),
     p.createdAt
   );
 }
@@ -2688,8 +2725,8 @@ export function getUserRecentJournalsForAi(
 
 export function touchUserLastActive(userId: string): { lastActiveAt: string; preferences: UserPreferences } | null {
   const row = db
-    .prepare('SELECT preferences_json FROM users WHERE id = ?')
-    .get(userId) as { preferences_json?: string } | undefined;
+    .prepare('SELECT xp, total_completed_days, preferences_json FROM users WHERE id = ?')
+    .get(userId) as { xp?: number; total_completed_days?: number; preferences_json?: string } | undefined;
   if (!row) return null;
   const nowIso = new Date().toISOString();
   try {
@@ -2697,6 +2734,10 @@ export function touchUserLastActive(userId: string): { lastActiveAt: string; pre
     const nextPrefs: UserPreferences = {
       ...DEFAULT_PREFERENCES,
       ...parsed,
+      goldWallet: normalizeGoldWallet(parsed.goldWallet, {
+        xp: Number(row.xp ?? 0),
+        totalCompletedDays: Number(row.total_completed_days ?? 0),
+      }),
       careProfile: {
         ...(DEFAULT_PREFERENCES.careProfile!),
         ...(parsed.careProfile || {}),
@@ -3078,6 +3119,7 @@ export function getAdminUsersSummaryList(): AdminUserSummary[] {
       fullName: user.fullName,
       bio: user.bio,
       xp: user.xp,
+      gold: user.gold,
       level: computeLevelFromXp(user.xp).level,
       streak: user.streak,
       bestStreak: user.bestStreak,

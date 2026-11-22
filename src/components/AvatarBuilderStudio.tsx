@@ -37,12 +37,15 @@ import {
   MOUTH_STYLE_OPTIONS,
   NOSE_STYLE_OPTIONS,
   OUTFIT_STYLE_OPTIONS,
+  PET_OPTIONS,
   SECONDARY_ACCESSORY_OPTIONS,
   SHOE_STYLE_OPTIONS,
+  VEHICLE_OPTIONS,
   clampAvatarScale,
   normalizeAvatarConfig,
   randomizeAvatarConfig,
 } from '../utils/avatarCatalog';
+import { GOLD_SHOP_ITEMS } from '../utils/goldShopCatalog';
 import { Avatar2D3D, type AvatarFocusPart } from './Avatar2D3D';
 
 type StudioTab =
@@ -57,6 +60,7 @@ type StudioTab =
 interface AvatarBuilderStudioProps {
   value: AvatarConfig;
   onChange: (next: AvatarConfig) => void;
+  ownedShopItemIds?: string[];
   username?: string;
   userFullName?: string;
   userLevel?: number;
@@ -215,6 +219,7 @@ const STUDIO_TABS: Array<{ id: StudioTab; label: string; Icon: typeof User }> = 
 export function AvatarBuilderStudio({
   value,
   onChange,
+  ownedShopItemIds,
   username,
   userFullName,
   userLevel,
@@ -228,6 +233,29 @@ export function AvatarBuilderStudio({
   const [activeTab, setActiveTab] = useState<StudioTab>('rosto');
   const [previewPose, setPreviewPose] = useState<'victory' | 'idle'>('victory');
   const [styleFilter, setStyleFilter] = useState<'all' | 'male' | 'female'>('all');
+
+  const ownedSet = new Set(ownedShopItemIds ?? []);
+  const isShopOutfitUnlocked = (id: string, shopOnly?: boolean) =>
+    !shopOnly ||
+    avatar.outfit === id ||
+    GOLD_SHOP_ITEMS.some((i) => i.outfitId === id && ownedSet.has(i.id));
+  const isShopAccessoryUnlocked = (id: string, shopOnly?: boolean) =>
+    !shopOnly ||
+    avatar.accessory === id ||
+    avatar.accessory2 === id ||
+    GOLD_SHOP_ITEMS.some((i) => i.accessoryId === id && ownedSet.has(i.id));
+  const isShopAuraUnlocked = (id: string, shopOnly?: boolean) =>
+    !shopOnly ||
+    avatar.aura === id ||
+    GOLD_SHOP_ITEMS.some((i) => i.auraId === id && ownedSet.has(i.id));
+  const isShopVehicleUnlocked = (id: string, shopOnly?: boolean) =>
+    !shopOnly ||
+    avatar.vehicle === id ||
+    GOLD_SHOP_ITEMS.some((i) => i.vehicleId === id && ownedSet.has(i.id));
+  const isShopPetUnlocked = (id: string, shopOnly?: boolean) =>
+    !shopOnly ||
+    avatar.pet === id ||
+    GOLD_SHOP_ITEMS.some((i) => i.petId === id && ownedSet.has(i.id));
 
   const scalePct = Math.round((avatar.avatarScale ?? 1) * 100);
   const scaleLabel =
@@ -251,9 +279,20 @@ export function AvatarBuilderStudio({
   const filteredHair = HAIR_STYLE_OPTIONS.filter(
     (h) => styleFilter === 'all' || h.genderHint === 'unisex' || h.genderHint === styleFilter
   );
-  const filteredAccessories = ACCESSORY_OPTIONS.filter(
-    (a) => styleFilter === 'all' || a.genderHint === 'unisex' || a.genderHint === styleFilter
+  const filteredOutfits = OUTFIT_STYLE_OPTIONS.filter((o) =>
+    isShopOutfitUnlocked(o.id, o.shopOnly)
   );
+  const filteredAccessories = ACCESSORY_OPTIONS.filter(
+    (a) =>
+      isShopAccessoryUnlocked(a.id, a.shopOnly) &&
+      (styleFilter === 'all' || a.genderHint === 'unisex' || a.genderHint === styleFilter)
+  );
+  const filteredSecondaryAccessories = SECONDARY_ACCESSORY_OPTIONS.filter((a) =>
+    isShopAccessoryUnlocked(a.id, a.shopOnly)
+  );
+  const filteredAuras = AURA_OPTIONS.filter((a) => isShopAuraUnlocked(a.id, a.shopOnly));
+  const filteredVehicles = VEHICLE_OPTIONS.filter((v) => isShopVehicleUnlocked(v.id, v.shopOnly));
+  const filteredPets = PET_OPTIONS.filter((p) => isShopPetUnlocked(p.id, p.shopOnly));
 
   return (
     <div className={onboardingMode ? 'mx-auto w-full max-w-6xl px-3.5 py-6 sm:px-6 sm:py-10' : 'space-y-4'}>
@@ -739,10 +778,10 @@ export function AvatarBuilderStudio({
             <div className="space-y-6">
               <div>
                 <h3 className="mb-2.5 text-xs font-semibold tracking-wide uppercase opacity-75">
-                  Estilos de Roupas ({OUTFIT_STYLE_OPTIONS.length})
+                  Estilos de Roupas ({filteredOutfits.length})
                 </h3>
                 <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-                  {OUTFIT_STYLE_OPTIONS.map((opt) => (
+                  {filteredOutfits.map((opt) => (
                     <VisualPartTile
                       key={opt.id}
                       label={opt.label}
@@ -866,10 +905,10 @@ export function AvatarBuilderStudio({
 
               <div className="border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
                 <h3 className="mb-2.5 text-xs font-semibold tracking-wide uppercase opacity-75">
-                  Acessório Extra (Combinável · {SECONDARY_ACCESSORY_OPTIONS.length})
+                  Acessório Extra (Combinável · {filteredSecondaryAccessories.length})
                 </h3>
                 <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
-                  {SECONDARY_ACCESSORY_OPTIONS.map((opt) => (
+                  {filteredSecondaryAccessories.map((opt) => (
                     <VisualPartTile
                       key={opt.id}
                       label={opt.label}
@@ -926,10 +965,10 @@ export function AvatarBuilderStudio({
 
               <div className="border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
                 <h3 className="mb-2.5 text-xs font-semibold tracking-wide uppercase opacity-75">
-                  Aura Luminosa ({AURA_OPTIONS.length})
+                  Aura Luminosa ({filteredAuras.length})
                 </h3>
                 <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-3">
-                  {AURA_OPTIONS.map((opt) => (
+                  {filteredAuras.map((opt) => (
                     <VisualPartTile
                       key={opt.id}
                       label={opt.label}
@@ -945,6 +984,54 @@ export function AvatarBuilderStudio({
                   ))}
                 </div>
               </div>
+
+              {filteredVehicles.length > 1 && (
+                <div className="border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <h3 className="mb-2.5 text-xs font-semibold tracking-wide uppercase opacity-75">
+                    Boards & Veículos Desbloqueados ({filteredVehicles.length})
+                  </h3>
+                  <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-3">
+                    {filteredVehicles.map((opt) => (
+                      <VisualPartTile
+                        key={opt.id}
+                        label={opt.label}
+                        groupLabel="Board / Veículo"
+                        active={(avatar.vehicle ?? 'none') === opt.id}
+                        onClick={() => updateAvatar({ vehicle: opt.id })}
+                        previewConfig={{
+                          ...avatar,
+                          vehicle: opt.id,
+                        }}
+                        focusPart="shoes"
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {filteredPets.length > 1 && (
+                <div className="border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <h3 className="mb-2.5 text-xs font-semibold tracking-wide uppercase opacity-75">
+                    Pets Companheiros Desbloqueados ({filteredPets.length})
+                  </h3>
+                  <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-3">
+                    {filteredPets.map((opt) => (
+                      <VisualPartTile
+                        key={opt.id}
+                        label={opt.label}
+                        groupLabel="Pet companheiro"
+                        active={(avatar.pet ?? 'none') === opt.id}
+                        onClick={() => updateAvatar({ pet: opt.id })}
+                        previewConfig={{
+                          ...avatar,
+                          pet: opt.id,
+                        }}
+                        focusPart="body"
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -31,13 +31,24 @@ import {
   MOUTH_STYLE_OPTIONS,
   NOSE_STYLE_OPTIONS,
   OUTFIT_STYLE_OPTIONS,
+  PET_OPTIONS,
   SECONDARY_ACCESSORY_OPTIONS,
   SHOE_STYLE_OPTIONS,
+  VEHICLE_OPTIONS,
   clampAvatarScale,
   mapExpressionToMouth,
   normalizeAvatarConfig,
   randomizeAvatarConfig,
 } from './avatarCatalog';
+import {
+  GOLD_REWARDS,
+  GOLD_SHOP_ITEMS,
+  awardGoldOnce,
+  computeGoalGoldReward,
+  mergeGoldWallets,
+  normalizeGoldWallet,
+  sanitizeAvatarAgainstWallet,
+} from './goldShopCatalog';
 
 test('computeLevelFromXp calculates level, title and progress accurately', () => {
   const lvl1 = computeLevelFromXp(0);
@@ -507,11 +518,13 @@ test('avatarCatalog exposes comprehensive options across all cute customization 
   assert.equal(HAIR_STYLE_OPTIONS.length, 27);
   assert.equal(FACIAL_HAIR_OPTIONS.length, 15);
   assert.equal(BODY_TYPE_OPTIONS.length, 6);
-  assert.equal(OUTFIT_STYLE_OPTIONS.length, 21);
+  assert.equal(OUTFIT_STYLE_OPTIONS.length, 27);
   assert.equal(SHOE_STYLE_OPTIONS.length, 12);
-  assert.equal(ACCESSORY_OPTIONS.length, 20);
-  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 15);
-  assert.equal(AURA_OPTIONS.length, 16);
+  assert.equal(ACCESSORY_OPTIONS.length, 26);
+  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 21);
+  assert.equal(AURA_OPTIONS.length, 22);
+  assert.equal(VEHICLE_OPTIONS.length, 9);
+  assert.equal(PET_OPTIONS.length, 9);
 });
 
 test('clampAvatarScale and normalizeAvatarConfig preserve legacy configs and enforce bounds', () => {
@@ -562,6 +575,80 @@ test('randomizeAvatarConfig builds complete valid male and female avatars within
       assert.equal(generated.facialHair, 'none');
     }
   }
+});
+
+test('goldShopCatalog computes task/streak/goal Gold rewards and deduplicates wallet awards', () => {
+  assert.equal(GOLD_REWARDS.TASK_COMPLETED, 8);
+  assert.equal(GOLD_REWARDS.STREAK_DAY_COMPLETED, 80);
+  assert.equal(GOLD_REWARDS.GOAL_BASE_PER_MONTH, 80);
+  assert.ok(GOLD_SHOP_ITEMS.length >= 35);
+
+  const r1m = computeGoalGoldReward({ title: 'Meta de 1 mês', frequencyLabel: 'Diário' });
+  assert.equal(r1m.months, 1);
+  assert.equal(r1m.gold, 80);
+
+  const r2m = computeGoalGoldReward({ title: 'Desafio 2 meses de corrida' });
+  assert.equal(r2m.months, 2);
+  assert.equal(r2m.gold, 160);
+
+  const r3m = computeGoalGoldReward({ targetDate: '2026-04-01' }, '2026-01-01');
+  assert.equal(r3m.months, 3);
+  assert.equal(r3m.gold, 240);
+
+  const wallet0 = normalizeGoldWallet(undefined, { xp: 100, totalCompletedDays: 2 });
+  assert.equal(wallet0.balance, 2 * 80 + 20);
+
+  const award1 = awardGoldOnce(wallet0, 'task:2026-01-01:t1', 8);
+  assert.equal(award1.awarded, 8);
+  assert.equal(award1.wallet.balance, wallet0.balance + 8);
+
+  const dupAward = awardGoldOnce(award1.wallet, 'task:2026-01-01:t1', 8);
+  assert.equal(dupAward.awarded, 0);
+  assert.equal(dupAward.wallet.balance, award1.wallet.balance);
+
+  // Shop ownership enforcement via sanitizeAvatarAgainstWallet
+  const fallbackAvatar = normalizeAvatarConfig({ outfit: 'hoodie', vehicle: 'none', pet: 'none' });
+  const spoofedCandidate = normalizeAvatarConfig({
+    outfit: 'dragon_king',
+    vehicle: 'skyboard',
+    pet: 'bird_phoenix',
+  });
+  const blockedAvatar = sanitizeAvatarAgainstWallet(spoofedCandidate, fallbackAvatar, []);
+  assert.equal(blockedAvatar.outfit, 'hoodie');
+  assert.equal(blockedAvatar.vehicle, 'none');
+  assert.equal(blockedAvatar.pet, 'none');
+
+  const unlockedAvatar = sanitizeAvatarAgainstWallet(spoofedCandidate, fallbackAvatar, [
+    'shop-outfit-dragon-king',
+    'shop-vehicle-skyboard',
+    'shop-pet-bird-phoenix',
+  ]);
+  assert.equal(unlockedAvatar.outfit, 'dragon_king');
+  assert.equal(unlockedAvatar.vehicle, 'skyboard');
+  assert.equal(unlockedAvatar.pet, 'bird_phoenix');
+
+  // Wallet merge preserves union of owned items and recent local earnings
+  const merged = mergeGoldWallets(
+    {
+      initialized: true,
+      balance: 820,
+      lifetimeEarned: 820,
+      ownedItemIds: ['shop-pet-dog-golden'],
+      rewardedKeys: ['task:2026-01-01:t1', 'task:2026-01-01:t2'],
+      equippedCelebration: 'gold_rain',
+    },
+    {
+      initialized: true,
+      balance: 812,
+      lifetimeEarned: 812,
+      ownedItemIds: ['shop-vehicle-skateboard'],
+      rewardedKeys: ['task:2026-01-01:t1'],
+      equippedCelebration: 'classic',
+    }
+  );
+  assert.equal(merged.balance, 820);
+  assert.deepEqual(merged.ownedItemIds.sort(), ['shop-pet-dog-golden', 'shop-vehicle-skateboard']);
+  assert.equal(merged.rewardedKeys.length, 2);
 });
 
 

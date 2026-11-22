@@ -353,6 +353,7 @@ export function ProfileCustomizerView({
         <AvatarBuilderStudio
           value={avatar}
           onChange={setAvatar}
+          ownedShopItemIds={user.preferences.goldWallet?.ownedItemIds}
           username={user.username}
           userFullName={fullName}
           userLevel={lvl.level}
