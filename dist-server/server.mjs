@@ -169,6 +169,492 @@ import crypto2 from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+// src/utils/dailyMessageCatalog.ts
+var DEFAULT_MESSAGE_PREFERENCES = [
+  "gratidao",
+  "reflexoes_vida",
+  "autoajuda_desenvolvimento"
+];
+var DAILY_MESSAGE_PREFERENCES = [
+  // GRUPO 1: FÉ, DEUS & ESPIRITUALIDADE
+  {
+    id: "deus_fe",
+    groupId: "espiritualidade_fe",
+    label: "Deus, F\xE9 & Provid\xEAncia Divina",
+    shortLabel: "Deus & F\xE9",
+    emoji: "\u{1F64C}",
+    subtitle: "Confian\xE7a em Deus, gra\xE7a, salmos, prov\xE9rbios de sabedoria e prop\xF3sito sagrado.",
+    unifiedTerms: "Inclui: F\xE9 Crist\xE3, Devocional, Ora\xE7\xE3o, Gra\xE7a Divina",
+    aiKnowledgeGuide: "Inspire-se na f\xE9 em Deus, na sabedoria b\xEDblica (Salmos, Prov\xE9rbios, Evangelhos) com tom acolhedor, esperan\xE7oso e fortalecedor, lembrando que o usu\xE1rio n\xE3o caminha sozinho e que Deus renova suas for\xE7as a cada manh\xE3."
+  },
+  {
+    id: "espiritismo",
+    groupId: "espiritualidade_fe",
+    label: "Espiritismo & Reforma \xCDntima",
+    shortLabel: "Espiritismo",
+    emoji: "\u{1F54A}\uFE0F",
+    subtitle: "Evolu\xE7\xE3o espiritual, sintonia elevada, amparo dos bons esp\xEDritos e caridade.",
+    unifiedTerms: "Inclui: Doutrina Esp\xEDrita, Kardecismo, Evangelho no Lar, Sintonia",
+    aiKnowledgeGuide: "Use os princ\xEDpios da Doutrina Esp\xEDrita (reforma \xEDntima, sintonia vibrat\xF3ria, amparo dos mentores e amigos espirituais, paci\xEAncia, trabalho no bem e evolu\xE7\xE3o da alma) com serenidade e luz."
+  },
+  {
+    id: "budismo_zen",
+    groupId: "espiritualidade_fe",
+    label: "Budismo, Zen & Mindfulness",
+    shortLabel: "Budismo & Zen",
+    emoji: "\u{1FAB7}",
+    subtitle: "Aten\xE7\xE3o plena no agora, compaix\xE3o, desapego da ansiedade e serenidade.",
+    unifiedTerms: "Inclui: Medita\xE7\xE3o Zen, Tao\xEDsmo, Presen\xE7a Plena, Desapego",
+    aiKnowledgeGuide: "Traga a sabedoria contemplativa do Budismo e do Zen: respira\xE7\xE3o consciente, imperman\xEAncia, compaix\xE3o consigo mesmo, mente de principiante e paz no momento presente."
+  },
+  {
+    id: "matriz_africana_natureza",
+    groupId: "espiritualidade_fe",
+    label: "Sabedoria Ancestral, Umbanda & Natureza",
+    shortLabel: "Ancestralidade & Ax\xE9",
+    emoji: "\u{1F33F}",
+    subtitle: "For\xE7a dos elementos da natureza, ancestralidade, ax\xE9, caminhos abertos e prote\xE7\xE3o.",
+    unifiedTerms: "Inclui: Umbanda, Candombl\xE9, Xamanismo, For\xE7as da Natureza",
+    aiKnowledgeGuide: "Honre a sabedoria ancestral e as for\xE7as vivas da natureza (\xE1guas que limpam, ventos que renovam, terra que firma, fogo que transforma), desejando caminhos abertos, firmeza e prote\xE7\xE3o espiritual."
+  },
+  {
+    id: "judaismo_cabala",
+    groupId: "espiritualidade_fe",
+    label: "Sabedoria Judaica & Cabala",
+    shortLabel: "Juda\xEDsmo & Cabala",
+    emoji: "\u{1F54E}",
+    subtitle: "Luz interior, restri\xE7\xE3o do ego, prop\xF3sito elevado e b\xEAn\xE7\xE3os na a\xE7\xE3o di\xE1ria.",
+    unifiedTerms: "Inclui: Cabala, Tikkun Olam, Sabedoria Hebraica",
+    aiKnowledgeGuide: "Use princ\xEDpios da sabedoria judaica e cabal\xEDstica: revelar a Luz atrav\xE9s da a\xE7\xE3o proativa, transformar desafios em vasos de b\xEAn\xE7\xE3o e agir com inten\xE7\xE3o sagrada (Kavan\xE1)."
+  },
+  // GRUPO 2: UNIVERSO, ENERGIA, ASTROS & COCRIAÇÃO
+  {
+    id: "lei_atracao_cocriacao",
+    groupId: "universo_energia_astros",
+    label: "Lei da Atra\xE7\xE3o & Co-Cria\xE7\xE3o Consciente",
+    shortLabel: "Lei da Atra\xE7\xE3o & Co-Cria\xE7\xE3o",
+    emoji: "\u{1F9F2}",
+    subtitle: "Alinhamento de pensamento, sentimento e a\xE7\xE3o para manifestar seus sonhos.",
+    unifiedTerms: "Unifica: Lei da Atra\xE7\xE3o, Co-Cria\xE7\xE3o, Manifesta\xE7\xE3o, Lei da Suposi\xE7\xE3o, Ho\u2019oponopono",
+    aiKnowledgeGuide: "Aplique os princ\xEDpios da Lei da Atra\xE7\xE3o e da Co-Cria\xE7\xE3o Consciente (Neville Goddard, Abraham Hicks): sentir o desejo j\xE1 realizado no presente, alinhar frequ\xEAncia emocional com a\xE7\xE3o inspirada e limpar cren\xE7as limitantes."
+  },
+  {
+    id: "fisica_quantica",
+    groupId: "universo_energia_astros",
+    label: "F\xEDsica Qu\xE2ntica & Campo Vibracional",
+    shortLabel: "F\xEDsica Qu\xE2ntica",
+    emoji: "\u269B\uFE0F",
+    subtitle: "O efeito do observador consciente, frequ\xEAncia energ\xE9tica e salto de possibilidades.",
+    unifiedTerms: "Unifica: Salto Qu\xE2ntico, Frequ\xEAncia Vibracional, Campo de Potencialidades",
+    aiKnowledgeGuide: "Conecte met\xE1foras da F\xEDsica Qu\xE2ntica aplicada \xE0 consci\xEAncia (efeito observador, colapso da fun\xE7\xE3o de onda atrav\xE9s do foco intencional, coer\xEAncia card\xEDaca e cerebral de Joe Dispenza) para inspirar mudan\xE7a de estado interno."
+  },
+  {
+    id: "horoscopo_astrologia",
+    groupId: "universo_energia_astros",
+    label: "Hor\xF3scopo & Astrologia Solar",
+    shortLabel: "Hor\xF3scopo",
+    emoji: "\u2648",
+    subtitle: "Leitura personalizada pelo seu signo solar (data de nascimento) e energia do c\xE9u do dia.",
+    unifiedTerms: "Inclui: Signo Solar, Elementos (Fogo, Terra, Ar, \xC1gua), Ciclos Planet\xE1rios",
+    aiKnowledgeGuide: "Use o Signo Solar real do usu\xE1rio (calculado pela data de nascimento dele), seu elemento regente e a energia astrol\xF3gica do dia da semana para entregar um direcionamento astrol\xF3gico aut\xEAntico, encorajador e pr\xE1tico."
+  },
+  {
+    id: "numerologia",
+    groupId: "universo_energia_astros",
+    label: "Numerologia Pitag\xF3rica (Destino & Dia Pessoal)",
+    shortLabel: "Numerologia",
+    emoji: "\u{1F522}",
+    subtitle: "Vibra\xE7\xE3o matem\xE1tica da sua data de nascimento somada \xE0 energia num\xE9rica de hoje.",
+    unifiedTerms: "Inclui: N\xFAmero de Destino, Ano Pessoal, Dia Pessoal, Portais Num\xE9ricos",
+    aiKnowledgeGuide: "Utilize os c\xE1lculos reais de Numerologia Pitag\xF3rica fornecidos no contexto (N\xFAmero de Destino / Caminho de Vida do usu\xE1rio e o Dia Pessoal dele hoje) para explicar exatamente qual vibra\xE7\xE3o num\xE9rica rege o dia dele e como aproveit\xE1-la."
+  },
+  // GRUPO 3: FILOSOFIA, MENTE, GRATIDÃO & REFLEXÕES
+  {
+    id: "gratidao",
+    groupId: "filosofia_mente_gratidao",
+    label: "Gratid\xE3o Profunda & Aprecia\xE7\xE3o",
+    shortLabel: "Gratid\xE3o",
+    emoji: "\u{1F49B}",
+    subtitle: "Reconhecer as d\xE1divas da vida, quem voc\xEA ama e a riqueza do caminho j\xE1 percorrido.",
+    unifiedTerms: "Inclui: Di\xE1rio da Gratid\xE3o, Contentamento Ativo, B\xEAn\xE7\xE3os do Dia",
+    aiKnowledgeGuide: "Desperte um estado genu\xEDno de gratid\xE3o profunda pela vida, pela sa\xFAde, pelos v\xEDnculos que o usu\xE1rio ama e pelas pequenas vit\xF3rias registradas no di\xE1rio dele."
+  },
+  {
+    id: "reflexoes_vida",
+    groupId: "filosofia_mente_gratidao",
+    label: "Reflex\xF5es de Vida & Sabedoria Pr\xE1tica",
+    shortLabel: "Reflex\xF5es",
+    emoji: "\u{1F305}",
+    subtitle: "Pensamentos profundos sobre tempo, escolhas, coragem, ess\xEAncia e sentido da vida.",
+    unifiedTerms: "Inclui: Filosofia de Vida, Autoconhecimento, Prop\xF3sito",
+    aiKnowledgeGuide: "Proponha uma reflex\xE3o existencial luminosa, po\xE9tica e profunda sobre o valor do hoje, a coragem de ser aut\xEAntico e a constru\xE7\xE3o de uma vida com significado."
+  },
+  {
+    id: "estoicismo",
+    groupId: "filosofia_mente_gratidao",
+    label: "Estoicismo (Marco Aur\xE9lio, S\xEAneca, Epicteto)",
+    shortLabel: "Estoicismo",
+    emoji: "\u{1F3DB}\uFE0F",
+    subtitle: "Foco no que est\xE1 sob seu controle, Amor Fati, disciplina serena e fortaleza interior.",
+    unifiedTerms: "Inclui: Filosofia Estoica, Amor Fati, Memento Mori, Virtude",
+    aiKnowledgeGuide: "Aplique os ensinamentos cl\xE1ssicos do Estoicismo (Medita\xE7\xF5es de Marco Aur\xE9lio, Cartas de S\xEAneca, Manual de Epicteto): dicotomia do controle, Amor Fati, dom\xEDnio sobre as pr\xF3prias rea\xE7\xF5es e a\xE7\xE3o virtuosa imediata."
+  },
+  {
+    id: "psicologia_positiva",
+    groupId: "filosofia_mente_gratidao",
+    label: "Psicologia Positiva & Sa\xFAde Emocional",
+    shortLabel: "Psicologia Positiva",
+    emoji: "\u{1F9E0}",
+    subtitle: "Autocompaix\xE3o, regula\xE7\xE3o emocional, florescimento humano e di\xE1logo interno saud\xE1vel.",
+    unifiedTerms: "Inclui: Terapia Cognitiva, Intelig\xEAncia Emocional, Autocompaix\xE3o",
+    aiKnowledgeGuide: "Use princ\xEDpios validados da Psicologia Positiva (Martin Seligman, Kristin Neff): autocompaix\xE3o, reestrutura\xE7\xE3o gentil de pensamentos autocr\xEDticos, foco nas for\xE7as de car\xE1ter e pequenos passos comportamentais."
+  },
+  // GRUPO 4: CIÊNCIA, LIVROS, AUTOAJUDA & ALTA PERFORMANCE
+  {
+    id: "ciencia_neurociencia",
+    groupId: "ciencia_livros_performance",
+    label: "Ci\xEAncia, Neuroci\xEAncia & Biologia do H\xE1bito",
+    shortLabel: "Ci\xEAncia & Neuroci\xEAncia",
+    emoji: "\u{1F9EC}",
+    subtitle: "Como seu c\xE9rebro, dopamina, luz solar e neuroplasticidade trabalham a seu favor.",
+    unifiedTerms: "Inclui: Neuroci\xEAncia, Ciclo Circadiano, Dopamina, Psicologia Comportamental",
+    aiKnowledgeGuide: "Traga uma explica\xE7\xE3o cient\xEDfica fascinante e pr\xE1tica (neuroplasticidade, regula\xE7\xE3o de dopamina, cortisol matinal, consolida\xE7\xE3o sin\xE1ptica na repeti\xE7\xE3o de h\xE1bitos) mostrando como o c\xE9rebro do usu\xE1rio est\xE1 se fortalecendo."
+  },
+  {
+    id: "autoajuda_desenvolvimento",
+    groupId: "ciencia_livros_performance",
+    label: "Autoajuda & Desenvolvimento Pessoal",
+    shortLabel: "Autoajuda",
+    emoji: "\u{1F680}",
+    subtitle: "Protagonismo, supera\xE7\xE3o da procrastina\xE7\xE3o, autoconfian\xE7a e evolu\xE7\xE3o cont\xEDnua.",
+    unifiedTerms: "Inclui: Mentalidade de Crescimento (Growth Mindset), Supera\xE7\xE3o, Disciplina",
+    aiKnowledgeGuide: "Entregue uma mensagem vibrante de desenvolvimento pessoal e protagonismo: vencer a in\xE9rcia dos primeiros 5 segundos, honrar a palavra dada a si mesmo e celebrar o progresso constante."
+  },
+  {
+    id: "livros_sabedoria",
+    groupId: "ciencia_livros_performance",
+    label: "Grandes Livros & Mentores da Humanidade",
+    shortLabel: "Livros & Sabedoria",
+    emoji: "\u{1F4DA}",
+    subtitle: "Sabedoria de O Milagre da Manh\xE3, H\xE1bitos At\xF4micos, Viktor Frankl e cl\xE1ssicos.",
+    unifiedTerms: "Inclui: Resumos de Best-Sellers, Literatura de Sabedoria, Grandes Autores",
+    aiKnowledgeGuide: "Cite ou destile uma grande li\xE7\xE3o pr\xE1tica de obras consagradas (como O Milagre da Manh\xE3 de Hal Elrod, H\xE1bitos At\xF4micos de James Clear, Em Busca de Sentido de Viktor Frankl, Mindset de Carol Dweck ou O Almanaque de Naval Ravikant)."
+  },
+  {
+    id: "atividades_fisicas",
+    groupId: "ciencia_livros_performance",
+    label: "Atividades F\xEDsicas, Corpo & Vitalidade",
+    shortLabel: "Atividades F\xEDsicas",
+    emoji: "\u{1F4AA}",
+    subtitle: "Movimento como rem\xE9dio, energia corporal, sa\xFAde cardiovascular e disposi\xE7\xE3o.",
+    unifiedTerms: "Inclui: Esporte, Treino, Movimento Matinal, Longevidade Ativa",
+    aiKnowledgeGuide: "Inspire o usu\xE1rio a honrar o pr\xF3prio corpo atrav\xE9s do movimento f\xEDsico, destacando a libera\xE7\xE3o de endorfinas, miocinas, postura de vit\xF3ria e a conex\xE3o direta entre corpo ativo e mente clara."
+  },
+  {
+    id: "lideranca_prosperidade",
+    groupId: "ciencia_livros_performance",
+    label: "Prosperidade, Carreira & Realiza\xE7\xE3o",
+    shortLabel: "Prosperidade & Metas",
+    emoji: "\u{1F451}",
+    subtitle: "Mentalidade de abund\xE2ncia, foco em metas de n\xEDvel 10, execu\xE7\xE3o e colheita.",
+    unifiedTerms: "Inclui: Educa\xE7\xE3o Financeira, Lideran\xE7a, Alta Performance Profissional",
+    aiKnowledgeGuide: "Foque em vis\xE3o de longo prazo, execu\xE7\xE3o disciplinada das metas de n\xEDvel 10 do usu\xE1rio, constru\xE7\xE3o de valor real e mentalidade de prosperidade com \xE9tica e consist\xEAncia."
+  }
+];
+var VALID_PREF_IDS = new Set(
+  DAILY_MESSAGE_PREFERENCES.map((p) => p.id)
+);
+function normalizeDailyMessagePreferences(raw) {
+  if (!Array.isArray(raw)) return [...DEFAULT_MESSAGE_PREFERENCES];
+  const valid = Array.from(
+    new Set(
+      raw.filter(
+        (id) => typeof id === "string" && VALID_PREF_IDS.has(id)
+      )
+    )
+  );
+  return valid.length > 0 ? valid : [...DEFAULT_MESSAGE_PREFERENCES];
+}
+function computeZodiacSign(birthday) {
+  if (!birthday) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthday.trim()) || /^(\d{2})-(\d{2})$/.exec(birthday.trim());
+  if (!match) return null;
+  const month = Number(match.length === 4 ? match[2] : match[1]);
+  const day = Number(match.length === 4 ? match[3] : match[2]);
+  if (!month || !day || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const md = month * 100 + day;
+  if (md >= 321 && md <= 419) {
+    return { sign: "\xC1ries", element: "Fogo", rulingPlanet: "Marte", archetype: "coragem pioneira e iniciativa" };
+  }
+  if (md >= 420 && md <= 520) {
+    return { sign: "Touro", element: "Terra", rulingPlanet: "V\xEAnus", archetype: "const\xE2ncia, realiza\xE7\xE3o material e prazer sereno" };
+  }
+  if (md >= 521 && md <= 620) {
+    return { sign: "G\xEAmeos", element: "Ar", rulingPlanet: "Merc\xFArio", archetype: "curiosidade brilhante, comunica\xE7\xE3o e adaptabilidade" };
+  }
+  if (md >= 621 && md <= 722) {
+    return { sign: "C\xE2ncer", element: "\xC1gua", rulingPlanet: "Lua", archetype: "intui\xE7\xE3o profunda, prote\xE7\xE3o aos v\xEDnculos e mem\xF3ria afetiva" };
+  }
+  if (md >= 723 && md <= 822) {
+    return { sign: "Le\xE3o", element: "Fogo", rulingPlanet: "Sol", archetype: "magnetismo, generosidade real e express\xE3o aut\xEAntica" };
+  }
+  if (md >= 823 && md <= 922) {
+    return { sign: "Virgem", element: "Terra", rulingPlanet: "Merc\xFArio", archetype: "maestria nos detalhes, aprimoramento di\xE1rio e clareza" };
+  }
+  if (md >= 923 && md <= 1022) {
+    return { sign: "Libra", element: "Ar", rulingPlanet: "V\xEAnus", archetype: "harmonia, diplomacia, beleza e justi\xE7a" };
+  }
+  if (md >= 1023 && md <= 1121) {
+    return { sign: "Escorpi\xE3o", element: "\xC1gua", rulingPlanet: "Plut\xE3o", archetype: "transmuta\xE7\xE3o profunda, intensidade e renascimento" };
+  }
+  if (md >= 1122 && md <= 1221) {
+    return { sign: "Sagit\xE1rio", element: "Fogo", rulingPlanet: "J\xFApiter", archetype: "expans\xE3o de horizontes, f\xE9 otimista e sabedoria" };
+  }
+  if (md >= 1222 || md <= 119) {
+    return { sign: "Capric\xF3rnio", element: "Terra", rulingPlanet: "Saturno", archetype: "ambi\xE7\xE3o estruturada, disciplina mestra e legado" };
+  }
+  if (md >= 120 && md <= 218) {
+    return { sign: "Aqu\xE1rio", element: "Ar", rulingPlanet: "Urano", archetype: "vis\xE3o de futuro, originalidade e liberdade" };
+  }
+  return { sign: "Peixes", element: "\xC1gua", rulingPlanet: "Netuno", archetype: "sensibilidade espiritual, imagina\xE7\xE3o criadora e empatia" };
+}
+function reduceToNumerologyNumber(n, keepMaster = true) {
+  let curr = Math.abs(Math.floor(n));
+  while (curr > 9) {
+    if (keepMaster && (curr === 11 || curr === 22 || curr === 33)) {
+      return curr;
+    }
+    curr = String(curr).split("").reduce((acc, d) => acc + Number(d || 0), 0);
+  }
+  return curr || 1;
+}
+var NUMEROLOGY_MEANINGS = {
+  1: "Iniciativa, lideran\xE7a, novos come\xE7os e independ\xEAncia criativa",
+  2: "Harmonia, parcerias, paci\xEAncia diplom\xE1tica e sensibilidade",
+  3: "Express\xE3o, comunica\xE7\xE3o luminosa, entusiasmo e criatividade",
+  4: "Estrutura s\xF3lida, disciplina pr\xE1tica, organiza\xE7\xE3o e constru\xE7\xE3o",
+  5: "Movimento, mudan\xE7a positiva, liberdade e versatilidade",
+  6: "Amor, fam\xEDlia, harmonia no lar, cuidado e responsabilidade afetiva",
+  7: "Autoconhecimento profundo, espiritualidade, estudo e intui\xE7\xE3o",
+  8: "Realiza\xE7\xE3o material, colheita justa, poder executivo e prosperidade",
+  9: "Sabedoria humanit\xE1ria, encerramento de ciclos com gratid\xE3o e generosidade",
+  11: "N\xFAmero Mestre da inspira\xE7\xE3o elevada, intui\xE7\xE3o espiritual e vis\xE3o iluminada",
+  22: "N\xFAmero Mestre Construtor de grandes sonhos no plano concreto",
+  33: "N\xFAmero Mestre da compaix\xE3o universal, cura e servi\xE7o amoroso"
+};
+function getLocalTodayIsoFallback() {
+  const now = /* @__PURE__ */ new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+function resolveValidIsoDate(candidate) {
+  if (candidate && /^\d{4}-\d{2}-\d{2}$/.test(candidate)) {
+    const parsed = Date.parse(`${candidate}T12:00:00Z`);
+    if (Number.isFinite(parsed)) {
+      const check = new Date(parsed).toISOString().slice(0, 10);
+      if (check === candidate) return candidate;
+    }
+  }
+  return getLocalTodayIsoFallback();
+}
+function computeNumerologyProfile(birthday, todayIso) {
+  const safeToday = resolveValidIsoDate(todayIso);
+  const [tYear, tMonth, tDay] = safeToday.split("-").map(Number);
+  const universalSum = String(tYear).split("").reduce((a, b) => a + Number(b), 0) + tMonth + tDay;
+  const universalDay = reduceToNumerologyNumber(universalSum, true);
+  const isPortalDay = tMonth === tDay;
+  if (!birthday || !/^\d{4}-\d{2}-\d{2}$/.test(birthday.trim())) {
+    return {
+      lifePathNumber: null,
+      lifePathMeaning: NUMEROLOGY_MEANINGS[universalDay] || NUMEROLOGY_MEANINGS[1],
+      personalDayNumber: universalDay,
+      personalDayMeaning: NUMEROLOGY_MEANINGS[universalDay] || NUMEROLOGY_MEANINGS[1],
+      isPortalDay,
+      isMasterPersonalDay: universalDay === 11 || universalDay === 22 || universalDay === 33
+    };
+  }
+  const digitsSum = birthday.replace(/\D/g, "").split("").reduce((acc, d) => acc + Number(d || 0), 0);
+  const lifePathNumber = reduceToNumerologyNumber(digitsSum, true);
+  const [, bMonth, bDay] = birthday.trim().split("-").map(Number);
+  const personalSum = reduceToNumerologyNumber(bMonth, false) + reduceToNumerologyNumber(bDay, false) + reduceToNumerologyNumber(universalSum, false);
+  const personalDayNumber = reduceToNumerologyNumber(personalSum, true);
+  return {
+    lifePathNumber,
+    lifePathMeaning: NUMEROLOGY_MEANINGS[lifePathNumber] || NUMEROLOGY_MEANINGS[1],
+    personalDayNumber,
+    personalDayMeaning: NUMEROLOGY_MEANINGS[personalDayNumber] || NUMEROLOGY_MEANINGS[1],
+    isPortalDay,
+    isMasterPersonalDay: personalDayNumber === 11 || personalDayNumber === 22 || personalDayNumber === 33
+  };
+}
+function selectDailyPreferenceForDate(params) {
+  const activeIds = normalizeDailyMessagePreferences(params.preferences);
+  const activeOptions = activeIds.map((id) => DAILY_MESSAGE_PREFERENCES.find((p) => p.id === id)).filter((p) => Boolean(p));
+  const safeToday = resolveValidIsoDate(params.todayIso);
+  const zodiac = computeZodiacSign(params.birthday);
+  const numerology = computeNumerologyProfile(params.birthday, safeToday);
+  const [, monthStr, dayStr] = safeToday.split("-");
+  const mmdd = `${monthStr}-${dayStr}`;
+  const bdayMmdd = params.birthday && /^\d{4}-\d{2}-\d{2}$/.test(params.birthday.trim()) ? params.birthday.trim().slice(5) : null;
+  const dayOfWeek = (/* @__PURE__ */ new Date(`${safeToday}T12:00:00Z`)).getUTCDay();
+  const dayEpochIndex = Math.max(0, Math.floor(Date.parse(`${safeToday}T12:00:00Z`) / 864e5));
+  const findOpt = (id) => activeOptions.find((o) => o.id === id);
+  if (bdayMmdd && bdayMmdd === mmdd) {
+    const astro = findOpt("horoscopo_astrologia") || findOpt("deus_fe") || findOpt("gratidao");
+    if (astro) {
+      return {
+        preference: astro,
+        selectionReason: "Prioridade Especial \xB7 Seu Anivers\xE1rio (Revolu\xE7\xE3o Solar & Novo Ciclo)",
+        isSpecialPriorityDay: true,
+        cyclePositionLabel: "Destaque Especial do Dia",
+        zodiac,
+        numerology
+      };
+    }
+  }
+  if (findOpt("numerologia") && (numerology.isPortalDay || numerology.isMasterPersonalDay || Number(dayStr) === 1)) {
+    const numOpt = findOpt("numerologia");
+    return {
+      preference: numOpt,
+      selectionReason: numerology.isPortalDay ? `Prioridade Especial \xB7 Portal Numerol\xF3gico ${dayStr}/${monthStr} (Dia Pessoal ${numerology.personalDayNumber})` : numerology.isMasterPersonalDay ? `Prioridade Especial \xB7 Vibra\xE7\xE3o Mestra na Numerologia (Dia Pessoal ${numerology.personalDayNumber})` : `Prioridade Especial \xB7 In\xEDcio de Novo Ciclo Mensal na Numerologia (Dia Pessoal ${numerology.personalDayNumber})`,
+      isSpecialPriorityDay: true,
+      cyclePositionLabel: "For\xE7a Numerol\xF3gica do Dia",
+      zodiac,
+      numerology
+    };
+  }
+  const dayNum = Number(dayStr);
+  if (findOpt("horoscopo_astrologia") && (dayNum === 20 || dayNum === 21)) {
+    const horoOpt = findOpt("horoscopo_astrologia");
+    return {
+      preference: horoOpt,
+      selectionReason: `Prioridade Especial \xB7 Virada de Ciclo Solar Astrol\xF3gico${zodiac ? ` (${zodiac.sign})` : ""}`,
+      isSpecialPriorityDay: true,
+      cyclePositionLabel: "Tr\xE2nsito Astrol\xF3gico Forte",
+      zodiac,
+      numerology
+    };
+  }
+  const isSacredDate = mmdd === "12-24" || mmdd === "12-25" || mmdd === "01-01" || mmdd === "11-02" || dayOfWeek === 0 && activeOptions.length > 1 && dayEpochIndex % 2 === 0;
+  if (isSacredDate && (findOpt("deus_fe") || findOpt("espiritismo"))) {
+    const faithOpt = findOpt("deus_fe") || findOpt("espiritismo");
+    return {
+      preference: faithOpt,
+      selectionReason: "Prioridade Especial \xB7 Dia Sagrado de F\xE9, Renova\xE7\xE3o & Conex\xE3o Espiritual",
+      isSpecialPriorityDay: true,
+      cyclePositionLabel: "Conex\xE3o Sagrada do Dia",
+      zodiac,
+      numerology
+    };
+  }
+  if (typeof params.recentMoodScore === "number" && params.recentMoodScore <= 4 && (findOpt("psicologia_positiva") || findOpt("deus_fe") || findOpt("gratidao"))) {
+    const careOpt = findOpt("psicologia_positiva") || findOpt("deus_fe") || findOpt("gratidao");
+    return {
+      preference: careOpt,
+      selectionReason: "Prioridade de Acolhimento \xB7 Apoio emocional para elevar sua energia hoje",
+      isSpecialPriorityDay: true,
+      cyclePositionLabel: "Acolhimento Personalizado",
+      zodiac,
+      numerology
+    };
+  }
+  const rotIdx = dayEpochIndex % activeOptions.length;
+  const chosen = activeOptions[rotIdx];
+  return {
+    preference: chosen,
+    selectionReason: activeOptions.length > 1 ? `Ciclo Inteligente (${rotIdx + 1} de ${activeOptions.length}) \xB7 1 tema por dia em looping equilibrado` : `Tema exclusivo selecionado por voc\xEA`,
+    isSpecialPriorityDay: false,
+    cyclePositionLabel: `Tema ${rotIdx + 1}/${activeOptions.length}`,
+    zodiac,
+    numerology
+  };
+}
+function buildLocalDailyWelcomeMessage(params) {
+  const sel = selectDailyPreferenceForDate({
+    preferences: params.preferences,
+    birthday: params.birthday,
+    todayIso: params.todayIso,
+    recentMoodScore: params.recentMoodScore
+  });
+  const name = params.firstName || "Praticante";
+  const dreamAnchor = params.affirmationText ? `seu compromisso com "${params.affirmationText.slice(0, 90)}"` : params.topGoalTitle ? `sua meta "${params.topGoalTitle.slice(0, 80)}"` : "a vida extraordin\xE1ria que voc\xEA escolheu construir";
+  const gratitudeAnchor = params.recentGratitude ? `Lembre-se da gratid\xE3o que voc\xEA registrou por "${params.recentGratitude.slice(0, 75)}" e ` : params.lovedOneName ? `Com o carinho de quem ama ${params.lovedOneName}, ` : "";
+  let message = "";
+  switch (sel.preference.id) {
+    case "deus_fe":
+      message = `${name}, as miseric\xF3rdias de Deus se renovam sobre a sua vida nesta manh\xE3. ${gratitudeAnchor}caminhe com f\xE9 firme em ${dreamAnchor}, pois quem coloca o cora\xE7\xE3o no prop\xF3sito divino encontra for\xE7a onde o mundo s\xF3 v\xEA obst\xE1culo.`;
+      break;
+    case "espiritismo":
+      message = `${name}, a verdadeira reforma \xEDntima acontece no sil\xEAncio das pequenas escolhas de hoje. Eleve sua sintonia vibrat\xF3ria: os bons esp\xEDritos amparam cada passo seu em dire\xE7\xE3o a ${dreamAnchor}.`;
+      break;
+    case "budismo_zen":
+      message = `${name}, respire fundo e solte o peso do ontem e a pressa do amanh\xE3. A paz e o poder para realizar ${dreamAnchor} moram inteiramente na presen\xE7a plena deste \xFAnico instante.`;
+      break;
+    case "matriz_africana_natureza":
+      message = `${name}, que a for\xE7a viva da natureza e a sabedoria dos seus caminhos abram suas portas hoje. Firme seus p\xE9s na terra, honre sua jornada e avance com ax\xE9 e coragem rumo a ${dreamAnchor}.`;
+      break;
+    case "judaismo_cabala":
+      message = `${name}, a Luz criadora se revela quando voc\xEA transforma inten\xE7\xE3o em a\xE7\xE3o consciente. Cada esfor\xE7o disciplinado de hoje expande o seu vaso para receber as b\xEAn\xE7\xE3os de ${dreamAnchor}.`;
+      break;
+    case "lei_atracao_cocriacao":
+      message = `${name}, voc\xEA n\xE3o atrai o que apenas deseja \u2014 voc\xEA co-cria aquilo que assume como verdade na sua frequ\xEAncia emocional. Sinta hoje a alegria de ${dreamAnchor} j\xE1 viva em cada c\xE9lula e aja na dire\xE7\xE3o dessa certeza.`;
+      break;
+    case "fisica_quantica":
+      message = `${name}, no campo qu\xE2ntico de infinitas possibilidades, a sua aten\xE7\xE3o focada \xE9 o observador que colapsa o potencial em realidade. Alinhe mente e cora\xE7\xE3o hoje na frequ\xEAncia de ${dreamAnchor}.`;
+      break;
+    case "horoscopo_astrologia": {
+      const signText = sel.zodiac ? `a for\xE7a do seu signo de ${sel.zodiac.sign} (elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}) desperta hoje sua ${sel.zodiac.archetype}` : "o alinhamento solar de hoje favorece decis\xF5es corajosas e clareza de prop\xF3sito";
+      message = `${name}, ${signText}. Use essa corrente celeste a seu favor nesta manh\xE3 para dar um passo decisivo em ${dreamAnchor}.`;
+      break;
+    }
+    case "numerologia": {
+      const destText = sel.numerology.lifePathNumber ? `seu Caminho de Vida ${sel.numerology.lifePathNumber} encontra hoje a vibra\xE7\xE3o do Dia Pessoal ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning.toLowerCase()})` : `a vibra\xE7\xE3o numerol\xF3gica do dia \xE9 ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning.toLowerCase()})`;
+      message = `${name}, ${destText}. Canalize essa frequ\xEAncia matem\xE1tica exata hoje para avan\xE7ar em ${dreamAnchor}.`;
+      break;
+    }
+    case "gratidao":
+      message = `${name}, a gratid\xE3o transforma o que temos em suficiente e abre espa\xE7o para o extraordin\xE1rio. ${gratitudeAnchor}agrade\xE7a pela oportunidade deste novo amanhecer e honre ${dreamAnchor}.`;
+      break;
+    case "reflexoes_vida":
+      message = `${name}, daqui a um ano voc\xEA agradecer\xE1 por n\xE3o ter negociado com a in\xE9rcia nesta manh\xE3. O sentido da vida n\xE3o \xE9 encontrado por acaso \u2014 ele \xE9 esculpido a cada vez que voc\xEA escolhe ${dreamAnchor}.`;
+      break;
+    case "estoicismo":
+      message = `${name}, como ensinava Marco Aur\xE9lio: voc\xEA tem poder sobre a sua mente, n\xE3o sobre os eventos externos. Concentre 100% da sua energia no que depende da sua a\xE7\xE3o agora e honre ${dreamAnchor} com serenidade inabal\xE1vel.`;
+      break;
+    case "psicologia_positiva":
+      message = `${name}, trate-se hoje com a mesma gentileza e encorajamento que daria a quem voc\xEA mais ama. O progresso real nasce da autocompaix\xE3o somada a um pequeno passo consistente em ${dreamAnchor}.`;
+      break;
+    case "ciencia_neurociencia":
+      message = `${name}, cada vez que voc\xEA vence a resist\xEAncia matinal, seu c\xE9rebro mieliniza circuitos de foco no c\xF3rtex pr\xE9-frontal e libera dopamina sustent\xE1vel. Hoje voc\xEA est\xE1 literalmente reprogramando sua biologia para ${dreamAnchor}.`;
+      break;
+    case "autoajuda_desenvolvimento":
+      message = `${name}, a diferen\xE7a entre quem sonha e quem realiza est\xE1 nos primeiros minutos do dia. Rompa o piloto autom\xE1tico agora e assuma o protagonismo de ${dreamAnchor}.`;
+      break;
+    case "livros_sabedoria":
+      message = `${name}, como lembra a sabedoria de O Milagre da Manh\xE3 e H\xE1bitos At\xF4micos: o seu n\xEDvel de sucesso raramente excede o seu n\xEDvel de desenvolvimento pessoal. Dedique esta manh\xE3 a elevar quem voc\xEA \xE9 para conquistar ${dreamAnchor}.`;
+      break;
+    case "atividades_fisicas":
+      message = `${name}, o movimento do corpo desperta a clareza da mente. Oxigene suas c\xE9lulas, ative sua energia vital nesta manh\xE3 e use essa disposi\xE7\xE3o f\xEDsica para impulsionar ${dreamAnchor}.`;
+      break;
+    case "lideranca_prosperidade":
+    default:
+      message = `${name}, a verdadeira prosperidade \xE9 fruto de vis\xE3o clara e execu\xE7\xE3o di\xE1ria inegoci\xE1vel. Lidere a si mesmo nesta manh\xE3 e construa mais um bloco s\xF3lido de ${dreamAnchor}.`;
+      break;
+  }
+  if (params.customBeliefTopic && params.customBeliefTopic.trim()) {
+    message = `${message} (${params.customBeliefTopic.trim()})`;
+  }
+  return {
+    message,
+    themeLabel: sel.preference.label,
+    themeEmoji: sel.preference.emoji,
+    selectionReason: sel.selectionReason,
+    preferenceId: sel.preference.id
+  };
+}
+
 // src/utils/miracleRules.ts
 var DEFAULT_AVATAR = {
   gender: "male",
@@ -224,6 +710,7 @@ var DEFAULT_SMART_ALARMS = [
 ];
 var DEFAULT_CARE_PROFILE = {
   careSetupDone: false,
+  careSetupVersion: 0,
   userNickname: "",
   userBirthday: "",
   city: "",
@@ -238,7 +725,9 @@ var DEFAULT_CARE_PROFILE = {
   aiCheckInFrequency: "equilibrado",
   quietHoursStart: "23:00",
   quietHoursEnd: "05:30",
-  alarms: DEFAULT_SMART_ALARMS
+  alarms: DEFAULT_SMART_ALARMS,
+  messagePreferences: [...DEFAULT_MESSAGE_PREFERENCES],
+  customBeliefTopic: ""
 };
 var VALID_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 function isSafeVisionImageUrl(raw) {
@@ -268,6 +757,7 @@ function normalizeCareProfile(raw) {
   const hasExplicitAlarms = Array.isArray(raw.alarms);
   return {
     careSetupDone: Boolean(raw.careSetupDone),
+    careSetupVersion: typeof raw.careSetupVersion === "number" && Number.isFinite(raw.careSetupVersion) ? Math.max(0, Math.floor(raw.careSetupVersion)) : 0,
     userNickname: typeof raw.userNickname === "string" ? raw.userNickname.trim().slice(0, 60) : "",
     userBirthday: typeof raw.userBirthday === "string" ? raw.userBirthday.trim().slice(0, 20) : "",
     city: typeof raw.city === "string" ? raw.city.trim().slice(0, 80) : "",
@@ -297,7 +787,9 @@ function normalizeCareProfile(raw) {
     lastActiveAt: raw.lastActiveAt,
     showBirthdayPublic: Boolean(raw.showBirthdayPublic),
     showCityPublic: Boolean(raw.showCityPublic),
-    showPublicGroups: raw.showPublicGroups !== false
+    showPublicGroups: raw.showPublicGroups !== false,
+    messagePreferences: normalizeDailyMessagePreferences(raw.messagePreferences),
+    customBeliefTopic: typeof raw.customBeliefTopic === "string" ? raw.customBeliefTopic.trim().slice(0, 120) : ""
   };
 }
 function normalizeVisionBoard(raw) {
@@ -959,6 +1451,28 @@ var GOLD_SHOP_ITEMS = [
   },
   // 5. ACESSÓRIOS ELEVADOS COM DIFERENCIAIS E EFEITOS
   {
+    id: "shop-acc-ruptura-bracelet",
+    category: "accessories",
+    name: 'Pulseira Met\xE1lica Pingente "R"',
+    subtitle: 'Pulseira de a\xE7o cromado com medalh\xE3o "R" de Ruptura reluzente no pulso (Marco de 4 dias de Ofensiva)',
+    priceGold: 540,
+    rarity: "raro",
+    badge: "Ins\xEDgnia Ruptura",
+    accessoryId: "ruptura_bracelet",
+    defaultAccessoryColor: "#F59E0B"
+  },
+  {
+    id: "shop-acc-ruptura-necklace",
+    category: "accessories",
+    name: 'Colar Met\xE1lico Pingente "R"',
+    subtitle: 'Corrente met\xE1lica polida com pingente "R" de Ruptura gravado em ouro (Marco da 2\xAA Semana de Ofensiva)',
+    priceGold: 920,
+    rarity: "raro",
+    badge: "Colar Ruptura",
+    accessoryId: "ruptura_necklace",
+    defaultAccessoryColor: "#F59E0B"
+  },
+  {
     id: "shop-acc-cyber-wings-visor",
     category: "accessories",
     name: "Visor Laser Hologr\xE1fico",
@@ -1076,6 +1590,153 @@ var GOLD_SHOP_ITEMS = [
     celebrationId: "champion_trophy"
   }
 ];
+var STREAK_CALENDAR_REWARDS = [
+  // SEMANA 1 (Dias 1 a 7)
+  {
+    cycleDay: 1,
+    weekNumber: 1,
+    dayOfWeekNumber: 1,
+    goldAmount: 80,
+    label: "+80 Gold de Ofensiva",
+    shortBadge: "+80 Gold",
+    rarity: "raro"
+  },
+  {
+    cycleDay: 2,
+    weekNumber: 1,
+    dayOfWeekNumber: 2,
+    goldAmount: 80,
+    label: "+80 Gold de Ofensiva",
+    shortBadge: "+80 Gold",
+    rarity: "raro"
+  },
+  {
+    cycleDay: 3,
+    weekNumber: 1,
+    dayOfWeekNumber: 3,
+    goldAmount: 160,
+    label: "B\xF4nus Dobrado \xB7 +160 Gold",
+    shortBadge: "+160 Gold",
+    rarity: "epico"
+  },
+  {
+    cycleDay: 4,
+    weekNumber: 1,
+    dayOfWeekNumber: 4,
+    goldAmount: 80,
+    bonusItemId: "shop-acc-ruptura-bracelet",
+    bonusItemName: 'Pulseira Met\xE1lica Pingente "R"',
+    bonusItemFallbackGold: 160,
+    label: 'Pulseira Met\xE1lica com Pingente "R" de Ruptura',
+    shortBadge: 'Pulseira "R"',
+    rarity: "epico"
+  },
+  {
+    cycleDay: 5,
+    weekNumber: 1,
+    dayOfWeekNumber: 5,
+    goldAmount: 80,
+    label: "+80 Gold de Ofensiva",
+    shortBadge: "+80 Gold",
+    rarity: "raro"
+  },
+  {
+    cycleDay: 6,
+    weekNumber: 1,
+    dayOfWeekNumber: 6,
+    goldAmount: 180,
+    label: "Super Ofensiva \xB7 +180 Gold",
+    shortBadge: "+180 Gold",
+    rarity: "epico"
+  },
+  {
+    cycleDay: 7,
+    weekNumber: 1,
+    dayOfWeekNumber: 7,
+    goldAmount: 80,
+    bonusItemId: "shop-cel-gold-rain",
+    bonusItemName: "Chuva de Pepitas de Ouro",
+    bonusItemFallbackGold: 240,
+    label: "Item Raro \xB7 Chuva de Pepitas de Ouro",
+    shortBadge: "Chuva Gold",
+    rarity: "lendario"
+  },
+  // SEMANA 2 (Dias 8 a 14)
+  {
+    cycleDay: 8,
+    weekNumber: 2,
+    dayOfWeekNumber: 1,
+    goldAmount: 80,
+    label: "+80 Gold de Ofensiva",
+    shortBadge: "+80 Gold",
+    rarity: "raro"
+  },
+  {
+    cycleDay: 9,
+    weekNumber: 2,
+    dayOfWeekNumber: 2,
+    goldAmount: 80,
+    label: "+80 Gold de Ofensiva",
+    shortBadge: "+80 Gold",
+    rarity: "raro"
+  },
+  {
+    cycleDay: 10,
+    weekNumber: 2,
+    dayOfWeekNumber: 3,
+    goldAmount: 160,
+    label: "B\xF4nus Dobrado \xB7 +160 Gold",
+    shortBadge: "+160 Gold",
+    rarity: "epico"
+  },
+  {
+    cycleDay: 11,
+    weekNumber: 2,
+    dayOfWeekNumber: 4,
+    goldAmount: 80,
+    bonusItemId: "shop-acc-ruptura-necklace",
+    bonusItemName: 'Colar Met\xE1lico Pingente "R"',
+    bonusItemFallbackGold: 180,
+    label: 'Colar Met\xE1lico com Pingente "R" de Ruptura',
+    shortBadge: 'Colar "R"',
+    rarity: "epico"
+  },
+  {
+    cycleDay: 12,
+    weekNumber: 2,
+    dayOfWeekNumber: 5,
+    goldAmount: 80,
+    label: "+80 Gold de Ofensiva",
+    shortBadge: "+80 Gold",
+    rarity: "raro"
+  },
+  {
+    cycleDay: 13,
+    weekNumber: 2,
+    dayOfWeekNumber: 6,
+    goldAmount: 180,
+    label: "Super Ofensiva \xB7 +180 Gold",
+    shortBadge: "+180 Gold",
+    rarity: "epico"
+  },
+  {
+    cycleDay: 14,
+    weekNumber: 2,
+    dayOfWeekNumber: 7,
+    goldAmount: 80,
+    bonusItemId: "shop-pet-dog-golden",
+    bonusItemName: "Dog Golden Retriever",
+    bonusItemFallbackGold: 320,
+    label: "Item Raro \xB7 Pet Golden Retriever",
+    shortBadge: "Golden Dog",
+    rarity: "mitico"
+  }
+];
+function getStreakCalendarRewardForDay(streakDay) {
+  const safeDay = Math.max(1, Math.floor(Number(streakDay) || 1));
+  const cycleIndex = (safeDay - 1) % STREAK_CALENDAR_REWARDS.length;
+  return STREAK_CALENDAR_REWARDS[cycleIndex];
+}
 function computeGoalGoldReward(goal, referenceIsoDate) {
   const text = `${goal.title || ""} ${goal.frequencyLabel || ""}`.toLowerCase();
   const yearMatch = /(\d+)\s*ano/.exec(text);
@@ -1176,7 +1837,24 @@ function normalizeGoldWallet(raw, userStats) {
     "cosmic_supernova",
     "champion_trophy"
   ];
-  const ownedItemIds = Array.isArray(raw?.ownedItemIds) ? Array.from(new Set(raw.ownedItemIds.filter((id) => typeof id === "string"))) : [];
+  const maxMilestoneDays = Math.max(
+    0,
+    Math.floor(Number(userStats?.streak ?? 0)),
+    Math.floor(Number(userStats?.bestStreak ?? 0)),
+    Math.floor(Number(userStats?.totalCompletedDays ?? 0))
+  );
+  const milestoneEarnedItemIds = [];
+  for (const spec of STREAK_CALENDAR_REWARDS) {
+    if (spec.bonusItemId && maxMilestoneDays >= spec.cycleDay) {
+      milestoneEarnedItemIds.push(spec.bonusItemId);
+    }
+  }
+  const ownedItemIds = Array.from(
+    /* @__PURE__ */ new Set([
+      ...Array.isArray(raw?.ownedItemIds) ? raw.ownedItemIds.filter((id) => typeof id === "string") : [],
+      ...milestoneEarnedItemIds
+    ])
+  );
   const rewardedKeys = Array.isArray(raw?.rewardedKeys) ? compactRewardedKeys(raw.rewardedKeys) : [];
   const equippedCelebration = raw?.equippedCelebration && validCelebrations.includes(raw.equippedCelebration) ? raw.equippedCelebration : "classic";
   if (raw?.initialized) {
@@ -1216,6 +1894,37 @@ function awardGoldOnce(wallet, rewardKey, amount) {
       initialized: true,
       balance: wallet.balance + cleanAmount,
       lifetimeEarned: wallet.lifetimeEarned + cleanAmount,
+      rewardedKeys: nextKeys
+    }
+  };
+}
+function unlockStreakMilestoneItemOnce(wallet, rewardKey, itemId, fallbackGold = 160) {
+  if (wallet.rewardedKeys.includes(rewardKey)) {
+    return { wallet, unlockedItemId: null, bonusGold: 0 };
+  }
+  const alreadyOwned = wallet.ownedItemIds.includes(itemId);
+  const nextKeys = compactRewardedKeys([...wallet.rewardedKeys, rewardKey]);
+  if (alreadyOwned) {
+    const bonus = Math.max(0, Math.floor(fallbackGold));
+    return {
+      unlockedItemId: null,
+      bonusGold: bonus,
+      wallet: {
+        ...wallet,
+        initialized: true,
+        balance: wallet.balance + bonus,
+        lifetimeEarned: wallet.lifetimeEarned + bonus,
+        rewardedKeys: nextKeys
+      }
+    };
+  }
+  return {
+    unlockedItemId: itemId,
+    bonusGold: 0,
+    wallet: {
+      ...wallet,
+      initialized: true,
+      ownedItemIds: Array.from(/* @__PURE__ */ new Set([...wallet.ownedItemIds, itemId])),
       rewardedKeys: nextKeys
     }
   };
@@ -2068,9 +2777,16 @@ function seedCommunityIfEmpty() {
 }
 function mapUserRow(row) {
   const xp = Number(row.xp ?? 0);
+  const streak = Number(row.streak ?? 0);
+  const bestStreak = Number(row.best_streak ?? 0);
   const totalCompletedDays = Number(row.total_completed_days ?? 0);
   const rawPrefs = { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || "{}")) };
-  const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, { xp, totalCompletedDays });
+  const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
+    xp,
+    totalCompletedDays,
+    streak,
+    bestStreak
+  });
   const preferences = {
     ...rawPrefs,
     goldWallet
@@ -2083,8 +2799,8 @@ function mapUserRow(row) {
     bio: String(row.bio ?? ""),
     xp,
     gold: goldWallet.balance,
-    streak: Number(row.streak ?? 0),
-    bestStreak: Number(row.best_streak ?? 0),
+    streak,
+    bestStreak,
     totalCompletedDays,
     totalPagesRead: Number(row.total_pages_read ?? 0),
     totalJournalEntries: Number(row.total_journal_entries ?? 0),
@@ -2838,7 +3554,12 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
     goldWallet: mergeGoldWallets(
       localPrefs?.goldWallet,
       hydrated.preferences.goldWallet,
-      { xp: hydrated.xp, totalCompletedDays: hydrated.totalCompletedDays }
+      {
+        xp: hydrated.xp,
+        totalCompletedDays: hydrated.totalCompletedDays,
+        streak: hydrated.streak,
+        bestStreak: hydrated.bestStreak
+      }
     )
   };
   const tx = db.transaction(() => {
@@ -3099,7 +3820,12 @@ function upsertCommunityProfileRow(p) {
     goldWallet: mergeGoldWallets(
       localPrefs?.goldWallet,
       p.preferences.goldWallet,
-      { xp: p.xp, totalCompletedDays: p.totalCompletedDays }
+      {
+        xp: p.xp,
+        totalCompletedDays: p.totalCompletedDays,
+        streak: p.streak,
+        bestStreak: p.bestStreak
+      }
     )
   };
   db.prepare(`
@@ -3667,7 +4393,7 @@ function getUserRecentJournalsForAi(userId, limit = 3) {
   }));
 }
 function touchUserLastActive(userId) {
-  const row = db.prepare("SELECT xp, total_completed_days, preferences_json FROM users WHERE id = ?").get(userId);
+  const row = db.prepare("SELECT xp, streak, best_streak, total_completed_days, preferences_json FROM users WHERE id = ?").get(userId);
   if (!row) return null;
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   try {
@@ -3677,7 +4403,9 @@ function touchUserLastActive(userId) {
       ...parsed,
       goldWallet: normalizeGoldWallet(parsed.goldWallet, {
         xp: Number(row.xp ?? 0),
-        totalCompletedDays: Number(row.total_completed_days ?? 0)
+        totalCompletedDays: Number(row.total_completed_days ?? 0),
+        streak: Number(row.streak ?? 0),
+        bestStreak: Number(row.best_streak ?? 0)
       }),
       careProfile: {
         ...DEFAULT_PREFERENCES.careProfile,
@@ -4239,13 +4967,35 @@ function buildFallbackNotification(ctx, trigger) {
       eventTag: chosen.tag
     };
   }
-  const anchorText = randomLoved ? `Lembre-se de ${randomLoved.nickname || randomLoved.name} e do carinho que merece sentir por si mesmo(a).` : `Seu objetivo de acordar \xE0s ${ctx.careProfile.wakeUpGoalTime} come\xE7a com gentileza \xE0s ${ctx.careProfile.wakeUpStartTime}.`;
+  const dailyWelcome = buildLocalDailyWelcomeMessage({
+    firstName: callUser,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    preferences: ctx.careProfile.messagePreferences,
+    customBeliefTopic: ctx.careProfile.customBeliefTopic,
+    affirmationText: ctx.topAffirmationText,
+    topGoalTitle: ctx.topGoalTitle,
+    recentGratitude: ctx.recentJournals[0]?.gratitude,
+    recentFeeling: ctx.recentJournals[0]?.dominantFeeling,
+    recentMoodScore: ctx.recentJournals[0]?.moodScore,
+    lovedOneName: randomLoved ? randomLoved.nickname || randomLoved.name : void 0,
+    streak: ctx.streak
+  });
+  if (trigger === "pre_alarm_morning") {
+    return {
+      title: `${dailyWelcome.themeEmoji} Mensagem do Dia \xB7 ${dailyWelcome.themeLabel}`,
+      body: dailyWelcome.message.slice(0, 180),
+      source: "fallback",
+      trigger,
+      eventTag: `pre-alarm:${dailyWelcome.preferenceId}`
+    };
+  }
   return {
-    title: `\u2600\uFE0F Bom dia, ${callUser}!`,
-    body: ctx.nextPendingTaskTitle ? `Comece leve por "${ctx.nextPendingTaskTitle}". ${anchorText}` : `Seu Ritual Matinal est\xE1 pronto para acolher o seu dia. ${anchorText}`,
+    title: `${dailyWelcome.themeEmoji} Bom dia, ${callUser}!`,
+    body: dailyWelcome.message.slice(0, 175),
     source: "fallback",
     trigger,
-    eventTag: "scheduled-daily"
+    eventTag: `scheduled-daily:${dailyWelcome.preferenceId}`
   };
 }
 var cachedAiClient = null;
@@ -4278,34 +5028,56 @@ async function generateAiCareNotification(ctx, trigger) {
     (j) => `- [${j.date}] sentimento: ${j.dominantFeeling || "n\xE3o informado"}, humor: ${j.moodScore ?? "?"}/10, energia: ${j.energyScore ?? "?"}/10, gratid\xE3o: "${(j.gratitude || "").slice(0, 120)}"`
   ).join("\n") : "Sem entradas recentes no di\xE1rio.";
   const locationStr = [ctx.careProfile.city, ctx.careProfile.region, ctx.careProfile.country].filter(Boolean).join(", ");
-  const systemInstruction = `Voc\xEA \xE9 o motor silencioso de cuidado emocional do aplicativo Ruptura, criado para apoiar pessoas que podem estar enfrentando depress\xE3o, des\xE2nimo ou dificuldade de manter a rotina.
+  const dailyPref = selectDailyPreferenceForDate({
+    preferences: ctx.careProfile.messagePreferences,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    recentMoodScore: ctx.recentJournals[0]?.moodScore
+  });
+  const zodiacContext = dailyPref.zodiac ? `${dailyPref.zodiac.sign} (Elemento ${dailyPref.zodiac.element}, regente ${dailyPref.zodiac.rulingPlanet}, arqu\xE9tipo: ${dailyPref.zodiac.archetype})` : "data de nascimento n\xE3o informada";
+  const numerologyContext = `Caminho de Vida/Destino: ${dailyPref.numerology.lifePathNumber ?? "n\xE3o informado"} | Dia Pessoal hoje: ${dailyPref.numerology.personalDayNumber} (${dailyPref.numerology.personalDayMeaning})${dailyPref.numerology.isPortalDay ? " \xB7 HOJE \xC9 DIA PORTAL NUMEROL\xD3GICO" : ""}`;
+  const systemInstruction = `Voc\xEA \xE9 o motor silencioso de sabedoria, f\xE9 e cuidado emocional do aplicativo Ruptura.
 REGRAS ABSOLUTAS:
-1. Escreva sempre em Portugu\xEAs do Brasil (pt-BR), com tom humano, caloroso, acolhedor, natural e sem parecer rob\xF3tico ou clich\xEA.
+1. Escreva sempre em Portugu\xEAs do Brasil (pt-BR), com tom humano, caloroso, profundo, natural e sem parecer rob\xF3tico ou clich\xEA.
 2. NUNCA d\xEA serm\xE3o pesado, NUNCA gere culpa por atrasos ou aus\xEAncias, e NUNCA fa\xE7a diagn\xF3stico m\xE9dico.
-3. Use naturalmente os nomes/apelidos reais de quem o usu\xE1rio ama (filhos, pets, fam\xEDlia, amigos), a data sazonal local ou o contexto recente do di\xE1rio quando fizer sentido \u2014 sem for\xE7ar tudo de uma vez (escolha 1 gancho emocional forte por mensagem).
-4. Mantenha curto para notifica\xE7\xE3o push de celular:
-   - "title": m\xE1ximo 52 caracteres (pode usar 1 emoji suave).
-   - "body": m\xE1ximo 155 caracteres, direto ao cora\xE7\xE3o.
-   - Se o gatilho for "alarm", inclua tamb\xE9m "angryPhrase": uma frase bem-humorada, firme e carinhosa do avatar bravo impedindo o soneca (m\xE1x. 130 caracteres, ex: "Hey Maria, vamos levantar! A Julinha conta com voc\xEA hoje!" ou "Bora tomar o rem\xE9dio agora! Cuide de voc\xEA!").
-5. Responda ESTRITAMENTE em JSON v\xE1lido com as chaves: {"title":"...","body":"...","angryPhrase":"..."} (sem markdown, sem blocos \`\`\`).`;
+3. FOCO TEM\xC1TICO EXCLUSIVO DO DIA: O tema ativo de hoje para este usu\xE1rio \xE9 "${dailyPref.preference.label}" (${dailyPref.selectionReason}).
+   - Diretriz de conhecimento do tema de hoje: ${dailyPref.preference.aiKnowledgeGuide}
+   - N\xC3O misture v\xE1rios temas diferentes na mesma mensagem para n\xE3o confundir o usu\xE1rio; mantenha 100% de fidelidade ao tema ativo de hoje.
+4. Personalize cruzando com intelig\xEAncia:
+   - Nome/apelido (${callUser}) e Data de Nascimento (Signo: ${zodiacContext}; Numerologia: ${numerologyContext}) quando pertinente ao tema.
+   - Afirma\xE7\xE3o pessoal / Meta ativa do usu\xE1rio e contexto recente do Di\xE1rio / Gratid\xE3o ou quem ele ama.
+5. Mantenha curto para notifica\xE7\xE3o push de celular:
+   - "title": m\xE1ximo 52 caracteres (pode usar 1 emoji coerente com o tema).
+   - "body": m\xE1ximo 165 caracteres, direto ao cora\xE7\xE3o.
+   - Se o gatilho for "alarm", inclua tamb\xE9m "angryPhrase": uma frase bem-humorada, firme e carinhosa do avatar bravo impedindo o soneca (m\xE1x. 130 caracteres).
+6. Responda ESTRITAMENTE em JSON v\xE1lido com as chaves: {"title":"...","body":"...","angryPhrase":"..."} (sem markdown, sem blocos \`\`\`).`;
   const triggerInstructions = {
-    scheduled_reminder: "Gere uma notifica\xE7\xE3o acolhedora para o hor\xE1rio de rotina matinal do usu\xE1rio.",
+    scheduled_reminder: `Gere a notifica\xE7\xE3o matinal do dia baseada exclusivamente no tema "${dailyPref.preference.label}".`,
+    pre_alarm_morning: `Gere a MENSAGEM DO DIA preparat\xF3ria enviada minutos antes do alarme tocar, fundamentada em "${dailyPref.preference.label}".`,
     alarm: `Gere uma notifica\xE7\xE3o de ALARME para "${ctx.alarm?.label || "Alarme"}" (categoria: ${ctx.alarm?.category || "wake"}, frase base: "${ctx.alarm?.angryPhrase || ""}"). Inclua "angryPhrase" personalizada para o avatar bravo anti-soneca.`,
-    spontaneous_care: "Gere uma notifica\xE7\xE3o ESPONT\xC2NEA fora de hora para dar um abra\xE7o em forma de texto, lembrar algu\xE9m/pet que o usu\xE1rio ama ou celebrar uma data sazonal.",
-    absence_rescue: `O usu\xE1rio est\xE1 h\xE1 ~${Math.round(ctx.hoursSinceLastActive)} horas sem entrar no app. Chame-o de volta com carinho genu\xEDno, zero culpa, usando uma \xE2ncora emocional (quem ama ou pet).`,
+    spontaneous_care: `Gere uma notifica\xE7\xE3o ESPONT\xC2NEA fora de hora inspirada em "${dailyPref.preference.label}" para elevar a energia do usu\xE1rio, lembrando seus sonhos, afirma\xE7\xF5es ou quem ele ama.`,
+    absence_rescue: `O usu\xE1rio est\xE1 h\xE1 ~${Math.round(ctx.hoursSinceLastActive)} horas sem entrar no app. Chame-o de volta com carinho genu\xEDno, zero culpa, usando "${dailyPref.preference.label}" e uma \xE2ncora emocional.`,
     birthday_or_seasonal: "H\xE1 um evento especial hoje (anivers\xE1rio ou data sazonal). Crie uma mensagem marcante, corajosa e afetiva usando esse evento."
   };
   const userPrompt = `GATILHO: ${trigger}
 INSTRU\xC7\xC3O: ${triggerInstructions[trigger]}
 
+TEMA ATIVO DO DIA (CICLO INTELIGENTE):
+- Tema escolhido para hoje: ${dailyPref.preference.emoji} ${dailyPref.preference.label}
+- Motivo da sele\xE7\xE3o hoje: ${dailyPref.selectionReason}
+- Cren\xE7a/livro personalizado adicional do usu\xE1rio: ${ctx.careProfile.customBeliefTopic || "nenhum"}
+
 CONTEXTO DO USU\xC1RIO:
 - Nome/Apelido: ${callUser} (completo: ${ctx.fullName})
-- Anivers\xE1rio do usu\xE1rio: ${ctx.careProfile.userBirthday || "n\xE3o informado"}
+- Data de nascimento: ${ctx.careProfile.userBirthday || "n\xE3o informada"}
+- Signo Solar (Hor\xF3scopo): ${zodiacContext}
+- Perfil Numerol\xF3gico hoje: ${numerologyContext}
 - Localiza\xE7\xE3o: ${locationStr || "Brasil"}
 - Data e hora local agora: ${ctx.localIsoDate} \xE0s ${ctx.localHHMM}
 - Hor\xE1rio inicial desejado de acordar: ${ctx.careProfile.wakeUpStartTime} | Objetivo futuro: ${ctx.careProfile.wakeUpGoalTime}
 - Progresso hoje: ${ctx.completedTodayCount}/${ctx.totalTasksCount} pr\xE1ticas (pr\xF3xima pendente: ${ctx.nextPendingTaskTitle || "nenhuma"})
 - Ofensiva atual: ${ctx.streak} dias | Meta ativa: ${ctx.topGoalTitle ? `${ctx.topGoalTitle} (${ctx.topGoalProgressPct ?? 0}%)` : "nenhuma"}
+- Afirma\xE7\xE3o pessoal declarada pelo usu\xE1rio: ${ctx.topAffirmationText || "n\xE3o cadastrada"}
 - Horas desde o \xFAltimo acesso: ${Math.round(ctx.hoursSinceLastActive)}h
 
 PESSOAS E PETS QUE AMA:
@@ -4391,6 +5163,107 @@ Retorne APENAS a frase pura.`;
   } catch (err) {
     console.warn("[AI Care Engine] Vision phrase fallback:", err instanceof Error ? err.message : String(err));
     return { phrase: fallbackPhrase, source: "fallback" };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+async function generateDailyWelcomeMessage(ctx) {
+  const callUser = ctx.careProfile.userNickname || ctx.fullName.split(" ")[0] || "Praticante";
+  const latestJournal = ctx.recentJournals[0];
+  const firstLoved = ctx.careProfile.lovedOnes[0];
+  const localBuilt = buildLocalDailyWelcomeMessage({
+    firstName: callUser,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    preferences: ctx.careProfile.messagePreferences,
+    customBeliefTopic: ctx.careProfile.customBeliefTopic,
+    affirmationText: ctx.topAffirmationText,
+    topGoalTitle: ctx.topGoalTitle,
+    recentGratitude: latestJournal?.gratitude,
+    recentFeeling: latestJournal?.dominantFeeling,
+    recentMoodScore: latestJournal?.moodScore,
+    lovedOneName: firstLoved ? firstLoved.nickname || firstLoved.name : void 0,
+    streak: ctx.streak
+  });
+  const client = getGeminiClient();
+  if (!client) {
+    return {
+      ...localBuilt,
+      source: "fallback",
+      date: ctx.localIsoDate
+    };
+  }
+  const sel = selectDailyPreferenceForDate({
+    preferences: ctx.careProfile.messagePreferences,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    recentMoodScore: latestJournal?.moodScore
+  });
+  const zodiacStr = sel.zodiac ? `${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}, arqu\xE9tipo: ${sel.zodiac.archetype})` : "data de nascimento n\xE3o informada";
+  const numerologyStr = `Caminho de Vida: ${sel.numerology.lifePathNumber ?? "n\xE3o informado"} | Dia Pessoal hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? " [Portal Numerol\xF3gico]" : ""}`;
+  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  const prompt = `Voc\xEA \xE9 o mentor de sabedoria matinal do aplicativo Ruptura.
+Sua miss\xE3o \xE9 escrever a MENSAGEM DO DIA de boas-vindas para ${callUser} ao abrir o aplicativo pela primeira vez hoje (${ctx.localIsoDate}).
+
+REGRA DE OURO DE FOCO TEM\xC1TICO (N\xC3O MISTURE TEMAS):
+- O usu\xE1rio escolheu suas prefer\xEAncias e, pelo algoritmo de looping justo + prioridade de for\xE7a do dia, o \xDANICO TEMA DE HOJE \xE9: "${sel.preference.label}" (${sel.selectionReason}).
+- Instru\xE7\xE3o de dom\xEDnio deste tema: ${sel.preference.aiKnowledgeGuide}
+- T\xF3pico/cren\xE7a complementar informado pelo usu\xE1rio: ${ctx.careProfile.customBeliefTopic || "nenhum"}
+
+DADOS REAIS DO USU\xC1RIO PARA PERSONALIZA\xC7\xC3O CIR\xDARGICA:
+- Nome/Apelido: ${callUser}
+- Data de Nascimento: ${ctx.careProfile.userBirthday || "n\xE3o informada"}
+- Astrologia Solar calculada: ${zodiacStr}
+- Numerologia Pitag\xF3rica calculada para hoje: ${numerologyStr}
+- Afirma\xE7\xE3o pessoal declarada: ${ctx.topAffirmationText || "Evoluir com consist\xEAncia e prop\xF3sito"}
+- Meta principal ativa: ${ctx.topGoalTitle || "Cumprir o ritual matinal"}
+- \xDAltimo registro do Di\xE1rio/Gratid\xE3o: sentimento "${latestJournal?.dominantFeeling || "focado"}", gratid\xE3o "${(latestJournal?.gratitude || "").slice(0, 110) || "pela vida e sa\xFAde"}"
+- Ofensiva atual: ${ctx.streak} dias
+
+FORMATO OBRIGAT\xD3RIO DA RESPOSTA:
+- Escreva um \xFAnico par\xE1grafo inspirador, profundo e memor\xE1vel em Portugu\xEAs do Brasil (entre 150 e 260 caracteres).
+- N\xC3O coloque aspas no in\xEDcio ou no fim (a interface j\xE1 exibe a mensagem entre aspas ""), N\xC3O use markdown e N\xC3O use hashtags.
+- Retorne APENAS o texto puro da mensagem.`;
+  let timeoutHandle = null;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(
+        () => reject(new Error("Gemini daily welcome timeout (7000ms)")),
+        7e3
+      );
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({
+        model,
+        input: prompt,
+        store: false
+      }),
+      timeoutPromise
+    ]);
+    const cleanText = (interaction.output_text || "").replace(/^["'“”]+|["'“”]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 320);
+    if (cleanText.length >= 24) {
+      return {
+        ...localBuilt,
+        message: cleanText,
+        source: "gemini",
+        date: ctx.localIsoDate
+      };
+    }
+    return {
+      ...localBuilt,
+      source: "fallback",
+      date: ctx.localIsoDate
+    };
+  } catch (err) {
+    console.warn(
+      "[AI Care Engine] Daily welcome fallback:",
+      err instanceof Error ? err.message : String(err)
+    );
+    return {
+      ...localBuilt,
+      source: "fallback",
+      date: ctx.localIsoDate
+    };
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
@@ -4559,7 +5432,9 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
           (profile.preferences || {}).goldWallet,
           {
             xp: Number(profile.xp ?? 0),
-            totalCompletedDays: Number(profile.total_completed_days ?? 0)
+            totalCompletedDays: Number(profile.total_completed_days ?? 0),
+            streak: Number(profile.streak ?? 0),
+            bestStreak: Number(profile.best_streak ?? 0)
           }
         )
       },
@@ -5443,6 +6318,19 @@ async function fetchProfilesByEmailsFromSupabase(emails, excludeUserId) {
     return [];
   }
 }
+async function pruneOperationalLogsInSupabase(daysToKeep = 30) {
+  const admin = getSupabaseAdmin();
+  if (!admin) return;
+  try {
+    const safeDays = Math.max(7, Math.min(365, Math.round(daysToKeep)));
+    const { error } = await admin.rpc("prune_old_operational_logs", { p_days: safeDays });
+    if (error) {
+      console.warn("[SupabaseSync] Falha ao executar prune_old_operational_logs:", error.message);
+    }
+  } catch (err) {
+    console.warn("[SupabaseSync] Exce\xE7\xE3o ao executar prune_old_operational_logs:", err);
+  }
+}
 
 // src/utils/visionBoardCatalog.ts
 var u = (photoId, w = 800) => `https://images.unsplash.com/photo-${photoId}?auto=format&fit=crop&w=${w}&q=80`;
@@ -5905,7 +6793,9 @@ var ACCESSORY_OPTIONS = [
   { id: "floating_crystals", label: "Cristais Orbitais Flutuantes \u{1F48E}", genderHint: "unisex", shopOnly: true },
   { id: "flame_crown", label: "Coroa de Fogo Solar \u{1F525}", genderHint: "unisex", shopOnly: true },
   { id: "neon_halo_headphones", label: "Headset DJ Hologr\xE1fico \u{1F3A7}", genderHint: "unisex", shopOnly: true },
-  { id: "king_scepter_badge", label: "Ins\xEDgnia & Ombreiras Reais \u{1F6E1}\uFE0F", genderHint: "unisex", shopOnly: true }
+  { id: "king_scepter_badge", label: "Ins\xEDgnia & Ombreiras Reais \u{1F6E1}\uFE0F", genderHint: "unisex", shopOnly: true },
+  { id: "ruptura_bracelet", label: 'Pulseira Met\xE1lica "R" Ruptura \u26D3\uFE0F', genderHint: "unisex", shopOnly: true },
+  { id: "ruptura_necklace", label: 'Colar Pingente "R" Ruptura \u{1F3C5}', genderHint: "unisex", shopOnly: true }
 ];
 var SECONDARY_ACCESSORY_OPTIONS = [
   { id: "none", label: "Nenhum" },
@@ -5928,7 +6818,9 @@ var SECONDARY_ACCESSORY_OPTIONS = [
   { id: "floating_crystals", label: "Cristais \u{1F48E}", shopOnly: true },
   { id: "flame_crown", label: "Coroa Fogo \u{1F525}", shopOnly: true },
   { id: "neon_halo_headphones", label: "Headset DJ \u{1F3A7}", shopOnly: true },
-  { id: "king_scepter_badge", label: "Ombreiras Reais \u{1F6E1}\uFE0F", shopOnly: true }
+  { id: "king_scepter_badge", label: "Ombreiras Reais \u{1F6E1}\uFE0F", shopOnly: true },
+  { id: "ruptura_bracelet", label: 'Pulseira "R" \u26D3\uFE0F', shopOnly: true },
+  { id: "ruptura_necklace", label: 'Colar "R" \u{1F3C5}', shopOnly: true }
 ];
 var AURA_OPTIONS = [
   { id: "none", label: "Sem Aura" },
@@ -7489,34 +8381,39 @@ app.delete("/api/goals/:id", requireAuth, (req, res) => {
 app.post("/api/affirmations", requireAuth, (req, res) => {
   const userId = req.userId;
   const b = req.body;
-  const whatIWant = String(b.whatIWant || "").trim();
+  const whatIWant = String(b.whatIWant || "").trim().slice(0, 600);
   if (!whatIWant) {
     res.status(400).json({ error: "Preencha o Passo 1 (O que voc\xEA realmente quer)." });
     return;
   }
   const id = crypto3.randomUUID();
+  const safeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : "MENTALIDADE";
+  const safeWhy = String(b.whyIWantIt || "").trim().slice(0, 600);
+  const safeBe = String(b.whoICommitToBe || "").trim().slice(0, 600);
+  const safeDo = String(b.whatICommitToDo || "").trim().slice(0, 600);
+  const safeQuote = String(b.inspiringQuote || "").trim().slice(0, 400);
   db.prepare(`
     INSERT INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(
     id,
     userId,
-    String(b.lifeArea || "MENTALIDADE"),
+    safeArea,
     whatIWant,
-    String(b.whyIWantIt || ""),
-    String(b.whoICommitToBe || ""),
-    String(b.whatICommitToDo || ""),
-    String(b.inspiringQuote || "")
+    safeWhy,
+    safeBe,
+    safeDo,
+    safeQuote
   );
   void syncRecordToSupabase("affirmations", {
     id,
     user_id: userId,
-    life_area: String(b.lifeArea || "MENTALIDADE"),
+    life_area: safeArea,
     what_i_want: whatIWant,
-    why_i_want_it: String(b.whyIWantIt || ""),
-    who_i_commit_to_be: String(b.whoICommitToBe || ""),
-    what_i_commit_to_do: String(b.whatICommitToDo || ""),
-    inspiring_quote: String(b.inspiringQuote || ""),
+    why_i_want_it: safeWhy,
+    who_i_commit_to_be: safeBe,
+    what_i_commit_to_do: safeDo,
+    inspiring_quote: safeQuote,
     active: true
   });
   const workspace = getUserWorkspace(userId);
@@ -7531,12 +8428,12 @@ app.patch("/api/affirmations/:id", requireAuth, (req, res) => {
     return;
   }
   const b = req.body;
-  const nextArea = b.lifeArea !== void 0 ? String(b.lifeArea) : String(existing.life_area);
-  const nextWant = b.whatIWant !== void 0 ? String(b.whatIWant) : String(existing.what_i_want);
-  const nextWhy = b.whyIWantIt !== void 0 ? String(b.whyIWantIt) : String(existing.why_i_want_it);
-  const nextBe = b.whoICommitToBe !== void 0 ? String(b.whoICommitToBe) : String(existing.who_i_commit_to_be);
-  const nextDo = b.whatICommitToDo !== void 0 ? String(b.whatICommitToDo) : String(existing.what_i_commit_to_do);
-  const nextQuote = b.inspiringQuote !== void 0 ? String(b.inspiringQuote) : String(existing.inspiring_quote);
+  const nextArea = b.lifeArea !== void 0 && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
+  const nextWant = b.whatIWant !== void 0 ? String(b.whatIWant).trim().slice(0, 600) : String(existing.what_i_want);
+  const nextWhy = b.whyIWantIt !== void 0 ? String(b.whyIWantIt).trim().slice(0, 600) : String(existing.why_i_want_it);
+  const nextBe = b.whoICommitToBe !== void 0 ? String(b.whoICommitToBe).trim().slice(0, 600) : String(existing.who_i_commit_to_be);
+  const nextDo = b.whatICommitToDo !== void 0 ? String(b.whatICommitToDo).trim().slice(0, 600) : String(existing.what_i_commit_to_do);
+  const nextQuote = b.inspiringQuote !== void 0 ? String(b.inspiringQuote).trim().slice(0, 400) : String(existing.inspiring_quote);
   const nextActive = b.active !== void 0 ? Boolean(b.active) : Boolean(existing.active);
   db.prepare(`
     UPDATE affirmations SET
@@ -7609,9 +8506,13 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     if (!wasRoutineDone && isRoutineDoneNow) xpDelta += 60;
     if (wasRoutineDone && !isRoutineDoneNow) xpDelta -= 60;
   }
+  const safeAddedMinutes = typeof addedMinutes === "number" && Number.isFinite(addedMinutes) ? clampInt(addedMinutes, -180, 180, 0) : null;
   const nextMinutes = Math.max(
     0,
-    Number(logRow.minutes_focused ?? 0) + (typeof addedMinutes === "number" ? addedMinutes : !wasCompleted && shouldComplete ? taskRow.duration_minutes : wasCompleted && !shouldComplete ? -taskRow.duration_minutes : 0)
+    Math.min(
+      1440,
+      Number(logRow.minutes_focused ?? 0) + (safeAddedMinutes !== null ? safeAddedMinutes : !wasCompleted && shouldComplete ? taskRow.duration_minutes : wasCompleted && !shouldComplete ? -taskRow.duration_minutes : 0)
+    )
   );
   let nextPages = Number(logRow.pages_read_today ?? 0);
   if (taskRow.saver_type === "READING" && !wasCompleted && shouldComplete && nextPages === 0) {
@@ -7634,6 +8535,9 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
   }
   recomputeUserConsistencyStats(userId, targetDate);
+  const updatedUserForStreak = db.prepare("SELECT streak, best_streak, xp, total_completed_days, avatar_json, preferences_json FROM users WHERE id = ?").get(userId);
+  const activeStreakDay = Math.max(1, Number(updatedUserForStreak?.streak ?? 1));
+  const streakRewardSpec = getStreakCalendarRewardForDay(activeStreakDay);
   const goldAwards = [];
   if (canRewardDate) {
     if (!wasCompleted && shouldComplete) {
@@ -7645,11 +8549,88 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     if (!wasRoutineDone && isRoutineDoneNow) {
       goldAwards.push({
         key: `streak_day:${targetDate}`,
-        amount: GOLD_REWARDS.STREAK_DAY_COMPLETED
+        amount: streakRewardSpec.goldAmount
       });
     }
   }
-  const goldGain = grantUserGold(userId, goldAwards);
+  let goldGain = grantUserGold(userId, goldAwards);
+  let unlockedStreakItem = null;
+  if (canRewardDate && !wasRoutineDone && isRoutineDoneNow && streakRewardSpec.bonusItemId) {
+    const freshRow = db.prepare("SELECT xp, streak, best_streak, total_completed_days, avatar_json, preferences_json FROM users WHERE id = ?").get(userId);
+    if (freshRow) {
+      const rawPrefs = {
+        ...DEFAULT_PREFERENCES,
+        ...JSON.parse(String(freshRow.preferences_json || "{}"))
+      };
+      const preStreakCount = Math.max(0, Number(freshRow.streak ?? 0) - 1);
+      const preBestStreakCount = Math.max(0, Number(freshRow.best_streak ?? 0) - 1);
+      const preCompletedDaysCount = Math.max(0, Number(freshRow.total_completed_days ?? 0) - 1);
+      const currentWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
+        xp: Number(freshRow.xp ?? 0),
+        totalCompletedDays: preCompletedDaysCount,
+        streak: preStreakCount,
+        bestStreak: preBestStreakCount
+      });
+      const unlockRes = unlockStreakMilestoneItemOnce(
+        currentWallet,
+        `streak_item:${targetDate}:${streakRewardSpec.cycleDay}`,
+        streakRewardSpec.bonusItemId,
+        streakRewardSpec.bonusItemFallbackGold ?? 160
+      );
+      goldGain += unlockRes.bonusGold;
+      const foundItem = GOLD_SHOP_ITEMS.find((i) => i.id === streakRewardSpec.bonusItemId) ?? null;
+      if (unlockRes.unlockedItemId && foundItem) {
+        unlockedStreakItem = foundItem;
+      }
+      if (unlockRes.unlockedItemId || unlockRes.bonusGold > 0) {
+        const currentAvatar = normalizeAvatarConfig(
+          JSON.parse(String(freshRow.avatar_json || "{}"))
+        );
+        const nextAvatar = { ...currentAvatar };
+        let nextWallet = unlockRes.wallet;
+        if (foundItem && unlockRes.unlockedItemId) {
+          if (foundItem.accessoryId) {
+            if (!nextAvatar.accessory || nextAvatar.accessory === "none") {
+              nextAvatar.accessory = foundItem.accessoryId;
+              if (foundItem.defaultAccessoryColor) {
+                nextAvatar.accessoryColor = foundItem.defaultAccessoryColor;
+              }
+            } else if (!nextAvatar.accessory2 || nextAvatar.accessory2 === "none") {
+              nextAvatar.accessory2 = foundItem.accessoryId;
+              if (foundItem.defaultAccessoryColor) {
+                nextAvatar.accessory2Color = foundItem.defaultAccessoryColor;
+              }
+            }
+          }
+          if (foundItem.petId && (!nextAvatar.pet || nextAvatar.pet === "none")) {
+            nextAvatar.pet = foundItem.petId;
+          }
+          if (foundItem.celebrationId && (!nextWallet.equippedCelebration || nextWallet.equippedCelebration === "classic")) {
+            nextWallet = {
+              ...nextWallet,
+              equippedCelebration: foundItem.celebrationId
+            };
+          }
+        }
+        const nextPrefs = {
+          ...rawPrefs,
+          goldWallet: nextWallet
+        };
+        markLocalUserWrite(userId);
+        db.prepare("UPDATE users SET avatar_json = ?, preferences_json = ? WHERE id = ?").run(
+          JSON.stringify(nextAvatar),
+          JSON.stringify(nextPrefs),
+          userId
+        );
+        void syncRecordToSupabase("profiles", {
+          id: userId,
+          avatar_config: nextAvatar,
+          preferences: nextPrefs,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        });
+      }
+    }
+  }
   if (!wasRoutineDone && isRoutineDoneNow) {
     const routineChallengeKey = `challenge-routine:${targetDate}`;
     if (!hasCareNotificationSentRecently(userId, routineChallengeKey, 24 * 60)) {
@@ -7711,14 +8692,15 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   res.json({
     ...workspace,
     newlyUnlockedMedals: newMedals,
-    goldGain
+    goldGain,
+    unlockedStreakItem
   });
 });
 app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
   const userId = req.userId;
   const { step, date } = req.body;
-  if (!step || step < 1 || step > 5) {
-    res.status(400).json({ error: "Passo IDA inv\xE1lido (1 a 5)." });
+  if (typeof step !== "number" || !Number.isInteger(step) || step < 1 || step > 5) {
+    res.status(400).json({ error: "Passo IDA inv\xE1lido (inteiro de 1 a 5)." });
     return;
   }
   const targetDate = sanitizeIsoDate(date);
@@ -7802,16 +8784,22 @@ app.post("/api/journal", requireAuth, (req, res) => {
   const targetDate = sanitizeIsoDate(b.date);
   const existing = db.prepare("SELECT * FROM journal_entries WHERE user_id = ? AND entry_date = ?").get(userId, targetDate);
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-  const pagesRead = Math.max(0, Number(b.pagesRead ?? 0));
-  const moodScore = Math.min(10, Math.max(1, Number(b.moodScore ?? 8)));
-  const energyScore = Math.min(10, Math.max(1, Number(b.energyScore ?? 8)));
+  const pagesRead = clampInt(b.pagesRead, 0, 500, 0);
+  const moodScore = clampInt(b.moodScore, 1, 10, 8);
+  const energyScore = clampInt(b.energyScore, 1, 10, 8);
   const sharedToFeed = Boolean(b.sharedToFeed);
-  const dominantFeeling = String(b.dominantFeeling ?? "");
-  const whatIDid = String(b.whatIDid ?? "");
-  const likedMost = String(b.likedMost ?? "");
-  const dislikedMost = String(b.dislikedMost ?? "");
-  const feelingsNotes = String(b.feelingsNotes ?? "");
-  const privateDiaryText = String(b.privateDiaryText ?? "");
+  const gratitude = String(b.gratitude ?? "").slice(0, 3e3);
+  const accomplishments = String(b.accomplishments ?? "").slice(0, 3e3);
+  const improvements = String(b.improvements ?? "").slice(0, 3e3);
+  const commitments = String(b.commitments ?? "").slice(0, 3e3);
+  const dailySynopsis = String(b.dailySynopsis ?? "").slice(0, 3e3);
+  const dominantFeeling = String(b.dominantFeeling ?? "").slice(0, 120);
+  const whatIDid = String(b.whatIDid ?? "").slice(0, 4e3);
+  const likedMost = String(b.likedMost ?? "").slice(0, 3e3);
+  const dislikedMost = String(b.dislikedMost ?? "").slice(0, 3e3);
+  const feelingsNotes = String(b.feelingsNotes ?? "").slice(0, 4e3);
+  const privateDiaryText = String(b.privateDiaryText ?? "").slice(0, 2e4);
+  const bookTitle = String(b.bookTitle ?? "").slice(0, 180);
   const journalId = existing ? String(existing.id) : crypto3.randomUUID();
   if (existing) {
     db.prepare(`
@@ -7823,11 +8811,11 @@ app.post("/api/journal", requireAuth, (req, res) => {
         book_title = ?, shared_to_feed = ?, updated_at = ?
       WHERE id = ?
     `).run(
-      String(b.gratitude ?? ""),
-      String(b.accomplishments ?? ""),
-      String(b.improvements ?? ""),
-      String(b.commitments ?? ""),
-      String(b.dailySynopsis ?? ""),
+      gratitude,
+      accomplishments,
+      improvements,
+      commitments,
+      dailySynopsis,
       dominantFeeling,
       whatIDid,
       likedMost,
@@ -7837,7 +8825,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
       moodScore,
       energyScore,
       pagesRead,
-      String(b.bookTitle ?? ""),
+      bookTitle,
       sharedToFeed ? 1 : 0,
       nowIso,
       journalId
@@ -7854,11 +8842,11 @@ app.post("/api/journal", requireAuth, (req, res) => {
       journalId,
       userId,
       targetDate,
-      String(b.gratitude ?? ""),
-      String(b.accomplishments ?? ""),
-      String(b.improvements ?? ""),
-      String(b.commitments ?? ""),
-      String(b.dailySynopsis ?? ""),
+      gratitude,
+      accomplishments,
+      improvements,
+      commitments,
+      dailySynopsis,
       dominantFeeling,
       whatIDid,
       likedMost,
@@ -7868,7 +8856,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
       moodScore,
       energyScore,
       pagesRead,
-      String(b.bookTitle ?? ""),
+      bookTitle,
       sharedToFeed ? 1 : 0,
       nowIso
     );
@@ -7942,11 +8930,11 @@ app.post("/api/journal", requireAuth, (req, res) => {
       id: journalId,
       user_id: userId,
       entry_date: targetDate,
-      gratitude: String(b.gratitude ?? ""),
-      accomplishments: String(b.accomplishments ?? ""),
-      improvements: String(b.improvements ?? ""),
-      commitments: String(b.commitments ?? ""),
-      daily_synopsis: String(b.dailySynopsis ?? ""),
+      gratitude,
+      accomplishments,
+      improvements,
+      commitments,
+      daily_synopsis: dailySynopsis,
       dominant_feeling: dominantFeeling,
       what_i_did: whatIDid,
       liked_most: likedMost,
@@ -7956,7 +8944,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
       mood_score: moodScore,
       energy_score: energyScore,
       pages_read: pagesRead,
-      book_title: String(b.bookTitle ?? ""),
+      book_title: bookTitle,
       shared_to_feed: sharedToFeed,
       updated_at: nowIso
     },
@@ -8270,7 +9258,8 @@ app.post("/api/community/groups", requireAuth, (req, res) => {
     res.status(400).json({ error: "Informe um nome com pelo menos 3 caracteres para o grupo." });
     return;
   }
-  const focusArea = String(b.focusArea || "MENTALIDADE").trim();
+  const rawFocus = String(b.focusArea || "MENTALIDADE").trim().toUpperCase();
+  const focusArea = ALLOWED_LIFE_AREAS.has(rawFocus) ? rawFocus : "MENTALIDADE";
   const description = String(b.description || "").trim().slice(0, 280) || "Tribo matinal comprometida com consist\xEAncia di\xE1ria, h\xE1bitos e alta performance.";
   const wakeUpWindow = String(b.wakeUpWindow || "05:30 - 07:00").trim().slice(0, 40);
   const visibility = b.visibility === "private" ? "private" : "open";
@@ -8738,6 +9727,19 @@ app.post("/api/push/subscribe", requireAuth, (req, res) => {
     res.status(400).json({ error: "Inscri\xE7\xE3o Web Push inv\xE1lida ou incompleta." });
     return;
   }
+  let parsedEndpoint;
+  try {
+    parsedEndpoint = new URL(endpoint);
+  } catch {
+    res.status(400).json({ error: "URL do endpoint Web Push inv\xE1lida." });
+    return;
+  }
+  const hostLower = parsedEndpoint.hostname.toLowerCase();
+  const isBlockedHost = hostLower === "localhost" || hostLower === "::1" || hostLower === "[::1]" || hostLower.endsWith(".local") || hostLower.endsWith(".internal") || /^127\./.test(hostLower) || /^10\./.test(hostLower) || /^192\.168\./.test(hostLower) || /^169\.254\./.test(hostLower) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostLower) || /^0\./.test(hostLower);
+  if (parsedEndpoint.protocol !== "https:" || isBlockedHost) {
+    res.status(400).json({ error: "Endpoint Web Push deve usar HTTPS p\xFAblico v\xE1lido." });
+    return;
+  }
   const saved = upsertPushSubscription({
     userId,
     endpoint,
@@ -8847,6 +9849,8 @@ function buildUserAiCareContext(userId, timezoneOffsetMinutes = 180, alarmId) {
   const completedTodayCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
   const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
   const topGoal = db.prepare("SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1").get(userId, "active");
+  const topAff = db.prepare("SELECT what_i_want, who_i_commit_to_be FROM affirmations WHERE user_id = ? AND active = 1 ORDER BY rowid DESC LIMIT 1").get(userId);
+  const topAffirmationText = topAff?.what_i_want ? [topAff.what_i_want, topAff.who_i_commit_to_be].filter(Boolean).join(" \xB7 ").slice(0, 180) : void 0;
   const recentJournals = getUserRecentJournalsForAi(userId, 3);
   const lastActiveMs = careProfile.lastActiveAt ? new Date(careProfile.lastActiveAt).getTime() : new Date(userRow.created_at).getTime();
   const hoursSinceLastActive = Math.max(0, (Date.now() - lastActiveMs) / 36e5);
@@ -8861,6 +9865,7 @@ function buildUserAiCareContext(userId, timezoneOffsetMinutes = 180, alarmId) {
     nextPendingTaskTitle: nextPending?.title,
     topGoalTitle: topGoal?.title,
     topGoalProgressPct: topGoal?.progress_pct,
+    topAffirmationText,
     recentJournals,
     localIsoDate: isoDate,
     localHHMM: hhmm,
@@ -8874,6 +9879,72 @@ app.get("/api/care/status", requireAuth, (_req, res) => {
     geminiConfigured: isGeminiCareConfigured(),
     model: (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim()
   });
+});
+var dailyWelcomeRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1e3,
+  maxRequests: 20
+});
+app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const limitCheck = dailyWelcomeRateLimiter.check(`daily-welcome:${userId}`);
+  if (!limitCheck.allowed) {
+    res.setHeader("Retry-After", String(limitCheck.retryAfterSeconds));
+    res.status(429).json({
+      error: `Aguarde ${limitCheck.retryAfterSeconds}s antes de solicitar outra mensagem do dia.`
+    });
+    return;
+  }
+  const requestedDate = sanitizeIsoDate(req.query.date);
+  const dateDiffMs = Math.abs(Date.parse(`${requestedDate}T12:00:00Z`) - Date.now());
+  const dateKey = Number.isFinite(dateDiffMs) && dateDiffMs <= 36 * 60 * 60 * 1e3 ? requestedDate : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const tzRaw = Number(req.query.tzOffset);
+  const tz = Number.isFinite(tzRaw) ? Math.max(-840, Math.min(840, Math.round(tzRaw))) : 180;
+  const ctx = buildUserAiCareContext(userId, tz);
+  if (!ctx) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  ctx.localIsoDate = dateKey;
+  const prefsSig = crypto3.createHash("sha1").update(
+    JSON.stringify({
+      prefs: ctx.careProfile.messagePreferences || [],
+      custom: ctx.careProfile.customBeliefTopic || "",
+      bday: ctx.careProfile.userBirthday || "",
+      nick: ctx.careProfile.userNickname || ""
+    })
+  ).digest("hex").slice(0, 10);
+  const cacheKey = `daily-welcome:${userId}:${dateKey}:${prefsSig}`;
+  const cached = getPregeneratedAiMessage(cacheKey);
+  if (cached && cached.body) {
+    const [themeEmoji = "\u2728", themeLabel = "Mensagem do Dia", preferenceId = "gratidao", selectionReason = "Personalizada para voc\xEA"] = (cached.title || "").split("||");
+    res.json({
+      message: cached.body,
+      themeEmoji,
+      themeLabel,
+      preferenceId,
+      selectionReason,
+      source: cached.source,
+      date: dateKey
+    });
+    return;
+  }
+  const generated = await generateDailyWelcomeMessage(ctx);
+  if (generated.source === "gemini") {
+    savePregeneratedAndSync({
+      cacheKey,
+      userId,
+      triggerType: "daily_welcome",
+      title: [
+        generated.themeEmoji,
+        generated.themeLabel,
+        generated.preferenceId,
+        generated.selectionReason
+      ].join("||"),
+      body: generated.message,
+      source: generated.source
+    });
+  }
+  res.json(generated);
 });
 app.post("/api/care/ping", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -8898,7 +9969,15 @@ app.post("/api/care/preview-nudge", requireAuth, async (req, res) => {
     return;
   }
   const body = req.body || {};
-  const trigger = body.trigger || "spontaneous_care";
+  const ALLOWED_CARE_TRIGGERS = /* @__PURE__ */ new Set([
+    "scheduled_reminder",
+    "pre_alarm_morning",
+    "alarm",
+    "spontaneous_care",
+    "absence_rescue",
+    "birthday_or_seasonal"
+  ]);
+  const trigger = body.trigger && ALLOWED_CARE_TRIGGERS.has(body.trigger) ? body.trigger : "spontaneous_care";
   const tz = typeof body.timezoneOffsetMinutes === "number" ? body.timezoneOffsetMinutes : 180;
   const ctx = buildUserAiCareContext(userId, tz, body.alarmId);
   if (!ctx) {
@@ -9935,6 +11014,51 @@ function startPushReminderScheduler() {
           const localDayOfWeek = new Date(now.getTime() - tz * 6e4).getUTCDay();
           for (const alarm of careProfile.alarms) {
             if (!alarm.enabled) continue;
+            if (careProfile.aiNudgesEnabled && (alarm.category === "wake" || alarm.category === "routine")) {
+              const [aH, aM] = alarm.time.split(":").map(Number);
+              if (Number.isFinite(aH) && Number.isFinite(aM)) {
+                const alarmTotalMins = aH * 60 + aM;
+                const wrapsMidnight = alarmTotalMins < 5;
+                const targetAlarmDayOfWeek = wrapsMidnight ? (localDayOfWeek + 1) % 7 : localDayOfWeek;
+                if (alarm.daysOfWeek.includes(targetAlarmDayOfWeek)) {
+                  const preTotalMins = (alarmTotalMins - 5 + 1440) % 1440;
+                  const preHH = String(Math.floor(preTotalMins / 60)).padStart(2, "0");
+                  const preMM = String(preTotalMins % 60).padStart(2, "0");
+                  const preHHMM = `${preHH}:${preMM}`;
+                  if (hhmm === preHHMM) {
+                    const targetAlarmIsoDate = wrapsMidnight ? computeLocalTimeAtOffset(new Date(now.getTime() + 864e5), tz).isoDate : isoDate;
+                    const preKey = `pre-alarm-msg:${targetAlarmIsoDate}`;
+                    if (!hasCareNotificationSentRecently(u2.userId, preKey, 18 * 60)) {
+                      const preCtx = buildUserAiCareContext(u2.userId, tz, alarm.id);
+                      if (preCtx) {
+                        preCtx.localIsoDate = targetAlarmIsoDate;
+                        const preMsg = await resolvePreGeneratedOrFallback(
+                          `pregen:prealarm:${u2.userId}:${targetAlarmIsoDate}`,
+                          preCtx,
+                          "pre_alarm_morning"
+                        );
+                        recordCareLogAndSync({
+                          userId: u2.userId,
+                          triggerType: "pre_alarm_morning",
+                          eventKey: preKey,
+                          title: preMsg.title,
+                          body: preMsg.body,
+                          source: preMsg.source
+                        });
+                        await notifyUserInAppAndPush({
+                          targetUserId: u2.userId,
+                          title: preMsg.title,
+                          body: preMsg.body,
+                          category: "care",
+                          tag: `ruptura-prealarm-${targetAlarmIsoDate}`,
+                          soundPreset: careProfile.notificationSound
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+            }
             if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
             if (alarm.time !== hhmm) continue;
             const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
@@ -10087,6 +11211,7 @@ function startPushReminderScheduler() {
     try {
       pruneOldCareNotificationLogs(30);
       pruneOldPregeneratedAiMessages(2);
+      void pruneOperationalLogsInSupabase(30);
     } catch {
     }
   }, 24 * 60 * 6e4);
@@ -10163,7 +11288,10 @@ async function startServer() {
         } else if (change.table === "profiles") {
           const targetUserId = String(change.newRow?.id || change.oldRow?.id || "");
           if (isValidUuid(targetUserId)) {
-            broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
+            const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
+            if (Date.now() - lastWrite >= 3e3) {
+              broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
+            }
           }
           broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
         } else if (change.table === "user_feedbacks") {

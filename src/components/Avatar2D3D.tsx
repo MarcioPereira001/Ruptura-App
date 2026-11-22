@@ -110,15 +110,15 @@ function getFocusViewBox(focusPart: AvatarFocusPart, cfg: AvatarConfig): string 
     case 'shoes':
       return '62 224 96 46';
     case 'accessory': {
-      if (cfg.accessory === 'watch') return '45 148 70 70';
-      if (cfg.accessory === 'scarf') return '58 84 104 72';
+      if (cfg.accessory === 'watch' || cfg.accessory === 'ruptura_bracelet') return '45 148 70 70';
+      if (cfg.accessory === 'scarf' || cfg.accessory === 'ruptura_necklace') return '58 92 104 72';
       if (cfg.accessory === 'king_scepter_badge') return '44 104 132 64';
       if (cfg.accessory === 'floating_crystals' || cfg.accessory === 'halo_ring') return '48 0 124 114';
       return '48 16 124 114';
     }
     case 'accessory2': {
-      if (cfg.accessory2 === 'watch') return '45 148 70 70';
-      if (cfg.accessory2 === 'scarf') return '58 84 104 72';
+      if (cfg.accessory2 === 'watch' || cfg.accessory2 === 'ruptura_bracelet') return '45 148 70 70';
+      if (cfg.accessory2 === 'scarf' || cfg.accessory2 === 'ruptura_necklace') return '58 92 104 72';
       if (cfg.accessory2 === 'king_scepter_badge') return '44 104 132 64';
       if (cfg.accessory2 === 'floating_crystals' || cfg.accessory2 === 'halo_ring') return '48 0 124 114';
       return '48 16 124 114';
@@ -584,23 +584,41 @@ const Avatar2D3DInner = ({
             <ellipse cx="92" cy="39" rx="5" ry="2.4" transform="rotate(-20 92 39)" fill={lightenHex(color, 0.25)} />
             <ellipse cx="138" cy="46" rx="5" ry="2.4" transform="rotate(35 138 46)" fill={lightenHex(color, 0.25)} />
             <ellipse cx="128" cy="39" rx="5" ry="2.4" transform="rotate(20 128 39)" fill={lightenHex(color, 0.25)} />
-            <circle cx="110" cy="34" r="3.5" fill="#fef08a" stroke={dark} strokeWidth="1.1" />
+            <circle cx="110" cy="34" r="3.8" fill="#fef08a" stroke={dark} strokeWidth="1.1">
+              <animate attributeName="r" values="3.4;4.6;3.4" dur="1.8s" repeatCount="indefinite" />
+            </circle>
+            <path d="M 110 22 L 111.5 27 L 116 28.5 L 111.5 30 L 110 35 L 108.5 30 L 104 28.5 L 108.5 27 Z" fill="#fef08a" stroke="none">
+              <animate attributeName="opacity" values="0.45;1;0.45" dur="1.6s" repeatCount="indefinite" />
+            </path>
           </g>
         );
       case 'floating_crystals':
         return (
           <g>
-            <polygon points="64,34 70,22 76,34 70,44" fill={color} stroke="#e0f2fe" strokeWidth="1.2" />
-            <polygon points="110,16 116,4 122,16 116,26" fill={lightenHex(color, 0.2)} stroke="#f3e8ff" strokeWidth="1.2" transform="translate(-6,0)" />
-            <polygon points="144,34 150,22 156,34 150,44" fill={dark} stroke="#fef08a" strokeWidth="1.2" />
-            <circle cx="70" cy="33" r="2" fill="#ffffff" />
-            <circle cx="110" cy="15" r="2.2" fill="#ffffff" />
-            <circle cx="150" cy="33" r="2" fill="#ffffff" />
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="0,0; 0,-4.5; 0,0"
+                dur="2.1s"
+                repeatCount="indefinite"
+              />
+              <polygon points="64,34 70,22 76,34 70,44" fill={color} stroke="#e0f2fe" strokeWidth="1.3" />
+              <polygon points="110,16 116,4 122,16 116,26" fill={lightenHex(color, 0.2)} stroke="#f3e8ff" strokeWidth="1.3" transform="translate(-6,0)" />
+              <polygon points="144,34 150,22 156,34 150,44" fill={dark} stroke="#fef08a" strokeWidth="1.3" />
+              <circle cx="70" cy="33" r="2.2" fill="#ffffff" />
+              <circle cx="110" cy="15" r="2.5" fill="#ffffff" />
+              <circle cx="150" cy="33" r="2.2" fill="#ffffff" />
+              <ellipse cx="110" cy="26" rx="46" ry="7" fill="none" stroke="#38bdf8" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
+            </g>
           </g>
         );
       case 'flame_crown':
         return (
           <g transform="translate(110, 31)">
+            <ellipse cx="0" cy="-2" rx="28" ry="12" fill="#f97316" opacity="0.28">
+              <animate attributeName="rx" values="25;31;25" dur="1.4s" repeatCount="indefinite" />
+            </ellipse>
             <path
               d="M -22 10 L -25 -10 L -13 -1 L -7 -16 L 0 -3 L 7 -18 L 13 -1 L 25 -10 L 22 10 Z"
               fill={color}
@@ -612,7 +630,15 @@ const Avatar2D3DInner = ({
               d="M -14 8 L -12 -5 L -4 2 L 0 -10 L 4 2 L 12 -5 L 14 8 Z"
               fill="#fde047"
             />
-            <circle cx="0" cy="3" r="2.8" fill="#ffffff" />
+            <circle cx="0" cy="3" r="3.2" fill="#ffffff">
+              <animate attributeName="r" values="2.5;3.8;2.5" dur="1.2s" repeatCount="indefinite" />
+            </circle>
+            <circle cx="-18" cy="-12" r="2" fill="#fef08a">
+              <animate attributeName="cy" values="-10;-18;-10" dur="1.3s" repeatCount="indefinite" />
+            </circle>
+            <circle cx="18" cy="-12" r="2" fill="#fef08a">
+              <animate attributeName="cy" values="-18;-10;-18" dur="1.3s" repeatCount="indefinite" />
+            </circle>
           </g>
         );
       case 'neon_halo_headphones':
@@ -622,19 +648,133 @@ const Avatar2D3DInner = ({
             <path d="M 70 74 C 70 29, 150 29, 150 74" fill="none" stroke={lightenHex(color, 0.35)} strokeWidth="1.6" />
             <rect x="61" y="64" width="12" height="26" rx="6" fill={dark} stroke="#38bdf8" strokeWidth="1.8" />
             <rect x="147" y="64" width="12" height="26" rx="6" fill={dark} stroke="#38bdf8" strokeWidth="1.8" />
-            <circle cx="67" cy="77" r="3" fill={color} />
-            <circle cx="153" cy="77" r="3" fill={color} />
+            <circle cx="67" cy="77" r="3" fill={color}>
+              <animate attributeName="r" values="2.4;4;2.4" dur="1.1s" repeatCount="indefinite" />
+            </circle>
+            <circle cx="153" cy="77" r="3" fill={color}>
+              <animate attributeName="r" values="2.4;4;2.4" dur="1.1s" repeatCount="indefinite" />
+            </circle>
+            {/* Animated Equalizer Sound Waves */}
+            <path d="M 55 69 Q 50 77 55 85" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round">
+              <animate attributeName="opacity" values="0.25;0.95;0.25" dur="1.2s" repeatCount="indefinite" />
+            </path>
+            <path d="M 165 69 Q 170 77 165 85" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round">
+              <animate attributeName="opacity" values="0.25;0.95;0.25" dur="1.2s" repeatCount="indefinite" />
+            </path>
           </g>
         );
       case 'king_scepter_badge':
         return (
           <g>
             {/* Golden Royal Pauldrons on Shoulders */}
-            <path d={`M ${shoulderL - 8} 128 Q ${shoulderL + 2} 114 ${shoulderL + 12} 126 Z`} fill={color} stroke="#fef08a" strokeWidth="1.4" />
-            <path d={`M ${shoulderR + 8} 128 Q ${shoulderR - 2} 114 ${shoulderR - 12} 126 Z`} fill={color} stroke="#fef08a" strokeWidth="1.4" />
-            {/* Ruby Star Medallion on Chest */}
-            <circle cx="110" cy="138" r="6.5" fill={color} stroke={dark} strokeWidth="1.4" />
-            <circle cx="110" cy="138" r="3.4" fill="#e11d48" />
+            <path d={`M ${shoulderL - 10} 129 Q ${shoulderL + 2} 112 ${shoulderL + 13} 126 Z`} fill={color} stroke="#fef08a" strokeWidth="1.6" />
+            <path d={`M ${shoulderR + 10} 129 Q ${shoulderR - 2} 112 ${shoulderR - 13} 126 Z`} fill={color} stroke="#fef08a" strokeWidth="1.6" />
+            {/* Ruby Star Medallion on Chest with Pulse */}
+            <circle cx="110" cy="138" r="8.5" fill="#fde047" opacity="0.32">
+              <animate attributeName="r" values="7;11;7" dur="1.6s" repeatCount="indefinite" />
+            </circle>
+            <circle cx="110" cy="138" r="6.8" fill={color} stroke={dark} strokeWidth="1.4" />
+            <circle cx="110" cy="138" r="3.6" fill="#e11d48" />
+            <circle cx="109" cy="137" r="1.2" fill="#ffffff" />
+          </g>
+        );
+      case 'ruptura_bracelet': {
+        const bx = isHanging
+          ? shoulderL - 10
+          : isFlex
+            ? shoulderL - 21
+            : isVictory
+              ? shoulderL - 8
+              : shoulderL - 1;
+        const by = isHanging ? 189 : isFlex ? 105 : isVictory ? 170 : 182;
+        return (
+          <g transform={`translate(${bx}, ${by})`}>
+            {/* Metallic Silver/Chrome Bracelet Band */}
+            <rect
+              x="-7"
+              y="-3.2"
+              width="14"
+              height="5.5"
+              rx="2.6"
+              fill="#e2e8f0"
+              stroke="#475569"
+              strokeWidth="1.1"
+            />
+            <line x1="-5" y1="-1" x2="5" y2="-1" stroke="#ffffff" strokeWidth="1.1" />
+            {/* Hanging Golden "R" Medallion Pendant */}
+            <line x1="0" y1="2.2" x2="0" y2="5.2" stroke="#94a3b8" strokeWidth="1.4" />
+            <circle cx="0" cy="9.5" r="6.2" fill="#fde047" opacity="0.28">
+              <animate attributeName="r" values="5.4;7.8;5.4" dur="1.8s" repeatCount="indefinite" />
+            </circle>
+            <circle
+              cx="0"
+              cy="9.5"
+              r="5.2"
+              fill={color || '#f59e0b'}
+              stroke="#fef08a"
+              strokeWidth="1.2"
+            />
+            <text
+              x="0"
+              y="12.2"
+              textAnchor="middle"
+              fontSize="7.4"
+              fontWeight="900"
+              fill="#0f172a"
+              fontFamily="sans-serif"
+            >
+              R
+            </text>
+          </g>
+        );
+      }
+      case 'ruptura_necklace':
+        return (
+          <g>
+            {/* Metallic Silver/Gold V-Chain around Neck */}
+            <path
+              d="M 96 116 Q 110 136 124 116"
+              fill="none"
+              stroke="#e2e8f0"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 97 116 Q 110 135 123 116"
+              fill="none"
+              stroke="#fde047"
+              strokeWidth="1"
+              strokeDasharray="2 2"
+            />
+            {/* Radiant "R" Pendant on Upper Chest */}
+            <circle cx="110" cy="134" r="9" fill="#fde047" opacity="0.3">
+              <animate attributeName="r" values="7.5;11;7.5" dur="1.7s" repeatCount="indefinite" />
+            </circle>
+            <circle
+              cx="110"
+              cy="134"
+              r="6.8"
+              fill={color || '#f59e0b'}
+              stroke="#fef08a"
+              strokeWidth="1.5"
+            />
+            <text
+              x="110"
+              y="137.2"
+              textAnchor="middle"
+              fontSize="9.2"
+              fontWeight="900"
+              fill="#0f172a"
+              fontFamily="sans-serif"
+            >
+              R
+            </text>
+            <path
+              d="M 118 127 L 119 130 L 122 131 L 119 132 L 118 135 L 117 132 L 114 131 L 117 130 Z"
+              fill="#ffffff"
+            >
+              <animate attributeName="opacity" values="0.35;1;0.35" dur="1.4s" repeatCount="indefinite" />
+            </path>
           </g>
         );
       default:
@@ -1266,71 +1406,145 @@ const Avatar2D3DInner = ({
           </g>
         )}
 
-        {/* SHOP VEHICLES, BOARDS & SKATES UNDER FEET */}
+        {/* SHOP VEHICLES, BOARDS & SKATES UNDER FEET (WITH ANIMATED RARITY FX) */}
         {config.vehicle === 'skateboard' && (
           <g>
-            <rect x="64" y="255" width="92" height="7" rx="3.5" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.5" />
-            <line x1="74" y1="258.5" x2="146" y2="258.5" stroke="#38bdf8" strokeWidth="1.4" />
-            <circle cx="80" cy="265" r="4.5" fill="#f97316" stroke="#0f172a" strokeWidth="1.4" />
-            <circle cx="140" cy="265" r="4.5" fill="#f97316" stroke="#0f172a" strokeWidth="1.4" />
+            {/* Raro: Street speed lines & glowing wheels */}
+            <line x1="48" y1="264" x2="62" y2="264" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round">
+              <animate attributeName="opacity" values="0.2;0.9;0.2" dur="0.9s" repeatCount="indefinite" />
+            </line>
+            <rect x="64" y="255" width="92" height="7" rx="3.5" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.6" />
+            <line x1="74" y1="258.5" x2="146" y2="258.5" stroke="#38bdf8" strokeWidth="1.5" />
+            <circle cx="80" cy="265" r="4.8" fill="#f97316" stroke="#fde047" strokeWidth="1.4" />
+            <circle cx="140" cy="265" r="4.8" fill="#f97316" stroke="#fde047" strokeWidth="1.4" />
           </g>
         )}
         {config.vehicle === 'rollerblades' && (
           <g>
-            <circle cx="82" cy="261" r="3.4" fill="#38bdf8" stroke="#0f172a" strokeWidth="1" />
-            <circle cx="91" cy="261" r="3.4" fill="#ec4899" stroke="#0f172a" strokeWidth="1" />
-            <circle cx="100" cy="261" r="3.4" fill="#fde047" stroke="#0f172a" strokeWidth="1" />
-            <circle cx="120" cy="261" r="3.4" fill="#38bdf8" stroke="#0f172a" strokeWidth="1" />
-            <circle cx="129" cy="261" r="3.4" fill="#ec4899" stroke="#0f172a" strokeWidth="1" />
-            <circle cx="138" cy="261" r="3.4" fill="#fde047" stroke="#0f172a" strokeWidth="1" />
+            {/* Raro: Pulsing Neon LED inline wheels */}
+            <ellipse cx="91" cy="263" rx="16" ry="3.5" fill="#38bdf8" opacity="0.35">
+              <animate attributeName="opacity" values="0.2;0.65;0.2" dur="1.1s" repeatCount="indefinite" />
+            </ellipse>
+            <ellipse cx="129" cy="263" rx="16" ry="3.5" fill="#ec4899" opacity="0.35">
+              <animate attributeName="opacity" values="0.65;0.2;0.65" dur="1.1s" repeatCount="indefinite" />
+            </ellipse>
+            <circle cx="82" cy="261" r="3.6" fill="#38bdf8" stroke="#0f172a" strokeWidth="1" />
+            <circle cx="91" cy="261" r="3.6" fill="#ec4899" stroke="#0f172a" strokeWidth="1" />
+            <circle cx="100" cy="261" r="3.6" fill="#fde047" stroke="#0f172a" strokeWidth="1" />
+            <circle cx="120" cy="261" r="3.6" fill="#38bdf8" stroke="#0f172a" strokeWidth="1" />
+            <circle cx="129" cy="261" r="3.6" fill="#ec4899" stroke="#0f172a" strokeWidth="1" />
+            <circle cx="138" cy="261" r="3.6" fill="#fde047" stroke="#0f172a" strokeWidth="1" />
           </g>
         )}
         {config.vehicle === 'scooter' && (
           <g>
-            <rect x="66" y="256" width="88" height="6" rx="3" fill="#334155" stroke="#38bdf8" strokeWidth="1.4" />
+            {/* Épico: Turbo LED underglow + front headlight beam */}
+            <ellipse cx="110" cy="266" rx="44" ry="4" fill="#38bdf8" opacity="0.45">
+              <animate attributeName="rx" values="38;48;38" dur="1.4s" repeatCount="indefinite" />
+            </ellipse>
+            <rect x="66" y="256" width="88" height="6" rx="3" fill="#334155" stroke="#38bdf8" strokeWidth="1.5" />
             <circle cx="74" cy="264" r="5" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.8" />
             <circle cx="146" cy="264" r="5" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.8" />
             <line x1="142" y1="256" x2="148" y2="178" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
             <line x1="136" y1="178" x2="158" y2="178" stroke="#0ea5e9" strokeWidth="4" strokeLinecap="round" />
+            <polygon points="150,182 178,174 178,192" fill="#38bdf8" opacity="0.35">
+              <animate attributeName="opacity" values="0.2;0.55;0.2" dur="1.2s" repeatCount="indefinite" />
+            </polygon>
           </g>
         )}
         {config.vehicle === 'surfboard' && (
           <g>
-            <ellipse cx="110" cy="263" rx="56" ry="7" fill="#38bdf8" opacity="0.35" />
+            {/* Épico: Animated ocean wave & water spray */}
+            <ellipse cx="110" cy="264" rx="58" ry="8" fill="#38bdf8" opacity="0.42">
+              <animate attributeName="rx" values="52;62;52" dur="1.8s" repeatCount="indefinite" />
+            </ellipse>
+            <path d="M 48 264 Q 78 256 110 264 Q 142 272 172 264" fill="none" stroke="#e0f2fe" strokeWidth="2.2" strokeLinecap="round">
+              <animate attributeName="opacity" values="0.4;0.95;0.4" dur="1.5s" repeatCount="indefinite" />
+            </path>
             <path d="M 52 258 Q 110 248 168 258 Q 110 268 52 258 Z" fill="#fef08a" stroke="#0284c7" strokeWidth="1.8" />
             <line x1="64" y1="258" x2="156" y2="258" stroke="#f97316" strokeWidth="2.2" />
           </g>
         )}
         {config.vehicle === 'hoverboard' && (
           <g>
-            <ellipse cx="110" cy="267" rx="46" ry="5" fill="#06b6d4" opacity="0.45" />
-            <rect x="62" y="254" width="96" height="8" rx="4" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.8" />
-            <ellipse cx="78" cy="263" rx="9" ry="3" fill="#38bdf8" />
-            <ellipse cx="142" cy="263" rx="9" ry="3" fill="#38bdf8" />
+            {/* Lendário: Levitating antigravity plasma rings */}
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="0,0; 0,-3.5; 0,0"
+                dur="1.6s"
+                repeatCount="indefinite"
+              />
+              <ellipse cx="110" cy="267" rx="50" ry="6" fill="#06b6d4" opacity="0.5">
+                <animate attributeName="rx" values="42;54;42" dur="1.4s" repeatCount="indefinite" />
+              </ellipse>
+              <rect x="62" y="254" width="96" height="8" rx="4" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.8" />
+              <ellipse cx="78" cy="263" rx="10" ry="3.5" fill="#38bdf8" />
+              <ellipse cx="142" cy="263" rx="10" ry="3.5" fill="#38bdf8" />
+            </g>
           </g>
         )}
         {config.vehicle === 'skyboard' && (
           <g>
-            <polygon points="48,258 110,250 172,258 154,265 66,265" fill="#1e1b4b" stroke="#a855f7" strokeWidth="1.8" />
-            <circle cx="80" cy="262" r="4" fill="#38bdf8" />
-            <circle cx="140" cy="262" r="4" fill="#38bdf8" />
-            <path d="M 54 261 L 38 265 M 166 261 L 182 265" stroke="#fde047" strokeWidth="2.4" strokeLinecap="round" />
+            {/* Lendário: Supersonic dual jet afterburners & starlight trail */}
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="0,0; 0,-4; 0,0"
+                dur="1.4s"
+                repeatCount="indefinite"
+              />
+              <polygon points="48,258 110,250 172,258 154,265 66,265" fill="#1e1b4b" stroke="#a855f7" strokeWidth="2" />
+              <circle cx="80" cy="262" r="4.5" fill="#38bdf8">
+                <animate attributeName="r" values="3.6;5.2;3.6" dur="0.9s" repeatCount="indefinite" />
+              </circle>
+              <circle cx="140" cy="262" r="4.5" fill="#38bdf8">
+                <animate attributeName="r" values="3.6;5.2;3.6" dur="0.9s" repeatCount="indefinite" />
+              </circle>
+              <path d="M 54 261 L 32 266 M 166 261 L 188 266" stroke="#fde047" strokeWidth="2.8" strokeLinecap="round">
+                <animate attributeName="opacity" values="0.35;1;0.35" dur="0.8s" repeatCount="indefinite" />
+              </path>
+            </g>
           </g>
         )}
         {config.vehicle === 'flame_board' && (
           <g>
-            <path d="M 54 264 Q 82 272 110 264 Q 138 272 166 264" fill="none" stroke="#f97316" strokeWidth="4" strokeLinecap="round" />
-            <rect x="60" y="254" width="100" height="8" rx="4" fill="#7f1d1d" stroke="#fde047" strokeWidth="1.8" />
-            <path d="M 72 258 L 148 258" stroke="#fde047" strokeWidth="2" strokeDasharray="6 4" />
+            {/* Mítico: Erupting solar magma flames & embers */}
+            <ellipse cx="110" cy="265" rx="56" ry="8" fill="#ef4444" opacity="0.45">
+              <animate attributeName="rx" values="48;60;48" dur="1.1s" repeatCount="indefinite" />
+            </ellipse>
+            <path d="M 52 264 Q 68 242 82 264 Q 98 240 110 264 Q 124 240 138 264 Q 152 242 168 264" fill="#f97316" opacity="0.78">
+              <animate attributeName="opacity" values="0.5;0.95;0.5" dur="0.9s" repeatCount="indefinite" />
+            </path>
+            <rect x="60" y="254" width="100" height="8" rx="4" fill="#7f1d1d" stroke="#fde047" strokeWidth="2" />
+            <path d="M 72 258 L 148 258" stroke="#fde047" strokeWidth="2.2" strokeDasharray="6 4" />
           </g>
         )}
         {config.vehicle === 'golden_cloud' && (
-          <g fill="#fde047" stroke="#d97706" strokeWidth="1.4">
-            <ellipse cx="110" cy="260" rx="42" ry="9" />
-            <circle cx="78" cy="258" r="10" />
-            <circle cx="96" cy="255" r="12" />
-            <circle cx="122" cy="255" r="12" />
-            <circle cx="142" cy="258" r="10" />
+          <g>
+            {/* Mítico: Levitating divine golden cloud with celestial lightning sparks */}
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="0,0; 0,-4.5; 0,0"
+                dur="1.8s"
+                repeatCount="indefinite"
+              />
+              <ellipse cx="110" cy="262" rx="54" ry="11" fill="#fde047" opacity="0.32" />
+              <g fill="#fde047" stroke="#d97706" strokeWidth="1.4">
+                <ellipse cx="110" cy="260" rx="44" ry="9.5" />
+                <circle cx="76" cy="258" r="10.5" />
+                <circle cx="95" cy="255" r="12.5" />
+                <circle cx="123" cy="255" r="12.5" />
+                <circle cx="144" cy="258" r="10.5" />
+              </g>
+              <path d="M 64 265 L 58 273 L 65 273 L 60 280 M 156 265 L 162 273 L 155 273 L 160 280" fill="none" stroke="#fef08a" strokeWidth="1.8" strokeLinecap="round">
+                <animate attributeName="opacity" values="0.2;1;0.2" dur="1.1s" repeatCount="indefinite" />
+              </path>
+            </g>
           </g>
         )}
 
@@ -1716,30 +1930,47 @@ const Avatar2D3DInner = ({
         {config.outfit === 'diamond_suit' && (
           <g>
             <polygon points="98,121 110,148 122,121" fill="#e0f2fe" />
-            <polygon points="110,132 115,142 110,154 105,142" fill="#38bdf8" stroke="#ffffff" strokeWidth="1" />
-            <path d="M 92 122 L 106 152 L 96 154 Z" fill="rgba(255,255,255,0.35)" stroke="#bae6fd" strokeWidth="1" />
-            <path d="M 128 122 L 114 152 L 124 154 Z" fill="rgba(255,255,255,0.35)" stroke="#bae6fd" strokeWidth="1" />
-            <circle cx="95" cy="164" r="2" fill="#ffffff" />
-            <circle cx="125" cy="164" r="2" fill="#ffffff" />
+            <polygon points="110,132 115,142 110,154 105,142" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.2" />
+            <path d="M 92 122 L 106 152 L 96 154 Z" fill="rgba(255,255,255,0.42)" stroke="#bae6fd" strokeWidth="1" />
+            <path d="M 128 122 L 114 152 L 124 154 Z" fill="rgba(255,255,255,0.42)" stroke="#bae6fd" strokeWidth="1" />
+            <path d="M 92 142 L 94 146 L 98 147 L 94 148 L 92 152 L 90 148 L 86 147 L 90 146 Z" fill="#ffffff">
+              <animate attributeName="opacity" values="0.3;1;0.3" dur="1.4s" repeatCount="indefinite" />
+            </path>
+            <path d="M 128 158 L 129.5 161 L 133 162 L 129.5 163 L 128 166 L 126.5 163 L 123 162 L 126.5 161 Z" fill="#e0f2fe">
+              <animate attributeName="opacity" values="1;0.3;1" dur="1.4s" repeatCount="indefinite" />
+            </path>
           </g>
         )}
         {config.outfit === 'golden_armor' && (
           <g>
+            <ellipse cx="110" cy="148" rx="34" ry="26" fill="#fde047" opacity="0.22">
+              <animate attributeName="rx" values="30;38;30" dur="1.8s" repeatCount="indefinite" />
+            </ellipse>
             <path d={`M ${shoulderL - 4} 124 L ${shoulderR + 4} 124 L ${waistR} 156 L 110 166 L ${waistL} 156 Z`} fill="#f59e0b" stroke="#fef08a" strokeWidth="1.6" />
             <polygon points="110,131 117,144 110,157 103,144" fill="#fef08a" stroke="#b45309" strokeWidth="1" />
             <rect x={waistL} y="168" width={waistWidth} height="7" rx="3" fill="#b45309" stroke="#fde047" strokeWidth="1.2" />
+            <path d="M 88 134 L 90 139 L 95 140 L 90 141 L 88 146 L 86 141 L 81 140 L 86 139 Z" fill="#fef08a">
+              <animate attributeName="opacity" values="0.35;1;0.35" dur="1.3s" repeatCount="indefinite" />
+            </path>
           </g>
         )}
         {config.outfit === 'neon_overlord' && (
           <g>
-            <path d="M 93 118 L 104 136 L 116 136 L 127 118" fill="none" stroke="#38bdf8" strokeWidth="2.6" />
+            <path d="M 93 118 L 104 136 L 116 136 L 127 118" fill="none" stroke="#38bdf8" strokeWidth="2.8">
+              <animate attributeName="opacity" values="0.55;1;0.55" dur="1.1s" repeatCount="indefinite" />
+            </path>
             <path d="M 94 144 L 110 156 L 126 144" fill="none" stroke="#ec4899" strokeWidth="2.4" strokeLinecap="round" />
             <path d="M 96 160 L 110 172 L 124 160" fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round" />
-            <circle cx="110" cy="142" r="4.5" fill="#0f172a" stroke="#fde047" strokeWidth="1.6" />
+            <circle cx="110" cy="142" r="5" fill="#0f172a" stroke="#fde047" strokeWidth="1.6">
+              <animate attributeName="r" values="4.2;5.8;4.2" dur="1.2s" repeatCount="indefinite" />
+            </circle>
           </g>
         )}
         {config.outfit === 'superhero_suit' && (
           <g>
+            <circle cx="110" cy="148" r="18" fill="#fde047" opacity="0.22">
+              <animate attributeName="r" values="15;21;15" dur="1.5s" repeatCount="indefinite" />
+            </circle>
             <polygon points="97,136 123,136 119,156 110,164 101,156" fill="#fbbf24" stroke="#ffffff" strokeWidth="1.4" />
             <path d="M 112 139 L 106 149 L 112 149 L 108 159" fill="none" stroke="#dc2626" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
             <rect x={waistL} y="172" width={waistWidth} height="7" rx="3" fill="#fbbf24" stroke="#b45309" strokeWidth="1" />
@@ -1748,18 +1979,27 @@ const Avatar2D3DInner = ({
         {config.outfit === 'wizard_robe' && (
           <g>
             <line x1="110" y1="122" x2="110" y2="188" stroke="#fde047" strokeWidth="2.4" />
-            <path d="M 98 142 L 100 146 L 104 147 L 100 148 L 98 152 L 96 148 L 92 147 L 96 146 Z" fill="#fde047" />
-            <path d="M 122 158 L 123.5 161 L 127 162 L 123.5 163 L 122 166 L 120.5 163 L 117 162 L 120.5 161 Z" fill="#38bdf8" />
-            <circle cx="97" cy="168" r="2.2" fill="#fde047" />
-            <circle cx="122" cy="138" r="2.2" fill="#e879f9" />
+            <path d="M 98 142 L 100 146 L 104 147 L 100 148 L 98 152 L 96 148 L 92 147 L 96 146 Z" fill="#fde047">
+              <animate attributeName="opacity" values="0.35;1;0.35" dur="1.5s" repeatCount="indefinite" />
+            </path>
+            <path d="M 122 158 L 123.5 161 L 127 162 L 123.5 163 L 122 166 L 120.5 163 L 117 162 L 120.5 161 Z" fill="#38bdf8">
+              <animate attributeName="opacity" values="1;0.35;1" dur="1.5s" repeatCount="indefinite" />
+            </path>
+            <circle cx="97" cy="168" r="2.4" fill="#fde047" />
+            <circle cx="122" cy="138" r="2.4" fill="#e879f9" />
           </g>
         )}
         {config.outfit === 'dragon_king' && (
           <g>
-            <path d={`M ${shoulderL - 5} 125 L ${shoulderL + 10} 118 L ${shoulderL + 14} 134 Z`} fill="#fbbf24" stroke="#7f1d1d" strokeWidth="1.2" />
-            <path d={`M ${shoulderR + 5} 125 L ${shoulderR - 10} 118 L ${shoulderR - 14} 134 Z`} fill="#fbbf24" stroke="#7f1d1d" strokeWidth="1.2" />
+            <ellipse cx="110" cy="146" rx="36" ry="26" fill="#ef4444" opacity="0.28">
+              <animate attributeName="rx" values="32;40;32" dur="1.3s" repeatCount="indefinite" />
+            </ellipse>
+            <path d={`M ${shoulderL - 6} 125 L ${shoulderL + 10} 116 L ${shoulderL + 14} 134 Z`} fill="#fbbf24" stroke="#7f1d1d" strokeWidth="1.3" />
+            <path d={`M ${shoulderR + 6} 125 L ${shoulderR - 10} 116 L ${shoulderR - 14} 134 Z`} fill="#fbbf24" stroke="#7f1d1d" strokeWidth="1.3" />
             <polygon points="110,130 122,145 110,162 98,145" fill="#991b1b" stroke="#fde047" strokeWidth="1.6" />
-            <circle cx="110" cy="146" r="4.5" fill="#fde047" />
+            <circle cx="110" cy="146" r="4.8" fill="#fde047">
+              <animate attributeName="r" values="4.2;5.8;4.2" dur="1.1s" repeatCount="indefinite" />
+            </circle>
             <rect x={waistL} y="170" width={waistWidth} height="7" rx="3" fill="#fbbf24" />
           </g>
         )}
@@ -2719,11 +2959,19 @@ const Avatar2D3DInner = ({
           config.accessory2 !== config.accessory &&
           renderAccessoryLayer(config.accessory2, acc2Color, acc2Dark)}
 
-        {/* SHOP COMPANION PETS NEXT TO AVATAR */}
+        {/* SHOP COMPANION PETS NEXT TO AVATAR (WITH ANIMATED RARITY FX) */}
         {config.pet && config.pet !== 'none' && (
           <g>
+            <animateTransform
+              attributeName="transform"
+              type="translate"
+              values="0,0; 0,-3.5; 0,0"
+              dur="1.7s"
+              repeatCount="indefinite"
+            />
             {config.pet === 'dog_golden' && (
               <g transform="translate(168, 232)">
+                <circle cx="0" cy="6" r="16" fill="#fde047" opacity="0.22" />
                 <ellipse cx="0" cy="14" rx="12" ry="10" fill="#f59e0b" stroke="#b45309" strokeWidth="1.2" />
                 <circle cx="0" cy="0" r="10.5" fill="#fbbf24" stroke="#b45309" strokeWidth="1.2" />
                 <ellipse cx="-9" cy="-1" rx="3.5" ry="6.5" transform="rotate(18 -9 -1)" fill="#d97706" />
@@ -2733,11 +2981,15 @@ const Avatar2D3DInner = ({
                 <ellipse cx="0" cy="2" rx="2.5" ry="1.8" fill="#0f172a" />
                 <path d="M -2 5 Q 0 8 2 5" fill="#f43f5e" />
                 <rect x="-7" y="7.5" width="14" height="3" rx="1.5" fill="#ef4444" />
-                <circle cx="0" cy="10" r="2" fill="#fde047" />
+                <circle cx="0" cy="10" r="2.2" fill="#fde047" />
+                <path d="M 0 -15 C -2 -18, -6 -16, 0 -11 C 6 -16, 2 -18, 0 -15 Z" fill="#f43f5e">
+                  <animate attributeName="opacity" values="0.35;1;0.35" dur="1.4s" repeatCount="indefinite" />
+                </path>
               </g>
             )}
             {config.pet === 'cat_mystic' && (
               <g transform="translate(168, 234)">
+                <circle cx="0" cy="6" r="16" fill="#818cf8" opacity="0.24" />
                 <path d="M 8 16 Q 20 8 16 -2" fill="none" stroke="#6366f1" strokeWidth="3.2" strokeLinecap="round" />
                 <ellipse cx="0" cy="13" rx="10" ry="9" fill="#4338ca" stroke="#312e81" strokeWidth="1.2" />
                 <circle cx="0" cy="0" r="9.5" fill="#4f46e5" stroke="#312e81" strokeWidth="1.2" />
@@ -2745,11 +2997,14 @@ const Avatar2D3DInner = ({
                 <polygon points="8,-5 10,-14 2,-8" fill="#4f46e5" stroke="#312e81" strokeWidth="1" />
                 <circle cx="-3.5" cy="-1" r="1.8" fill="#fde047" />
                 <circle cx="3.5" cy="-1" r="1.8" fill="#fde047" />
-                <circle cx="0" cy="-4.5" r="1.8" fill="#fef08a" />
+                <circle cx="0" cy="-4.5" r="2" fill="#fef08a">
+                  <animate attributeName="opacity" values="0.4;1;0.4" dur="1.3s" repeatCount="indefinite" />
+                </circle>
               </g>
             )}
             {config.pet === 'panda_zen' && (
               <g transform="translate(168, 233)">
+                <circle cx="0" cy="6" r="16" fill="#22c55e" opacity="0.22" />
                 <ellipse cx="0" cy="13" rx="11.5" ry="9.5" fill="#f8fafc" stroke="#0f172a" strokeWidth="1.3" />
                 <circle cx="-8" cy="-8" r="4" fill="#0f172a" />
                 <circle cx="8" cy="-8" r="4" fill="#0f172a" />
@@ -2764,6 +3019,7 @@ const Avatar2D3DInner = ({
             )}
             {config.pet === 'dino_rex' && (
               <g transform="translate(168, 232)">
+                <circle cx="0" cy="6" r="16" fill="#10b981" opacity="0.25" />
                 <path d="M 8 15 L 20 19 L 10 21 Z" fill="#10b981" stroke="#047857" strokeWidth="1" />
                 <ellipse cx="0" cy="13" rx="11" ry="10" fill="#10b981" stroke="#047857" strokeWidth="1.2" />
                 <ellipse cx="0" cy="14" rx="6" ry="7" fill="#a7f3d0" />
@@ -2776,6 +3032,9 @@ const Avatar2D3DInner = ({
             )}
             {config.pet === 'fox_spirit' && (
               <g transform="translate(168, 233)">
+                <circle cx="2" cy="5" r="18" fill="#f97316" opacity="0.28">
+                  <animate attributeName="r" values="15;20;15" dur="1.4s" repeatCount="indefinite" />
+                </circle>
                 <path d="M 8 15 C 22 10, 24 -2, 14 -6 C 14 2, 12 8, 6 12 Z" fill="#f97316" stroke="#fde047" strokeWidth="1.2" />
                 <ellipse cx="0" cy="13" rx="10" ry="9" fill="#ea580c" stroke="#9a3412" strokeWidth="1.2" />
                 <circle cx="0" cy="0" r="9.5" fill="#f97316" stroke="#9a3412" strokeWidth="1.2" />
@@ -2788,9 +3047,13 @@ const Avatar2D3DInner = ({
             )}
             {config.pet === 'robo_buddy' && (
               <g transform="translate(168, 152)">
-                <ellipse cx="0" cy="18" rx="9" ry="2.8" fill="#38bdf8" opacity="0.45" />
+                <ellipse cx="0" cy="18" rx="11" ry="3.5" fill="#38bdf8" opacity="0.55">
+                  <animate attributeName="rx" values="8;13;8" dur="1.2s" repeatCount="indefinite" />
+                </ellipse>
                 <line x1="0" y1="-12" x2="0" y2="-18" stroke="#38bdf8" strokeWidth="2" />
-                <circle cx="0" cy="-19" r="2.5" fill="#fde047" />
+                <circle cx="0" cy="-19" r="2.8" fill="#fde047">
+                  <animate attributeName="opacity" values="0.35;1;0.35" dur="0.9s" repeatCount="indefinite" />
+                </circle>
                 <rect x="-11" y="-11" width="22" height="18" rx="6" fill="#e2e8f0" stroke="#0284c7" strokeWidth="1.5" />
                 <rect x="-8" y="-7" width="16" height="9" rx="3" fill="#0f172a" />
                 <circle cx="-3.5" cy="-2.5" r="2" fill="#38bdf8" />
@@ -2799,19 +3062,25 @@ const Avatar2D3DInner = ({
             )}
             {config.pet === 'bird_phoenix' && (
               <g transform="translate(168, 148)">
-                <path d="M -8 2 C -20 -8, -18 -18, -6 -8 Z" fill="#f59e0b" stroke="#fde047" strokeWidth="1.2" />
-                <path d="M 8 2 C 20 -8, 18 -18, 6 -8 Z" fill="#f59e0b" stroke="#fde047" strokeWidth="1.2" />
+                <circle cx="0" cy="0" r="18" fill="#f59e0b" opacity="0.32">
+                  <animate attributeName="r" values="14;21;14" dur="1.1s" repeatCount="indefinite" />
+                </circle>
+                <path d="M -8 2 C -22 -10, -20 -20, -6 -8 Z" fill="#f59e0b" stroke="#fde047" strokeWidth="1.3" />
+                <path d="M 8 2 C 22 -10, 20 -20, 6 -8 Z" fill="#f59e0b" stroke="#fde047" strokeWidth="1.3" />
                 <circle cx="0" cy="0" r="8.5" fill="#f97316" stroke="#fde047" strokeWidth="1.4" />
                 <polygon points="-2,1 2,1 0,5" fill="#fde047" />
                 <circle cx="-3" cy="-2" r="1.5" fill="#ffffff" />
                 <circle cx="3" cy="-2" r="1.5" fill="#ffffff" />
-                <path d="M -3 8 L 0 18 L 3 8 Z" fill="#ef4444" />
+                <path d="M -3 8 L 0 20 L 3 8 Z" fill="#ef4444" />
               </g>
             )}
             {config.pet === 'dragon_baby' && (
               <g transform="translate(168, 230)">
-                <path d="M -8 4 L -19 -6 L -12 10 Z" fill="#fbbf24" stroke="#047857" strokeWidth="1" />
-                <path d="M 8 4 L 19 -6 L 12 10 Z" fill="#fbbf24" stroke="#047857" strokeWidth="1" />
+                <circle cx="0" cy="5" r="19" fill="#10b981" opacity="0.32">
+                  <animate attributeName="r" values="15;22;15" dur="1.3s" repeatCount="indefinite" />
+                </circle>
+                <path d="M -8 4 L -21 -8 L -12 10 Z" fill="#fbbf24" stroke="#047857" strokeWidth="1.1" />
+                <path d="M 8 4 L 21 -8 L 12 10 Z" fill="#fbbf24" stroke="#047857" strokeWidth="1.1" />
                 <ellipse cx="0" cy="14" rx="10.5" ry="9.5" fill="#059669" stroke="#064e3b" strokeWidth="1.2" />
                 <circle cx="0" cy="0" r="9.5" fill="#10b981" stroke="#064e3b" strokeWidth="1.2" />
                 <polygon points="-6,-8 -9,-16 -2,-9" fill="#fde047" />

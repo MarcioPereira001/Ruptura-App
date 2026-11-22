@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlarmClock,
@@ -64,24 +64,43 @@ import {
 } from './components/AlarmPermissionsModal';
 import { AntiSabotageAlarmOverlay } from './components/AntiSabotageAlarmOverlay';
 import { Avatar2D3D } from './components/Avatar2D3D';
-import { AvatarBuilderStudio } from './components/AvatarBuilderStudio';
 import { AuthView } from './components/AuthView';
-import { CareAndAlarmsPanel } from './components/CareAndAlarmsPanel';
 import { CelebrationOverlay, GoldNuggetIcon } from './components/CelebrationOverlay';
-import { GoldShopView } from './components/GoldShopView';
 import { MorningGameArena } from './components/MorningGameArena';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
 import { VisionBoardModal } from './components/VisionBoardModal';
 import { DailyStreakIntroOverlay } from './components/DailyStreakIntroOverlay';
-import { TasksGoalsManager } from './components/TasksGoalsManager';
-import { JournalCalendarView } from './components/JournalCalendarView';
-import { CommunityHubView } from './components/CommunityHubView';
-import { ProfileCustomizerView } from './components/ProfileCustomizerView';
-import { AdminPortalView } from './components/AdminPortalView';
+import { DailyWelcomeMessageOverlay } from './components/DailyWelcomeMessageOverlay';
 import { OfflineIndicator, PWAFloatingInstallPrompt } from './components/PWAControls';
+
+const AvatarBuilderStudio = lazy(() =>
+  import('./components/AvatarBuilderStudio').then((m) => ({ default: m.AvatarBuilderStudio }))
+);
+const CareAndAlarmsPanel = lazy(() =>
+  import('./components/CareAndAlarmsPanel').then((m) => ({ default: m.CareAndAlarmsPanel }))
+);
+const GoldShopView = lazy(() =>
+  import('./components/GoldShopView').then((m) => ({ default: m.GoldShopView }))
+);
+const TasksGoalsManager = lazy(() =>
+  import('./components/TasksGoalsManager').then((m) => ({ default: m.TasksGoalsManager }))
+);
+const JournalCalendarView = lazy(() =>
+  import('./components/JournalCalendarView').then((m) => ({ default: m.JournalCalendarView }))
+);
+const CommunityHubView = lazy(() =>
+  import('./components/CommunityHubView').then((m) => ({ default: m.CommunityHubView }))
+);
+const ProfileCustomizerView = lazy(() =>
+  import('./components/ProfileCustomizerView').then((m) => ({ default: m.ProfileCustomizerView }))
+);
+const AdminPortalView = lazy(() =>
+  import('./components/AdminPortalView').then((m) => ({ default: m.AdminPortalView }))
+);
 import { computeLevelFromXp } from './utils/miracleRules';
 import { normalizeAvatarConfig } from './utils/avatarCatalog';
 import { GOLD_REWARDS, normalizeGoldWallet } from './utils/goldShopCatalog';
+import { CARE_SETUP_CURRENT_VERSION } from './utils/dailyMessageCatalog';
 
 type AppTab = 'today' | 'tasks' | 'care' | 'journal' | 'community' | 'shop' | 'profile';
 
@@ -158,9 +177,11 @@ export default function App() {
   const [visionBoardOpen, setVisionBoardOpen] = useState(false);
   const [visionBoardEditMode, setVisionBoardEditMode] = useState(false);
   const [visionBoardIntroMode, setVisionBoardIntroMode] = useState(false);
+  const [dailyWelcomeOpen, setDailyWelcomeOpen] = useState(false);
   const [streakIntroOpen, setStreakIntroOpen] = useState(false);
   const [alarmPermsOpen, setAlarmPermsOpen] = useState(false);
   const dailyIntroCheckedRef = useRef<string | null>(null);
+  const launchedFromAlarmRef = useRef<boolean>(false);
 
   const uiTimersRef = useRef<Set<number>>(new Set());
 
@@ -301,6 +322,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const urlAlarmId = params.get('alarmId');
     if (urlAlarmId) {
+      launchedFromAlarmRef.current = true;
       const care = normalizeCareProfile(careProfileRef.current);
       const found = care.alarms.find((a) => a.id === urlAlarmId) || care.alarms[0];
       if (found) {
@@ -374,23 +396,57 @@ export default function App() {
   }, [workspace?.user.id, isAdminRoute]);
 
   // Sequência de Abertura ao Entrar no App (Estilo Jogo):
-  // 1º Animação Isolada de Ofensivas Individuais (com som de vitória/derrota) ->
-  // 2º Quadro de Visualizações com frase IA (se o usuário já tiver criado seu quadro) -> Tela Inicial
+  // 1º Mensagem do Dia Personalizada pela IA entre "" (1ª vez que abre o app no dia) -> "Iniciar meu dia"
+  // 2º Animação Isolada de Ofensivas Individuais (sempre inicia com o app) ->
+  // 3º Quadro dos Sonhos flutuante (sempre inicia com o app se o usuário tiver criado seu quadro) -> Tela Inicial
   useEffect(() => {
-    if (!workspace || isAdminRoute || activeAlarmModal) return;
+    if (!workspace || isAdminRoute || activeAlarmModal || launchedFromAlarmRef.current) return;
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('alarmId')) {
       return;
     }
     const u = workspace.user;
     const needsAvatar = u.preferences.avatarSetupDone === false;
-    const needsCare = !normalizeCareProfile(u.preferences.careProfile).careSetupDone;
+    const normalizedCare = normalizeCareProfile(u.preferences.careProfile);
+    const needsCare =
+      !normalizedCare.careSetupDone ||
+      (normalizedCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION;
     if (needsAvatar || needsCare) return;
 
-    if (dailyIntroCheckedRef.current === u.id) return;
-    dailyIntroCheckedRef.current = u.id;
+    const todayKey = getLocalIsoDate();
+    const checkSig = `${u.id}:${todayKey}`;
+    if (dailyIntroCheckedRef.current === checkSig) return;
+    dailyIntroCheckedRef.current = checkSig;
 
-    setStreakIntroOpen(true);
+    let seenDailyWelcomeToday = false;
+    try {
+      seenDailyWelcomeToday =
+        window.localStorage.getItem(`ruptura_daily_welcome_seen:${u.id}:${todayKey}`) === '1';
+    } catch {
+      seenDailyWelcomeToday = false;
+    }
+
+    if (!seenDailyWelcomeToday) {
+      setDailyWelcomeOpen(true);
+    } else {
+      setStreakIntroOpen(true);
+    }
   }, [workspace, isAdminRoute, activeAlarmModal]);
+
+  function handleDailyWelcomeStart() {
+    setDailyWelcomeOpen(false);
+    if (workspace) {
+      try {
+        const todayKey = getLocalIsoDate();
+        window.localStorage.setItem(
+          `ruptura_daily_welcome_seen:${workspace.user.id}:${todayKey}`,
+          '1'
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setStreakIntroOpen(true);
+  }
 
   function handleStreakIntroStart() {
     setStreakIntroOpen(false);
@@ -779,10 +835,12 @@ export default function App() {
     setVisionBoardOpen(false);
     setVisionBoardEditMode(false);
     setVisionBoardIntroMode(false);
+    setDailyWelcomeOpen(false);
     setStreakIntroOpen(false);
     setAlarmPermsOpen(false);
     setJournalTargetDate(undefined);
     dailyIntroCheckedRef.current = null;
+    launchedFromAlarmRef.current = false;
     setActiveTab('today');
   }, [clearUiTimers, persistOfflineWorkspace]);
 
@@ -800,10 +858,17 @@ export default function App() {
     const prevCompletedCount = Array.from(prevCompletedIds).filter((id) => activeIds.has(id)).length;
     const taskObj = activeTasks.find((t) => t.id === taskId) || workspace?.tasks.find((t) => t.id === taskId);
 
-    const updated = await apiFetch<WorkspacePayload & { goldGain?: number }>('/api/daily-logs/toggle-task', {
+    const prevXp = workspace?.user.xp ?? 0;
+    const updated = await apiFetch<
+      WorkspacePayload & {
+        goldGain?: number;
+        unlockedStreakItem?: { id: string; name: string; subtitle: string; badge: string } | null;
+      }
+    >('/api/daily-logs/toggle-task', {
       method: 'POST',
       body: JSON.stringify({ taskId, date, addedMinutes }),
     });
+    const actualXpDelta = Math.max(0, updated.user.xp - prevXp);
     setWorkspace((prev) => (prev ? { ...prev, ...updated } : updated));
     notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
 
@@ -815,14 +880,20 @@ export default function App() {
     if (completedAllNow) {
       triggerCelebration({
         kind: 'victory_day',
-        title: 'Ritual Matinal Concluído! 🏆',
-        subtitle: `Todas as ${activeIds.size} práticas do Protocolo de Ativação concluídas! Ofensiva atual: ${updated.user.streak} dia(s).`,
-        badgeText: 'Ritual 100% Vencido',
-        xpReward: 80,
+        title: updated.unlockedStreakItem
+          ? `Ofensiva + Item Desbloqueado: ${updated.unlockedStreakItem.name}! 🏆`
+          : 'Ritual Matinal Concluído! 🏆',
+        subtitle: updated.unlockedStreakItem
+          ? `${updated.unlockedStreakItem.subtitle} — Ofensiva de ${updated.user.streak} dia(s) concluída!`
+          : `Todas as ${activeIds.size} práticas do Protocolo de Ativação concluídas! Ofensiva atual: ${updated.user.streak} dia(s).`,
+        badgeText: updated.unlockedStreakItem
+          ? `Prêmio de Ofensiva · ${updated.unlockedStreakItem.badge}`
+          : 'Ritual 100% Vencido',
+        xpReward: actualXpDelta > 0 ? actualXpDelta : undefined,
         goldReward:
           typeof updated.goldGain === 'number' && updated.goldGain > 0
             ? updated.goldGain
-            : GOLD_REWARDS.STREAK_DAY_COMPLETED + GOLD_REWARDS.TASK_COMPLETED,
+            : undefined,
         confetti: true,
         avatars: [
           {
@@ -848,11 +919,11 @@ export default function App() {
         kind: 'task_done',
         title: `Etapa Concluída: ${taskObj.title}`,
         subtitle: `${nextCompletedCount}/${activeIds.size} práticas matinais finalizadas (${Math.round((nextCompletedCount / Math.max(1, activeIds.size)) * 100)}%).`,
-        xpReward: 20,
+        xpReward: actualXpDelta > 0 ? actualXpDelta : undefined,
         goldReward:
           typeof updated.goldGain === 'number' && updated.goldGain > 0
             ? updated.goldGain
-            : GOLD_REWARDS.TASK_COMPLETED,
+            : undefined,
       });
     }
 
@@ -1127,7 +1198,6 @@ export default function App() {
       title: 'Vitória Publicada no Hub! 🌟',
       subtitle: 'Seus seguidores e parceiros de ofensiva já podem comemorar com você!',
       badgeText: 'Conquista Compartilhada',
-      xpReward: 15,
       goldReward: typeof res.goldGain === 'number' && res.goldGain > 0 ? res.goldGain : undefined,
       confetti: true,
       avatars: workspace?.user
@@ -1341,14 +1411,17 @@ export default function App() {
 
   async function handleContributeChallenge(challengeId: string, delta = 1) {
     const prevCh = workspace?.challenges?.find((c) => c.id === challengeId);
+    const prevXp = workspace?.user.xp ?? 0;
     const res = await apiFetch<{
       challenges: WorkspacePayload['challenges'];
       user: WorkspacePayload['user'];
       leaderboard: WorkspacePayload['leaderboard'];
+      goldGain?: number;
     }>(`/api/community/challenges/${challengeId}/progress`, {
       method: 'POST',
       body: JSON.stringify({ delta }),
     });
+    const actualXpDelta = Math.max(0, (res.user?.xp ?? prevXp) - prevXp);
     setWorkspace((prev) =>
       prev
         ? {
@@ -1369,7 +1442,8 @@ export default function App() {
           : `+${delta} ${updatedCh.metricLabel} em Equipe!`,
         subtitle: `${updatedCh.totalProgress}/${updatedCh.targetValue} ${updatedCh.metricLabel} (${updatedCh.progressPct}%) com ${updatedCh.participantCount} integrante(s).`,
         badgeText: completedChallengeNow ? 'Vitória Coletiva 100%' : 'Avanço em Grupo',
-        xpReward: 10,
+        xpReward: actualXpDelta > 0 ? actualXpDelta : undefined,
+        goldReward: typeof res.goldGain === 'number' && res.goldGain > 0 ? res.goldGain : undefined,
         confetti: completedChallengeNow,
         avatars: updatedCh.participants.slice(0, 4).map((p) => ({
           name: p.fullName.split(' ')[0],
@@ -1392,8 +1466,21 @@ export default function App() {
     });
   }, [workspace]);
 
+  const lazyTabFallback = (
+    <div className="flex min-h-[260px] items-center justify-center">
+      <div className="flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-xs font-semibold opacity-80" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}>
+        <Sunrise className="h-4 w-4 animate-pulse text-accent" />
+        Carregando módulo...
+      </div>
+    </div>
+  );
+
   if (isAdminRoute) {
-    return <AdminPortalView />;
+    return (
+      <Suspense fallback={lazyTabFallback}>
+        <AdminPortalView />
+      </Suspense>
+    );
   }
 
   if (bootLoading) {
@@ -1469,6 +1556,7 @@ export default function App() {
         </header>
 
         <main className="relative z-10">
+          <Suspense fallback={lazyTabFallback}>
           <AvatarBuilderStudio
             onboardingMode
             value={onboardingAvatar}
@@ -1500,12 +1588,16 @@ export default function App() {
               }
             }}
           />
+          </Suspense>
         </main>
       </div>
     );
   }
 
-  const needsCareOnboarding = user.preferences.careProfile?.careSetupDone !== true;
+  const normalizedUserCare = normalizeCareProfile(user.preferences.careProfile);
+  const needsCareOnboarding =
+    !normalizedUserCare.careSetupDone ||
+    (normalizedUserCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION;
   if (needsCareOnboarding) {
     return (
       <div className="relative min-h-[100dvh] pb-10">
@@ -1538,6 +1630,7 @@ export default function App() {
         </header>
 
         <main className="relative z-10">
+          <Suspense fallback={lazyTabFallback}>
           <CareAndAlarmsPanel
             onboardingMode
             preferences={user.preferences}
@@ -1549,13 +1642,29 @@ export default function App() {
             onCreateGoal={handleCreateGoal}
             onSavePreferences={async (nextPrefs) => {
               await handleSaveProfile({ preferences: nextPrefs });
-              setActiveTab('today');
-              window.scrollTo({ top: 0, behavior: 'auto' });
+              const savedCare = normalizeCareProfile(nextPrefs.careProfile);
+              const completedSetup =
+                savedCare.careSetupDone &&
+                (savedCare.careSetupVersion ?? 0) >= CARE_SETUP_CURRENT_VERSION;
+              if (completedSetup) {
+                try {
+                  const todayKey = getLocalIsoDate();
+                  window.localStorage.removeItem(
+                    `ruptura_daily_welcome_seen:${user.id}:${todayKey}`
+                  );
+                } catch {
+                  // ignore storage errors
+                }
+                dailyIntroCheckedRef.current = null;
+                setActiveTab('today');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+              }
             }}
             onTestAlarm={(alarm, startAngry) =>
               setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
             }
           />
+          </Suspense>
         </main>
 
         {activeAlarmModal && (
@@ -1592,6 +1701,8 @@ export default function App() {
   const userGoldWallet = normalizeGoldWallet(user.preferences.goldWallet, {
     xp: user.xp,
     totalCompletedDays: user.totalCompletedDays,
+    streak: user.streak,
+    bestStreak: user.bestStreak,
   });
 
   return (
@@ -1894,6 +2005,7 @@ export default function App() {
           transition={{ duration: 0.14, ease: 'easeOut' }}
           className="will-change-[opacity,transform]"
         >
+            <Suspense fallback={lazyTabFallback}>
             {activeTab === 'today' && (
               <MorningGameArena
                 user={user}
@@ -1918,6 +2030,10 @@ export default function App() {
                 onShareAchievement={handleShareAchievement}
                 onUpdateTask={handleUpdateTask}
                 onOpenVisionBoard={openVisionBoardManual}
+                onOpenShopTab={() => {
+                  setActiveTab('shop');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
               />
             )}
 
@@ -2071,6 +2187,7 @@ export default function App() {
                 }}
               />
             )}
+            </Suspense>
         </motion.div>
       </main>
 
@@ -2161,7 +2278,29 @@ export default function App() {
         onSaveVisionBoard={handleSaveVisionBoard}
       />
 
-      {/* Isolated Game-Style Daily Avatar Streak Animation Overlay (Step 1 -> "Iniciar") */}
+      {/* Isolated Frameless Game-Style Daily Personalized Welcome Message (Step 1 on 1st Open of Day -> "Iniciar meu dia") */}
+      <DailyWelcomeMessageOverlay
+        open={dailyWelcomeOpen}
+        userFirstName={
+          user.preferences.careProfile?.userNickname ||
+          user.fullName.split(' ')[0] ||
+          'Praticante'
+        }
+        careProfile={normalizeCareProfile(user.preferences.careProfile)}
+        affirmationText={
+          affirmations.find((a) => a.active)?.whatIWant || affirmations[0]?.whatIWant
+        }
+        topGoalTitle={
+          goals.find((g) => g.status === 'active')?.title || goals[0]?.title
+        }
+        recentGratitude={journals[0]?.gratitude}
+        recentFeeling={journals[0]?.dominantFeeling}
+        recentMoodScore={journals[0]?.moodScore}
+        streak={user.streak}
+        onStartMyDay={handleDailyWelcomeStart}
+      />
+
+      {/* Isolated Game-Style Daily Avatar Streak Animation Overlay (Step 2 -> "Iniciar") */}
       <DailyStreakIntroOverlay
         open={streakIntroOpen}
         avatar={user.avatar}

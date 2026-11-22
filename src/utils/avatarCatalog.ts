@@ -369,6 +369,8 @@ export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
   { id: 'flame_crown', label: 'Coroa de Fogo Solar 🔥', genderHint: 'unisex', shopOnly: true },
   { id: 'neon_halo_headphones', label: 'Headset DJ Holográfico 🎧', genderHint: 'unisex', shopOnly: true },
   { id: 'king_scepter_badge', label: 'Insígnia & Ombreiras Reais 🛡️', genderHint: 'unisex', shopOnly: true },
+  { id: 'ruptura_bracelet', label: 'Pulseira Metálica "R" Ruptura ⛓️', genderHint: 'unisex', shopOnly: true },
+  { id: 'ruptura_necklace', label: 'Colar Pingente "R" Ruptura 🏅', genderHint: 'unisex', shopOnly: true },
 ];
 
 export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
@@ -393,6 +395,8 @@ export const SECONDARY_ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[]
   { id: 'flame_crown', label: 'Coroa Fogo 🔥', shopOnly: true },
   { id: 'neon_halo_headphones', label: 'Headset DJ 🎧', shopOnly: true },
   { id: 'king_scepter_badge', label: 'Ombreiras Reais 🛡️', shopOnly: true },
+  { id: 'ruptura_bracelet', label: 'Pulseira "R" ⛓️', shopOnly: true },
+  { id: 'ruptura_necklace', label: 'Colar "R" 🏅', shopOnly: true },
 ];
 
 export const AURA_OPTIONS: AvatarCatalogOption<AvatarAura>[] = [

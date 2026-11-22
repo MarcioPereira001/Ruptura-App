@@ -270,13 +270,22 @@ export function CommunityHubView({
     }
   }
 
+  const profileReqIdRef = useRef(0);
+
   async function openProfile(userId: string) {
+    const reqId = ++profileReqIdRef.current;
     setLoadingProfile(true);
     try {
       const profile = await fetchPublicProfile(userId);
-      setPublicProfile(profile);
+      if (profileReqIdRef.current === reqId) {
+        setPublicProfile(profile);
+      }
+    } catch {
+      // ignore network failure gracefully
     } finally {
-      setLoadingProfile(false);
+      if (profileReqIdRef.current === reqId) {
+        setLoadingProfile(false);
+      }
     }
   }
 
@@ -305,6 +314,8 @@ export function CommunityHubView({
         const refreshed = await fetchPublicProfile(targetUserId);
         setPublicProfile(refreshed);
       }
+    } catch {
+      // ignore network failure gracefully
     } finally {
       setBusyActionId(null);
     }

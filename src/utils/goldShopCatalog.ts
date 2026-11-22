@@ -409,6 +409,28 @@ export const GOLD_SHOP_ITEMS: GoldShopItem[] = [
 
   // 5. ACESSÓRIOS ELEVADOS COM DIFERENCIAIS E EFEITOS
   {
+    id: 'shop-acc-ruptura-bracelet',
+    category: 'accessories',
+    name: 'Pulseira Metálica Pingente "R"',
+    subtitle: 'Pulseira de aço cromado com medalhão "R" de Ruptura reluzente no pulso (Marco de 4 dias de Ofensiva)',
+    priceGold: 540,
+    rarity: 'raro',
+    badge: 'Insígnia Ruptura',
+    accessoryId: 'ruptura_bracelet',
+    defaultAccessoryColor: '#F59E0B',
+  },
+  {
+    id: 'shop-acc-ruptura-necklace',
+    category: 'accessories',
+    name: 'Colar Metálico Pingente "R"',
+    subtitle: 'Corrente metálica polida com pingente "R" de Ruptura gravado em ouro (Marco da 2ª Semana de Ofensiva)',
+    priceGold: 920,
+    rarity: 'raro',
+    badge: 'Colar Ruptura',
+    accessoryId: 'ruptura_necklace',
+    defaultAccessoryColor: '#F59E0B',
+  },
+  {
     id: 'shop-acc-cyber-wings-visor',
     category: 'accessories',
     name: 'Visor Laser Holográfico',
@@ -528,6 +550,222 @@ export const GOLD_SHOP_ITEMS: GoldShopItem[] = [
   },
 ];
 
+export interface StreakCalendarDaySpec {
+  cycleDay: number; // 1..14
+  weekNumber: 1 | 2;
+  dayOfWeekNumber: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  goldAmount: number;
+  bonusItemId?: string;
+  bonusItemName?: string;
+  bonusItemFallbackGold?: number;
+  label: string;
+  shortBadge: string;
+  rarity: ShopRarity;
+}
+
+export const STREAK_CALENDAR_REWARDS: StreakCalendarDaySpec[] = [
+  // SEMANA 1 (Dias 1 a 7)
+  {
+    cycleDay: 1,
+    weekNumber: 1,
+    dayOfWeekNumber: 1,
+    goldAmount: 80,
+    label: '+80 Gold de Ofensiva',
+    shortBadge: '+80 Gold',
+    rarity: 'raro',
+  },
+  {
+    cycleDay: 2,
+    weekNumber: 1,
+    dayOfWeekNumber: 2,
+    goldAmount: 80,
+    label: '+80 Gold de Ofensiva',
+    shortBadge: '+80 Gold',
+    rarity: 'raro',
+  },
+  {
+    cycleDay: 3,
+    weekNumber: 1,
+    dayOfWeekNumber: 3,
+    goldAmount: 160,
+    label: 'Bônus Dobrado · +160 Gold',
+    shortBadge: '+160 Gold',
+    rarity: 'epico',
+  },
+  {
+    cycleDay: 4,
+    weekNumber: 1,
+    dayOfWeekNumber: 4,
+    goldAmount: 80,
+    bonusItemId: 'shop-acc-ruptura-bracelet',
+    bonusItemName: 'Pulseira Metálica Pingente "R"',
+    bonusItemFallbackGold: 160,
+    label: 'Pulseira Metálica com Pingente "R" de Ruptura',
+    shortBadge: 'Pulseira "R"',
+    rarity: 'epico',
+  },
+  {
+    cycleDay: 5,
+    weekNumber: 1,
+    dayOfWeekNumber: 5,
+    goldAmount: 80,
+    label: '+80 Gold de Ofensiva',
+    shortBadge: '+80 Gold',
+    rarity: 'raro',
+  },
+  {
+    cycleDay: 6,
+    weekNumber: 1,
+    dayOfWeekNumber: 6,
+    goldAmount: 180,
+    label: 'Super Ofensiva · +180 Gold',
+    shortBadge: '+180 Gold',
+    rarity: 'epico',
+  },
+  {
+    cycleDay: 7,
+    weekNumber: 1,
+    dayOfWeekNumber: 7,
+    goldAmount: 80,
+    bonusItemId: 'shop-cel-gold-rain',
+    bonusItemName: 'Chuva de Pepitas de Ouro',
+    bonusItemFallbackGold: 240,
+    label: 'Item Raro · Chuva de Pepitas de Ouro',
+    shortBadge: 'Chuva Gold',
+    rarity: 'lendario',
+  },
+
+  // SEMANA 2 (Dias 8 a 14)
+  {
+    cycleDay: 8,
+    weekNumber: 2,
+    dayOfWeekNumber: 1,
+    goldAmount: 80,
+    label: '+80 Gold de Ofensiva',
+    shortBadge: '+80 Gold',
+    rarity: 'raro',
+  },
+  {
+    cycleDay: 9,
+    weekNumber: 2,
+    dayOfWeekNumber: 2,
+    goldAmount: 80,
+    label: '+80 Gold de Ofensiva',
+    shortBadge: '+80 Gold',
+    rarity: 'raro',
+  },
+  {
+    cycleDay: 10,
+    weekNumber: 2,
+    dayOfWeekNumber: 3,
+    goldAmount: 160,
+    label: 'Bônus Dobrado · +160 Gold',
+    shortBadge: '+160 Gold',
+    rarity: 'epico',
+  },
+  {
+    cycleDay: 11,
+    weekNumber: 2,
+    dayOfWeekNumber: 4,
+    goldAmount: 80,
+    bonusItemId: 'shop-acc-ruptura-necklace',
+    bonusItemName: 'Colar Metálico Pingente "R"',
+    bonusItemFallbackGold: 180,
+    label: 'Colar Metálico com Pingente "R" de Ruptura',
+    shortBadge: 'Colar "R"',
+    rarity: 'epico',
+  },
+  {
+    cycleDay: 12,
+    weekNumber: 2,
+    dayOfWeekNumber: 5,
+    goldAmount: 80,
+    label: '+80 Gold de Ofensiva',
+    shortBadge: '+80 Gold',
+    rarity: 'raro',
+  },
+  {
+    cycleDay: 13,
+    weekNumber: 2,
+    dayOfWeekNumber: 6,
+    goldAmount: 180,
+    label: 'Super Ofensiva · +180 Gold',
+    shortBadge: '+180 Gold',
+    rarity: 'epico',
+  },
+  {
+    cycleDay: 14,
+    weekNumber: 2,
+    dayOfWeekNumber: 7,
+    goldAmount: 80,
+    bonusItemId: 'shop-pet-dog-golden',
+    bonusItemName: 'Dog Golden Retriever',
+    bonusItemFallbackGold: 320,
+    label: 'Item Raro · Pet Golden Retriever',
+    shortBadge: 'Golden Dog',
+    rarity: 'mitico',
+  },
+];
+
+export function getStreakCalendarRewardForDay(streakDay: number): StreakCalendarDaySpec {
+  const safeDay = Math.max(1, Math.floor(Number(streakDay) || 1));
+  const cycleIndex = (safeDay - 1) % STREAK_CALENDAR_REWARDS.length;
+  return STREAK_CALENDAR_REWARDS[cycleIndex];
+}
+
+export function getItemVisualEffectDescription(item: GoldShopItem): {
+  tierLevel: number;
+  tierTitle: string;
+  effectTitle: string;
+  effectDetail: string;
+  primaryColor: string;
+  secondaryColor: string;
+} {
+  switch (item.rarity) {
+    case 'raro':
+      return {
+        tierLevel: 1,
+        tierTitle: 'Nível 1 · Brilho Metálico & Reflexo Vivo',
+        effectTitle: `Efeito ${item.badge}`,
+        effectDetail:
+          'Brilho especular metálico pulsante, partículas sutis de luz e reação sonora harmônica.',
+        primaryColor: '#38BDF8',
+        secondaryColor: '#FDE047',
+      };
+    case 'epico':
+      return {
+        tierLevel: 2,
+        tierTitle: 'Nível 2 · Ondas Holográficas & Energia',
+        effectTitle: `Efeito Épico · ${item.badge}`,
+        effectDetail:
+          'Anéis de energia pulsantes, ondas luminosas sincronizadas e rastro visual animado no Avatar.',
+        primaryColor: '#A855F7',
+        secondaryColor: '#38BDF8',
+      };
+    case 'lendario':
+      return {
+        tierLevel: 3,
+        tierTitle: 'Nível 3 · Campo de Plasma & Levitação',
+        effectTitle: `Efeito Lendário · ${item.badge}`,
+        effectDetail:
+          'Órbita contínua de partículas de alta voltagem, chamas ou cristais levitando em 3D.',
+        primaryColor: '#F59E0B',
+        secondaryColor: '#FDE047',
+      };
+    case 'mitico':
+    default:
+      return {
+        tierLevel: 4,
+        tierTitle: 'Nível 4 · Aura Suprema & Explosão Solar',
+        effectTitle: `Efeito Mítico Supremo · ${item.badge}`,
+        effectDetail:
+          'Resplendor máximo com raios celestiais, pepitas orbitais, chamas reais e presença soberana.',
+        primaryColor: '#F43F5E',
+        secondaryColor: '#FDE047',
+      };
+  }
+}
+
 export function computeGoalGoldReward(
   goal: {
     targetDate?: string;
@@ -637,7 +875,7 @@ export function sanitizeAvatarAgainstWallet(
 export function mergeGoldWallets(
   localWallet?: Partial<GoldWallet> | null,
   remoteWallet?: Partial<GoldWallet> | null,
-  userStats?: { xp?: number; totalCompletedDays?: number }
+  userStats?: { xp?: number; totalCompletedDays?: number; streak?: number; bestStreak?: number }
 ): GoldWallet {
   const normLocal = normalizeGoldWallet(localWallet, userStats);
   const normRemote = normalizeGoldWallet(remoteWallet, userStats);
@@ -665,7 +903,7 @@ export function mergeGoldWallets(
 
 export function normalizeGoldWallet(
   raw?: Partial<GoldWallet> | null,
-  userStats?: { xp?: number; totalCompletedDays?: number }
+  userStats?: { xp?: number; totalCompletedDays?: number; streak?: number; bestStreak?: number }
 ): GoldWallet {
   const validCelebrations: VictoryCelebrationStyle[] = [
     'classic',
@@ -676,9 +914,27 @@ export function normalizeGoldWallet(
     'champion_trophy',
   ];
 
-  const ownedItemIds = Array.isArray(raw?.ownedItemIds)
-    ? Array.from(new Set(raw.ownedItemIds.filter((id): id is string => typeof id === 'string')))
-    : [];
+  const maxMilestoneDays = Math.max(
+    0,
+    Math.floor(Number(userStats?.streak ?? 0)),
+    Math.floor(Number(userStats?.bestStreak ?? 0)),
+    Math.floor(Number(userStats?.totalCompletedDays ?? 0))
+  );
+  const milestoneEarnedItemIds: string[] = [];
+  for (const spec of STREAK_CALENDAR_REWARDS) {
+    if (spec.bonusItemId && maxMilestoneDays >= spec.cycleDay) {
+      milestoneEarnedItemIds.push(spec.bonusItemId);
+    }
+  }
+
+  const ownedItemIds = Array.from(
+    new Set([
+      ...(Array.isArray(raw?.ownedItemIds)
+        ? raw.ownedItemIds.filter((id): id is string => typeof id === 'string')
+        : []),
+      ...milestoneEarnedItemIds,
+    ])
+  );
   const rewardedKeys = Array.isArray(raw?.rewardedKeys)
     ? compactRewardedKeys(raw.rewardedKeys)
     : [];
@@ -732,6 +988,43 @@ export function awardGoldOnce(
       initialized: true,
       balance: wallet.balance + cleanAmount,
       lifetimeEarned: wallet.lifetimeEarned + cleanAmount,
+      rewardedKeys: nextKeys,
+    },
+  };
+}
+
+export function unlockStreakMilestoneItemOnce(
+  wallet: GoldWallet,
+  rewardKey: string,
+  itemId: string,
+  fallbackGold = 160
+): { wallet: GoldWallet; unlockedItemId: string | null; bonusGold: number } {
+  if (wallet.rewardedKeys.includes(rewardKey)) {
+    return { wallet, unlockedItemId: null, bonusGold: 0 };
+  }
+  const alreadyOwned = wallet.ownedItemIds.includes(itemId);
+  const nextKeys = compactRewardedKeys([...wallet.rewardedKeys, rewardKey]);
+  if (alreadyOwned) {
+    const bonus = Math.max(0, Math.floor(fallbackGold));
+    return {
+      unlockedItemId: null,
+      bonusGold: bonus,
+      wallet: {
+        ...wallet,
+        initialized: true,
+        balance: wallet.balance + bonus,
+        lifetimeEarned: wallet.lifetimeEarned + bonus,
+        rewardedKeys: nextKeys,
+      },
+    };
+  }
+  return {
+    unlockedItemId: itemId,
+    bonusGold: 0,
+    wallet: {
+      ...wallet,
+      initialized: true,
+      ownedItemIds: Array.from(new Set([...wallet.ownedItemIds, itemId])),
       rewardedKeys: nextKeys,
     },
   };

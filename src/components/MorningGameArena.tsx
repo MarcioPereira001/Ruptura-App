@@ -45,8 +45,17 @@ import {
   getRecentDates,
 } from '../utils/miracleRules';
 import { SAVER_LABELS } from '../utils/themes';
+import {
+  GOLD_REWARDS,
+  GOLD_SHOP_ITEMS,
+  RARITY_META,
+  STREAK_CALENDAR_REWARDS,
+  getStreakCalendarRewardForDay,
+  normalizeGoldWallet,
+} from '../utils/goldShopCatalog';
 import { showNativeNotification, subscribeToWebPush } from '../lib/pushClient';
 import { Avatar2D3D, getAvatarCollarRatio } from './Avatar2D3D';
+import { GoldNuggetIcon } from './CelebrationOverlay';
 
 type HorizonMode = 'day' | 'week' | 'month';
 type GamePanelId =
@@ -105,6 +114,7 @@ interface MorningGameArenaProps {
   onShareAchievement: (achievementKey: string) => Promise<void>;
   onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
   onOpenVisionBoard?: (editMode?: boolean) => void;
+  onOpenShopTab?: () => void;
 }
 
 interface ArenaNode {
@@ -139,6 +149,7 @@ export function MorningGameArena({
   onShareAchievement,
   onUpdateTask,
   onOpenVisionBoard,
+  onOpenShopTab,
 }: MorningGameArenaProps) {
   const today = getLocalIsoDate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -164,6 +175,12 @@ export function MorningGameArena({
   const [isDragging, setIsDragging] = useState(false);
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
+  const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
+  const [calendarWeekTab, setCalendarWeekTab] = useState<1 | 2>(() => {
+    const targetDay = Math.max(1, (user.streak || 0) + 1);
+    const cycleDay = ((targetDay - 1) % 14) + 1;
+    return cycleDay > 7 ? 2 : 1;
+  });
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -377,11 +394,12 @@ export function MorningGameArena({
     return () => observer.disconnect();
   }, []);
 
-  // Close animated pop-out dialog or corner filter menu on Escape / outside click
+  // Close animated pop-out dialog or corner filter menu on Escape / outside click + lock body scroll on modals
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         if (stageConfirmOpen) setStageConfirmOpen(false);
+        else if (streakCalendarOpen) setStreakCalendarOpen(false);
         else if (filterOpen) setFilterOpen(false);
         else if (activePanel) setActivePanel(null);
       }
@@ -397,7 +415,17 @@ export function MorningGameArena({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onDocPointerDown);
     };
-  }, [activePanel, filterOpen, stageConfirmOpen]);
+  }, [activePanel, filterOpen, stageConfirmOpen, streakCalendarOpen]);
+
+  useEffect(() => {
+    const hasModalOpen = Boolean(activePanel || stageConfirmOpen || streakCalendarOpen);
+    if (!hasModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activePanel, stageConfirmOpen, streakCalendarOpen]);
 
   // Mouse drag-to-pan without visible scrollbars (touch uses native kinetic swipe)
   useEffect(() => {
@@ -854,6 +882,8 @@ export function MorningGameArena({
     setShareFeedback(null);
     try {
       await onToggleTask(task.id, today);
+    } catch {
+      setShareFeedback('Não foi possível sincronizar a etapa. Tente novamente.');
     } finally {
       setBusyKey(null);
     }
@@ -863,6 +893,8 @@ export function MorningGameArena({
     setBusyKey(`wake-${step}`);
     try {
       await onToggleWakeStep(step, today);
+    } catch {
+      setShareFeedback('Não foi possível sincronizar o passo de ignição. Tente novamente.');
     } finally {
       setBusyKey(null);
     }
@@ -1185,8 +1217,102 @@ export function MorningGameArena({
           </p>
         </div>
 
-        {/* Wrapper exclusivo da área da escalada: Topo Direito sobrepondo a escalada com [Botão Filtrar] à esquerda + [Mini Quadro Visual 3D] à direita */}
+        {/* Wrapper exclusivo da área da escalada: Topo Esquerdo [Mini Calendário de Ofensiva & Gold] + Topo Direito [Botão Filtrar] + [Mini Quadro Visual 3D] */}
         <div className="relative">
+          {/* Topo Esquerdo: Mini Calendário Flutuante de Ofensiva & Gold (mesma altura e tamanho do Mini Quadro Visual à direita) */}
+          {(() => {
+            const activeTargetDay = allTasksDone
+              ? Math.max(1, user.streak)
+              : Math.max(1, user.streak + 1);
+            const activeSpec = getStreakCalendarRewardForDay(activeTargetDay);
+            const completedCycleDays = allTasksDone
+              ? ((Math.max(1, user.streak) - 1) % 14) + 1
+              : user.streak % 14;
+            const weekStartDay = activeSpec.weekNumber === 1 ? 1 : 8;
+
+            return (
+              <div className="pointer-events-none absolute top-1.5 left-1 z-30 flex items-start sm:top-2.5 sm:left-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalendarWeekTab(activeSpec.weekNumber);
+                    setStreakCalendarOpen(true);
+                  }}
+                  aria-label="Abrir Calendário de Recompensas de Ofensiva e Gold"
+                  title="Calendário de Recompensas Diárias (Gold & Itens Exclusivos)"
+                  className="group pointer-events-auto flex shrink-0 flex-col items-center transition-transform duration-200 hover:scale-105 active:scale-95"
+                >
+                  {/* Mini 3D Calendar Card */}
+                  <div
+                    className="relative flex h-[54px] w-[76px] flex-col justify-between overflow-hidden rounded-xl p-1 ring-2 ring-amber-400/60 shadow-[0_12px_26px_rgba(0,0,0,0.5),inset_0_1px_2px_rgba(255,255,255,0.3)] sm:h-[68px] sm:w-[94px] sm:p-1.5"
+                    style={{
+                      background: 'linear-gradient(155deg, #1e293b 0%, #0f172a 60%, #090d16 100%)',
+                      border: '1.5px solid #f59e0b',
+                    }}
+                  >
+                    {/* Top 3D Calendar Spiral Rings */}
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-1 left-3 h-2 w-1.5 rounded-full bg-amber-300 shadow"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-1 right-3 h-2 w-1.5 rounded-full bg-amber-300 shadow"
+                    />
+
+                    {/* Calendar Top Header Ribbon */}
+                    <div className="flex items-center justify-between rounded-[5px] bg-gradient-to-r from-amber-500 to-amber-600 px-1 py-0.5 text-[7px] font-black tracking-tight text-slate-950 uppercase sm:text-[8px]">
+                      <span>SEM {activeSpec.weekNumber}</span>
+                      <span>DIA {activeSpec.dayOfWeekNumber}/7</span>
+                    </div>
+
+                    {/* Today's / Next Streak Reward Highlight */}
+                    <div className="flex items-center justify-center gap-1 px-0.5">
+                      <GoldNuggetIcon className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
+                      <span className="font-mono-tabular truncate text-[9px] font-black text-amber-300 sm:text-[10px]">
+                        {activeSpec.shortBadge}
+                      </span>
+                    </div>
+
+                    {/* 7-Day Mini Progress Dots */}
+                    <div className="grid grid-cols-7 gap-0.5 px-0.5">
+                      {[0, 1, 2, 3, 4, 5, 6].map((offset) => {
+                        const cDay = weekStartDay + offset;
+                        const isDone = completedCycleDays >= cDay;
+                        const isCurrentTarget = !allTasksDone && activeSpec.cycleDay === cDay;
+                        const isSpecialDay = offset === 3 || offset === 6;
+                        return (
+                          <span
+                            key={cDay}
+                            className={`h-1.5 rounded-[2px] sm:h-2 ${
+                              isDone
+                                ? 'bg-emerald-400 shadow-[0_0_4px_rgba(52,211,153,0.8)]'
+                                : isCurrentTarget
+                                  ? 'animate-pulse bg-amber-400 ring-1 ring-white'
+                                  : isSpecialDay
+                                    ? 'bg-purple-400/55'
+                                    : 'bg-white/20'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <span
+                    className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-400/50 px-2 py-0.5 text-[9px] font-bold tracking-tight text-amber-200 shadow-md backdrop-blur-md"
+                    style={{
+                      backgroundColor: 'rgba(15, 23, 42, 0.82)',
+                    }}
+                  >
+                    <Flame className="h-2.5 w-2.5 text-amber-400" />
+                    Ofensiva Gold
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
+
           <div
             className={`pointer-events-none absolute top-1.5 right-1 flex items-start gap-2 sm:top-2.5 sm:right-2 ${
               filterOpen ? 'z-40' : 'z-30'
@@ -2596,6 +2722,306 @@ export function MorningGameArena({
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+
+      {/* Modal do Calendário Progressivo de Ofensiva & Gold (Semana 1 e Semana 2) */}
+      <AnimatePresence>
+        {streakCalendarOpen && (() => {
+          const wallet = normalizeGoldWallet(user.preferences.goldWallet, {
+            xp: user.xp,
+            totalCompletedDays: user.totalCompletedDays,
+            streak: user.streak,
+            bestStreak: user.bestStreak,
+          });
+          const ownedSet = new Set(wallet.ownedItemIds);
+          const completedCycleCount =
+            user.streak > 0
+              ? allTasksDone
+                ? ((user.streak - 1) % 14) + 1
+                : user.streak % 14
+              : 0;
+          const nextTargetCycleDay = allTasksDone
+            ? completedCycleCount
+            : Math.min(14, completedCycleCount + 1);
+          const weekRewards = STREAK_CALENDAR_REWARDS.filter(
+            (r) => r.weekNumber === calendarWeekTab
+          );
+
+          return (
+            <motion.div
+              key="streak-calendar-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setStreakCalendarOpen(false)}
+              className="fixed inset-0 z-[75] flex items-end justify-center bg-black/80 p-0 backdrop-blur-md sm:items-center sm:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Calendário Progressivo de Ofensiva e Gold"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 18 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                onClick={(e) => e.stopPropagation()}
+                className="surface-elevated mobile-sheet-pad flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                {/* Header */}
+                <div
+                  className="flex items-start justify-between gap-3 border-b px-4 py-3.5 sm:px-6 sm:py-4"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-400 uppercase">
+                      <Calendar className="h-3 w-3" />
+                      <span>Recompensas Progressivas de Ofensiva</span>
+                    </div>
+                    <h2 className="font-display mt-1 text-lg font-extrabold sm:text-2xl">
+                      Calendário Gold &amp; Itens Exclusivos Ruptura
+                    </h2>
+                    <p className="mt-0.5 text-xs opacity-75">
+                      Complete 100% das tarefas matinais do dia para avançar sua ofensiva e ganhar Gold progressivo + itens raros no 4º e 7º dia de cada semana!
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStreakCalendarOpen(false)}
+                    aria-label="Fechar calendário de ofensiva"
+                    className="rounded-xl border p-2 opacity-80 transition hover:opacity-100"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Top Status & Week Switcher */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-6"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-xs font-extrabold text-amber-400">
+                      <Flame className="h-4 w-4" />
+                      Ofensiva Atual: {user.streak} {user.streak === 1 ? 'dia' : 'dias'}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-extrabold text-amber-300">
+                      <GoldNuggetIcon className="h-4 w-4" />
+                      Saldo: {wallet.balance.toLocaleString('pt-BR')} Gold
+                    </span>
+                    <span className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold opacity-80" style={{ borderColor: 'var(--border-subtle)' }}>
+                      Hoje: {completedCount}/{activeTasks.length} tarefas (+{GOLD_REWARDS.TASK_COMPLETED} Gold cada)
+                    </span>
+                  </div>
+
+                  <div
+                    className="grid grid-cols-2 rounded-xl border p-1"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCalendarWeekTab(1)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                        calendarWeekTab === 1 ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      Semana 1 (Dias 1–7)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarWeekTab(2)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                        calendarWeekTab === 2 ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      Semana 2 (Dias 8–14)
+                    </button>
+                  </div>
+                </div>
+
+                {/* 7-Day Reward Cards Grid */}
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+                    {weekRewards.map((spec) => {
+                      const shopItem = spec.bonusItemId
+                        ? GOLD_SHOP_ITEMS.find((i) => i.id === spec.bonusItemId)
+                        : undefined;
+                      const completedInCycle = allTasksDone
+                        ? ((Math.max(1, user.streak) - 1) % 14) + 1
+                        : user.streak % 14;
+                      const isTodayTarget = !allTasksDone && nextTargetCycleDay === spec.cycleDay;
+                      const isUnlocked = !isTodayTarget && spec.cycleDay <= completedInCycle;
+                      const rarity = RARITY_META[spec.rarity];
+
+                      const previewAvatar = shopItem
+                        ? {
+                            ...user.avatar,
+                            ...(shopItem.accessoryId ? { accessory: shopItem.accessoryId } : {}),
+                            ...(shopItem.petId ? { pet: shopItem.petId } : {}),
+                          }
+                        : user.avatar;
+
+                      return (
+                        <div
+                          key={spec.cycleDay}
+                          className={`relative flex flex-col justify-between rounded-2xl border p-3 text-center transition ${
+                            spec.dayOfWeekNumber === 7 ? 'col-span-2 sm:col-span-2 lg:col-span-1' : ''
+                          } ${
+                            isTodayTarget
+                              ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/50'
+                              : isUnlocked
+                                ? 'border-emerald-500/45 bg-emerald-500/10'
+                                : 'opacity-90'
+                          }`}
+                          style={
+                            !isTodayTarget && !isUnlocked
+                              ? {
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor: 'var(--bg-card)',
+                                }
+                              : undefined
+                          }
+                        >
+                          {/* Top Day Pill */}
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-mono-tabular text-[10px] font-black uppercase opacity-80">
+                              {spec.dayOfWeekNumber}º Dia
+                            </span>
+                            <span
+                              className={`rounded-full border px-1.5 py-0.5 text-[8px] font-extrabold uppercase ${rarity.textClass} ${rarity.borderClass} ${rarity.bgClass}`}
+                            >
+                              {spec.bonusItemId ? 'Item' : 'Gold'}
+                            </span>
+                          </div>
+
+                          {/* Visual Icon or Item Avatar Preview */}
+                          <div className="my-2.5 flex min-h-[68px] flex-col items-center justify-center rounded-xl border border-white/10 bg-black/25 p-1.5">
+                            {shopItem && (shopItem.accessoryId || shopItem.petId) ? (
+                              <Avatar2D3D
+                                config={previewAvatar}
+                                size="tile"
+                                focusPart={shopItem.petId ? 'pet' : 'accessory'}
+                              />
+                            ) : shopItem && shopItem.celebrationId ? (
+                              <div className="flex flex-col items-center gap-1">
+                                <div className="flex items-center gap-1">
+                                  <GoldNuggetIcon className="h-5 w-5" />
+                                  <Sparkles className="h-5 w-5 text-amber-300" />
+                                  <GoldNuggetIcon className="h-5 w-5" />
+                                </div>
+                                <span className="text-[9px] font-extrabold text-amber-300">
+                                  Chuva de Ouro
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col items-center gap-1">
+                                <GoldNuggetIcon
+                                  className={
+                                    spec.goldAmount >= 160 ? 'h-8 w-8 drop-shadow' : 'h-6 w-6'
+                                  }
+                                />
+                                <span className="font-mono-tabular text-sm font-black text-amber-400">
+                                  +{spec.goldAmount}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Label & Status */}
+                          <div>
+                            <p className="line-clamp-2 text-[11px] font-extrabold leading-tight">
+                              {spec.bonusItemName || `+${spec.goldAmount} Gold`}
+                            </p>
+                            {spec.bonusItemId && (
+                              <p className="mt-0.5 text-[9px] font-semibold text-amber-300">
+                                +{spec.goldAmount} Gold Bônus
+                              </p>
+                            )}
+                            <div className="mt-2">
+                              {isUnlocked ? (
+                                <span className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-emerald-500/25 px-2 py-1 text-[10px] font-extrabold text-emerald-300">
+                                  <Check className="h-3 w-3" />
+                                  Conquistado
+                                </span>
+                              ) : isTodayTarget ? (
+                                <span className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-amber-400 px-2 py-1 text-[10px] font-black text-slate-950">
+                                  <Flame className="h-3 w-3" />
+                                  Meta de Hoje
+                                </span>
+                              ) : (
+                                <span className="inline-flex w-full items-center justify-center rounded-lg border border-white/10 px-2 py-1 text-[10px] font-semibold opacity-65">
+                                  Dia {spec.cycleDay}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Summary Explanation Box */}
+                  <div
+                    className="mt-4 rounded-2xl border p-3.5 text-xs"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface)',
+                    }}
+                  >
+                    <p className="font-bold text-amber-400">
+                      ⚡ Como funcionam os prêmios progressivos:
+                    </p>
+                    <ul className="mt-1.5 space-y-1 text-[11px] opacity-85">
+                      <li>
+                        • <strong>Cada tarefa concluída:</strong> garante imediatamente{' '}
+                        <strong>+{GOLD_REWARDS.TASK_COMPLETED} Gold</strong> no topo.
+                      </li>
+                      <li>
+                        • <strong>Semana 1 (Dias 1 a 7):</strong> Dia 1 (+80 Gold) · Dia 2 (+80 Gold) · Dia 3 (<strong>+160 Gold</strong>) · Dia 4 (<strong>Pulseira Metálica com Pingente "R"</strong>) · Dia 5 (+80 Gold) · Dia 6 (<strong>+180 Gold</strong>) · Dia 7 (<strong>Item Raro: Chuva de Pepitas de Ouro</strong>).
+                      </li>
+                      <li>
+                        • <strong>Semana 2 (Dias 8 a 14):</strong> Dia 1 (+80 Gold) · Dia 2 (+80 Gold) · Dia 3 (<strong>+160 Gold</strong>) · Dia 4 (<strong>Colar Metálico com Pingente "R"</strong>) · Dia 5 (+80 Gold) · Dia 6 (<strong>+180 Gold</strong>) · Dia 7 (<strong>Item Raro: Pet Golden Retriever</strong>).
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Footer */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-6"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  {onOpenShopTab ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStreakCalendarOpen(false);
+                        onOpenShopTab();
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-2 text-xs font-extrabold text-amber-300 transition hover:bg-amber-500/25"
+                    >
+                      <GoldNuggetIcon className="h-4 w-4" />
+                      Ver Meus Itens na Loja Gold
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStreakCalendarOpen(false)}
+                    className="accent-glow-btn min-h-[40px] rounded-xl px-5 py-2 text-xs font-extrabold"
+                  >
+                    Continuar Escalada
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
     </div>
   );

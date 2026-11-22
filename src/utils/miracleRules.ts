@@ -12,6 +12,10 @@ import type {
   UserPreferences,
   UserProfile,
 } from '../types/miracle';
+import {
+  DEFAULT_MESSAGE_PREFERENCES,
+  normalizeDailyMessagePreferences,
+} from './dailyMessageCatalog';
 
 export const DEFAULT_AVATAR: AvatarConfig = {
   gender: 'male',
@@ -69,6 +73,7 @@ export const DEFAULT_SMART_ALARMS: SmartAlarm[] = [
 
 export const DEFAULT_CARE_PROFILE: CareProfile = {
   careSetupDone: false,
+  careSetupVersion: 0,
   userNickname: '',
   userBirthday: '',
   city: '',
@@ -84,6 +89,8 @@ export const DEFAULT_CARE_PROFILE: CareProfile = {
   quietHoursStart: '23:00',
   quietHoursEnd: '05:30',
   alarms: DEFAULT_SMART_ALARMS,
+  messagePreferences: [...DEFAULT_MESSAGE_PREFERENCES],
+  customBeliefTopic: '',
 };
 
 const VALID_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -119,6 +126,10 @@ export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CarePro
   const hasExplicitAlarms = Array.isArray(raw.alarms);
   return {
     careSetupDone: Boolean(raw.careSetupDone),
+    careSetupVersion:
+      typeof raw.careSetupVersion === 'number' && Number.isFinite(raw.careSetupVersion)
+        ? Math.max(0, Math.floor(raw.careSetupVersion))
+        : 0,
     userNickname: typeof raw.userNickname === 'string' ? raw.userNickname.trim().slice(0, 60) : '',
     userBirthday: typeof raw.userBirthday === 'string' ? raw.userBirthday.trim().slice(0, 20) : '',
     city: typeof raw.city === 'string' ? raw.city.trim().slice(0, 80) : '',
@@ -173,6 +184,11 @@ export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CarePro
     showBirthdayPublic: Boolean(raw.showBirthdayPublic),
     showCityPublic: Boolean(raw.showCityPublic),
     showPublicGroups: raw.showPublicGroups !== false,
+    messagePreferences: normalizeDailyMessagePreferences(raw.messagePreferences),
+    customBeliefTopic:
+      typeof raw.customBeliefTopic === 'string'
+        ? raw.customBeliefTopic.trim().slice(0, 120)
+        : '',
   };
 }
 

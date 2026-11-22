@@ -425,29 +425,43 @@ from public.profiles;
 
 grant select on public.public_profiles to anon, authenticated;
 
-revoke select on public.profiles from anon, authenticated;
+revoke all on public.profiles from anon;
+revoke select, insert, update, delete, references, trigger, truncate on public.profiles from authenticated;
 grant select (
   id, username, full_name, bio, xp, streak, best_streak,
   total_completed_days, total_pages_read, total_journal_entries,
   avatar_config, share_achievements, created_at, updated_at
 ) on public.profiles to authenticated;
+grant insert (
+  id, username, email, full_name, bio, avatar_config, preferences, share_achievements
+) on public.profiles to authenticated;
+grant update (
+  full_name, bio, avatar_config, preferences, share_achievements
+) on public.profiles to authenticated;
 
--- Helper SECURITY DEFINER para checar filiação em grupo sem recursão infinita em RLS
-create or replace function public.is_group_member(p_group_id uuid, p_user_id uuid)
+-- Helper SECURITY DEFINER em schema privado (fora da API PostgREST) para checar filiação em grupo sem recursão infinita em RLS
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+grant usage on schema private to authenticated, service_role;
+
+create or replace function private.is_group_member(p_group_id uuid, p_user_id uuid)
 returns boolean
 language sql
 security definer
 stable
 set search_path = public
 as $$
-  select exists (
-    select 1 from public.group_members gm
-    where gm.group_id = p_group_id and gm.user_id = p_user_id
-  );
+  select
+    p_user_id is not null
+    and p_user_id = (select auth.uid())
+    and exists (
+      select 1 from public.group_members gm
+      where gm.group_id = p_group_id and gm.user_id = p_user_id
+    );
 $$;
 
-revoke all on function public.is_group_member(uuid, uuid) from public, anon;
-grant execute on function public.is_group_member(uuid, uuid) to authenticated, service_role;
+revoke all on function private.is_group_member(uuid, uuid) from public, anon;
+grant execute on function private.is_group_member(uuid, uuid) to authenticated, service_role;
 
 -- ============================================================================
 -- RPC ATÔMICA DE CURTIDA ("Incentivar")
@@ -616,7 +630,7 @@ create policy "Groups: readable" on public.accountability_groups
   using (
     visibility = 'open'
     or creator_id = (select auth.uid())
-    or public.is_group_member(id, (select auth.uid()))
+    or private.is_group_member(id, (select auth.uid()))
   );
 
 drop policy if exists "Groups: authenticated insert" on public.accountability_groups;
@@ -635,7 +649,7 @@ create policy "Group members: readable" on public.group_members
         and (
           g.visibility = 'open'
           or g.creator_id = (select auth.uid())
-          or public.is_group_member(g.id, (select auth.uid()))
+          or private.is_group_member(g.id, (select auth.uid()))
         )
     )
   );
@@ -690,7 +704,7 @@ create policy "Challenges: readable" on public.community_challenges
         and (
           g.visibility = 'open'
           or g.creator_id = (select auth.uid())
-          or public.is_group_member(g.id, (select auth.uid()))
+          or private.is_group_member(g.id, (select auth.uid()))
         )
     )
   );
@@ -716,7 +730,7 @@ create policy "Challenge participants: readable" on public.challenge_participant
               and (
                 g.visibility = 'open'
                 or g.creator_id = (select auth.uid())
-                or public.is_group_member(g.id, (select auth.uid()))
+                or private.is_group_member(g.id, (select auth.uid()))
               )
           )
         )
@@ -739,7 +753,7 @@ create policy "Challenge participants: insert own" on public.challenge_participa
               and (
                 g.visibility = 'open'
                 or g.creator_id = (select auth.uid())
-                or public.is_group_member(g.id, (select auth.uid()))
+                or private.is_group_member(g.id, (select auth.uid()))
               )
           )
         )
@@ -769,7 +783,7 @@ create policy "Group messages: readable by group visibility or member" on public
         and (
           g.visibility = 'open'
           or g.creator_id = (select auth.uid())
-          or public.is_group_member(g.id, (select auth.uid()))
+          or private.is_group_member(g.id, (select auth.uid()))
         )
     )
   );
@@ -784,7 +798,7 @@ create policy "Group messages: member insert" on public.group_messages
       where g.id = group_id
         and (
           g.creator_id = (select auth.uid())
-          or public.is_group_member(g.id, (select auth.uid()))
+          or private.is_group_member(g.id, (select auth.uid()))
         )
     )
   );
@@ -1146,5 +1160,41 @@ create trigger trg_sync_profile_gold
   before insert or update of preferences on public.profiles
   for each row
   execute function public.sync_profile_gold_from_preferences();
+
+revoke all on function public.sync_profile_gold_from_preferences() from public, anon, authenticated;
+
+-- ============================================================================
+-- MIGRAÇÃO V2: PREFERÊNCIAS DE MENSAGENS DO DIA (IA PERSONALIZADA) & RE-ONBOARDING
+-- ============================================================================
+-- Garante que todos os perfis existentes tenham careProfile.messagePreferences
+-- populado e careSetupVersion = 0 (quando ainda não atualizaram para V2),
+-- para que a nova tela de configuração inicial apareça uma única vez e depois
+-- fique salva com careSetupVersion = 2 sem reabrir automaticamente.
+update public.profiles
+set
+  preferences = jsonb_set(
+    jsonb_set(
+      coalesce(preferences, '{}'::jsonb),
+      '{careProfile}',
+      coalesce(preferences->'careProfile', '{}'::jsonb),
+      true
+    ),
+    '{careProfile,careSetupVersion}',
+    coalesce(preferences->'careProfile'->'careSetupVersion', '0'::jsonb),
+    true
+  ),
+  updated_at = now()
+where
+  preferences->'careProfile' is null
+  or preferences->'careProfile'->'careSetupVersion' is null;
+
+-- Índice GIN em preferences para consultas administrativas e auditorias futuras
+create index if not exists idx_profiles_preferences_gin
+  on public.profiles using gin (preferences);
+
+-- Índice composto em ai_care_log para checagem rápida de deduplicação (pre_alarm_morning, alarmes, etc.)
+create index if not exists idx_ai_care_log_user_trigger_created
+  on public.ai_care_log (user_id, trigger_type, created_at desc);
+
 
 

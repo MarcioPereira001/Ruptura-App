@@ -660,9 +660,16 @@ function seedCommunityIfEmpty(): void {
 
 export function mapUserRow(row: Record<string, unknown>): UserProfile {
   const xp = Number(row.xp ?? 0);
+  const streak = Number(row.streak ?? 0);
+  const bestStreak = Number(row.best_streak ?? 0);
   const totalCompletedDays = Number(row.total_completed_days ?? 0);
   const rawPrefs = { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || '{}')) } as UserPreferences;
-  const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, { xp, totalCompletedDays });
+  const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
+    xp,
+    totalCompletedDays,
+    streak,
+    bestStreak,
+  });
   const preferences: UserPreferences = {
     ...rawPrefs,
     goldWallet,
@@ -675,8 +682,8 @@ export function mapUserRow(row: Record<string, unknown>): UserProfile {
     bio: String(row.bio ?? ''),
     xp,
     gold: goldWallet.balance,
-    streak: Number(row.streak ?? 0),
-    bestStreak: Number(row.best_streak ?? 0),
+    streak,
+    bestStreak,
     totalCompletedDays,
     totalPagesRead: Number(row.total_pages_read ?? 0),
     totalJournalEntries: Number(row.total_journal_entries ?? 0),
@@ -1720,7 +1727,12 @@ export function upsertHydratedUserFromSupabase(
     goldWallet: mergeGoldWallets(
       localPrefs?.goldWallet,
       hydrated.preferences.goldWallet,
-      { xp: hydrated.xp, totalCompletedDays: hydrated.totalCompletedDays }
+      {
+        xp: hydrated.xp,
+        totalCompletedDays: hydrated.totalCompletedDays,
+        streak: hydrated.streak,
+        bestStreak: hydrated.bestStreak,
+      }
     ),
   };
 
@@ -2013,7 +2025,12 @@ function upsertCommunityProfileRow(
     goldWallet: mergeGoldWallets(
       localPrefs?.goldWallet,
       p.preferences.goldWallet,
-      { xp: p.xp, totalCompletedDays: p.totalCompletedDays }
+      {
+        xp: p.xp,
+        totalCompletedDays: p.totalCompletedDays,
+        streak: p.streak,
+        bestStreak: p.bestStreak,
+      }
     ),
   };
 
@@ -2725,8 +2742,10 @@ export function getUserRecentJournalsForAi(
 
 export function touchUserLastActive(userId: string): { lastActiveAt: string; preferences: UserPreferences } | null {
   const row = db
-    .prepare('SELECT xp, total_completed_days, preferences_json FROM users WHERE id = ?')
-    .get(userId) as { xp?: number; total_completed_days?: number; preferences_json?: string } | undefined;
+    .prepare('SELECT xp, streak, best_streak, total_completed_days, preferences_json FROM users WHERE id = ?')
+    .get(userId) as
+    | { xp?: number; streak?: number; best_streak?: number; total_completed_days?: number; preferences_json?: string }
+    | undefined;
   if (!row) return null;
   const nowIso = new Date().toISOString();
   try {
@@ -2737,6 +2756,8 @@ export function touchUserLastActive(userId: string): { lastActiveAt: string; pre
       goldWallet: normalizeGoldWallet(parsed.goldWallet, {
         xp: Number(row.xp ?? 0),
         totalCompletedDays: Number(row.total_completed_days ?? 0),
+        streak: Number(row.streak ?? 0),
+        bestStreak: Number(row.best_streak ?? 0),
       }),
       careProfile: {
         ...(DEFAULT_PREFERENCES.careProfile!),

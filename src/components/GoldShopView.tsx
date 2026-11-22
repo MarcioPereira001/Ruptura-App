@@ -5,9 +5,11 @@ import {
   Eye,
   Flame,
   Lock,
+  Play,
   RotateCcw,
   ShoppingBag,
   Sparkles,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -22,6 +24,7 @@ import {
   RARITY_META,
   SHOP_CATEGORIES,
   getEffortEstimateLabel,
+  getItemVisualEffectDescription,
   normalizeGoldWallet,
   type GoldShopItem,
   type ShopCategoryId,
@@ -49,6 +52,10 @@ export function GoldShopView({
   const [selectedCategory, setSelectedCategory] = useState<ShopCategoryId>('all');
   const [onlyOwned, setOnlyOwned] = useState(false);
   const [previewItem, setPreviewItem] = useState<GoldShopItem | null>(null);
+  const [tryOnModalItem, setTryOnModalItem] = useState<GoldShopItem | null>(null);
+  const [tryOnPose, setTryOnPose] = useState<'victory' | 'flex' | 'idle'>('victory');
+  const [compareOriginal, setCompareOriginal] = useState(false);
+  const [effectPulseTick, setEffectPulseTick] = useState(0);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -57,8 +64,10 @@ export function GoldShopView({
       normalizeGoldWallet(user.preferences.goldWallet, {
         xp: user.xp,
         totalCompletedDays: user.totalCompletedDays,
+        streak: user.streak,
+        bestStreak: user.bestStreak,
       }),
-    [user.preferences.goldWallet, user.xp, user.totalCompletedDays]
+    [user.preferences.goldWallet, user.xp, user.totalCompletedDays, user.streak, user.bestStreak]
   );
 
   const ownedSet = useMemo(() => new Set(wallet.ownedItemIds), [wallet.ownedItemIds]);
@@ -108,6 +117,38 @@ export function GoldShopView({
     if (!previewItem) return user.avatar;
     return applyItemToAvatar(user.avatar, previewItem);
   }, [user.avatar, previewItem]);
+
+  function playRarityPreviewSound(rarity: GoldShopItem['rarity']) {
+    const preset =
+      rarity === 'mitico'
+        ? 'harpa_amanhecer'
+        : rarity === 'lendario'
+          ? 'sino_zen'
+          : rarity === 'epico'
+            ? 'gota_cristal'
+            : 'brisa_suave';
+    playNotificationSound(preset);
+  }
+
+  function getRarityCelebrationStyle(item: GoldShopItem): VictoryCelebrationStyle {
+    if (item.celebrationId) return item.celebrationId;
+    if (item.rarity === 'mitico') return 'champion_trophy';
+    if (item.rarity === 'lendario') return 'cosmic_supernova';
+    if (item.rarity === 'epico') return 'fireworks_festival';
+    return 'gold_rain';
+  }
+
+  function handleTryOnItem(item: GoldShopItem) {
+    setPreviewItem(item);
+    setTryOnModalItem(item);
+    setCompareOriginal(false);
+    setTryOnPose('victory');
+    setEffectPulseTick((t) => t + 1);
+    playRarityPreviewSound(item.rarity);
+    if (item.celebrationId) {
+      onPreviewCelebration(item.celebrationId, `Efeito: ${item.name}`);
+    }
+  }
 
   async function handleBuy(item: GoldShopItem) {
     if (wallet.balance < item.priceGold) {
@@ -365,8 +406,20 @@ export function GoldShopView({
                     {user.avatar.vehicle && user.avatar.vehicle !== 'none' && (
                       <button
                         type="button"
-                        onClick={() => void onEquipAvatarConfig({ ...user.avatar, vehicle: 'none' })}
-                        className="text-[10px] font-semibold text-rose-400 hover:underline"
+                        disabled={Boolean(busyItemId)}
+                        onClick={() => {
+                          setBusyItemId('unequip-vehicle');
+                          setFeedback(null);
+                          void onEquipAvatarConfig({ ...user.avatar, vehicle: 'none' })
+                            .catch((err) =>
+                              setFeedback({
+                                type: 'err',
+                                text: err instanceof Error ? err.message : 'Erro ao remover veículo.',
+                              })
+                            )
+                            .finally(() => setBusyItemId(null));
+                        }}
+                        className="text-[10px] font-semibold text-rose-400 hover:underline disabled:opacity-50"
                       >
                         Tirar
                       </button>
@@ -389,8 +442,20 @@ export function GoldShopView({
                     {user.avatar.pet && user.avatar.pet !== 'none' && (
                       <button
                         type="button"
-                        onClick={() => void onEquipAvatarConfig({ ...user.avatar, pet: 'none' })}
-                        className="text-[10px] font-semibold text-rose-400 hover:underline"
+                        disabled={Boolean(busyItemId)}
+                        onClick={() => {
+                          setBusyItemId('unequip-pet');
+                          setFeedback(null);
+                          void onEquipAvatarConfig({ ...user.avatar, pet: 'none' })
+                            .catch((err) =>
+                              setFeedback({
+                                type: 'err',
+                                text: err instanceof Error ? err.message : 'Erro ao remover pet.',
+                              })
+                            )
+                            .finally(() => setBusyItemId(null));
+                        }}
+                        className="text-[10px] font-semibold text-rose-400 hover:underline disabled:opacity-50"
                       >
                         Tirar
                       </button>
@@ -450,7 +515,9 @@ export function GoldShopView({
               {filteredItems.map((item) => {
                 const owned = ownedSet.has(item.id);
                 const equipped = isItemEquipped(item);
+                const isTryingNow = previewItem?.id === item.id;
                 const rarity = RARITY_META[item.rarity];
+                const fxMeta = getItemVisualEffectDescription(item);
                 const canAfford = wallet.balance >= item.priceGold;
                 const isBusy = busyItemId === item.id;
                 const itemPreviewConfig = applyItemToAvatar(user.avatar, item);
@@ -459,11 +526,13 @@ export function GoldShopView({
                   <div
                     key={item.id}
                     className={`surface-card flex flex-col justify-between rounded-3xl border p-4 transition-transform duration-200 hover:-translate-y-0.5 ${
-                      equipped
-                        ? 'border-accent-glow ring-2 ring-[var(--accent)]/40'
-                        : owned
-                          ? 'border-emerald-500/40'
-                          : ''
+                      isTryingNow
+                        ? 'border-amber-400 ring-2 ring-amber-400/45'
+                        : equipped
+                          ? 'border-accent-glow ring-2 ring-[var(--accent)]/40'
+                          : owned
+                            ? 'border-emerald-500/40'
+                            : ''
                     }`}
                   >
                     <div>
@@ -473,37 +542,51 @@ export function GoldShopView({
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${rarity.textClass} ${rarity.borderClass} ${rarity.bgClass}`}
                         >
                           <Sparkles className="h-2.5 w-2.5" />
-                          {rarity.label}
+                          {rarity.label} · Nv.{fxMeta.tierLevel}
                         </span>
-                        <span className="font-mono-tabular text-[10px] font-bold opacity-75">
+                        <span className="font-mono-tabular text-[10px] font-bold opacity-80">
                           {item.badge}
                         </span>
                       </div>
 
-                      {/* Visual Preview Thumbnail with User's Avatar */}
+                      {/* Visual Preview Thumbnail with User's Avatar + Animated Tier Aura */}
                       <div
-                        onClick={() => {
-                          setPreviewItem(item);
-                          if (item.celebrationId) {
-                            onPreviewCelebration(item.celebrationId, `Prévia: ${item.name}`);
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleTryOnItem(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleTryOnItem(item);
                           }
                         }}
-                        className="group relative mt-3 flex h-40 cursor-pointer items-center justify-center overflow-hidden rounded-2xl border p-2 transition hover:border-[var(--accent)]"
+                        className="group relative mt-3 flex h-44 cursor-pointer items-center justify-center overflow-hidden rounded-2xl border p-2 transition hover:border-amber-400"
                         style={{
-                          borderColor: 'var(--border-subtle)',
-                          background:
-                            'radial-gradient(circle at 50% 45%, rgba(245, 158, 11, 0.14), rgba(15, 23, 42, 0.35) 75%)',
+                          borderColor: isTryingNow ? '#fbbf24' : 'var(--border-subtle)',
+                          background: `radial-gradient(circle at 50% 45%, ${fxMeta.primaryColor}2e 0%, ${fxMeta.secondaryColor}14 48%, rgba(15, 23, 42, 0.45) 82%)`,
                         }}
                       >
+                        {/* Animated Rarity Ring behind Avatar */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute h-28 w-28 rounded-full border border-dashed opacity-55 transition-transform duration-500 group-hover:scale-110"
+                          style={{ borderColor: fxMeta.primaryColor }}
+                        />
                         <Avatar2D3D
                           config={itemPreviewConfig}
                           size="md"
-                          pose={item.celebrationId ? 'victory' : 'idle'}
-                          motionMode="none"
+                          pose="victory"
+                          divineGlow={item.rarity === 'mitico'}
+                          motionMode="float"
                         />
-                        <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-lg bg-black/70 px-2 py-1 text-[10px] font-bold text-white opacity-90 transition group-hover:bg-[var(--accent)] group-hover:text-slate-950">
+                        {isTryingNow && (
+                          <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-500/90 px-2 py-0.5 text-[9px] font-black text-slate-950 uppercase shadow">
+                            Provando Agora
+                          </span>
+                        )}
+                        <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/75 px-2.5 py-1 text-[10px] font-bold text-amber-200 transition group-hover:border-amber-300 group-hover:bg-amber-400 group-hover:text-slate-950">
                           <Eye className="h-3 w-3" />
-                          {item.celebrationId ? 'Testar Efeito' : 'Provar'}
+                          {item.celebrationId ? 'Ver Efeito' : 'Provar'}
                         </span>
                       </div>
 
@@ -511,13 +594,42 @@ export function GoldShopView({
                         {item.name}
                       </h3>
                       <p className="mt-1 text-xs leading-relaxed opacity-75">{item.subtitle}</p>
+
+                      {/* Rarity Effect Level Description Pill */}
+                      <div
+                        className="mt-2 rounded-xl border px-2.5 py-1.5 text-[10px]"
+                        style={{
+                          borderColor: `${fxMeta.primaryColor}40`,
+                          backgroundColor: `${fxMeta.primaryColor}12`,
+                        }}
+                      >
+                        <p className="font-extrabold" style={{ color: fxMeta.primaryColor }}>
+                          ✦ {fxMeta.tierTitle}
+                        </p>
+                        <p className="mt-0.5 leading-snug opacity-80">{fxMeta.effectDetail}</p>
+                      </div>
+
                       <p className="font-mono-tabular mt-2 inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-500 dark:text-amber-300">
                         {getEffortEstimateLabel(item.priceGold)}
                       </p>
                     </div>
 
-                    {/* Action Button */}
-                    <div className="mt-4 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {/* Action Buttons: Explicit [Provar & Ver Efeito] + [Comprar / Equipar] */}
+                    <div className="mt-4 space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleTryOnItem(item)}
+                        className={`flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                          isTryingNow
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-400 dark:text-amber-200'
+                            : 'hover:border-amber-400/60 hover:bg-white/5'
+                        }`}
+                        style={!isTryingNow ? { borderColor: 'var(--border-strong)' } : undefined}
+                      >
+                        <Eye className="h-3.5 w-3.5 text-amber-400" />
+                        <span>Provar &amp; Testar Efeito Ao Vivo</span>
+                      </button>
+
                       {owned ? (
                         <button
                           type="button"
@@ -568,6 +680,213 @@ export function GoldShopView({
           )}
         </div>
       </div>
+
+      {/* Interactive Live Try-On & Effect Showcase Modal (Works on Mobile & Desktop without scrolling) */}
+      {tryOnModalItem && (() => {
+        const item = tryOnModalItem;
+        const rarity = RARITY_META[item.rarity];
+        const fxMeta = getItemVisualEffectDescription(item);
+        const owned = ownedSet.has(item.id);
+        const equipped = isItemEquipped(item);
+        const canAfford = wallet.balance >= item.priceGold;
+        const isBusy = busyItemId === item.id;
+        const previewCfg = compareOriginal ? user.avatar : applyItemToAvatar(user.avatar, item);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Provador Ao Vivo: ${item.name}`}
+            onClick={() => setTryOnModalItem(null)}
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3.5 backdrop-blur-md sm:p-6"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="surface-elevated relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-3xl border p-4 shadow-2xl sm:p-6"
+              style={{ borderColor: fxMeta.primaryColor }}
+            >
+              {/* Top Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${rarity.textClass} ${rarity.borderClass} ${rarity.bgClass}`}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      {rarity.label} · Nível {fxMeta.tierLevel}
+                    </span>
+                    <span className="font-mono-tabular rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                      {item.badge}
+                    </span>
+                  </div>
+                  <h2 className="font-display mt-1.5 text-xl font-extrabold sm:text-2xl">
+                    {item.name}
+                  </h2>
+                  <p className="mt-0.5 text-xs opacity-80">{item.subtitle}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTryOnModalItem(null)}
+                  aria-label="Fechar provador"
+                  className="rounded-xl border p-2 opacity-80 transition hover:bg-white/10 hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Animated 2D/3D Showcase Stage with Tier FX */}
+              <div
+                key={`stage-${item.id}-${effectPulseTick}`}
+                className="relative mt-4 flex min-h-[280px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-4"
+                style={{
+                  borderColor: `${fxMeta.primaryColor}66`,
+                  background: `radial-gradient(circle at 50% 42%, ${fxMeta.primaryColor}40 0%, ${fxMeta.secondaryColor}1f 45%, rgba(8, 12, 24, 0.92) 85%)`,
+                }}
+              >
+                {/* Animated Orbital Energy Rings Proportional to Rarity Level */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-52 w-52 animate-spin rounded-full border-2 border-dashed opacity-45"
+                  style={{
+                    borderColor: fxMeta.primaryColor,
+                    animationDuration: item.rarity === 'mitico' ? '8s' : item.rarity === 'lendario' ? '12s' : '18s',
+                  }}
+                />
+                {fxMeta.tierLevel >= 2 && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute h-64 w-64 animate-pulse rounded-full border opacity-35"
+                    style={{ borderColor: fxMeta.secondaryColor }}
+                  />
+                )}
+
+                <Avatar2D3D
+                  config={previewCfg}
+                  size="xl"
+                  pose={tryOnPose}
+                  divineGlow={!compareOriginal && fxMeta.tierLevel >= 3}
+                  motionMode="celebrate"
+                />
+
+                {/* Stage Bottom Controls: Pose + Before/After + Trigger Burst */}
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                  {(
+                    [
+                      { id: 'victory', label: 'Pose Vitória' },
+                      { id: 'flex', label: 'Pose Força' },
+                      { id: 'idle', label: 'Pose Padrão' },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setTryOnPose(p.id)}
+                      className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold transition ${
+                        tryOnPose === p.id
+                          ? 'border-amber-300 bg-amber-400 text-slate-950'
+                          : 'border-white/20 bg-black/55 text-white/85 hover:bg-black/75'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setCompareOriginal((v) => !v)}
+                    className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold transition ${
+                      compareOriginal
+                        ? 'border-sky-400 bg-sky-500/30 text-sky-200'
+                        : 'border-white/20 bg-black/55 text-white/85 hover:bg-black/75'
+                    }`}
+                  >
+                    {compareOriginal ? 'Vendo: Original (Sem Item)' : 'Comparar c/ Atual'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Effect Details Box + Fire Live Celebration Button */}
+              <div
+                className="mt-3.5 flex flex-col justify-between gap-2.5 rounded-2xl border p-3 sm:flex-row sm:items-center"
+                style={{
+                  borderColor: `${fxMeta.primaryColor}55`,
+                  backgroundColor: `${fxMeta.primaryColor}14`,
+                }}
+              >
+                <div className="text-xs">
+                  <p className="font-extrabold" style={{ color: fxMeta.primaryColor }}>
+                    ✦ {fxMeta.tierTitle}
+                  </p>
+                  <p className="mt-0.5 text-[11px] opacity-85">{fxMeta.effectDetail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEffectPulseTick((t) => t + 1);
+                    playRarityPreviewSound(item.rarity);
+                    onPreviewCelebration(
+                      getRarityCelebrationStyle(item),
+                      `Efeito ${rarity.label}: ${item.name}`
+                    );
+                  }}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300/60 bg-amber-400/20 px-3 py-2 text-xs font-extrabold text-amber-300 transition hover:bg-amber-400/30"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  Disparar Efeito de Vitória
+                </button>
+              </div>
+
+              {/* Buy or Equip Button inside Modal */}
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-xs">
+                  <GoldNuggetIcon className="h-4 w-4" />
+                  <span>
+                    Seu saldo: <strong className="font-mono-tabular text-amber-400">{wallet.balance.toLocaleString('pt-BR')} Gold</strong>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {owned ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        await handleEquipToggle(item);
+                        setTryOnModalItem(null);
+                      }}
+                      className="accent-glow-btn flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold sm:flex-initial"
+                    >
+                      <Check className="h-4 w-4" />
+                      {equipped ? 'Equipado ✓ (Tirar)' : 'Equipar Agora'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        await handleBuy(item);
+                        if (canAfford) setTryOnModalItem(null);
+                      }}
+                      className={`flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold transition sm:flex-initial ${
+                        canAfford ? 'accent-glow-btn' : 'border opacity-80'
+                      }`}
+                      style={!canAfford ? { borderColor: 'var(--border-strong)' } : undefined}
+                    >
+                      <GoldNuggetIcon className="h-4 w-4" />
+                      <span>
+                        {isBusy
+                          ? 'Comprando...'
+                          : `Desbloquear · ${item.priceGold.toLocaleString('pt-BR')} Gold`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

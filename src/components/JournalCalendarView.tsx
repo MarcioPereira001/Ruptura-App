@@ -106,17 +106,21 @@ export function JournalCalendarView({
   }, [initialDate]);
 
   useEffect(() => {
+    fetchedRangesRef.current.clear();
+  }, [userId]);
+
+  useEffect(() => {
     if (!onRequestHistoryRange) return;
     const year = monthCursor.getFullYear();
     const month = monthCursor.getMonth();
-    const key = `month:${year}-${String(month + 1).padStart(2, '0')}`;
+    const key = `${userId}:month:${year}-${String(month + 1).padStart(2, '0')}`;
     if (fetchedRangesRef.current.has(key)) return;
     fetchedRangesRef.current.add(key);
     const { start, end } = getMonthRangeIso(year, month);
     void onRequestHistoryRange(start, end).catch(() => {
       fetchedRangesRef.current.delete(key);
     });
-  }, [monthCursor, onRequestHistoryRange]);
+  }, [monthCursor, onRequestHistoryRange, userId]);
 
   // Guided Morning Book fields + Personal Intimate Diary fields
   const [dominantFeeling, setDominantFeeling] = useState('Gratidão');

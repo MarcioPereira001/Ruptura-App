@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlarmClock,
   ArrowDown,
@@ -86,6 +86,23 @@ export function ProfileCustomizerView({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const savedThemeRef = useRef({
+    theme: user.preferences.theme,
+    accent: user.preferences.accent,
+  });
+  savedThemeRef.current = {
+    theme: user.preferences.theme,
+    accent: user.preferences.accent,
+  };
+
+  // Sync local state when user updates externally (e.g. Gold Shop purchase or multi-device sync)
+  useEffect(() => {
+    setFullName(user.fullName);
+    setBio(user.bio);
+    setAvatar(normalizeAvatarConfig(user.avatar));
+    setPrefs(user.preferences);
+  }, [user]);
+
   // Alterar própria senha (colapsável)
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -94,11 +111,10 @@ export function ProfileCustomizerView({
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Revert theme/accent DOM preview if user leaves without saving
+  // Revert theme/accent DOM preview ONLY on unmount if user leaves without saving
   useEffect(() => {
-    const savedTheme = user.preferences.theme;
-    const savedAccent = user.preferences.accent;
     return () => {
+      const { theme: savedTheme, accent: savedAccent } = savedThemeRef.current;
       const root = document.documentElement;
       root.setAttribute('data-theme', savedTheme);
       root.setAttribute('data-accent', savedAccent);
@@ -108,7 +124,7 @@ export function ProfileCustomizerView({
         root.classList.remove('dark');
       }
     };
-  }, [user.preferences.theme, user.preferences.accent]);
+  }, []);
   const [sharingKey, setSharingKey] = useState<string | null>(null);
   const [medalShareNotice, setMedalShareNotice] = useState<string | null>(null);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -682,7 +698,12 @@ export function ProfileCustomizerView({
           <section className="surface-card space-y-3 rounded-3xl p-4 sm:p-6">
             <h2 className="font-display text-lg font-semibold">Widgets Interativos da Página Inicial</h2>
             <div className="space-y-2">
-              {WIDGET_CATALOG.map((w) => {
+              {[
+                ...prefs.widgets
+                  .map((id) => WIDGET_CATALOG.find((w) => w.id === id))
+                  .filter((w): w is (typeof WIDGET_CATALOG)[number] => Boolean(w)),
+                ...WIDGET_CATALOG.filter((w) => !prefs.widgets.includes(w.id)),
+              ].map((w) => {
                 const enabled = prefs.widgets.includes(w.id);
                 return (
                   <div

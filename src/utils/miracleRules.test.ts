@@ -14,8 +14,17 @@ import {
   evaluateUnlockedMedals,
   getChallengePhase,
   getMonthRangeIso,
+  normalizeCareProfile,
   shouldFireScheduledReminder,
 } from './miracleRules';
+import {
+  CARE_SETUP_CURRENT_VERSION,
+  DAILY_MESSAGE_PREFERENCES,
+  buildLocalDailyWelcomeMessage,
+  computeNumerologyProfile,
+  computeZodiacSign,
+  selectDailyPreferenceForDate,
+} from './dailyMessageCatalog';
 import type { AchievementMedal, DailyLog, FeedPost, GoalLevel10, MorningTask } from '../types/miracle';
 import {
   ACCESSORY_OPTIONS,
@@ -45,9 +54,12 @@ import {
   GOLD_SHOP_ITEMS,
   awardGoldOnce,
   computeGoalGoldReward,
+  getItemVisualEffectDescription,
+  getStreakCalendarRewardForDay,
   mergeGoldWallets,
   normalizeGoldWallet,
   sanitizeAvatarAgainstWallet,
+  unlockStreakMilestoneItemOnce,
 } from './goldShopCatalog';
 
 test('computeLevelFromXp calculates level, title and progress accurately', () => {
@@ -520,8 +532,8 @@ test('avatarCatalog exposes comprehensive options across all cute customization 
   assert.equal(BODY_TYPE_OPTIONS.length, 6);
   assert.equal(OUTFIT_STYLE_OPTIONS.length, 27);
   assert.equal(SHOE_STYLE_OPTIONS.length, 12);
-  assert.equal(ACCESSORY_OPTIONS.length, 26);
-  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 21);
+  assert.equal(ACCESSORY_OPTIONS.length, 28);
+  assert.equal(SECONDARY_ACCESSORY_OPTIONS.length, 23);
   assert.equal(AURA_OPTIONS.length, 22);
   assert.equal(VEHICLE_OPTIONS.length, 9);
   assert.equal(PET_OPTIONS.length, 9);
@@ -649,6 +661,129 @@ test('goldShopCatalog computes task/streak/goal Gold rewards and deduplicates wa
   assert.equal(merged.balance, 820);
   assert.deepEqual(merged.ownedItemIds.sort(), ['shop-pet-dog-golden', 'shop-vehicle-skateboard']);
   assert.equal(merged.rewardedKeys.length, 2);
+
+  // 14-Day Progressive Streak Calendar (Week 1 & Week 2)
+  assert.equal(getStreakCalendarRewardForDay(1).goldAmount, 80);
+  assert.equal(getStreakCalendarRewardForDay(2).goldAmount, 80);
+  assert.equal(getStreakCalendarRewardForDay(3).goldAmount, 160);
+  assert.equal(getStreakCalendarRewardForDay(4).bonusItemId, 'shop-acc-ruptura-bracelet');
+  assert.equal(getStreakCalendarRewardForDay(5).goldAmount, 80);
+  assert.equal(getStreakCalendarRewardForDay(6).goldAmount, 180);
+  assert.equal(getStreakCalendarRewardForDay(7).bonusItemId, 'shop-cel-gold-rain');
+  assert.equal(getStreakCalendarRewardForDay(10).goldAmount, 160);
+  assert.equal(getStreakCalendarRewardForDay(11).bonusItemId, 'shop-acc-ruptura-necklace');
+  assert.equal(getStreakCalendarRewardForDay(13).goldAmount, 180);
+  assert.equal(getStreakCalendarRewardForDay(14).bonusItemId, 'shop-pet-dog-golden');
+
+  const unlock1 = unlockStreakMilestoneItemOnce(
+    wallet0,
+    'streak_item:2026-01-04:4',
+    'shop-acc-ruptura-bracelet',
+    160
+  );
+  assert.equal(unlock1.unlockedItemId, 'shop-acc-ruptura-bracelet');
+  assert.ok(unlock1.wallet.ownedItemIds.includes('shop-acc-ruptura-bracelet'));
+
+  // Every item has a rarity-level visual effect description
+  for (const item of GOLD_SHOP_ITEMS) {
+    const fx = getItemVisualEffectDescription(item);
+    assert.ok(fx.tierLevel >= 1 && fx.tierLevel <= 4);
+    assert.ok(fx.tierTitle.length > 5);
+  }
+});
+
+test('Daily Message Preferences Catalog, Zodiac, Numerology, Equal Looping & Special Priority Override', () => {
+  assert.equal(CARE_SETUP_CURRENT_VERSION, 2);
+  assert.equal(DAILY_MESSAGE_PREFERENCES.length, 18);
+
+  // Zodiac calculation
+  const leo = computeZodiacSign('1994-08-15');
+  assert.ok(leo);
+  assert.equal(leo.sign, 'Leão');
+  assert.equal(leo.element, 'Fogo');
+
+  const capricorn = computeZodiacSign('1990-12-28');
+  assert.ok(capricorn);
+  assert.equal(capricorn.sign, 'Capricórnio');
+
+  // Numerology calculation
+  const num = computeNumerologyProfile('1994-08-15', '2026-11-11');
+  assert.ok(num);
+  assert.ok(num.lifePathNumber !== null && num.lifePathNumber >= 1 && num.lifePathNumber <= 33);
+  assert.ok(num.personalDayNumber >= 1 && num.personalDayNumber <= 33);
+  assert.ok(num.personalDayMeaning.length > 10);
+
+  // Equal looping rotation on normal non-special weekdays
+  const selected = ['ciencia_neurociencia', 'estoicismo', 'fisica_quantica', 'livros_sabedoria'] as const;
+  const day1 = selectDailyPreferenceForDate({
+    preferences: [...selected],
+    todayIso: '2026-11-16', // Monday
+    birthday: '1994-05-10',
+  });
+  const day2 = selectDailyPreferenceForDate({
+    preferences: [...selected],
+    todayIso: '2026-11-17', // Tuesday
+    birthday: '1994-05-10',
+  });
+  const day3 = selectDailyPreferenceForDate({
+    preferences: [...selected],
+    todayIso: '2026-11-18', // Wednesday
+    birthday: '1994-05-10',
+  });
+  const day4 = selectDailyPreferenceForDate({
+    preferences: [...selected],
+    todayIso: '2026-11-19', // Thursday
+    birthday: '1994-05-10',
+  });
+  const day5 = selectDailyPreferenceForDate({
+    preferences: [...selected],
+    todayIso: '2026-11-20', // Friday -> loops back to day1's preference!
+    birthday: '1994-05-10',
+  });
+
+  assert.equal(day1.isSpecialPriorityDay, false);
+  assert.notEqual(day1.preference.id, day2.preference.id);
+  assert.notEqual(day2.preference.id, day3.preference.id);
+  assert.notEqual(day3.preference.id, day4.preference.id);
+  assert.equal(day5.preference.id, day1.preference.id);
+
+  // Special priority day override: Portal 11/11 prioritizes Numerologia when selected
+  const portalDay = selectDailyPreferenceForDate({
+    preferences: ['estoicismo', 'numerologia', 'livros_sabedoria'],
+    todayIso: '2026-11-11',
+    birthday: '1994-05-10',
+  });
+  assert.equal(portalDay.isSpecialPriorityDay, true);
+  assert.equal(portalDay.preference.id, 'numerologia');
+
+  // Special priority day override: User birthday prioritizes Horóscopo when selected
+  const bdaySelection = selectDailyPreferenceForDate({
+    preferences: ['ciencia_neurociencia', 'horoscopo_astrologia', 'livros_sabedoria'],
+    todayIso: '2026-08-15',
+    birthday: '1994-08-15',
+  });
+  assert.equal(bdaySelection.isSpecialPriorityDay, true);
+  assert.equal(bdaySelection.preference.id, 'horoscopo_astrologia');
+
+  // Local personalized welcome message generation
+  const localMsg = buildLocalDailyWelcomeMessage({
+    firstName: 'Luk',
+    birthday: '1994-08-15',
+    todayIso: '2026-11-16',
+    preferences: ['lei_atracao_cocriacao'],
+    affirmationText: 'Eu construo minha liberdade todos os dias',
+    recentGratitude: 'Minha saúde e foco',
+    lovedOneName: 'Melzinha',
+    streak: 7,
+  });
+  assert.equal(localMsg.preferenceId, 'lei_atracao_cocriacao');
+  assert.ok(localMsg.message.includes('Luk'));
+  assert.ok(!localMsg.message.startsWith('"'), 'Message text itself is clean so UI wraps it in quotes');
+
+  // Existing user migration check: legacy careProfile defaults to careSetupVersion 0 (< CARE_SETUP_CURRENT_VERSION)
+  const legacyCare = normalizeCareProfile({ careSetupDone: true });
+  assert.equal(legacyCare.careSetupVersion, 0);
+  assert.ok((legacyCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION);
 });
 
 

@@ -1,8 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
-import type { CareProfile, LovedOne, SmartAlarm } from '../types/miracle';
+import type { CareProfile, DailyMessagePreferenceId, LovedOne, SmartAlarm } from '../types/miracle';
+import {
+  buildLocalDailyWelcomeMessage,
+  selectDailyPreferenceForDate,
+} from '../utils/dailyMessageCatalog';
 
 export type CareNotificationTrigger =
   | 'scheduled_reminder'
+  | 'pre_alarm_morning'
   | 'alarm'
   | 'spontaneous_care'
   | 'absence_rescue'
@@ -18,6 +23,7 @@ export interface AiCareUserContext {
   nextPendingTaskTitle?: string;
   topGoalTitle?: string;
   topGoalProgressPct?: number;
+  topAffirmationText?: string;
   recentJournals: Array<{
     date: string;
     dominantFeeling?: string;
@@ -297,19 +303,38 @@ function buildFallbackNotification(
     };
   }
 
-  // scheduled_reminder
-  const anchorText = randomLoved
-    ? `Lembre-se de ${randomLoved.nickname || randomLoved.name} e do carinho que merece sentir por si mesmo(a).`
-    : `Seu objetivo de acordar às ${ctx.careProfile.wakeUpGoalTime} começa com gentileza às ${ctx.careProfile.wakeUpStartTime}.`;
+  // scheduled_reminder or pre_alarm_morning (uses today's active theme from the user's messagePreferences)
+  const dailyWelcome = buildLocalDailyWelcomeMessage({
+    firstName: callUser,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    preferences: ctx.careProfile.messagePreferences,
+    customBeliefTopic: ctx.careProfile.customBeliefTopic,
+    affirmationText: ctx.topAffirmationText,
+    topGoalTitle: ctx.topGoalTitle,
+    recentGratitude: ctx.recentJournals[0]?.gratitude,
+    recentFeeling: ctx.recentJournals[0]?.dominantFeeling,
+    recentMoodScore: ctx.recentJournals[0]?.moodScore,
+    lovedOneName: randomLoved ? randomLoved.nickname || randomLoved.name : undefined,
+    streak: ctx.streak,
+  });
+
+  if (trigger === 'pre_alarm_morning') {
+    return {
+      title: `${dailyWelcome.themeEmoji} Mensagem do Dia · ${dailyWelcome.themeLabel}`,
+      body: dailyWelcome.message.slice(0, 180),
+      source: 'fallback',
+      trigger,
+      eventTag: `pre-alarm:${dailyWelcome.preferenceId}`,
+    };
+  }
 
   return {
-    title: `☀️ Bom dia, ${callUser}!`,
-    body: ctx.nextPendingTaskTitle
-      ? `Comece leve por "${ctx.nextPendingTaskTitle}". ${anchorText}`
-      : `Seu Ritual Matinal está pronto para acolher o seu dia. ${anchorText}`,
+    title: `${dailyWelcome.themeEmoji} Bom dia, ${callUser}!`,
+    body: dailyWelcome.message.slice(0, 175),
     source: 'fallback',
     trigger,
-    eventTag: 'scheduled-daily',
+    eventTag: `scheduled-daily:${dailyWelcome.preferenceId}`,
   };
 }
 
@@ -367,23 +392,42 @@ export async function generateAiCareNotification(
     .filter(Boolean)
     .join(', ');
 
-  const systemInstruction = `Você é o motor silencioso de cuidado emocional do aplicativo Ruptura, criado para apoiar pessoas que podem estar enfrentando depressão, desânimo ou dificuldade de manter a rotina.
+  const dailyPref = selectDailyPreferenceForDate({
+    preferences: ctx.careProfile.messagePreferences,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    recentMoodScore: ctx.recentJournals[0]?.moodScore,
+  });
+
+  const zodiacContext = dailyPref.zodiac
+    ? `${dailyPref.zodiac.sign} (Elemento ${dailyPref.zodiac.element}, regente ${dailyPref.zodiac.rulingPlanet}, arquétipo: ${dailyPref.zodiac.archetype})`
+    : 'data de nascimento não informada';
+
+  const numerologyContext = `Caminho de Vida/Destino: ${dailyPref.numerology.lifePathNumber ?? 'não informado'} | Dia Pessoal hoje: ${dailyPref.numerology.personalDayNumber} (${dailyPref.numerology.personalDayMeaning})${dailyPref.numerology.isPortalDay ? ' · HOJE É DIA PORTAL NUMEROLÓGICO' : ''}`;
+
+  const systemInstruction = `Você é o motor silencioso de sabedoria, fé e cuidado emocional do aplicativo Ruptura.
 REGRAS ABSOLUTAS:
-1. Escreva sempre em Português do Brasil (pt-BR), com tom humano, caloroso, acolhedor, natural e sem parecer robótico ou clichê.
+1. Escreva sempre em Português do Brasil (pt-BR), com tom humano, caloroso, profundo, natural e sem parecer robótico ou clichê.
 2. NUNCA dê sermão pesado, NUNCA gere culpa por atrasos ou ausências, e NUNCA faça diagnóstico médico.
-3. Use naturalmente os nomes/apelidos reais de quem o usuário ama (filhos, pets, família, amigos), a data sazonal local ou o contexto recente do diário quando fizer sentido — sem forçar tudo de uma vez (escolha 1 gancho emocional forte por mensagem).
-4. Mantenha curto para notificação push de celular:
-   - "title": máximo 52 caracteres (pode usar 1 emoji suave).
-   - "body": máximo 155 caracteres, direto ao coração.
-   - Se o gatilho for "alarm", inclua também "angryPhrase": uma frase bem-humorada, firme e carinhosa do avatar bravo impedindo o soneca (máx. 130 caracteres, ex: "Hey Maria, vamos levantar! A Julinha conta com você hoje!" ou "Bora tomar o remédio agora! Cuide de você!").
-5. Responda ESTRITAMENTE em JSON válido com as chaves: {"title":"...","body":"...","angryPhrase":"..."} (sem markdown, sem blocos \`\`\`).`;
+3. FOCO TEMÁTICO EXCLUSIVO DO DIA: O tema ativo de hoje para este usuário é "${dailyPref.preference.label}" (${dailyPref.selectionReason}).
+   - Diretriz de conhecimento do tema de hoje: ${dailyPref.preference.aiKnowledgeGuide}
+   - NÃO misture vários temas diferentes na mesma mensagem para não confundir o usuário; mantenha 100% de fidelidade ao tema ativo de hoje.
+4. Personalize cruzando com inteligência:
+   - Nome/apelido (${callUser}) e Data de Nascimento (Signo: ${zodiacContext}; Numerologia: ${numerologyContext}) quando pertinente ao tema.
+   - Afirmação pessoal / Meta ativa do usuário e contexto recente do Diário / Gratidão ou quem ele ama.
+5. Mantenha curto para notificação push de celular:
+   - "title": máximo 52 caracteres (pode usar 1 emoji coerente com o tema).
+   - "body": máximo 165 caracteres, direto ao coração.
+   - Se o gatilho for "alarm", inclua também "angryPhrase": uma frase bem-humorada, firme e carinhosa do avatar bravo impedindo o soneca (máx. 130 caracteres).
+6. Responda ESTRITAMENTE em JSON válido com as chaves: {"title":"...","body":"...","angryPhrase":"..."} (sem markdown, sem blocos \`\`\`).`;
 
   const triggerInstructions: Record<CareNotificationTrigger, string> = {
-    scheduled_reminder: 'Gere uma notificação acolhedora para o horário de rotina matinal do usuário.',
+    scheduled_reminder: `Gere a notificação matinal do dia baseada exclusivamente no tema "${dailyPref.preference.label}".`,
+    pre_alarm_morning: `Gere a MENSAGEM DO DIA preparatória enviada minutos antes do alarme tocar, fundamentada em "${dailyPref.preference.label}".`,
     alarm: `Gere uma notificação de ALARME para "${ctx.alarm?.label || 'Alarme'}" (categoria: ${ctx.alarm?.category || 'wake'}, frase base: "${ctx.alarm?.angryPhrase || ''}"). Inclua "angryPhrase" personalizada para o avatar bravo anti-soneca.`,
     spontaneous_care:
-      'Gere uma notificação ESPONTÂNEA fora de hora para dar um abraço em forma de texto, lembrar alguém/pet que o usuário ama ou celebrar uma data sazonal.',
-    absence_rescue: `O usuário está há ~${Math.round(ctx.hoursSinceLastActive)} horas sem entrar no app. Chame-o de volta com carinho genuíno, zero culpa, usando uma âncora emocional (quem ama ou pet).`,
+      `Gere uma notificação ESPONTÂNEA fora de hora inspirada em "${dailyPref.preference.label}" para elevar a energia do usuário, lembrando seus sonhos, afirmações ou quem ele ama.`,
+    absence_rescue: `O usuário está há ~${Math.round(ctx.hoursSinceLastActive)} horas sem entrar no app. Chame-o de volta com carinho genuíno, zero culpa, usando "${dailyPref.preference.label}" e uma âncora emocional.`,
     birthday_or_seasonal:
       'Há um evento especial hoje (aniversário ou data sazonal). Crie uma mensagem marcante, corajosa e afetiva usando esse evento.',
   };
@@ -391,14 +435,22 @@ REGRAS ABSOLUTAS:
   const userPrompt = `GATILHO: ${trigger}
 INSTRUÇÃO: ${triggerInstructions[trigger]}
 
+TEMA ATIVO DO DIA (CICLO INTELIGENTE):
+- Tema escolhido para hoje: ${dailyPref.preference.emoji} ${dailyPref.preference.label}
+- Motivo da seleção hoje: ${dailyPref.selectionReason}
+- Crença/livro personalizado adicional do usuário: ${ctx.careProfile.customBeliefTopic || 'nenhum'}
+
 CONTEXTO DO USUÁRIO:
 - Nome/Apelido: ${callUser} (completo: ${ctx.fullName})
-- Aniversário do usuário: ${ctx.careProfile.userBirthday || 'não informado'}
+- Data de nascimento: ${ctx.careProfile.userBirthday || 'não informada'}
+- Signo Solar (Horóscopo): ${zodiacContext}
+- Perfil Numerológico hoje: ${numerologyContext}
 - Localização: ${locationStr || 'Brasil'}
 - Data e hora local agora: ${ctx.localIsoDate} às ${ctx.localHHMM}
 - Horário inicial desejado de acordar: ${ctx.careProfile.wakeUpStartTime} | Objetivo futuro: ${ctx.careProfile.wakeUpGoalTime}
 - Progresso hoje: ${ctx.completedTodayCount}/${ctx.totalTasksCount} práticas (próxima pendente: ${ctx.nextPendingTaskTitle || 'nenhuma'})
 - Ofensiva atual: ${ctx.streak} dias | Meta ativa: ${ctx.topGoalTitle ? `${ctx.topGoalTitle} (${ctx.topGoalProgressPct ?? 0}%)` : 'nenhuma'}
+- Afirmação pessoal declarada pelo usuário: ${ctx.topAffirmationText || 'não cadastrada'}
 - Horas desde o último acesso: ${Math.round(ctx.hoursSinceLastActive)}h
 
 PESSOAS E PETS QUE AMA:
@@ -511,6 +563,134 @@ Retorne APENAS a frase pura.`;
   } catch (err) {
     console.warn('[AI Care Engine] Vision phrase fallback:', err instanceof Error ? err.message : String(err));
     return { phrase: fallbackPhrase, source: 'fallback' };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+
+export interface DailyWelcomeMessagePayload {
+  message: string;
+  themeLabel: string;
+  themeEmoji: string;
+  selectionReason: string;
+  preferenceId: DailyMessagePreferenceId;
+  source: 'gemini' | 'fallback';
+  date: string;
+}
+
+export async function generateDailyWelcomeMessage(
+  ctx: AiCareUserContext
+): Promise<DailyWelcomeMessagePayload> {
+  const callUser = ctx.careProfile.userNickname || ctx.fullName.split(' ')[0] || 'Praticante';
+  const latestJournal = ctx.recentJournals[0];
+  const firstLoved = ctx.careProfile.lovedOnes[0];
+
+  const localBuilt = buildLocalDailyWelcomeMessage({
+    firstName: callUser,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    preferences: ctx.careProfile.messagePreferences,
+    customBeliefTopic: ctx.careProfile.customBeliefTopic,
+    affirmationText: ctx.topAffirmationText,
+    topGoalTitle: ctx.topGoalTitle,
+    recentGratitude: latestJournal?.gratitude,
+    recentFeeling: latestJournal?.dominantFeeling,
+    recentMoodScore: latestJournal?.moodScore,
+    lovedOneName: firstLoved ? firstLoved.nickname || firstLoved.name : undefined,
+    streak: ctx.streak,
+  });
+
+  const client = getGeminiClient();
+  if (!client) {
+    return {
+      ...localBuilt,
+      source: 'fallback',
+      date: ctx.localIsoDate,
+    };
+  }
+
+  const sel = selectDailyPreferenceForDate({
+    preferences: ctx.careProfile.messagePreferences,
+    birthday: ctx.careProfile.userBirthday,
+    todayIso: ctx.localIsoDate,
+    recentMoodScore: latestJournal?.moodScore,
+  });
+
+  const zodiacStr = sel.zodiac
+    ? `${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}, arquétipo: ${sel.zodiac.archetype})`
+    : 'data de nascimento não informada';
+
+  const numerologyStr = `Caminho de Vida: ${sel.numerology.lifePathNumber ?? 'não informado'} | Dia Pessoal hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? ' [Portal Numerológico]' : ''}`;
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const prompt = `Você é o mentor de sabedoria matinal do aplicativo Ruptura.
+Sua missão é escrever a MENSAGEM DO DIA de boas-vindas para ${callUser} ao abrir o aplicativo pela primeira vez hoje (${ctx.localIsoDate}).
+
+REGRA DE OURO DE FOCO TEMÁTICO (NÃO MISTURE TEMAS):
+- O usuário escolheu suas preferências e, pelo algoritmo de looping justo + prioridade de força do dia, o ÚNICO TEMA DE HOJE é: "${sel.preference.label}" (${sel.selectionReason}).
+- Instrução de domínio deste tema: ${sel.preference.aiKnowledgeGuide}
+- Tópico/crença complementar informado pelo usuário: ${ctx.careProfile.customBeliefTopic || 'nenhum'}
+
+DADOS REAIS DO USUÁRIO PARA PERSONALIZAÇÃO CIRÚRGICA:
+- Nome/Apelido: ${callUser}
+- Data de Nascimento: ${ctx.careProfile.userBirthday || 'não informada'}
+- Astrologia Solar calculada: ${zodiacStr}
+- Numerologia Pitagórica calculada para hoje: ${numerologyStr}
+- Afirmação pessoal declarada: ${ctx.topAffirmationText || 'Evoluir com consistência e propósito'}
+- Meta principal ativa: ${ctx.topGoalTitle || 'Cumprir o ritual matinal'}
+- Último registro do Diário/Gratidão: sentimento "${latestJournal?.dominantFeeling || 'focado'}", gratidão "${(latestJournal?.gratitude || '').slice(0, 110) || 'pela vida e saúde'}"
+- Ofensiva atual: ${ctx.streak} dias
+
+FORMATO OBRIGATÓRIO DA RESPOSTA:
+- Escreva um único parágrafo inspirador, profundo e memorável em Português do Brasil (entre 150 e 260 caracteres).
+- NÃO coloque aspas no início ou no fim (a interface já exibe a mensagem entre aspas ""), NÃO use markdown e NÃO use hashtags.
+- Retorne APENAS o texto puro da mensagem.`;
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(
+        () => reject(new Error('Gemini daily welcome timeout (7000ms)')),
+        7000
+      );
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({
+        model,
+        input: prompt,
+        store: false,
+      }),
+      timeoutPromise,
+    ]);
+    const cleanText = (interaction.output_text || '')
+      .replace(/^["'“”]+|["'“”]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 320);
+
+    if (cleanText.length >= 24) {
+      return {
+        ...localBuilt,
+        message: cleanText,
+        source: 'gemini',
+        date: ctx.localIsoDate,
+      };
+    }
+    return {
+      ...localBuilt,
+      source: 'fallback',
+      date: ctx.localIsoDate,
+    };
+  } catch (err) {
+    console.warn(
+      '[AI Care Engine] Daily welcome fallback:',
+      err instanceof Error ? err.message : String(err)
+    );
+    return {
+      ...localBuilt,
+      source: 'fallback',
+      date: ctx.localIsoDate,
+    };
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }

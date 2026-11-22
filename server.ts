@@ -79,6 +79,7 @@ import {
   detectContextualEvents,
   generateAiCareNotification,
   generateDailyVisionPhrase,
+  generateDailyWelcomeMessage,
   isGeminiCareConfigured,
   isWithinQuietHours,
   type AiCareUserContext,
@@ -102,6 +103,7 @@ import {
   hydrateUserFromSupabaseById,
   hydrateUserFromSupabaseLogin,
   isSupabaseConfigured,
+  pruneOperationalLogsInSupabase,
   subscribeToSupabaseCommunityRealtime,
   syncRecordToSupabase,
   syncRegisterToSupabase,
@@ -135,8 +137,10 @@ import {
   GOLD_SHOP_ITEMS,
   awardGoldOnce,
   computeGoalGoldReward,
+  getStreakCalendarRewardForDay,
   normalizeGoldWallet,
   sanitizeAvatarAgainstWallet,
+  unlockStreakMilestoneItemOnce,
 } from './src/utils/goldShopCatalog';
 import { deduplicateContacts, MAX_CONTACT_LOOKUP_BATCH } from './src/utils/contactParser';
 import { evaluatePasswordPolicy } from './src/utils/passwordPolicy';
@@ -1792,35 +1796,40 @@ app.delete('/api/goals/:id', requireAuth, (req: AuthedRequest, res) => {
 app.post('/api/affirmations', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const b = req.body as Record<string, unknown>;
-  const whatIWant = String(b.whatIWant || '').trim();
+  const whatIWant = String(b.whatIWant || '').trim().slice(0, 600);
   if (!whatIWant) {
     res.status(400).json({ error: 'Preencha o Passo 1 (O que você realmente quer).' });
     return;
   }
   const id = crypto.randomUUID();
+  const safeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : 'MENTALIDADE';
+  const safeWhy = String(b.whyIWantIt || '').trim().slice(0, 600);
+  const safeBe = String(b.whoICommitToBe || '').trim().slice(0, 600);
+  const safeDo = String(b.whatICommitToDo || '').trim().slice(0, 600);
+  const safeQuote = String(b.inspiringQuote || '').trim().slice(0, 400);
   db.prepare(`
     INSERT INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(
     id,
     userId,
-    String(b.lifeArea || 'MENTALIDADE'),
+    safeArea,
     whatIWant,
-    String(b.whyIWantIt || ''),
-    String(b.whoICommitToBe || ''),
-    String(b.whatICommitToDo || ''),
-    String(b.inspiringQuote || '')
+    safeWhy,
+    safeBe,
+    safeDo,
+    safeQuote
   );
 
   void syncRecordToSupabase('affirmations', {
     id,
     user_id: userId,
-    life_area: String(b.lifeArea || 'MENTALIDADE'),
+    life_area: safeArea,
     what_i_want: whatIWant,
-    why_i_want_it: String(b.whyIWantIt || ''),
-    who_i_commit_to_be: String(b.whoICommitToBe || ''),
-    what_i_commit_to_do: String(b.whatICommitToDo || ''),
-    inspiring_quote: String(b.inspiringQuote || ''),
+    why_i_want_it: safeWhy,
+    who_i_commit_to_be: safeBe,
+    what_i_commit_to_do: safeDo,
+    inspiring_quote: safeQuote,
     active: true,
   });
 
@@ -1839,12 +1848,15 @@ app.patch('/api/affirmations/:id', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
   const b = req.body as Record<string, unknown>;
-  const nextArea = b.lifeArea !== undefined ? String(b.lifeArea) : String(existing.life_area);
-  const nextWant = b.whatIWant !== undefined ? String(b.whatIWant) : String(existing.what_i_want);
-  const nextWhy = b.whyIWantIt !== undefined ? String(b.whyIWantIt) : String(existing.why_i_want_it);
-  const nextBe = b.whoICommitToBe !== undefined ? String(b.whoICommitToBe) : String(existing.who_i_commit_to_be);
-  const nextDo = b.whatICommitToDo !== undefined ? String(b.whatICommitToDo) : String(existing.what_i_commit_to_do);
-  const nextQuote = b.inspiringQuote !== undefined ? String(b.inspiringQuote) : String(existing.inspiring_quote);
+  const nextArea =
+    b.lifeArea !== undefined && ALLOWED_LIFE_AREAS.has(String(b.lifeArea))
+      ? String(b.lifeArea)
+      : String(existing.life_area);
+  const nextWant = b.whatIWant !== undefined ? String(b.whatIWant).trim().slice(0, 600) : String(existing.what_i_want);
+  const nextWhy = b.whyIWantIt !== undefined ? String(b.whyIWantIt).trim().slice(0, 600) : String(existing.why_i_want_it);
+  const nextBe = b.whoICommitToBe !== undefined ? String(b.whoICommitToBe).trim().slice(0, 600) : String(existing.who_i_commit_to_be);
+  const nextDo = b.whatICommitToDo !== undefined ? String(b.whatICommitToDo).trim().slice(0, 600) : String(existing.what_i_commit_to_do);
+  const nextQuote = b.inspiringQuote !== undefined ? String(b.inspiringQuote).trim().slice(0, 400) : String(existing.inspiring_quote);
   const nextActive = b.active !== undefined ? Boolean(b.active) : Boolean(existing.active);
 
   db.prepare(`
@@ -1944,16 +1956,23 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
     if (wasRoutineDone && !isRoutineDoneNow) xpDelta -= 60;
   }
 
+  const safeAddedMinutes =
+    typeof addedMinutes === 'number' && Number.isFinite(addedMinutes)
+      ? clampInt(addedMinutes, -180, 180, 0)
+      : null;
   const nextMinutes = Math.max(
     0,
-    Number(logRow.minutes_focused ?? 0) +
-      (typeof addedMinutes === 'number'
-        ? addedMinutes
-        : !wasCompleted && shouldComplete
-          ? taskRow.duration_minutes
-          : wasCompleted && !shouldComplete
-            ? -taskRow.duration_minutes
-            : 0)
+    Math.min(
+      1440,
+      Number(logRow.minutes_focused ?? 0) +
+        (safeAddedMinutes !== null
+          ? safeAddedMinutes
+          : !wasCompleted && shouldComplete
+            ? taskRow.duration_minutes
+            : wasCompleted && !shouldComplete
+              ? -taskRow.duration_minutes
+              : 0)
+    )
   );
 
   let nextPages = Number(logRow.pages_read_today ?? 0);
@@ -1980,6 +1999,21 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
   }
   recomputeUserConsistencyStats(userId, targetDate);
 
+  const updatedUserForStreak = db
+    .prepare('SELECT streak, best_streak, xp, total_completed_days, avatar_json, preferences_json FROM users WHERE id = ?')
+    .get(userId) as
+    | {
+        streak: number;
+        best_streak: number;
+        xp: number;
+        total_completed_days: number;
+        avatar_json: string;
+        preferences_json: string;
+      }
+    | undefined;
+  const activeStreakDay = Math.max(1, Number(updatedUserForStreak?.streak ?? 1));
+  const streakRewardSpec = getStreakCalendarRewardForDay(activeStreakDay);
+
   const goldAwards: Array<{ key: string; amount: number }> = [];
   if (canRewardDate) {
     if (!wasCompleted && shouldComplete) {
@@ -1991,11 +2025,100 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
     if (!wasRoutineDone && isRoutineDoneNow) {
       goldAwards.push({
         key: `streak_day:${targetDate}`,
-        amount: GOLD_REWARDS.STREAK_DAY_COMPLETED,
+        amount: streakRewardSpec.goldAmount,
       });
     }
   }
-  const goldGain = grantUserGold(userId, goldAwards);
+  let goldGain = grantUserGold(userId, goldAwards);
+  let unlockedStreakItem: (typeof GOLD_SHOP_ITEMS)[number] | null = null;
+
+  if (canRewardDate && !wasRoutineDone && isRoutineDoneNow && streakRewardSpec.bonusItemId) {
+    const freshRow = db
+      .prepare('SELECT xp, streak, best_streak, total_completed_days, avatar_json, preferences_json FROM users WHERE id = ?')
+      .get(userId) as
+      | {
+          xp: number;
+          streak: number;
+          best_streak: number;
+          total_completed_days: number;
+          avatar_json: string;
+          preferences_json: string;
+        }
+      | undefined;
+    if (freshRow) {
+      const rawPrefs = {
+        ...DEFAULT_PREFERENCES,
+        ...JSON.parse(String(freshRow.preferences_json || '{}')),
+      };
+      const preStreakCount = Math.max(0, Number(freshRow.streak ?? 0) - 1);
+      const preBestStreakCount = Math.max(0, Number(freshRow.best_streak ?? 0) - 1);
+      const preCompletedDaysCount = Math.max(0, Number(freshRow.total_completed_days ?? 0) - 1);
+      const currentWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
+        xp: Number(freshRow.xp ?? 0),
+        totalCompletedDays: preCompletedDaysCount,
+        streak: preStreakCount,
+        bestStreak: preBestStreakCount,
+      });
+      const unlockRes = unlockStreakMilestoneItemOnce(
+        currentWallet,
+        `streak_item:${targetDate}:${streakRewardSpec.cycleDay}`,
+        streakRewardSpec.bonusItemId,
+        streakRewardSpec.bonusItemFallbackGold ?? 160
+      );
+      goldGain += unlockRes.bonusGold;
+      const foundItem = GOLD_SHOP_ITEMS.find((i) => i.id === streakRewardSpec.bonusItemId) ?? null;
+      if (unlockRes.unlockedItemId && foundItem) {
+        unlockedStreakItem = foundItem;
+      }
+      if (unlockRes.unlockedItemId || unlockRes.bonusGold > 0) {
+        const currentAvatar = normalizeAvatarConfig(
+          JSON.parse(String(freshRow.avatar_json || '{}'))
+        );
+        const nextAvatar = { ...currentAvatar };
+        let nextWallet = unlockRes.wallet;
+        if (foundItem && unlockRes.unlockedItemId) {
+          if (foundItem.accessoryId) {
+            if (!nextAvatar.accessory || nextAvatar.accessory === 'none') {
+              nextAvatar.accessory = foundItem.accessoryId;
+              if (foundItem.defaultAccessoryColor) {
+                nextAvatar.accessoryColor = foundItem.defaultAccessoryColor;
+              }
+            } else if (!nextAvatar.accessory2 || nextAvatar.accessory2 === 'none') {
+              nextAvatar.accessory2 = foundItem.accessoryId;
+              if (foundItem.defaultAccessoryColor) {
+                nextAvatar.accessory2Color = foundItem.defaultAccessoryColor;
+              }
+            }
+          }
+          if (foundItem.petId && (!nextAvatar.pet || nextAvatar.pet === 'none')) {
+            nextAvatar.pet = foundItem.petId;
+          }
+          if (foundItem.celebrationId && (!nextWallet.equippedCelebration || nextWallet.equippedCelebration === 'classic')) {
+            nextWallet = {
+              ...nextWallet,
+              equippedCelebration: foundItem.celebrationId,
+            };
+          }
+        }
+        const nextPrefs = {
+          ...rawPrefs,
+          goldWallet: nextWallet,
+        };
+        markLocalUserWrite(userId);
+        db.prepare('UPDATE users SET avatar_json = ?, preferences_json = ? WHERE id = ?').run(
+          JSON.stringify(nextAvatar),
+          JSON.stringify(nextPrefs),
+          userId
+        );
+        void syncRecordToSupabase('profiles', {
+          id: userId,
+          avatar_config: nextAvatar,
+          preferences: nextPrefs,
+          updated_at: new Date().toISOString(),
+        });
+      }
+    }
+  }
 
   if (!wasRoutineDone && isRoutineDoneNow) {
     const routineChallengeKey = `challenge-routine:${targetDate}`;
@@ -2064,6 +2187,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
     ...workspace,
     newlyUnlockedMedals: newMedals,
     goldGain,
+    unlockedStreakItem,
   });
 });
 
@@ -2071,8 +2195,8 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
 app.post('/api/daily-logs/wake-step', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const { step, date } = req.body as { step?: number; date?: string };
-  if (!step || step < 1 || step > 5) {
-    res.status(400).json({ error: 'Passo IDA inválido (1 a 5).' });
+  if (typeof step !== 'number' || !Number.isInteger(step) || step < 1 || step > 5) {
+    res.status(400).json({ error: 'Passo IDA inválido (inteiro de 1 a 5).' });
     return;
   }
   const targetDate = sanitizeIsoDate(date);
@@ -2190,17 +2314,23 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     .get(userId, targetDate) as Record<string, unknown> | undefined;
 
   const nowIso = new Date().toISOString();
-  const pagesRead = Math.max(0, Number(b.pagesRead ?? 0));
-  const moodScore = Math.min(10, Math.max(1, Number(b.moodScore ?? 8)));
-  const energyScore = Math.min(10, Math.max(1, Number(b.energyScore ?? 8)));
+  const pagesRead = clampInt(b.pagesRead, 0, 500, 0);
+  const moodScore = clampInt(b.moodScore, 1, 10, 8);
+  const energyScore = clampInt(b.energyScore, 1, 10, 8);
   const sharedToFeed = Boolean(b.sharedToFeed);
 
-  const dominantFeeling = String(b.dominantFeeling ?? '');
-  const whatIDid = String(b.whatIDid ?? '');
-  const likedMost = String(b.likedMost ?? '');
-  const dislikedMost = String(b.dislikedMost ?? '');
-  const feelingsNotes = String(b.feelingsNotes ?? '');
-  const privateDiaryText = String(b.privateDiaryText ?? '');
+  const gratitude = String(b.gratitude ?? '').slice(0, 3000);
+  const accomplishments = String(b.accomplishments ?? '').slice(0, 3000);
+  const improvements = String(b.improvements ?? '').slice(0, 3000);
+  const commitments = String(b.commitments ?? '').slice(0, 3000);
+  const dailySynopsis = String(b.dailySynopsis ?? '').slice(0, 3000);
+  const dominantFeeling = String(b.dominantFeeling ?? '').slice(0, 120);
+  const whatIDid = String(b.whatIDid ?? '').slice(0, 4000);
+  const likedMost = String(b.likedMost ?? '').slice(0, 3000);
+  const dislikedMost = String(b.dislikedMost ?? '').slice(0, 3000);
+  const feelingsNotes = String(b.feelingsNotes ?? '').slice(0, 4000);
+  const privateDiaryText = String(b.privateDiaryText ?? '').slice(0, 20000);
+  const bookTitle = String(b.bookTitle ?? '').slice(0, 180);
 
   const journalId = existing ? String(existing.id) : crypto.randomUUID();
 
@@ -2214,11 +2344,11 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
         book_title = ?, shared_to_feed = ?, updated_at = ?
       WHERE id = ?
     `).run(
-      String(b.gratitude ?? ''),
-      String(b.accomplishments ?? ''),
-      String(b.improvements ?? ''),
-      String(b.commitments ?? ''),
-      String(b.dailySynopsis ?? ''),
+      gratitude,
+      accomplishments,
+      improvements,
+      commitments,
+      dailySynopsis,
       dominantFeeling,
       whatIDid,
       likedMost,
@@ -2228,7 +2358,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       moodScore,
       energyScore,
       pagesRead,
-      String(b.bookTitle ?? ''),
+      bookTitle,
       sharedToFeed ? 1 : 0,
       nowIso,
       journalId
@@ -2245,11 +2375,11 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       journalId,
       userId,
       targetDate,
-      String(b.gratitude ?? ''),
-      String(b.accomplishments ?? ''),
-      String(b.improvements ?? ''),
-      String(b.commitments ?? ''),
-      String(b.dailySynopsis ?? ''),
+      gratitude,
+      accomplishments,
+      improvements,
+      commitments,
+      dailySynopsis,
       dominantFeeling,
       whatIDid,
       likedMost,
@@ -2259,7 +2389,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       moodScore,
       energyScore,
       pagesRead,
-      String(b.bookTitle ?? ''),
+      bookTitle,
       sharedToFeed ? 1 : 0,
       nowIso
     );
@@ -2345,11 +2475,11 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       id: journalId,
       user_id: userId,
       entry_date: targetDate,
-      gratitude: String(b.gratitude ?? ''),
-      accomplishments: String(b.accomplishments ?? ''),
-      improvements: String(b.improvements ?? ''),
-      commitments: String(b.commitments ?? ''),
-      daily_synopsis: String(b.dailySynopsis ?? ''),
+      gratitude,
+      accomplishments,
+      improvements,
+      commitments,
+      daily_synopsis: dailySynopsis,
       dominant_feeling: dominantFeeling,
       what_i_did: whatIDid,
       liked_most: likedMost,
@@ -2359,7 +2489,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       mood_score: moodScore,
       energy_score: energyScore,
       pages_read: pagesRead,
-      book_title: String(b.bookTitle ?? ''),
+      book_title: bookTitle,
       shared_to_feed: sharedToFeed,
       updated_at: nowIso,
     },
@@ -2727,7 +2857,8 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Informe um nome com pelo menos 3 caracteres para o grupo.' });
     return;
   }
-  const focusArea = String(b.focusArea || 'MENTALIDADE').trim();
+  const rawFocus = String(b.focusArea || 'MENTALIDADE').trim().toUpperCase();
+  const focusArea = ALLOWED_LIFE_AREAS.has(rawFocus) ? rawFocus : 'MENTALIDADE';
   const description =
     String(b.description || '').trim().slice(0, 280) ||
     'Tribo matinal comprometida com consistência diária, hábitos e alta performance.';
@@ -3310,6 +3441,31 @@ app.post('/api/push/subscribe', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
+  let parsedEndpoint: URL;
+  try {
+    parsedEndpoint = new URL(endpoint);
+  } catch {
+    res.status(400).json({ error: 'URL do endpoint Web Push inválida.' });
+    return;
+  }
+  const hostLower = parsedEndpoint.hostname.toLowerCase();
+  const isBlockedHost =
+    hostLower === 'localhost' ||
+    hostLower === '::1' ||
+    hostLower === '[::1]' ||
+    hostLower.endsWith('.local') ||
+    hostLower.endsWith('.internal') ||
+    /^127\./.test(hostLower) ||
+    /^10\./.test(hostLower) ||
+    /^192\.168\./.test(hostLower) ||
+    /^169\.254\./.test(hostLower) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostLower) ||
+    /^0\./.test(hostLower);
+  if (parsedEndpoint.protocol !== 'https:' || isBlockedHost) {
+    res.status(400).json({ error: 'Endpoint Web Push deve usar HTTPS público válido.' });
+    return;
+  }
+
   const saved = upsertPushSubscription({
     userId,
     endpoint,
@@ -3456,6 +3612,13 @@ function buildUserAiCareContext(
     .prepare('SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1')
     .get(userId, 'active') as { title: string; progress_pct: number } | undefined;
 
+  const topAff = db
+    .prepare('SELECT what_i_want, who_i_commit_to_be FROM affirmations WHERE user_id = ? AND active = 1 ORDER BY rowid DESC LIMIT 1')
+    .get(userId) as { what_i_want?: string; who_i_commit_to_be?: string } | undefined;
+  const topAffirmationText = topAff?.what_i_want
+    ? [topAff.what_i_want, topAff.who_i_commit_to_be].filter(Boolean).join(' · ').slice(0, 180)
+    : undefined;
+
   const recentJournals = getUserRecentJournalsForAi(userId, 3);
   const lastActiveMs = careProfile.lastActiveAt
     ? new Date(careProfile.lastActiveAt).getTime()
@@ -3473,6 +3636,7 @@ function buildUserAiCareContext(
     nextPendingTaskTitle: nextPending?.title,
     topGoalTitle: topGoal?.title,
     topGoalProgressPct: topGoal?.progress_pct,
+    topAffirmationText,
     recentJournals,
     localIsoDate: isoDate,
     localHHMM: hhmm,
@@ -3488,6 +3652,87 @@ app.get('/api/care/status', requireAuth, (_req: AuthedRequest, res) => {
     geminiConfigured: isGeminiCareConfigured(),
     model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
   });
+});
+
+const dailyWelcomeRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 20,
+});
+
+// Personalized Daily Welcome Message (based on selected themes, birth date, affirmations & diary)
+app.get('/api/care/daily-welcome', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const limitCheck = dailyWelcomeRateLimiter.check(`daily-welcome:${userId}`);
+  if (!limitCheck.allowed) {
+    res.setHeader('Retry-After', String(limitCheck.retryAfterSeconds));
+    res.status(429).json({
+      error: `Aguarde ${limitCheck.retryAfterSeconds}s antes de solicitar outra mensagem do dia.`,
+    });
+    return;
+  }
+  const requestedDate = sanitizeIsoDate(req.query.date);
+  const dateDiffMs = Math.abs(Date.parse(`${requestedDate}T12:00:00Z`) - Date.now());
+  const dateKey =
+    Number.isFinite(dateDiffMs) && dateDiffMs <= 36 * 60 * 60 * 1000
+      ? requestedDate
+      : new Date().toISOString().slice(0, 10);
+  const tzRaw = Number(req.query.tzOffset);
+  const tz = Number.isFinite(tzRaw) ? Math.max(-840, Math.min(840, Math.round(tzRaw))) : 180;
+  const ctx = buildUserAiCareContext(userId, tz);
+  if (!ctx) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+  ctx.localIsoDate = dateKey;
+
+  const prefsSig = crypto
+    .createHash('sha1')
+    .update(
+      JSON.stringify({
+        prefs: ctx.careProfile.messagePreferences || [],
+        custom: ctx.careProfile.customBeliefTopic || '',
+        bday: ctx.careProfile.userBirthday || '',
+        nick: ctx.careProfile.userNickname || '',
+      })
+    )
+    .digest('hex')
+    .slice(0, 10);
+
+  const cacheKey = `daily-welcome:${userId}:${dateKey}:${prefsSig}`;
+  const cached = getPregeneratedAiMessage(cacheKey);
+  if (cached && cached.body) {
+    const [themeEmoji = '✨', themeLabel = 'Mensagem do Dia', preferenceId = 'gratidao', selectionReason = 'Personalizada para você'] =
+      (cached.title || '').split('||');
+    res.json({
+      message: cached.body,
+      themeEmoji,
+      themeLabel,
+      preferenceId,
+      selectionReason,
+      source: cached.source,
+      date: dateKey,
+    });
+    return;
+  }
+
+  const generated = await generateDailyWelcomeMessage(ctx);
+  if (generated.source === 'gemini') {
+    savePregeneratedAndSync({
+      cacheKey,
+      userId,
+      triggerType: 'daily_welcome',
+      title: [
+        generated.themeEmoji,
+        generated.themeLabel,
+        generated.preferenceId,
+        generated.selectionReason,
+      ].join('||'),
+      body: generated.message,
+      source: generated.source,
+    });
+  }
+
+  res.json(generated);
 });
 
 // Touch user activity timestamp so the AI knows when the user is absent and needs a warm nudge
@@ -3522,7 +3767,18 @@ app.post('/api/care/preview-nudge', requireAuth, async (req: AuthedRequest, res)
     timezoneOffsetMinutes?: number;
     sendPush?: boolean;
   };
-  const trigger: CareNotificationTrigger = body.trigger || 'spontaneous_care';
+  const ALLOWED_CARE_TRIGGERS = new Set<CareNotificationTrigger>([
+    'scheduled_reminder',
+    'pre_alarm_morning',
+    'alarm',
+    'spontaneous_care',
+    'absence_rescue',
+    'birthday_or_seasonal',
+  ]);
+  const trigger: CareNotificationTrigger =
+    body.trigger && ALLOWED_CARE_TRIGGERS.has(body.trigger)
+      ? body.trigger
+      : 'spontaneous_care';
   const tz = typeof body.timezoneOffsetMinutes === 'number' ? body.timezoneOffsetMinutes : 180;
   const ctx = buildUserAiCareContext(userId, tz, body.alarmId);
   if (!ctx) {
@@ -4793,9 +5049,59 @@ function startPushReminderScheduler(): void {
       const { hhmm, isoDate } = computeLocalTimeAtOffset(now, tz);
       const localDayOfWeek = new Date(now.getTime() - tz * 60_000).getUTCDay();
 
-      // 2A) Configured Phone-Style Smart Alarms
+      // 2A) Configured Phone-Style Smart Alarms + Pre-Alarm Daily Message (5 min before wake alarm)
       for (const alarm of careProfile.alarms) {
         if (!alarm.enabled) continue;
+
+        // Send Daily Personalized Message 5 minutes BEFORE the alarm rings (supports 00:00..00:04 midnight wrap-around)
+        if (careProfile.aiNudgesEnabled && (alarm.category === 'wake' || alarm.category === 'routine')) {
+          const [aH, aM] = alarm.time.split(':').map(Number);
+          if (Number.isFinite(aH) && Number.isFinite(aM)) {
+            const alarmTotalMins = aH * 60 + aM;
+            const wrapsMidnight = alarmTotalMins < 5;
+            const targetAlarmDayOfWeek = wrapsMidnight ? (localDayOfWeek + 1) % 7 : localDayOfWeek;
+            if (alarm.daysOfWeek.includes(targetAlarmDayOfWeek)) {
+              const preTotalMins = (alarmTotalMins - 5 + 1440) % 1440;
+              const preHH = String(Math.floor(preTotalMins / 60)).padStart(2, '0');
+              const preMM = String(preTotalMins % 60).padStart(2, '0');
+              const preHHMM = `${preHH}:${preMM}`;
+              if (hhmm === preHHMM) {
+                const targetAlarmIsoDate = wrapsMidnight
+                  ? computeLocalTimeAtOffset(new Date(now.getTime() + 86_400_000), tz).isoDate
+                  : isoDate;
+                const preKey = `pre-alarm-msg:${targetAlarmIsoDate}`;
+                if (!hasCareNotificationSentRecently(u.userId, preKey, 18 * 60)) {
+                  const preCtx = buildUserAiCareContext(u.userId, tz, alarm.id);
+                  if (preCtx) {
+                    preCtx.localIsoDate = targetAlarmIsoDate;
+                    const preMsg = await resolvePreGeneratedOrFallback(
+                      `pregen:prealarm:${u.userId}:${targetAlarmIsoDate}`,
+                      preCtx,
+                      'pre_alarm_morning'
+                    );
+                    recordCareLogAndSync({
+                      userId: u.userId,
+                      triggerType: 'pre_alarm_morning',
+                      eventKey: preKey,
+                      title: preMsg.title,
+                      body: preMsg.body,
+                      source: preMsg.source,
+                    });
+                    await notifyUserInAppAndPush({
+                      targetUserId: u.userId,
+                      title: preMsg.title,
+                      body: preMsg.body,
+                      category: 'care',
+                      tag: `ruptura-prealarm-${targetAlarmIsoDate}`,
+                      soundPreset: careProfile.notificationSound,
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
         if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
         if (alarm.time !== hhmm) continue;
 
@@ -4974,11 +5280,12 @@ function startPushReminderScheduler(): void {
   }, 2 * 60_000);
   preGenTimer.unref?.();
 
-  // Prune old AI care logs once every 24h to keep SQLite compact
+  // Prune old AI care logs once every 24h to keep SQLite & Supabase compact
   const pruneTimer = setInterval(() => {
     try {
       pruneOldCareNotificationLogs(30);
       pruneOldPregeneratedAiMessages(2);
+      void pruneOperationalLogsInSupabase(30);
     } catch {
       // ignore
     }
@@ -5065,7 +5372,10 @@ async function startServer(): Promise<void> {
         } else if (change.table === 'profiles') {
           const targetUserId = String(change.newRow?.id || change.oldRow?.id || '');
           if (isValidUuid(targetUserId)) {
-            broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'profiles' });
+            const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
+            if (Date.now() - lastWrite >= 3000) {
+              broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'profiles' });
+            }
           }
           broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
         } else if (change.table === 'user_feedbacks') {

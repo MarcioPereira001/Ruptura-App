@@ -144,8 +144,8 @@ export function AntiSabotageAlarmOverlay({
     setCompleting(true);
     setConfirmError(null);
     try {
-      stopActiveAlarmSound();
       await onConfirmDone();
+      stopActiveAlarmSound();
     } catch (err) {
       setConfirmError(err instanceof Error ? err.message : 'Erro ao registrar vitória. Tente novamente.');
     } finally {
@@ -234,12 +234,12 @@ export function AntiSabotageAlarmOverlay({
           </motion.div>
         ) : (
           <motion.div
-            key={`angry-${snoozeAttempts}`}
+            key="angry-stage"
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{
               scale: 1,
               opacity: 1,
-              x: [0, -8, 8, -6, 6, 0],
+              x: snoozeAttempts > 0 ? [0, -8, 8, -6, 6, 0] : 0,
             }}
             transition={{ duration: 0.45 }}
             className="mt-5 flex w-full flex-col items-center"

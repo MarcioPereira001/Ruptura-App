@@ -418,6 +418,8 @@ export async function fetchFullUserWorkspaceFromSupabase(
           {
             xp: Number(profile.xp ?? 0),
             totalCompletedDays: Number(profile.total_completed_days ?? 0),
+            streak: Number(profile.streak ?? 0),
+            bestStreak: Number(profile.best_streak ?? 0),
           }
         ),
       },
@@ -1536,5 +1538,19 @@ export async function fetchProfilesByEmailsFromSupabase(
       }));
   } catch {
     return [];
+  }
+}
+
+export async function pruneOperationalLogsInSupabase(daysToKeep = 30): Promise<void> {
+  const admin = getSupabaseAdmin();
+  if (!admin) return;
+  try {
+    const safeDays = Math.max(7, Math.min(365, Math.round(daysToKeep)));
+    const { error } = await admin.rpc('prune_old_operational_logs', { p_days: safeDays });
+    if (error) {
+      console.warn('[SupabaseSync] Falha ao executar prune_old_operational_logs:', error.message);
+    }
+  } catch (err) {
+    console.warn('[SupabaseSync] Exceção ao executar prune_old_operational_logs:', err);
   }
 }

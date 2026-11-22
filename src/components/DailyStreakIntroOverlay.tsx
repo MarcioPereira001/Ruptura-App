@@ -104,7 +104,7 @@ export function DailyStreakIntroOverlay({
       aria-modal="true"
       aria-label="Abertura diária de ofensiva"
       onClick={() => {
-        if (!soundPlayedRef.current) {
+        if (!soundPlayedRef.current && (!lostStreak || lightFaded)) {
           handleReplaySound();
         }
       }}

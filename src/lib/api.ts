@@ -221,7 +221,7 @@ export async function searchVisionBoardLibrary(
     url: string;
     thumbUrl: string;
     tags: string[];
-    source: 'curated' | 'wikimedia';
+    source: 'curated' | 'wikimedia' | 'openverse';
   }>;
   total: number;
 }> {
@@ -233,6 +233,25 @@ export async function fetchDailyVisionPhrase(
   date: string
 ): Promise<{ phrase: string; source: string; date: string }> {
   return apiFetch(`/api/vision-board/daily-phrase?date=${encodeURIComponent(date)}`);
+}
+
+export interface DailyWelcomeMessageResponse {
+  message: string;
+  themeLabel: string;
+  themeEmoji: string;
+  selectionReason: string;
+  preferenceId: string;
+  source: string;
+  date: string;
+}
+
+export async function fetchDailyWelcomeMessage(
+  date: string
+): Promise<DailyWelcomeMessageResponse> {
+  const tzOffset = new Date().getTimezoneOffset();
+  return apiFetch(
+    `/api/care/daily-welcome?date=${encodeURIComponent(date)}&tzOffset=${encodeURIComponent(String(tzOffset))}`
+  );
 }
 
 export async function purchaseGoldShopItem(

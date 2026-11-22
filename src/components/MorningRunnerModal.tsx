@@ -128,26 +128,35 @@ export function MorningRunnerModal({
       }
     };
     const timer = window.setInterval(syncRemaining, 1000);
-    const onVis = () => {
-      if (document.visibilityState === 'visible') syncRemaining();
-    };
-    document.addEventListener('visibilitychange', onVis);
 
     let wakeLockCancelled = false;
     let wakeLockSentinel: { release: () => Promise<void> } | null = null;
     const navWake = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
-    if (navWake?.request) {
+    const requestWakeLock = () => {
+      if (!navWake?.request || wakeLockCancelled) return;
       void navWake
         .request('screen')
         .then((s) => {
           if (wakeLockCancelled) {
             void s.release().catch(() => {});
           } else {
+            if (wakeLockSentinel && wakeLockSentinel !== s) {
+              void wakeLockSentinel.release().catch(() => {});
+            }
             wakeLockSentinel = s;
           }
         })
         .catch(() => {});
-    }
+    };
+    requestWakeLock();
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        syncRemaining();
+        requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
 
     return () => {
       wakeLockCancelled = true;
@@ -160,7 +169,15 @@ export function MorningRunnerModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (editingTaskOpen) {
+          setEditingTaskOpen(false);
+        } else if (editingAffOpen) {
+          setEditingAffOpen(false);
+        } else {
+          onClose();
+        }
+      }
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -169,7 +186,7 @@ export function MorningRunnerModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, editingTaskOpen, editingAffOpen]);
 
   if (!open || !currentTask) return null;
 

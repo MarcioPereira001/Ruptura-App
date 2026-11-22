@@ -232,7 +232,9 @@ export type AvatarAccessory =
   | 'floating_crystals'
   | 'flame_crown'
   | 'neon_halo_headphones'
-  | 'king_scepter_badge';
+  | 'king_scepter_badge'
+  | 'ruptura_bracelet'
+  | 'ruptura_necklace';
 export type AvatarAura =
   | 'none'
   | 'dawn'
@@ -375,6 +377,26 @@ export type AlarmSoundPreset =
 
 export type SmartAlarmCategory = 'wake' | 'medication' | 'routine' | 'hydration' | 'custom';
 
+export type DailyMessagePreferenceId =
+  | 'deus_fe'
+  | 'espiritismo'
+  | 'budismo_zen'
+  | 'matriz_africana_natureza'
+  | 'judaismo_cabala'
+  | 'lei_atracao_cocriacao'
+  | 'fisica_quantica'
+  | 'horoscopo_astrologia'
+  | 'numerologia'
+  | 'gratidao'
+  | 'reflexoes_vida'
+  | 'estoicismo'
+  | 'psicologia_positiva'
+  | 'ciencia_neurociencia'
+  | 'autoajuda_desenvolvimento'
+  | 'livros_sabedoria'
+  | 'atividades_fisicas'
+  | 'lideranca_prosperidade';
+
 export interface SmartAlarm {
   id: string;
   label: string;
@@ -389,6 +411,7 @@ export interface SmartAlarm {
 
 export interface CareProfile {
   careSetupDone: boolean;
+  careSetupVersion?: number;
   userNickname?: string;
   userBirthday?: string; // YYYY-MM-DD
   city?: string;
@@ -408,6 +431,8 @@ export interface CareProfile {
   showBirthdayPublic?: boolean;
   showCityPublic?: boolean;
   showPublicGroups?: boolean;
+  messagePreferences?: DailyMessagePreferenceId[];
+  customBeliefTopic?: string;
 }
 
 export interface VisionBoardItem {

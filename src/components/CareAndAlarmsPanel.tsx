@@ -10,6 +10,7 @@ import {
   Clock,
   Download,
   Heart,
+  Info,
   MapPin,
   Pause,
   Play,
@@ -24,6 +25,7 @@ import {
 import type {
   AlarmSoundPreset,
   CareProfile,
+  DailyMessagePreferenceId,
   GoalLevel10,
   LifeArea,
   LovedOne,
@@ -36,6 +38,15 @@ import type {
 } from '../types/miracle';
 import { apiFetch } from '../lib/api';
 import { getActivePushSubscription, subscribeToWebPush } from '../lib/pushClient';
+import {
+  CARE_SETUP_CURRENT_VERSION,
+  DAILY_MESSAGE_PREFERENCE_GROUPS,
+  DAILY_MESSAGE_PREFERENCES,
+  DEFAULT_MESSAGE_PREFERENCES,
+  computeNumerologyProfile,
+  computeZodiacSign,
+  selectDailyPreferenceForDate,
+} from '../utils/dailyMessageCatalog';
 import { normalizeCareProfile } from '../utils/miracleRules';
 import {
   ALARM_SOUND_CATALOG,
@@ -183,6 +194,7 @@ export function CareAndAlarmsPanel({
 
   const [playingNotifId, setPlayingNotifId] = useState<NotificationSoundPreset | null>(null);
   const [playingAlarmId, setPlayingAlarmId] = useState<AlarmSoundPreset | null>(null);
+  const [showAiInfoModal, setShowAiInfoModal] = useState(false);
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -425,7 +437,7 @@ export function CareAndAlarmsPanel({
 
   function addSmartAlarm() {
     if (!newAlarmLabel.trim()) return;
-    const safeTime = /^\d{2}:\d{2}$/.test(newAlarmTime) ? newAlarmTime : '07:00';
+    const safeTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(newAlarmTime) ? newAlarmTime : '07:00';
     const alarm: SmartAlarm = {
       id: `alarm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       label: newAlarmLabel.trim().slice(0, 80),
@@ -437,7 +449,7 @@ export function CareAndAlarmsPanel({
       category: newAlarmCat,
       antiSnoozeEnabled: true,
     };
-    setCare((prev) => ({ ...prev, alarms: [...prev.alarms.slice(0, 19), alarm] }));
+    setCare((prev) => ({ ...prev, alarms: [...prev.alarms.slice(0, 14), alarm] }));
     setHasUnsavedChanges(true);
     setNewAlarmLabel('');
     setShowNewAlarm(false);
@@ -474,11 +486,16 @@ export function CareAndAlarmsPanel({
       const nextCare: CareProfile = {
         ...care,
         careSetupDone: markSetupDone ? true : care.careSetupDone,
+        careSetupVersion: markSetupDone ? CARE_SETUP_CURRENT_VERSION : care.careSetupVersion,
+        messagePreferences:
+          care.messagePreferences && care.messagePreferences.length > 0
+            ? care.messagePreferences
+            : [...DEFAULT_MESSAGE_PREFERENCES],
         lastActiveAt: new Date().toISOString(),
       };
       const nextPrefs: UserPreferences = {
         ...preferences,
-        wakeUpTarget: nextCare.wakeUpStartTime || preferences.wakeUpTarget,
+        wakeUpTarget: nextCare.wakeUpGoalTime || preferences.wakeUpTarget,
         reminderEnabled,
         reminderTime,
         careProfile: nextCare,
@@ -505,8 +522,8 @@ export function CareAndAlarmsPanel({
   async function handleTestAiNudge() {
     setPreviewLoading(true);
     try {
-      // Save latest loved ones / settings first so AI sees them immediately
-      const savedOk = await persistAll(care.careSetupDone || !onboardingMode);
+      // Save latest loved ones / settings first so AI sees them immediately without closing onboarding
+      const savedOk = await persistAll(!onboardingMode);
       if (!savedOk) return;
       const res = await apiFetch<{ title: string; body: string; source: string }>(
         '/api/care/preview-nudge',
@@ -532,6 +549,387 @@ export function CareAndAlarmsPanel({
   }
 
   const firstName = userFullName.split(' ')[0] || 'você';
+
+  const todayIsoLocal = (() => {
+    const dt = new Date();
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  })();
+
+  const selectedMessagePrefs: DailyMessagePreferenceId[] =
+    care.messagePreferences && care.messagePreferences.length > 0
+      ? care.messagePreferences
+      : [...DEFAULT_MESSAGE_PREFERENCES];
+
+  const liveZodiac = computeZodiacSign(care.userBirthday);
+  const liveNumerology = computeNumerologyProfile(care.userBirthday, todayIsoLocal);
+  const liveDailySelection = selectDailyPreferenceForDate({
+    preferences: selectedMessagePrefs,
+    todayIso: todayIsoLocal,
+    birthday: care.userBirthday,
+  });
+
+  function toggleMessagePreference(id: DailyMessagePreferenceId) {
+    setCare((prev) => {
+      const current: DailyMessagePreferenceId[] =
+        prev.messagePreferences && prev.messagePreferences.length > 0
+          ? prev.messagePreferences
+          : [...DEFAULT_MESSAGE_PREFERENCES];
+      const exists = current.includes(id);
+      if (exists && current.length <= 1) {
+        return prev;
+      }
+      const next: DailyMessagePreferenceId[] = exists
+        ? current.filter((item) => item !== id)
+        : [...current, id];
+      return { ...prev, messagePreferences: next };
+    });
+  }
+
+  function selectAllMessagePreferences() {
+    setCare((prev) => ({
+      ...prev,
+      messagePreferences: DAILY_MESSAGE_PREFERENCES.map((p) => p.id),
+    }));
+  }
+
+  function resetDefaultMessagePreferences() {
+    setCare((prev) => ({
+      ...prev,
+      messagePreferences: [...DEFAULT_MESSAGE_PREFERENCES],
+    }));
+  }
+
+  const aiPersonalizationInfoModal = showAiInfoModal ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ai-info-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-md sm:p-5"
+      onClick={() => setShowAiInfoModal(false)}
+    >
+      <div
+        className="surface-card max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border p-4 shadow-2xl sm:p-6"
+        style={{ borderColor: 'var(--border-strong)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b pb-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/20 text-amber-300">
+              <Info className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 id="ai-info-modal-title" className="font-display text-base font-extrabold sm:text-lg">
+                Como funciona a IA de Mensagens Personalizadas do Dia
+              </h3>
+              <p className="text-[11px] opacity-75">
+                Entenda por que preencher seus dados e tudo que a IA cruza para falar com você
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAiInfoModal(false)}
+            className="rounded-xl p-1.5 opacity-75 transition hover:bg-white/10 hover:opacity-100"
+            aria-label="Fechar explicação"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4 text-xs leading-relaxed">
+          <div
+            className="rounded-2xl border p-3.5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <p className="font-bold text-amber-300">
+              ✨ Por que preencher suas preferências, aniversário, afirmações e diário?
+            </p>
+            <p className="mt-1 opacity-85">
+              A IA do Ruptura não envia frases genéricas da internet. Todos os dias ela constrói uma
+              <strong> mensagem inédita feita exclusivamente para o seu momento de vida</strong>, cruzando
+              6 fontes reais do seu perfil:
+            </p>
+            <ul className="mt-2.5 space-y-1.5 pl-1 opacity-90">
+              <li>
+                <strong>1. Suas Preferências do Dia ({selectedMessagePrefs.length} escolhidas):</strong>{' '}
+                Deus, Horóscopo, Numerologia, Ciência, Gratidão, Reflexões, Estoicismo, Física Quântica,
+                Lei da Atração &amp; Co-Criação, Espiritismo, Autoajuda, Livros, Atividades Físicas e suas outras crenças.
+              </li>
+              <li>
+                <strong>2. Sua Data de Nascimento:</strong> calcula automaticamente seu{' '}
+                <strong>Signo Solar e Elemento</strong> (para Horóscopo/Trânsitos), seu{' '}
+                <strong>Número de Destino (Caminho de Vida)</strong> e a vibração do seu{' '}
+                <strong>Dia Pessoal Numerológico de hoje</strong>, além do seu aniversário.
+              </li>
+              <li>
+                <strong>3. Seu Nome / Apelido &amp; Vínculos (Quem Você Ama):</strong> chama você pelo nome
+                que você mais gosta e lembra com carinho das pessoas e pets importantes na sua jornada.
+              </li>
+              <li>
+                <strong>4. Suas Afirmações Pessoais &amp; Metas Nível 10:</strong> lê o que você escreveu nas
+                suas afirmações e objetivos para alinhar a mensagem com o futuro que você está co-criando.
+              </li>
+              <li>
+                <strong>5. Seu Diário Pessoal &amp; Gratidão Recente:</strong> identifica suas anotações,
+                vitórias, desabafos e nível de humor no diário para acolher ou impulsionar você na medida certa.
+              </li>
+              <li>
+                <strong>6. Sua Ofensiva &amp; Hábitos Matinais:</strong> reconhece sua constância na escalada
+                e o horário do seu despertar.
+              </li>
+            </ul>
+          </div>
+
+          <div
+            className="rounded-2xl border p-3.5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <p className="font-bold text-emerald-300">
+              🔄 Looping Inteligente (1 tema por dia sem misturar) + Prioridade de Força do Dia
+            </p>
+            <p className="mt-1 opacity-85">
+              Se você escolher várias (ou todas) as preferências, a IA <strong>não mistura assuntos diferentes
+              na mesma mensagem</strong> para nunca ficar confuso:
+            </p>
+            <ul className="mt-2 space-y-1.5 pl-1 opacity-90">
+              <li>
+                • <strong>Rotação em Looping Justo:</strong> cada dia a IA entrega uma mensagem 100% aprofundada
+                em <strong>uma única preferência da sua lista</strong>, avançando dia após dia até completar todas
+                e retornando à primeira em looping contínuo.
+              </li>
+              <li>
+                • <strong>Inteligência de Força do Dia:</strong> se a IA detectar que uma das suas preferências
+                tem uma força especial hoje — por exemplo, <em>Numerologia</em> em um Dia Pessoal Mestre (11, 22)
+                ou portal numérico (11/11, 07/07), <em>Horóscopo</em> no seu aniversário ou virada de ciclo solar,
+                <em> Deus / Espiritualidade</em> no domingo ou data sagrada, ou <em>Reflexões / Gratidão</em> quando
+                seu humor no diário precisar de acolhimento — ela prioriza esse tema no dia!
+              </li>
+            </ul>
+          </div>
+
+          <div
+            className="rounded-2xl border p-3.5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <p className="font-bold text-sky-300">
+              ⏰ Quando e onde você recebe sua Mensagem do Dia?
+            </p>
+            <ul className="mt-1.5 space-y-1.5 pl-1 opacity-90">
+              <li>
+                • <strong>Antes de Tocar o Alarme:</strong> todos os dias, minutos antes do seu alarme matinal
+                tocar, a IA envia uma notificação com a mensagem nova do dia para preparar sua mente ao despertar.
+              </li>
+              <li>
+                • <strong>Ao Iniciar o Aplicativo (1ª vez no dia):</strong> assim que você abre o app pela primeira
+                vez no dia, a mensagem aparece em uma <strong>tela limpa de jogo (sem menus), escrita entre
+                aspas &ldquo;...&rdquo;</strong> com o botão <strong>&ldquo;Iniciar meu dia&rdquo;</strong>,
+                seguindo depois para sua Ofensiva e seu Quadro dos Sonhos.
+              </li>
+              <li>
+                • <strong>Notificações Silenciosas no Dia:</strong> lembretes pontuais de acolhimento baseados
+                nas suas preferências e nos seus vínculos.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowAiInfoModal(false)}
+            className="accent-glow-btn rounded-2xl px-5 py-2.5 text-xs font-extrabold"
+          >
+            Entendi, vamos personalizar!
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  const sectionDailyMessagePreferences = (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+              <Sparkles className="h-5 w-5 text-amber-400" />
+              Preferências de Mensagens do Dia &amp; Crenças
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowAiInfoModal(true)}
+              title="Entenda por que preencher e como a IA gera suas mensagens personalizadas"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
+            >
+              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 font-serif text-[11px] font-black text-slate-950">
+                i
+              </span>
+              <span>Como funciona a IA</span>
+            </button>
+          </div>
+          <p className="mt-1 text-xs opacity-75">
+            Escolha uma, várias ou todas as sabedorias abaixo. A IA enviará notificações (inclusive antes do seu
+            alarme tocar) e uma mensagem entre &ldquo;aspas&rdquo; ao abrir o app no dia, rotacionando em looping
+            1 tema por dia ou priorizando o tema com mais força na data.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={selectAllMessagePreferences}
+            className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
+          >
+            Selecionar Todas ({DAILY_MESSAGE_PREFERENCES.length})
+          </button>
+          <button
+            type="button"
+            onClick={resetDefaultMessagePreferences}
+            className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold opacity-75 transition hover:bg-white/5 hover:opacity-100"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            Padrão Essencial
+          </button>
+        </div>
+      </div>
+
+      {/* Live Personalization Status Bar (Signo + Numerologia + Tema de Hoje) */}
+      <div
+        className="grid grid-cols-1 gap-2.5 rounded-2xl border p-3 sm:grid-cols-3"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-base">
+            {liveDailySelection.preference.emoji}
+          </span>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold tracking-wider uppercase opacity-65">
+              Tema em Foco Hoje ({selectedMessagePrefs.length} no looping)
+            </p>
+            <p className="truncate text-xs font-extrabold text-amber-300">
+              {liveDailySelection.preference.label}
+              {liveDailySelection.isSpecialPriorityDay ? ' · ★ Força do Dia' : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-purple-500/15 text-base">
+            ♈
+          </span>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold tracking-wider uppercase opacity-65">
+              Horóscopo (Pelo Aniversário)
+            </p>
+            <p className="truncate text-xs font-bold">
+              {liveZodiac
+                ? `${liveZodiac.sign} (${liveZodiac.element} · ${liveZodiac.rulingPlanet})`
+                : 'Preencha seu aniversário em Sobre Você'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-base">
+            🔢
+          </span>
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold tracking-wider uppercase opacity-65">
+              Numerologia Hoje
+            </p>
+            <p className="truncate text-xs font-bold">
+              {liveNumerology.lifePathNumber
+                ? `Destino ${liveNumerology.lifePathNumber} · Dia Pessoal ${liveNumerology.personalDayNumber}`
+                : `Dia Universal ${liveNumerology.personalDayNumber} (adicione aniversário)`}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Organized Thematic Pillars */}
+      <div className="space-y-4">
+        {DAILY_MESSAGE_PREFERENCE_GROUPS.map((group) => {
+          const groupItems = DAILY_MESSAGE_PREFERENCES.filter((item) => item.groupId === group.id);
+          return (
+            <div key={group.id} className="space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-1">
+                <h4 className="text-xs font-extrabold tracking-wide text-accent uppercase">
+                  {group.emoji} {group.title}
+                </h4>
+                <span className="text-[11px] opacity-65">{group.subtitle}</span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {groupItems.map((pref) => {
+                  const isSelected = selectedMessagePrefs.includes(pref.id);
+                  return (
+                    <button
+                      key={pref.id}
+                      type="button"
+                      onClick={() => toggleMessagePreference(pref.id)}
+                      aria-pressed={isSelected}
+                      className={`group flex items-start justify-between gap-2.5 rounded-2xl border p-3 text-left transition active:scale-[0.99] ${
+                        isSelected
+                          ? 'border-amber-400/60 bg-amber-500/15 shadow-[0_0_20px_rgba(245,158,11,0.12)]'
+                          : 'opacity-80 hover:bg-white/5 hover:opacity-100'
+                      }`}
+                      style={!isSelected ? { backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <span className="mt-0.5 text-lg leading-none">{pref.emoji}</span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold">{pref.label}</p>
+                          <p className="mt-0.5 text-[11px] leading-snug opacity-75">{pref.subtitle}</p>
+                          {pref.unifiedTerms && (
+                            <p className="mt-1 text-[10px] font-semibold text-amber-300/90">
+                              {pref.unifiedTerms}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-lg border text-[11px] font-bold transition ${
+                          isSelected
+                            ? 'border-amber-300 bg-amber-400 text-slate-950'
+                            : 'border-white/20 bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Custom Religion / Belief / Mentor / Book Field */}
+      <div
+        className="rounded-2xl border p-3.5"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <label className="block space-y-1.5 text-xs">
+          <span className="font-bold text-amber-300">
+            🕊️ Outra religião, crença, filosofia, livro ou mentor específico (opcional)
+          </span>
+          <p className="text-[11px] opacity-75">
+            Se você segue alguma tradição específica, vertente espiritual, autor ou livro favorito, escreva abaixo
+            para a IA incorporar esse conhecimento nas suas mensagens:
+          </p>
+          <input
+            type="text"
+            value={care.customBeliefTopic || ''}
+            onChange={(e) => setCare((p) => ({ ...p, customBeliefTopic: e.target.value }))}
+            placeholder="Ex.: Cristianismo Bíblico, Umbanda, Taoísmo, Napoleão Hill, Sêneca, Neville Goddard..."
+            className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:border-accent"
+            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+          />
+        </label>
+      </div>
+    </div>
+  );
 
   const sectionAboutYou = (
     <div className="space-y-4">
@@ -1328,17 +1726,17 @@ export function CareAndAlarmsPanel({
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5 sm:flex-nowrap sm:gap-3">
                   <input
                     type="time"
                     value={alarm.time}
                     onChange={(e) => updateAlarmField(alarm.id, 'time', e.target.value)}
-                    className="rounded-xl border px-2.5 py-1.5 font-mono text-lg font-extrabold"
+                    className="shrink-0 rounded-xl border px-2.5 py-1.5 font-mono text-lg font-extrabold"
                     style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold">{alarm.label}</p>
-                    <div className="mt-1 flex items-center gap-1.5">
+                    <p className="truncate text-sm font-bold">{alarm.label}</p>
+                    <div className="mt-1 flex min-w-0 items-center gap-1.5">
                       <select
                         value={alarm.sound}
                         onChange={(e) => {
@@ -1347,7 +1745,7 @@ export function CareAndAlarmsPanel({
                           startPlayAlarmDirect(nextSound);
                         }}
                         aria-label={`Selecionar som do alarme ${alarm.label}`}
-                        className="max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
+                        className="w-full min-w-0 max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
                         style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
                       >
                         {ALARM_SOUND_CATALOG.map((s) => (
@@ -1674,7 +2072,9 @@ export function CareAndAlarmsPanel({
   );
 
   if (onboardingMode) {
+    const isExistingUserUpdating = Boolean(care.careSetupDone) && (care.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION;
     const steps = [
+      { title: 'Mensagens & Crenças', content: sectionDailyMessagePreferences },
       { title: 'Sobre Você', content: sectionAboutYou },
       { title: 'Quem Ama', content: sectionLovedOnes },
       { title: 'Horários & Push', content: sectionWakeAndAi },
@@ -1684,32 +2084,53 @@ export function CareAndAlarmsPanel({
 
     return (
       <div className="safe-x-pad mx-auto max-w-3xl py-5 sm:py-10">
+        {aiPersonalizationInfoModal}
         <div className="surface-card rounded-3xl p-4 sm:p-7">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-300">
-                <Heart className="h-3.5 w-3.5" /> Configuração Inicial Completa · Passo {step + 1} de {steps.length}
+                <Heart className="h-3.5 w-3.5" />{' '}
+                {isExistingUserUpdating
+                  ? `Nova Atualização de Mensagens do Dia · Passo ${step + 1} de ${steps.length}`
+                  : `Configuração Inicial Completa · Passo ${step + 1} de ${steps.length}`}
               </span>
               <h2 className="mt-2 font-display text-xl font-extrabold tracking-tight sm:text-2xl">
-                Personalize seu Ruptura antes de começar
+                {isExistingUserUpdating
+                  ? 'Atualize suas Preferências de Mensagens do Dia'
+                  : 'Personalize seu Ruptura antes de começar'}
               </h2>
               <p className="mt-1 text-xs opacity-75">
-                Configure seus vínculos, notificações, horários, alarmes, hábitos e metas para liberar todas as funções do app.
+                {isExistingUserUpdating
+                  ? 'Escolha os temas das suas mensagens personalizadas pela IA (Deus, Horóscopo, Numerologia, Ciência, Estoicismo, Física Quântica, Lei da Atração e mais) e revise seus dados.'
+                  : 'Configure suas preferências de mensagens do dia, vínculos, notificações, horários, alarmes, hábitos e metas para liberar todas as funções do app.'}
               </p>
             </div>
-            {onSkipOnboarding && (
-              <button
-                type="button"
-                onClick={() => void onSkipOnboarding()}
-                className="rounded-xl px-2.5 py-1.5 text-xs font-semibold opacity-70 transition hover:bg-white/5 hover:opacity-100"
-              >
-                Configurar depois
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {isExistingUserUpdating && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void persistAll(true)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-emerald-400 active:scale-95 disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {saving ? 'Salvando...' : 'Salvar & Iniciar Meu Dia'}
+                </button>
+              )}
+              {onSkipOnboarding && (
+                <button
+                  type="button"
+                  onClick={() => void onSkipOnboarding()}
+                  className="rounded-xl px-2.5 py-1.5 text-xs font-semibold opacity-70 transition hover:bg-white/5 hover:opacity-100"
+                >
+                  Configurar depois
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Responsive Progress pills */}
-          <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
             {steps.map((s, idx) => (
               <button
                 key={s.title}
@@ -1748,25 +2169,40 @@ export function CareAndAlarmsPanel({
               <ChevronLeft className="h-4 w-4" /> Anterior
             </button>
 
-            {step < steps.length - 1 ? (
-              <button
-                type="button"
-                onClick={() => setStep((s) => Math.min(steps.length - 1, s + 1))}
-                className="accent-glow-btn inline-flex min-h-[42px] items-center gap-1 rounded-xl px-5 py-2 text-xs font-extrabold transition active:scale-95"
-              >
-                Próximo <ChevronRight className="h-4 w-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void persistAll(true)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 active:scale-95 disabled:opacity-50 sm:text-sm"
-              >
-                <Check className="h-4 w-4" />
-                {saving ? 'Salvando...' : 'Concluir & Entrar no App'}
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {step < steps.length - 1 ? (
+                <>
+                  {step === 0 && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void persistAll(true)}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-2 text-xs font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95 disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {saving ? 'Salvando...' : 'Salvar Preferências'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStep((s) => Math.min(steps.length - 1, s + 1))}
+                    className="accent-glow-btn inline-flex min-h-[42px] items-center gap-1 rounded-xl px-5 py-2 text-xs font-extrabold transition active:scale-95"
+                  >
+                    Próximo <ChevronRight className="h-4 w-4" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void persistAll(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 active:scale-95 disabled:opacity-50 sm:text-sm"
+                >
+                  <Check className="h-4 w-4" />
+                  {saving ? 'Salvando...' : 'Concluir & Entrar no App'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -1778,6 +2214,7 @@ export function CareAndAlarmsPanel({
   // Full Management Panel — Responsive Bento Architecture (Mobile 1-col -> Desktop 12-col)
   return (
     <div className="space-y-5">
+      {aiPersonalizationInfoModal}
       {/* Header + Save Action + Quick Status KPIs */}
       <div className="surface-card rounded-3xl p-4 sm:p-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -1852,6 +2289,11 @@ export function CareAndAlarmsPanel({
           </div>
         </div>
       </div>
+
+      {/* Preferências de Mensagens do Dia & Crenças (Full Width Section) */}
+      <section className="surface-card rounded-3xl p-4 sm:p-6">
+        {sectionDailyMessagePreferences}
+      </section>
 
       {/* Bento 2-Column Layout on Wide Desktop (xl+), Clean 1-Column Stack on Square Monitors/Tablet/Mobile */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

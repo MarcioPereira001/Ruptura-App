@@ -225,7 +225,13 @@ export function VisionBoardModal({
     setPhraseLoading(true);
     fetchDailyVisionPhrase(getLocalIsoDate())
       .then((res) => {
-        if (active && res?.phrase) setDailyPhrase(res.phrase);
+        if (active) {
+          const phrase = typeof res?.phrase === 'string' && res.phrase.trim() ? res.phrase.trim() : null;
+          setDailyPhrase(
+            phrase ||
+              `${userFirstName}, cada passo firme de hoje transforma seus sonhos deste quadro em realidade.`
+          );
+        }
       })
       .catch(() => {
         if (active) {
@@ -415,6 +421,250 @@ export function VisionBoardModal({
     } finally {
       setSaving(false);
     }
+  }
+
+  const fullscreenOverlayNode = fullscreenMode && items.length > 0 && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quadro de Visualizações em Tela Cheia Horizontal"
+      className="fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-[#060504]"
+    >
+      <div
+        className="relative flex shrink-0 items-center justify-center transition-transform duration-300"
+        style={
+          isPortraitViewport
+            ? {
+                width: 'calc(100dvh - max(16px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)))',
+                height: 'calc(100dvw - max(16px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)))',
+                transform: 'rotate(90deg)',
+                transformOrigin: 'center center',
+              }
+            : {
+                width: 'calc(100dvw - max(24px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)))',
+                height: 'calc(100dvh - max(24px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)))',
+              }
+        }
+      >
+        {/* Fullscreen 16:9 Wooden Frame */}
+        <div
+          className="relative aspect-[16/9] max-h-full max-w-full rounded-2xl p-2.5 shadow-[0_24px_64px_rgba(0,0,0,0.85),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:rounded-3xl sm:p-4"
+          style={{
+            width: isPortraitViewport
+              ? 'min(100%, calc((100dvw - 16px) * 16 / 9))'
+              : 'min(100%, calc((100dvh - 24px) * 16 / 9))',
+            background:
+              'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
+            border: '3px solid #965d34',
+          }}
+        >
+          {/* Discreet Exit Fullscreen Button inside the rotated horizontal frame */}
+          <button
+            type="button"
+            onClick={exitFullscreenLandscape}
+            aria-label="Sair da tela cheia"
+            className="absolute top-2.5 right-2.5 z-30 inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-black/70 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md transition hover:bg-black/90 sm:top-3.5 sm:right-3.5"
+          >
+            <Minimize2 className="h-3.5 w-3.5 text-amber-300" />
+            <span>Sair</span>
+          </button>
+
+          <div
+            className="relative h-full w-full overflow-hidden rounded-xl p-2 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:rounded-2xl sm:p-3.5"
+            style={{
+              background:
+                'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+            }}
+          >
+            <div className={`grid h-full w-full gap-2 sm:gap-3 ${widescreenGridClass}`}>
+              {items.map((item, idx) => {
+                const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length] * 0.45;
+                const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                return (
+                  <div
+                    key={`fs-${item.id}`}
+                    style={{ transform: `rotate(${tilt}deg)` }}
+                    className="relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_8px_18px_rgba(0,0,0,0.5)] sm:rounded-lg sm:p-1.5"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-1 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.5)] sm:-top-1.5 sm:h-3.5 sm:w-3.5"
+                      style={{
+                        background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
+                      }}
+                    />
+                    <div className="relative min-h-0 flex-1 overflow-hidden rounded bg-slate-200 sm:rounded-md">
+                      {brokenImgIds.has(item.id) ? (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 bg-slate-800/90 p-1 text-center text-slate-300">
+                          <ImagePlus className="h-4 w-4 opacity-70" />
+                          <span className="line-clamp-1 text-[9px] font-medium">
+                            {item.caption || item.title}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={item.url || item.thumbUrl}
+                          alt={item.caption || item.title}
+                          onError={() =>
+                            setBrokenImgIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(item.id);
+                              return next;
+                            })
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-center font-display text-[9px] font-bold leading-tight text-slate-800 sm:mt-1 sm:text-[11px]">
+                      {item.caption || item.title}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // FRAMELESS STARTUP INTRO MODE (No modal menu, no card background — floating text above, board in middle, 2 buttons below)
+  if (introMode) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Abertura diária do Quadro dos Sonhos"
+        className="fixed inset-0 z-[85] flex flex-col items-center justify-center overflow-x-hidden overflow-y-auto px-4 py-6 text-white select-none"
+        style={{
+          paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
+          paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+          background:
+            'radial-gradient(circle at 50% 42%, rgba(245, 158, 11, 0.25) 0%, rgba(15, 23, 42, 0.96) 58%, #050811 100%)',
+        }}
+      >
+        <div className="relative z-10 my-auto flex w-full max-w-4xl flex-col items-center text-center">
+          {/* Floating Text Above (No menu, no box background) */}
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-4 max-w-2xl space-y-1.5 px-2"
+          >
+            <p className="font-mono-tabular inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-[0.18em] text-amber-300 uppercase drop-shadow">
+              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+              {boardTitle}
+            </p>
+            <h2 className="font-display text-base font-bold leading-snug text-white drop-shadow-md sm:text-xl">
+              {phraseLoading
+                ? `${userFirstName}, mentalize seus sonhos antes de iniciar o dia...`
+                : `“${dailyPhrase}”`}
+            </h2>
+          </motion.div>
+
+          {/* Center 16:9 Widescreen 3D Board (Frameless in space) */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 340, damping: 26 }}
+            className="relative aspect-[16/9] w-full rounded-2xl p-2 shadow-[0_24px_60px_rgba(0,0,0,0.68),inset_0_2px_6px_rgba(255,255,255,0.22)] sm:rounded-3xl sm:p-4"
+            style={{
+              background: 'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
+              border: '3px solid #965d34',
+            }}
+          >
+            <div
+              className="relative h-full w-full overflow-hidden rounded-xl p-2 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:rounded-2xl sm:p-3.5"
+              style={{
+                background:
+                  'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
+              }}
+            >
+              <div className={`grid h-full w-full gap-1.5 sm:gap-2.5 ${widescreenGridClass}`}>
+                {items.map((item, idx) => {
+                  const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length] * 0.55;
+                  const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                  return (
+                    <div
+                      key={item.id}
+                      style={{ transform: `rotate(${tilt}deg)` }}
+                      className="relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_6px_14px_rgba(0,0,0,0.45)] sm:rounded-lg sm:p-1.5"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-1 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.5)] sm:-top-1.5 sm:h-3.5 sm:w-3.5"
+                        style={{
+                          background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
+                        }}
+                      />
+                      <div className="relative min-h-0 flex-1 overflow-hidden rounded bg-slate-200 sm:rounded-md">
+                        {brokenImgIds.has(item.id) ? (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 bg-slate-800/90 p-1 text-center text-slate-300">
+                            <ImagePlus className="h-3.5 w-3.5 opacity-70" />
+                            <span className="line-clamp-1 text-[8px] font-medium">
+                              {item.caption || item.title}
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={item.url || item.thumbUrl}
+                            alt={item.caption || item.title}
+                            loading="eager"
+                            onError={() =>
+                              setBrokenImgIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(item.id);
+                                return next;
+                              })
+                            }
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-center font-display text-[8px] font-bold leading-tight text-slate-800 sm:mt-1 sm:text-[10px]">
+                        {item.caption || item.title}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Two Buttons Below: "Ver em tela cheia" and "Avançar" */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.15 }}
+            className="mt-6 flex w-full max-w-md flex-wrap items-center justify-center gap-3"
+          >
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={enterFullscreenLandscape}
+                className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl border border-amber-300/45 bg-white/10 px-5 py-3 font-display text-sm font-bold text-amber-100 backdrop-blur-md transition hover:bg-white/20 active:scale-95"
+              >
+                <Maximize2 className="h-4 w-4 text-amber-300" />
+                Ver em tela cheia
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (onContinueIntro) onContinueIntro();
+                else onClose();
+              }}
+              className="accent-glow-btn flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl px-6 py-3 font-display text-sm font-extrabold tracking-wide shadow-[0_12px_36px_rgba(245,158,11,0.4)] transition active:scale-95"
+            >
+              Avançar
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </motion.div>
+        </div>
+
+        {fullscreenOverlayNode}
+      </div>
+    );
   }
 
   return (
@@ -938,111 +1188,7 @@ export function VisionBoardModal({
       </motion.div>
 
       {/* Fullscreen Landscape-Only Board Overlay */}
-      {fullscreenMode && items.length > 0 && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Quadro de Visualizações em Tela Cheia Horizontal"
-          className="fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-[#060504]"
-        >
-          <div
-            className="relative flex shrink-0 items-center justify-center transition-transform duration-300"
-            style={
-              isPortraitViewport
-                ? {
-                    width: 'calc(100dvh - 16px)',
-                    height: 'calc(100dvw - 16px)',
-                    transform: 'rotate(90deg)',
-                    transformOrigin: 'center center',
-                  }
-                : {
-                    width: 'calc(100dvw - 24px)',
-                    height: 'calc(100dvh - 24px)',
-                  }
-            }
-          >
-            {/* Fullscreen 16:9 Wooden Frame */}
-            <div
-              className="relative aspect-[16/9] max-h-full max-w-full rounded-2xl p-2.5 shadow-[0_24px_64px_rgba(0,0,0,0.85),inset_0_2px_6px_rgba(255,255,255,0.2)] sm:rounded-3xl sm:p-4"
-              style={{
-                width: isPortraitViewport
-                  ? 'min(100%, calc((100dvw - 16px) * 16 / 9))'
-                  : 'min(100%, calc((100dvh - 24px) * 16 / 9))',
-                background:
-                  'linear-gradient(145deg, #784826 0%, #522e16 45%, #3d210f 100%)',
-                border: '3px solid #965d34',
-              }}
-            >
-              {/* Discreet Exit Fullscreen Button inside the rotated horizontal frame */}
-              <button
-                type="button"
-                onClick={exitFullscreenLandscape}
-                aria-label="Sair da tela cheia"
-                className="absolute top-2.5 right-2.5 z-30 inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-black/70 px-3 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md transition hover:bg-black/90 sm:top-3.5 sm:right-3.5"
-              >
-                <Minimize2 className="h-3.5 w-3.5 text-amber-300" />
-                <span>Sair</span>
-              </button>
-
-              <div
-                className="relative h-full w-full overflow-hidden rounded-xl p-2 shadow-[inset_0_6px_22px_rgba(0,0,0,0.55)] sm:rounded-2xl sm:p-3.5"
-                style={{
-                  background:
-                    'radial-gradient(circle at 25% 20%, rgba(217, 169, 114, 0.22), transparent 55%), radial-gradient(circle at 80% 75%, rgba(161, 111, 61, 0.18), transparent 55%), linear-gradient(160deg, #2d2219 0%, #1f1712 100%)',
-                }}
-              >
-                <div className={`grid h-full w-full gap-2 sm:gap-3 ${widescreenGridClass}`}>
-                  {items.map((item, idx) => {
-                    const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length] * 0.45;
-                    const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
-                    return (
-                      <div
-                        key={`fs-${item.id}`}
-                        style={{ transform: `rotate(${tilt}deg)` }}
-                        className="relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_8px_18px_rgba(0,0,0,0.5)] sm:rounded-lg sm:p-1.5"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-1 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rounded-full shadow-[0_2px_4px_rgba(0,0,0,0.5)] sm:-top-1.5 sm:h-3.5 sm:w-3.5"
-                          style={{
-                            background: `radial-gradient(circle at 35% 30%, #ffffff, ${pinColor} 45%, #111827 120%)`,
-                          }}
-                        />
-                        <div className="relative min-h-0 flex-1 overflow-hidden rounded bg-slate-200 sm:rounded-md">
-                          {brokenImgIds.has(item.id) ? (
-                            <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 bg-slate-800/90 p-1 text-center text-slate-300">
-                              <ImagePlus className="h-4 w-4 opacity-70" />
-                              <span className="line-clamp-1 text-[9px] font-medium">
-                                {item.caption || item.title}
-                              </span>
-                            </div>
-                          ) : (
-                            <img
-                              src={item.url || item.thumbUrl}
-                              alt={item.caption || item.title}
-                              onError={() =>
-                                setBrokenImgIds((prev) => {
-                                  const next = new Set(prev);
-                                  next.add(item.id);
-                                  return next;
-                                })
-                              }
-                              className="h-full w-full object-cover"
-                            />
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate text-center font-display text-[9px] font-bold leading-tight text-slate-800 sm:mt-1 sm:text-[11px]">
-                          {item.caption || item.title}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {fullscreenOverlayNode}
     </div>
   );
 }

@@ -1002,7 +1002,7 @@ export function AvatarBuilderStudio({
                           ...avatar,
                           vehicle: opt.id,
                         }}
-                        focusPart="shoes"
+                        focusPart="vehicle"
                       />
                     ))}
                   </div>
@@ -1026,7 +1026,7 @@ export function AvatarBuilderStudio({
                           ...avatar,
                           pet: opt.id,
                         }}
-                        focusPart="body"
+                        focusPart="pet"
                       />
                     ))}
                   </div>
