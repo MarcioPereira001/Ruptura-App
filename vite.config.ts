@@ -57,7 +57,7 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['/push-sw.js'],
-          navigateFallbackDenylist: [/^\/api/, /^\/ws/],
+          navigateFallbackDenylist: [/^\/api/, /^\/ws/, /^\/admin/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {

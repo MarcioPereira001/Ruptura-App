@@ -9,6 +9,7 @@ import { playNotificationSound } from '../utils/soundEngine';
 
 interface DailyWelcomeMessageOverlayProps {
   open: boolean;
+  reviewMode?: boolean;
   userFirstName: string;
   careProfile: CareProfile;
   affirmationText?: string;
@@ -22,6 +23,7 @@ interface DailyWelcomeMessageOverlayProps {
 
 export function DailyWelcomeMessageOverlay({
   open,
+  reviewMode = false,
   userFirstName,
   careProfile,
   affirmationText,
@@ -173,7 +175,7 @@ export function DailyWelcomeMessageOverlay({
           {payload.selectionReason}
         </motion.p>
 
-        {/* Single Game-Style Button: "Iniciar meu dia" */}
+        {/* Single Game-Style Button: "Iniciar meu dia" (or "Voltar ao Ritual" in review mode) */}
         <motion.button
           type="button"
           whileHover={{ scale: 1.04 }}
@@ -182,7 +184,7 @@ export function DailyWelcomeMessageOverlay({
           className="accent-glow-btn mt-8 flex min-h-[54px] w-full max-w-[260px] items-center justify-center gap-2.5 rounded-2xl px-8 py-3.5 font-display text-base font-extrabold tracking-wide shadow-[0_12px_36px_rgba(245,158,11,0.42)]"
         >
           <Sunrise className="h-5 w-5" />
-          Iniciar meu dia
+          {reviewMode ? 'Voltar ao Ritual' : 'Iniciar meu dia'}
         </motion.button>
       </div>
     </div>

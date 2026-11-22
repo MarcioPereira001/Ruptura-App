@@ -614,7 +614,7 @@ export const AdminPortalView: React.FC = () => {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         {/* Top Metrics Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-3">
           <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/70 p-3.5">
             <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
               <span>Acessos Online</span>
@@ -756,7 +756,7 @@ export const AdminPortalView: React.FC = () => {
                 <div>
                   <h2 className="text-sm font-black text-white">Validação de Deploy (Render)</h2>
                   <p className="text-[11px] text-slate-400">
-                    Libera o pop-up de atualização no canto da tela e envia Web Push para todos os usuários
+                    Trava os dispositivos dos usuários na tela obrigatória de atualização (0% → 100%) e envia Web Push
                   </p>
                 </div>
               </div>

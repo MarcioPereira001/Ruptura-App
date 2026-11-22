@@ -95,12 +95,42 @@ export function ProfileCustomizerView({
     accent: user.preferences.accent,
   };
 
-  // Sync local state when user updates externally (e.g. Gold Shop purchase or multi-device sync)
+  // Sync local state apenas quando muda de usuário ou quando não há alterações locais pendentes
+  // (evita sobrescrever rascunhos de Avatar/Bio/Tema durante updates de XP/Gold em background).
+  const lastSyncedUserIdRef = useRef(user.id);
+  const lastSyncedSnapshotRef = useRef({
+    fullName: user.fullName,
+    bio: user.bio,
+    avatarJson: JSON.stringify(normalizeAvatarConfig(user.avatar)),
+    prefsJson: JSON.stringify(user.preferences),
+  });
   useEffect(() => {
-    setFullName(user.fullName);
-    setBio(user.bio);
-    setAvatar(normalizeAvatarConfig(user.avatar));
-    setPrefs(user.preferences);
+    const prevSnap = lastSyncedSnapshotRef.current;
+    const isSameUser = lastSyncedUserIdRef.current === user.id;
+    const isDirty =
+      isSameUser &&
+      (fullName !== prevSnap.fullName ||
+        bio !== prevSnap.bio ||
+        JSON.stringify(avatar) !== prevSnap.avatarJson ||
+        JSON.stringify(prefs) !== prevSnap.prefsJson);
+
+    const nextAvatar = normalizeAvatarConfig(user.avatar);
+    const nextSnap = {
+      fullName: user.fullName,
+      bio: user.bio,
+      avatarJson: JSON.stringify(nextAvatar),
+      prefsJson: JSON.stringify(user.preferences),
+    };
+    lastSyncedUserIdRef.current = user.id;
+    lastSyncedSnapshotRef.current = nextSnap;
+
+    if (!isDirty) {
+      setFullName(user.fullName);
+      setBio(user.bio);
+      setAvatar(nextAvatar);
+      setPrefs(user.preferences);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   // Alterar própria senha (colapsável)

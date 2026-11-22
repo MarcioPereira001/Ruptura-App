@@ -70,7 +70,9 @@ self.addEventListener('message', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
-  const isSnoozeTrap = event.action === 'snooze' || (Boolean(data.alarmId) && event.action !== 'open');
+  // No iOS Safari Web Push não existem action buttons (event.action === '');
+  // só ativa modo "soneca/bravo" se o usuário clicou explicitamente em 'snooze'.
+  const isSnoozeTrap = Boolean(data.alarmId) && event.action === 'snooze';
   const alarmQuery = data.alarmId
     ? `/?alarmId=${encodeURIComponent(data.alarmId)}${isSnoozeTrap ? '&snooze=1' : ''}`
     : null;

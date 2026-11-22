@@ -85,6 +85,26 @@ export interface WorkspacePayload {
   newlyUnlockedMedals?: string[];
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
+
+async function fetchWithTimeout(url: string, options: RequestInit): Promise<Response> {
+  if (options.signal) {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('Tempo limite de conexão esgotado. Tente novamente.', 408);
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
@@ -95,7 +115,7 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     ...options,
     headers,
     credentials: 'include',
@@ -263,6 +283,36 @@ export async function purchaseGoldShopItem(
   });
 }
 
+export async function claimStreakCalendarReward(cycleDay: number): Promise<{
+  user: UserProfile;
+  goldGain: number;
+  unlockedItem: { id: string; name: string; subtitle: string; badge: string } | null;
+  cycleNumber: number;
+  cycleDay: number;
+}> {
+  return apiFetch('/api/rewards/streak-calendar/claim', {
+    method: 'POST',
+    body: JSON.stringify({ cycleDay }),
+  });
+}
+
+export async function fetchActiveRelease(): Promise<{
+  validatedRelease: ValidatedReleaseInfo | null;
+  currentBuildId: string;
+}> {
+  const res = await fetch('/api/release/active', {
+    cache: 'no-store',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new ApiError('Falha ao verificar versão ativa.', res.status);
+  }
+  return (await res.json()) as {
+    validatedRelease: ValidatedReleaseInfo | null;
+    currentBuildId: string;
+  };
+}
+
 export async function adminFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredAdminToken();
   const headers = new Headers(options.headers || {});
@@ -273,7 +323,7 @@ export async function adminFetch<T>(url: string, options: RequestInit = {}): Pro
     headers.set('x-admin-token', token);
   }
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     ...options,
     headers,
     credentials: 'include',

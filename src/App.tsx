@@ -7,7 +7,6 @@ import {
   CheckSquare,
   Heart,
   LogOut,
-  Rocket,
   ShoppingBag,
   Sparkles,
   Sunrise,
@@ -32,6 +31,8 @@ import type { WorkspacePayload } from './lib/api';
 import {
   ApiError,
   apiFetch,
+  claimStreakCalendarReward,
+  fetchActiveRelease,
   fetchHistoryRange,
   fetchMoreCommunityFeed,
   purchaseGoldShopItem,
@@ -71,6 +72,7 @@ import { MorningRunnerModal } from './components/MorningRunnerModal';
 import { VisionBoardModal } from './components/VisionBoardModal';
 import { DailyStreakIntroOverlay } from './components/DailyStreakIntroOverlay';
 import { DailyWelcomeMessageOverlay } from './components/DailyWelcomeMessageOverlay';
+import { MandatoryUpdateOverlay } from './components/MandatoryUpdateOverlay';
 import { OfflineIndicator, PWAFloatingInstallPrompt } from './components/PWAControls';
 
 const AvatarBuilderStudio = lazy(() =>
@@ -165,6 +167,10 @@ export default function App() {
   const [toastQueue, setToastQueue] = useState<InAppNotificationToast[]>([]);
   const [celebrations, setCelebrations] = useState<CelebrationEvent[]>([]);
   const [pendingRelease, setPendingRelease] = useState<ValidatedReleaseInfo | null>(null);
+  const [releaseCheckDone, setReleaseCheckDone] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/'))
+  );
   const [onboardingAvatar, setOnboardingAvatar] = useState<AvatarConfig>(() =>
     normalizeAvatarConfig(undefined)
   );
@@ -178,6 +184,7 @@ export default function App() {
   const [visionBoardEditMode, setVisionBoardEditMode] = useState(false);
   const [visionBoardIntroMode, setVisionBoardIntroMode] = useState(false);
   const [dailyWelcomeOpen, setDailyWelcomeOpen] = useState(false);
+  const [dailyWelcomeReviewOnly, setDailyWelcomeReviewOnly] = useState(false);
   const [streakIntroOpen, setStreakIntroOpen] = useState(false);
   const [alarmPermsOpen, setAlarmPermsOpen] = useState(false);
   const dailyIntroCheckedRef = useRef<string | null>(null);
@@ -233,45 +240,112 @@ export default function App() {
     uiTimersRef.current.add(tid);
   }, []);
 
-  const evaluateValidatedRelease = useCallback((release?: ValidatedReleaseInfo | null) => {
-    if (!release || !release.versionTag) return;
-    try {
-      const installed = window.localStorage.getItem(INSTALLED_RELEASE_KEY);
+  const evaluateValidatedRelease = useCallback(
+    async (release?: ValidatedReleaseInfo | null, opts?: { forceBlock?: boolean }) => {
+      if (!release || !release.versionTag) return;
+      let installed: string | null = null;
+      let storageWritable = true;
+      try {
+        installed = window.localStorage.getItem(INSTALLED_RELEASE_KEY);
+      } catch {
+        storageWritable = false;
+        try {
+          installed = window.sessionStorage.getItem(INSTALLED_RELEASE_KEY);
+        } catch {
+          installed = null;
+        }
+      }
+
+      if (!installed) {
+        // Se storage não puder gravar nada, evita loop infinito de reload em modo privado extremo
+        if (!storageWritable && !opts?.forceBlock) {
+          return;
+        }
+        let hasPendingSw = false;
+        if ('serviceWorker' in navigator) {
+          try {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            hasPendingSw = regs.some((r) => Boolean(r.waiting || r.installing));
+          } catch {
+            hasPendingSw = false;
+          }
+        }
+        if (!hasPendingSw && !opts?.forceBlock) {
+          try {
+            window.localStorage.setItem(INSTALLED_RELEASE_KEY, release.versionTag);
+          } catch {
+            try {
+              window.sessionStorage.setItem(INSTALLED_RELEASE_KEY, release.versionTag);
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
+        setPendingRelease(release);
+        return;
+      }
+
       if (installed !== release.versionTag) {
         setPendingRelease(release);
       }
-    } catch {
-      setPendingRelease(release);
-    }
-  }, []);
+    },
+    []
+  );
 
-  const handleApplyValidatedUpdate = useCallback(async () => {
-    if (pendingRelease?.versionTag) {
-      try {
-        window.localStorage.setItem(INSTALLED_RELEASE_KEY, pendingRelease.versionTag);
-      } catch {
-        // ignore storage errors
-      }
+  // Checagem prioritária de atualização validada pelo Admin antes mesmo de abrir o app
+  // e também sempre que o dispositivo volta do segundo plano (iOS/Android/Desktop).
+  useEffect(() => {
+    if (isAdminRoute) {
+      setReleaseCheckDone(true);
+      return;
     }
+
+    // Limpa eventual parâmetro ?v= usado no cache-busting pós-atualização
     try {
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(
-          regs.map(async (r) => {
-            await r.update();
-            r.waiting?.postMessage({ type: 'SKIP_WAITING' });
-          })
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('v')) {
+        url.searchParams.delete('v');
+        const cleanSearch = url.searchParams.toString();
+        window.history.replaceState(
+          {},
+          '',
+          `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${url.hash}`
         );
       }
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
     } catch {
-      // ignore sw cache errors
+      // ignore URL errors
     }
-    window.location.reload();
-  }, [pendingRelease]);
+
+    let active = true;
+    const checkActiveRelease = async () => {
+      try {
+        const res = await fetchActiveRelease();
+        if (!active) return;
+        if (res.validatedRelease) {
+          await evaluateValidatedRelease(res.validatedRelease);
+        }
+      } catch {
+        // Offline ou erro transitório: segue com versão em cache
+      } finally {
+        if (active) setReleaseCheckDone(true);
+      }
+    };
+
+    void checkActiveRelease();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkActiveRelease();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAdminRoute, evaluateValidatedRelease]);
 
   useEffect(() => {
     if (workspace?.user) {
@@ -434,6 +508,10 @@ export default function App() {
 
   function handleDailyWelcomeStart() {
     setDailyWelcomeOpen(false);
+    if (dailyWelcomeReviewOnly) {
+      setDailyWelcomeReviewOnly(false);
+      return;
+    }
     if (workspace) {
       try {
         const todayKey = getLocalIsoDate();
@@ -506,9 +584,14 @@ export default function App() {
     }
   }, []);
 
+  const workspaceReqSeqRef = useRef(0);
+  const claimingCalendarRef = useRef(false);
+
   const loadWorkspace = useCallback(async () => {
+    const seq = ++workspaceReqSeqRef.current;
     try {
       const data = await apiFetch<WorkspacePayload>('/api/workspace');
+      if (seq !== workspaceReqSeqRef.current) return;
       const nextSig = JSON.stringify(data);
       if (nextSig !== lastWorkspaceSigRef.current) {
         lastWorkspaceSigRef.current = nextSig;
@@ -519,6 +602,7 @@ export default function App() {
         setOnlineCount(data.onlineCount);
       }
     } catch (err) {
+      if (seq !== workspaceReqSeqRef.current) return;
       if (err instanceof ApiError && err.status === 401) {
         setStoredToken(null);
         setWorkspace(null);
@@ -734,9 +818,9 @@ export default function App() {
       });
     },
     onAppUpdateAvailable: (release) => {
-      setPendingRelease(release);
+      void evaluateValidatedRelease(release, { forceBlock: true });
       void showNativeNotification(
-        `🚀 Atualização Validada (${release.versionTag})`,
+        `🚀 Atualização Obrigatória (${release.versionTag})`,
         release.notes,
         `ruptura-release-${release.versionTag}`
       );
@@ -836,6 +920,7 @@ export default function App() {
     setVisionBoardEditMode(false);
     setVisionBoardIntroMode(false);
     setDailyWelcomeOpen(false);
+    setDailyWelcomeReviewOnly(false);
     setStreakIntroOpen(false);
     setAlarmPermsOpen(false);
     setJournalTargetDate(undefined);
@@ -1475,6 +1560,35 @@ export default function App() {
     </div>
   );
 
+  async function handleClaimCalendarReward(cycleDay: number) {
+    if (claimingCalendarRef.current) return;
+    claimingCalendarRef.current = true;
+    try {
+      const res = await claimStreakCalendarReward(cycleDay);
+      setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+      const itemLabel = res.unlockedItem?.name
+        ? ` + Item Exclusivo "${res.unlockedItem.name}"`
+        : '';
+      triggerCelebration({
+        kind: 'victory_day',
+        title: `Recompensa do Dia ${String(res.cycleDay).padStart(2, '0')} Sacada! 🎁`,
+        subtitle: `Você resgatou +${res.goldGain} Gold${itemLabel} no Calendário de 14 Dias.`,
+        badgeText: `Calendário · Dia ${res.cycleDay}/14`,
+        goldReward: res.goldGain > 0 ? res.goldGain : undefined,
+        confetti: true,
+        avatars: [
+          {
+            name: res.user.fullName.split(' ')[0],
+            avatar: res.user.avatar,
+            streak: res.user.streak,
+          },
+        ],
+      });
+    } finally {
+      claimingCalendarRef.current = false;
+    }
+  }
+
   if (isAdminRoute) {
     return (
       <Suspense fallback={lazyTabFallback}>
@@ -1483,7 +1597,16 @@ export default function App() {
     );
   }
 
-  if (bootLoading) {
+  if (pendingRelease) {
+    return (
+      <MandatoryUpdateOverlay
+        release={pendingRelease}
+        installedReleaseKey={INSTALLED_RELEASE_KEY}
+      />
+    );
+  }
+
+  if (bootLoading || !releaseCheckDone) {
     return (
       <div className="safe-fullscreen-overlay relative flex items-center justify-center">
         <AtmosphereBackground theme={currentTheme} accent={currentAccent} />
@@ -1885,57 +2008,6 @@ export default function App() {
         }`}
       >
         <AnimatePresence mode="popLayout">
-          {pendingRelease && (
-            <motion.div
-              key="pending-release-toast"
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 26 }}
-              role="alert"
-              className="pointer-events-auto surface-elevated border-accent-glow rounded-2xl border p-3.5 shadow-2xl backdrop-blur-2xl"
-            >
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-start gap-2.5">
-                  <Rocket className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <div>
-                    <p className="text-xs font-bold text-accent">
-                      Nova Versão Validada ({pendingRelease.versionTag})
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
-                      {pendingRelease.notes}
-                    </p>
-                    <div className="mt-2.5 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleApplyValidatedUpdate}
-                        className="accent-glow-btn rounded-xl px-3 py-1.5 text-[11px] font-bold"
-                      >
-                        Baixar &amp; Atualizar Agora
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingRelease(null)}
-                        className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold opacity-75 hover:opacity-100"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
-                        Depois
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Fechar aviso de atualização"
-                  onClick={() => setPendingRelease(null)}
-                  className="rounded-lg p-1 opacity-70 transition hover:bg-white/5 hover:opacity-100"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </motion.div>
-          )}
-
           {motivationalAlert && (
             <motion.div
               key="motivational-toast"
@@ -2042,6 +2114,11 @@ export default function App() {
                 onOpenShopTab={() => {
                   setActiveTab('shop');
                   window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                onClaimCalendarReward={handleClaimCalendarReward}
+                onOpenDailyWelcome={() => {
+                  setDailyWelcomeReviewOnly(true);
+                  setDailyWelcomeOpen(true);
                 }}
               />
             )}
@@ -2290,6 +2367,7 @@ export default function App() {
       {/* Isolated Frameless Game-Style Daily Personalized Welcome Message (Step 1 on 1st Open of Day -> "Iniciar meu dia") */}
       <DailyWelcomeMessageOverlay
         open={dailyWelcomeOpen}
+        reviewMode={dailyWelcomeReviewOnly}
         userFirstName={
           user.preferences.careProfile?.userNickname ||
           user.fullName.split(' ')[0] ||

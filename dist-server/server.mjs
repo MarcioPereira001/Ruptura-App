@@ -1737,6 +1737,52 @@ function getStreakCalendarRewardForDay(streakDay) {
   const cycleIndex = (safeDay - 1) % STREAK_CALENDAR_REWARDS.length;
   return STREAK_CALENDAR_REWARDS[cycleIndex];
 }
+function getStreakCalendarClaimKey(cycleNumber, cycleDay) {
+  return `calendar_claim:c${Math.max(1, Math.floor(cycleNumber))}:d${Math.max(1, Math.min(14, Math.floor(cycleDay)))}`;
+}
+function getStreakCalendarCycleState(params) {
+  const streak = Math.max(0, Math.floor(Number(params.streak) || 0));
+  const totalDays = Math.max(0, Math.floor(Number(params.totalCompletedDays) || 0));
+  const effectiveDays = Math.max(streak, totalDays);
+  const latestCycleNumber = effectiveDays > 0 ? Math.floor((effectiveDays - 1) / 14) + 1 : 1;
+  const latestCompletedInCycle = effectiveDays > 0 ? (effectiveDays - 1) % 14 + 1 : 0;
+  const keySet = new Set(Array.isArray(params.rewardedKeys) ? params.rewardedKeys : []);
+  let cycleNumber = latestCycleNumber;
+  let completedInCycle = latestCompletedInCycle;
+  if (latestCycleNumber > 1) {
+    for (let c = 1; c < latestCycleNumber; c += 1) {
+      let hasUnclaimedInPrevCycle = false;
+      for (let d = 1; d <= 14; d += 1) {
+        if (!keySet.has(getStreakCalendarClaimKey(c, d))) {
+          hasUnclaimedInPrevCycle = true;
+          break;
+        }
+      }
+      if (hasUnclaimedInPrevCycle) {
+        cycleNumber = c;
+        completedInCycle = 14;
+        break;
+      }
+    }
+  }
+  const claimedDays = /* @__PURE__ */ new Set();
+  const claimableDays = [];
+  for (let day = 1; day <= 14; day += 1) {
+    const key = getStreakCalendarClaimKey(cycleNumber, day);
+    if (keySet.has(key)) {
+      claimedDays.add(day);
+    } else if (day <= completedInCycle) {
+      claimableDays.push(day);
+    }
+  }
+  return {
+    effectiveDays,
+    cycleNumber,
+    completedInCycle,
+    claimedDays,
+    claimableDays
+  };
+}
 function computeGoalGoldReward(goal, referenceIsoDate) {
   const text = `${goal.title || ""} ${goal.frequencyLabel || ""}`.toLowerCase();
   const yearMatch = /(\d+)\s*ano/.exec(text);
@@ -1767,7 +1813,7 @@ function computeGoalGoldReward(goal, referenceIsoDate) {
   }
   return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
 }
-var PERMANENT_REWARD_KEY_PREFIXES = ["medal:", "goal:", "share:"];
+var PERMANENT_REWARD_KEY_PREFIXES = ["medal:", "goal:", "share:", "calendar_claim:"];
 function compactRewardedKeys(keys) {
   const unique = Array.from(new Set(keys.filter((k) => typeof k === "string")));
   const permanent = unique.filter(
@@ -1837,23 +1883,10 @@ function normalizeGoldWallet(raw, userStats) {
     "cosmic_supernova",
     "champion_trophy"
   ];
-  const maxMilestoneDays = Math.max(
-    0,
-    Math.floor(Number(userStats?.streak ?? 0)),
-    Math.floor(Number(userStats?.bestStreak ?? 0)),
-    Math.floor(Number(userStats?.totalCompletedDays ?? 0))
-  );
-  const milestoneEarnedItemIds = [];
-  for (const spec of STREAK_CALENDAR_REWARDS) {
-    if (spec.bonusItemId && maxMilestoneDays >= spec.cycleDay) {
-      milestoneEarnedItemIds.push(spec.bonusItemId);
-    }
-  }
   const ownedItemIds = Array.from(
-    /* @__PURE__ */ new Set([
-      ...Array.isArray(raw?.ownedItemIds) ? raw.ownedItemIds.filter((id) => typeof id === "string") : [],
-      ...milestoneEarnedItemIds
-    ])
+    new Set(
+      Array.isArray(raw?.ownedItemIds) ? raw.ownedItemIds.filter((id) => typeof id === "string") : []
+    )
   );
   const rewardedKeys = Array.isArray(raw?.rewardedKeys) ? compactRewardedKeys(raw.rewardedKeys) : [];
   const equippedCelebration = raw?.equippedCelebration && validCelebrations.includes(raw.equippedCelebration) ? raw.equippedCelebration : "classic";
@@ -6331,6 +6364,22 @@ async function pruneOperationalLogsInSupabase(daysToKeep = 30) {
     console.warn("[SupabaseSync] Exce\xE7\xE3o ao executar prune_old_operational_logs:", err);
   }
 }
+async function fetchActiveReleaseFromSupabase() {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const { data, error } = await admin.from("app_releases").select("version_tag, notes, validated_by, validated_at").eq("is_active", true).order("validated_at", { ascending: false }).limit(1).maybeSingle();
+    if (error || !data || !data.version_tag) return null;
+    return {
+      versionTag: String(data.version_tag),
+      notes: String(data.notes ?? ""),
+      validatedBy: String(data.validated_by ?? "admin"),
+      validatedAt: String(data.validated_at ?? (/* @__PURE__ */ new Date()).toISOString())
+    };
+  } catch {
+    return null;
+  }
+}
 
 // src/utils/visionBoardCatalog.ts
 var u = (photoId, w = 800) => `https://images.unsplash.com/photo-${photoId}?auto=format&fit=crop&w=${w}&q=80`;
@@ -7235,7 +7284,7 @@ function rateLimitAuth(req, res, next) {
   next();
 }
 var server = http.createServer(app);
-var wss = new WebSocketServer({ server, path: "/ws" });
+var wss = new WebSocketServer({ server, path: "/ws", maxPayload: 64 * 1024 });
 var PUBLIC_WS_EVENT_TYPES = /* @__PURE__ */ new Set(["presence:count", "app:update-available"]);
 var recentLocalWriteByUser = /* @__PURE__ */ new Map();
 function clampInt(value, min, max, fallback) {
@@ -7695,6 +7744,38 @@ app.get(["/api/health", "/api/cron/keep-alive", "/api/ping"], handleKeepAlive);
 app.head(["/api/health", "/api/cron/keep-alive", "/api/ping"], (_req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.status(200).end();
+});
+var releaseCheckLimiter = createRateLimiter({ windowMs: 6e4, maxRequests: 60 });
+var lastRemoteReleaseCheckAt = 0;
+app.get("/api/release/active", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  if (!releaseCheckLimiter.check(`release:${clientIp}`).allowed) {
+    res.json({
+      validatedRelease: getActiveValidatedRelease(),
+      currentBuildId: SERVER_BUILD_ID
+    });
+    return;
+  }
+  try {
+    if (isSupabaseConfigured() && Date.now() - lastRemoteReleaseCheckAt >= 5e3) {
+      lastRemoteReleaseCheckAt = Date.now();
+      const remoteRelease = await fetchActiveReleaseFromSupabase();
+      if (remoteRelease) {
+        const localRelease = getActiveValidatedRelease();
+        if (!localRelease || localRelease.versionTag !== remoteRelease.versionTag) {
+          setActiveValidatedRelease(remoteRelease);
+        }
+      }
+    }
+  } catch {
+  }
+  res.json({
+    validatedRelease: getActiveValidatedRelease(),
+    currentBuildId: SERVER_BUILD_ID
+  });
 });
 function buildFullWorkspace(userId) {
   const workspace = getUserWorkspace(userId);
@@ -8233,6 +8314,7 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
 });
 app.delete("/api/tasks/:id", requireAuth, (req, res) => {
   const userId = req.userId;
+  markLocalUserWrite(userId);
   db.prepare("DELETE FROM morning_tasks WHERE id = ? AND user_id = ?").run(req.params.id, userId);
   void deleteRecordFromSupabase("morning_tasks", { id: req.params.id, user_id: userId });
   const workspace = getUserWorkspace(userId);
@@ -8241,6 +8323,7 @@ app.delete("/api/tasks/:id", requireAuth, (req, res) => {
 });
 app.post("/api/goals", requireAuth, (req, res) => {
   const userId = req.userId;
+  markLocalUserWrite(userId);
   const b = req.body;
   const title = String(b.title || "").trim();
   if (!title) {
@@ -8351,15 +8434,30 @@ app.patch("/api/goals/:id", requireAuth, (req, res) => {
   });
   let goldGain = 0;
   let goalMonths = 1;
+  markLocalUserWrite(userId);
   const wasAchieved = String(existing.status) === "achieved" || Number(existing.progress_pct ?? 0) >= 100;
   if (!wasAchieved && (nextStatus === "achieved" || nextProgress >= 100)) {
-    const reward = computeGoalGoldReward({
-      targetDate: nextDate,
-      frequencyLabel: nextFreq,
-      title: nextTitle
-    });
-    goalMonths = reward.months;
-    goldGain = grantUserGold(userId, [{ key: `goal:${req.params.id}`, amount: reward.gold }]);
+    const createdAtMs = existing.created_at ? Date.parse(String(existing.created_at)) : 0;
+    const maturedEnough = !createdAtMs || Date.now() - createdAtMs >= 6e4;
+    const todayKey = getLocalIsoDate();
+    const userPrefRow = db.prepare("SELECT preferences_json FROM users WHERE id = ?").get(userId);
+    const parsedPrefs = userPrefRow?.preferences_json ? JSON.parse(userPrefRow.preferences_json) : {};
+    const existingKeys = Array.isArray(parsedPrefs?.goldWallet?.rewardedKeys) ? parsedPrefs.goldWallet.rewardedKeys : [];
+    const goalsRewardedToday = existingKeys.filter(
+      (k) => String(k).startsWith(`goal_day:${todayKey}:`)
+    ).length;
+    if (maturedEnough && goalsRewardedToday < 3) {
+      const reward = computeGoalGoldReward({
+        targetDate: nextDate,
+        frequencyLabel: nextFreq,
+        title: nextTitle
+      });
+      goalMonths = reward.months;
+      goldGain = grantUserGold(userId, [
+        { key: `goal:${req.params.id}`, amount: reward.gold },
+        { key: `goal_day:${todayKey}:${req.params.id}`, amount: 0 }
+      ]);
+    }
   }
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "goals_level10" });
@@ -8372,6 +8470,7 @@ app.patch("/api/goals/:id", requireAuth, (req, res) => {
 });
 app.delete("/api/goals/:id", requireAuth, (req, res) => {
   const userId = req.userId;
+  markLocalUserWrite(userId);
   db.prepare("DELETE FROM goals_level10 WHERE id = ? AND user_id = ?").run(req.params.id, userId);
   void deleteRecordFromSupabase("goals_level10", { id: req.params.id, user_id: userId });
   const workspace = getUserWorkspace(userId);
@@ -8380,6 +8479,7 @@ app.delete("/api/goals/:id", requireAuth, (req, res) => {
 });
 app.post("/api/affirmations", requireAuth, (req, res) => {
   const userId = req.userId;
+  markLocalUserWrite(userId);
   const b = req.body;
   const whatIWant = String(b.whatIWant || "").trim().slice(0, 600);
   if (!whatIWant) {
@@ -8422,6 +8522,7 @@ app.post("/api/affirmations", requireAuth, (req, res) => {
 });
 app.patch("/api/affirmations/:id", requireAuth, (req, res) => {
   const userId = req.userId;
+  markLocalUserWrite(userId);
   const existing = db.prepare("SELECT * FROM affirmations WHERE id = ? AND user_id = ?").get(req.params.id, userId);
   if (!existing) {
     res.status(404).json({ error: "Afirma\xE7\xE3o n\xE3o encontrada." });
@@ -8458,6 +8559,7 @@ app.patch("/api/affirmations/:id", requireAuth, (req, res) => {
 });
 app.delete("/api/affirmations/:id", requireAuth, (req, res) => {
   const userId = req.userId;
+  markLocalUserWrite(userId);
   db.prepare("DELETE FROM affirmations WHERE id = ? AND user_id = ?").run(req.params.id, userId);
   void deleteRecordFromSupabase("affirmations", { id: req.params.id, user_id: userId });
   const workspace = getUserWorkspace(userId);
@@ -8535,102 +8637,15 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
     db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
   }
   recomputeUserConsistencyStats(userId, targetDate);
-  const updatedUserForStreak = db.prepare("SELECT streak, best_streak, xp, total_completed_days, avatar_json, preferences_json FROM users WHERE id = ?").get(userId);
-  const activeStreakDay = Math.max(1, Number(updatedUserForStreak?.streak ?? 1));
-  const streakRewardSpec = getStreakCalendarRewardForDay(activeStreakDay);
   const goldAwards = [];
-  if (canRewardDate) {
-    if (!wasCompleted && shouldComplete) {
-      goldAwards.push({
-        key: `task:${targetDate}:${taskId}`,
-        amount: GOLD_REWARDS.TASK_COMPLETED
-      });
-    }
-    if (!wasRoutineDone && isRoutineDoneNow) {
-      goldAwards.push({
-        key: `streak_day:${targetDate}`,
-        amount: streakRewardSpec.goldAmount
-      });
-    }
+  if (canRewardDate && !wasCompleted && shouldComplete) {
+    goldAwards.push({
+      key: `task:${targetDate}:${taskId}`,
+      amount: GOLD_REWARDS.TASK_COMPLETED
+    });
   }
-  let goldGain = grantUserGold(userId, goldAwards);
-  let unlockedStreakItem = null;
-  if (canRewardDate && !wasRoutineDone && isRoutineDoneNow && streakRewardSpec.bonusItemId) {
-    const freshRow = db.prepare("SELECT xp, streak, best_streak, total_completed_days, avatar_json, preferences_json FROM users WHERE id = ?").get(userId);
-    if (freshRow) {
-      const rawPrefs = {
-        ...DEFAULT_PREFERENCES,
-        ...JSON.parse(String(freshRow.preferences_json || "{}"))
-      };
-      const preStreakCount = Math.max(0, Number(freshRow.streak ?? 0) - 1);
-      const preBestStreakCount = Math.max(0, Number(freshRow.best_streak ?? 0) - 1);
-      const preCompletedDaysCount = Math.max(0, Number(freshRow.total_completed_days ?? 0) - 1);
-      const currentWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
-        xp: Number(freshRow.xp ?? 0),
-        totalCompletedDays: preCompletedDaysCount,
-        streak: preStreakCount,
-        bestStreak: preBestStreakCount
-      });
-      const unlockRes = unlockStreakMilestoneItemOnce(
-        currentWallet,
-        `streak_item:${targetDate}:${streakRewardSpec.cycleDay}`,
-        streakRewardSpec.bonusItemId,
-        streakRewardSpec.bonusItemFallbackGold ?? 160
-      );
-      goldGain += unlockRes.bonusGold;
-      const foundItem = GOLD_SHOP_ITEMS.find((i) => i.id === streakRewardSpec.bonusItemId) ?? null;
-      if (unlockRes.unlockedItemId && foundItem) {
-        unlockedStreakItem = foundItem;
-      }
-      if (unlockRes.unlockedItemId || unlockRes.bonusGold > 0) {
-        const currentAvatar = normalizeAvatarConfig(
-          JSON.parse(String(freshRow.avatar_json || "{}"))
-        );
-        const nextAvatar = { ...currentAvatar };
-        let nextWallet = unlockRes.wallet;
-        if (foundItem && unlockRes.unlockedItemId) {
-          if (foundItem.accessoryId) {
-            if (!nextAvatar.accessory || nextAvatar.accessory === "none") {
-              nextAvatar.accessory = foundItem.accessoryId;
-              if (foundItem.defaultAccessoryColor) {
-                nextAvatar.accessoryColor = foundItem.defaultAccessoryColor;
-              }
-            } else if (!nextAvatar.accessory2 || nextAvatar.accessory2 === "none") {
-              nextAvatar.accessory2 = foundItem.accessoryId;
-              if (foundItem.defaultAccessoryColor) {
-                nextAvatar.accessory2Color = foundItem.defaultAccessoryColor;
-              }
-            }
-          }
-          if (foundItem.petId && (!nextAvatar.pet || nextAvatar.pet === "none")) {
-            nextAvatar.pet = foundItem.petId;
-          }
-          if (foundItem.celebrationId && (!nextWallet.equippedCelebration || nextWallet.equippedCelebration === "classic")) {
-            nextWallet = {
-              ...nextWallet,
-              equippedCelebration: foundItem.celebrationId
-            };
-          }
-        }
-        const nextPrefs = {
-          ...rawPrefs,
-          goldWallet: nextWallet
-        };
-        markLocalUserWrite(userId);
-        db.prepare("UPDATE users SET avatar_json = ?, preferences_json = ? WHERE id = ?").run(
-          JSON.stringify(nextAvatar),
-          JSON.stringify(nextPrefs),
-          userId
-        );
-        void syncRecordToSupabase("profiles", {
-          id: userId,
-          avatar_config: nextAvatar,
-          preferences: nextPrefs,
-          updated_at: (/* @__PURE__ */ new Date()).toISOString()
-        });
-      }
-    }
-  }
+  const goldGain = grantUserGold(userId, goldAwards);
+  const unlockedStreakItem = null;
   if (!wasRoutineDone && isRoutineDoneNow) {
     const routineChallengeKey = `challenge-routine:${targetDate}`;
     if (!hasCareNotificationSentRecently(userId, routineChallengeKey, 24 * 60)) {
@@ -10003,12 +10018,21 @@ app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
   const body = req.body || {};
   const dateKey = sanitizeIsoDate(body.clientDate);
   const canRewardAlarmDate = isWithinRewardDateWindow(dateKey);
-  const eventKey = `alarm-done:${body.alarmId || "manual"}:${dateKey}`;
-  const alreadyRewarded = !canRewardAlarmDate || hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
+  const preRow = db.prepare("SELECT preferences_json FROM users WHERE id = ?").get(userId);
+  const parsedPrefs = preRow?.preferences_json ? JSON.parse(preRow.preferences_json) : {};
+  const userAlarms = normalizeCareProfile(parsedPrefs?.careProfile).alarms;
+  const requestedAlarmId = typeof body.alarmId === "string" ? body.alarmId.trim() : "";
+  const alarmExists = requestedAlarmId.length > 0 && userAlarms.some((a) => a.id === requestedAlarmId);
+  const existingKeys = Array.isArray(parsedPrefs?.goldWallet?.rewardedKeys) ? parsedPrefs.goldWallet.rewardedKeys : [];
+  const alarmsRewardedToday = existingKeys.filter(
+    (k) => String(k).startsWith(`alarm:${dateKey}:`)
+  ).length;
+  const eventKey = `alarm-done:${requestedAlarmId || "manual"}:${dateKey}`;
+  const alreadyRewarded = !canRewardAlarmDate || !alarmExists || alarmsRewardedToday >= 3 || hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
   const xpGain = alreadyRewarded ? 0 : 15;
   const result = xpGain > 0 ? grantAlarmAntiSabotageXp(userId, xpGain) : null;
   const goldGain = alreadyRewarded ? 0 : grantUserGold(userId, [
-    { key: `alarm:${dateKey}:${body.alarmId || "manual"}`, amount: GOLD_REWARDS.ALARM_VICTORY }
+    { key: `alarm:${dateKey}:${requestedAlarmId}`, amount: GOLD_REWARDS.ALARM_VICTORY }
   ]);
   const touched = touchUserLastActive(userId);
   if (touched) {
@@ -10112,6 +10136,116 @@ app.post("/api/shop/purchase", requireAuth, async (req, res) => {
   res.status(201).json({
     user: updatedUser,
     item: shopItem
+  });
+});
+app.post("/api/rewards/streak-calendar/claim", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const rawDay = Number(req.body?.cycleDay);
+  if (!Number.isInteger(rawDay) || rawDay < 1 || rawDay > 14) {
+    res.status(400).json({ error: "Dia do calend\xE1rio inv\xE1lido (1 a 14)." });
+    return;
+  }
+  const cycleDay = rawDay;
+  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (!row) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const current = mapUserRow(row);
+  const wallet = normalizeGoldWallet(current.preferences.goldWallet, {
+    xp: current.xp,
+    totalCompletedDays: current.totalCompletedDays,
+    streak: current.streak,
+    bestStreak: current.bestStreak
+  });
+  const cycleState = getStreakCalendarCycleState({
+    streak: current.streak,
+    totalCompletedDays: current.totalCompletedDays,
+    rewardedKeys: wallet.rewardedKeys
+  });
+  if (cycleState.completedInCycle <= 0 || cycleDay > cycleState.completedInCycle) {
+    res.status(400).json({
+      error: `Complete o Dia ${cycleDay} da sua ofensiva antes de sacar esta recompensa.`
+    });
+    return;
+  }
+  const claimKey = getStreakCalendarClaimKey(cycleState.cycleNumber, cycleDay);
+  if (wallet.rewardedKeys.includes(claimKey)) {
+    res.status(409).json({ error: "Voc\xEA j\xE1 recebeu a recompensa deste dia neste ciclo." });
+    return;
+  }
+  const spec = STREAK_CALENDAR_REWARDS.find((s) => s.cycleDay === cycleDay) ?? getStreakCalendarRewardForDay(cycleDay);
+  const goldRes = awardGoldOnce(wallet, claimKey, spec.goldAmount);
+  let nextWallet = goldRes.wallet;
+  let goldGain = goldRes.awarded;
+  let unlockedItem = null;
+  let nextAvatar = normalizeAvatarConfig(current.avatar);
+  if (spec.bonusItemId) {
+    const itemRes = unlockStreakMilestoneItemOnce(
+      nextWallet,
+      `${claimKey}:item`,
+      spec.bonusItemId,
+      spec.bonusItemFallbackGold ?? 160
+    );
+    nextWallet = itemRes.wallet;
+    goldGain += itemRes.bonusGold;
+    const foundItem = GOLD_SHOP_ITEMS.find((i) => i.id === spec.bonusItemId) ?? null;
+    if (itemRes.unlockedItemId && foundItem) {
+      unlockedItem = foundItem;
+      if (foundItem.accessoryId) {
+        if (!nextAvatar.accessory || nextAvatar.accessory === "none") {
+          nextAvatar = {
+            ...nextAvatar,
+            accessory: foundItem.accessoryId,
+            ...foundItem.defaultAccessoryColor ? { accessoryColor: foundItem.defaultAccessoryColor } : {}
+          };
+        } else if (!nextAvatar.accessory2 || nextAvatar.accessory2 === "none") {
+          nextAvatar = {
+            ...nextAvatar,
+            accessory2: foundItem.accessoryId,
+            ...foundItem.defaultAccessoryColor ? { accessory2Color: foundItem.defaultAccessoryColor } : {}
+          };
+        }
+      }
+      if (foundItem.petId && (!nextAvatar.pet || nextAvatar.pet === "none")) {
+        nextAvatar = { ...nextAvatar, pet: foundItem.petId };
+      }
+      if (foundItem.celebrationId && (!nextWallet.equippedCelebration || nextWallet.equippedCelebration === "classic")) {
+        nextWallet = { ...nextWallet, equippedCelebration: foundItem.celebrationId };
+      }
+    }
+  }
+  const nextPrefs = {
+    ...current.preferences,
+    goldWallet: nextWallet
+  };
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET avatar_json = ?, preferences_json = ? WHERE id = ?").run(
+    JSON.stringify(nextAvatar),
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    avatar_config: nextAvatar,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : current;
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(200).json({
+    user: updatedUser,
+    goldGain,
+    unlockedItem: unlockedItem ? {
+      id: unlockedItem.id,
+      name: unlockedItem.name,
+      subtitle: unlockedItem.subtitle,
+      badge: unlockedItem.badge
+    } : null,
+    cycleNumber: cycleState.cycleNumber,
+    cycleDay
   });
 });
 var visionSearchCache = /* @__PURE__ */ new Map();
@@ -10660,20 +10794,27 @@ app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
     notes,
     validatedBy: adminTokenPayload?.email || "admin@ruptura.app"
   });
-  void deactivateOtherReleasesInSupabase(release.versionTag).then((deactivated) => {
-    if (!deactivated) return;
-    return syncRecordToSupabase(
-      "app_releases",
-      {
-        version_tag: release.versionTag,
-        notes: release.notes,
-        validated_by: release.validatedBy,
-        is_active: true,
-        validated_at: release.validatedAt
-      },
-      "version_tag"
-    );
-  });
+  lastRemoteReleaseCheckAt = Date.now();
+  if (isSupabaseConfigured()) {
+    try {
+      const deactivated = await deactivateOtherReleasesInSupabase(release.versionTag);
+      if (deactivated) {
+        await syncRecordToSupabase(
+          "app_releases",
+          {
+            version_tag: release.versionTag,
+            notes: release.notes,
+            validated_by: release.validatedBy,
+            is_active: true,
+            validated_at: release.validatedAt
+          },
+          "version_tag"
+        );
+      }
+    } catch (syncErr) {
+      console.warn("[AdminRelease] Falha ao sincronizar app_releases no Supabase:", syncErr);
+    }
+  }
   logSystemEvent({
     level: "DEPLOY",
     method: "POST",
@@ -11197,7 +11338,7 @@ function startPushReminderScheduler() {
   };
   const timer = setInterval(() => {
     void runTick();
-  }, 6e4);
+  }, 25e3);
   timer.unref?.();
   const initialPreGen = setTimeout(() => {
     void runAiPreGenerationBatch();
@@ -11238,13 +11379,19 @@ async function startServer() {
       "affirmations"
     ]);
     let pendingRealtimeSyncTimer = null;
+    let pendingRealtimeResolvers = [];
     const scheduleDebouncedCommunitySync = () => new Promise((resolve) => {
+      pendingRealtimeResolvers.push(resolve);
       if (pendingRealtimeSyncTimer) {
         clearTimeout(pendingRealtimeSyncTimer);
       }
       pendingRealtimeSyncTimer = setTimeout(() => {
         pendingRealtimeSyncTimer = null;
-        void syncCommunityFromSupabase(false).finally(resolve);
+        const waiters = pendingRealtimeResolvers;
+        pendingRealtimeResolvers = [];
+        void syncCommunityFromSupabase(false).finally(() => {
+          for (const done of waiters) done();
+        });
       }, 1200);
       pendingRealtimeSyncTimer.unref?.();
     });
@@ -11340,7 +11487,7 @@ async function startServer() {
     app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {
-          if (filePath.endsWith("sw.js") || filePath.endsWith("push-sw.js")) {
+          if (filePath.endsWith("sw.js") || filePath.endsWith("push-sw.js") || filePath.endsWith("index.html")) {
             res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
           }
         }
@@ -11351,6 +11498,7 @@ async function startServer() {
         next();
         return;
       }
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.sendFile(path2.join(distDir, "index.html"));
     });
   }

@@ -1554,3 +1554,32 @@ export async function pruneOperationalLogsInSupabase(daysToKeep = 30): Promise<v
     console.warn('[SupabaseSync] Exceção ao executar prune_old_operational_logs:', err);
   }
 }
+
+export async function fetchActiveReleaseFromSupabase(): Promise<{
+  versionTag: string;
+  notes: string;
+  validatedBy: string;
+  validatedAt: string;
+} | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const { data, error } = await admin
+      .from('app_releases')
+      .select('version_tag, notes, validated_by, validated_at')
+      .eq('is_active', true)
+      .order('validated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !data || !data.version_tag) return null;
+    return {
+      versionTag: String(data.version_tag),
+      notes: String(data.notes ?? ''),
+      validatedBy: String(data.validated_by ?? 'admin'),
+      validatedAt: String(data.validated_at ?? new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}

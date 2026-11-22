@@ -713,6 +713,71 @@ export function getStreakCalendarRewardForDay(streakDay: number): StreakCalendar
   return STREAK_CALENDAR_REWARDS[cycleIndex];
 }
 
+export function getStreakCalendarClaimKey(cycleNumber: number, cycleDay: number): string {
+  return `calendar_claim:c${Math.max(1, Math.floor(cycleNumber))}:d${Math.max(1, Math.min(14, Math.floor(cycleDay)))}`;
+}
+
+export function getStreakCalendarCycleState(params: {
+  streak: number;
+  totalCompletedDays?: number;
+  rewardedKeys?: readonly string[];
+}): {
+  effectiveDays: number;
+  cycleNumber: number;
+  completedInCycle: number;
+  claimedDays: Set<number>;
+  claimableDays: number[];
+} {
+  const streak = Math.max(0, Math.floor(Number(params.streak) || 0));
+  const totalDays = Math.max(0, Math.floor(Number(params.totalCompletedDays) || 0));
+  const effectiveDays = Math.max(streak, totalDays);
+  const latestCycleNumber = effectiveDays > 0 ? Math.floor((effectiveDays - 1) / 14) + 1 : 1;
+  const latestCompletedInCycle = effectiveDays > 0 ? ((effectiveDays - 1) % 14) + 1 : 0;
+
+  const keySet = new Set(Array.isArray(params.rewardedKeys) ? params.rewardedKeys : []);
+
+  // Se houver ciclo anterior completo com recompensas ainda não sacadas (ex.: virou Dia 14 -> Dia 15
+  // antes de clicar em "Receber"), mantém aquele ciclo acessível para saque sem perder prêmios.
+  let cycleNumber = latestCycleNumber;
+  let completedInCycle = latestCompletedInCycle;
+  if (latestCycleNumber > 1) {
+    for (let c = 1; c < latestCycleNumber; c += 1) {
+      let hasUnclaimedInPrevCycle = false;
+      for (let d = 1; d <= 14; d += 1) {
+        if (!keySet.has(getStreakCalendarClaimKey(c, d))) {
+          hasUnclaimedInPrevCycle = true;
+          break;
+        }
+      }
+      if (hasUnclaimedInPrevCycle) {
+        cycleNumber = c;
+        completedInCycle = 14;
+        break;
+      }
+    }
+  }
+
+  const claimedDays = new Set<number>();
+  const claimableDays: number[] = [];
+
+  for (let day = 1; day <= 14; day += 1) {
+    const key = getStreakCalendarClaimKey(cycleNumber, day);
+    if (keySet.has(key)) {
+      claimedDays.add(day);
+    } else if (day <= completedInCycle) {
+      claimableDays.push(day);
+    }
+  }
+
+  return {
+    effectiveDays,
+    cycleNumber,
+    completedInCycle,
+    claimedDays,
+    claimableDays,
+  };
+}
+
 export function getItemVisualEffectDescription(item: GoldShopItem): {
   tierLevel: number;
   tierTitle: string;
@@ -812,7 +877,7 @@ export function computeGoalGoldReward(
   return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
 }
 
-const PERMANENT_REWARD_KEY_PREFIXES = ['medal:', 'goal:', 'share:'];
+const PERMANENT_REWARD_KEY_PREFIXES = ['medal:', 'goal:', 'share:', 'calendar_claim:'];
 
 function compactRewardedKeys(keys: string[]): string[] {
   const unique = Array.from(new Set(keys.filter((k): k is string => typeof k === 'string')));
@@ -914,26 +979,12 @@ export function normalizeGoldWallet(
     'champion_trophy',
   ];
 
-  const maxMilestoneDays = Math.max(
-    0,
-    Math.floor(Number(userStats?.streak ?? 0)),
-    Math.floor(Number(userStats?.bestStreak ?? 0)),
-    Math.floor(Number(userStats?.totalCompletedDays ?? 0))
-  );
-  const milestoneEarnedItemIds: string[] = [];
-  for (const spec of STREAK_CALENDAR_REWARDS) {
-    if (spec.bonusItemId && maxMilestoneDays >= spec.cycleDay) {
-      milestoneEarnedItemIds.push(spec.bonusItemId);
-    }
-  }
-
   const ownedItemIds = Array.from(
-    new Set([
-      ...(Array.isArray(raw?.ownedItemIds)
+    new Set(
+      Array.isArray(raw?.ownedItemIds)
         ? raw.ownedItemIds.filter((id): id is string => typeof id === 'string')
-        : []),
-      ...milestoneEarnedItemIds,
-    ])
+        : []
+    )
   );
   const rewardedKeys = Array.isArray(raw?.rewardedKeys)
     ? compactRewardedKeys(raw.rewardedKeys)
