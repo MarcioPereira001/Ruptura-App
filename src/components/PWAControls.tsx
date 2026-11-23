@@ -489,6 +489,7 @@ export function PWAFloatingInstallPrompt({
 
 export function PWAInstallStatusCard() {
   const { isInstalled, osLabel } = usePWAInstall();
+  const installed = isInstalled || isNativePlatformApp();
 
   return (
     <div
@@ -498,12 +499,12 @@ export function PWAInstallStatusCard() {
       <div>
         <p className="text-xs font-semibold">Aplicativo Ruptura ({osLabel})</p>
         <p className="text-[11px] opacity-75">
-          {isInstalled
+          {installed
             ? 'Você já está utilizando pelo aplicativo instalado em modo nativo.'
             : 'Instale na tela inicial do celular ou no computador para abrir direto como aplicativo.'}
         </p>
       </div>
-      {isInstalled ? (
+      {installed ? (
         <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
           App Instalado

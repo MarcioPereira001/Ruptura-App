@@ -6,8 +6,8 @@ import {initPWAInstallListener} from './lib/pwaInstallStore';
 
 initPWAInstallListener();
 
-// Trava nativa estilo aplicativo mobile: bloqueia pinch-to-zoom (2 dedos) e double-tap zoom
-// no iOS Safari 10+ (que ignora user-scalable=no) e Android, preservando 100% da rolagem fluida com 1 dedo.
+// Trava nativa estilo aplicativo mobile: bloqueia pinch-to-zoom (2 dedos) no iOS Safari 10+
+// e Android, preservando 100% da rolagem fluida com 1 dedo e cliques rápidos em botões.
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const blockGesture = (e: Event) => {
     e.preventDefault();
@@ -21,28 +21,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (e.touches.length > 1) {
         e.preventDefault();
       }
-    },
-    { passive: false }
-  );
-  let lastTouchEndAt = 0;
-  document.addEventListener(
-    'touchend',
-    (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      const now = Date.now();
-      if (now - lastTouchEndAt <= 280) {
-        e.preventDefault();
-      }
-      lastTouchEndAt = now;
     },
     { passive: false }
   );

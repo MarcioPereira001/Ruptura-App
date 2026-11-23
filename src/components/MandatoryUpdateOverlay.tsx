@@ -101,9 +101,10 @@ export function MandatoryUpdateOverlay({
             ? 'Baixando nova versão do Ruptura Android (.APK)...'
             : 'Nova versão disponível! Atualize o aplicativo.'
         );
-        await sleep(320);
+        await sleep(250);
         if (nativePlatform === 'android') {
-          window.open(resolveApiUrl('/api/downloads/android-apk'), '_system');
+          window.location.href = resolveApiUrl('/api/downloads/android-apk');
+          await sleep(1800);
         }
         window.location.reload();
         return;
