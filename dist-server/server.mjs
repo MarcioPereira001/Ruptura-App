@@ -7774,8 +7774,37 @@ function handleKeepAlive(_req, res) {
     supabaseConfigured: isSupabaseConfigured()
   });
 }
-app.get("/api/downloads/android-apk", (_req, res) => {
+var remoteApkCheckCache = {
+  checkedAt: 0,
+  available: false,
+  url: ""
+};
+app.get("/api/downloads/android-apk", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  const remoteUrl = (process.env.ANDROID_APK_DOWNLOAD_URL || "").trim() || "https://github.com/MarcioPereira001/Ruptura-App/releases/latest/download/Ruptura-Android.apk";
+  if (Date.now() - remoteApkCheckCache.checkedAt > 6e4 || remoteApkCheckCache.url !== remoteUrl) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const headRes = await fetch(remoteUrl, {
+        method: "HEAD",
+        redirect: "manual",
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      remoteApkCheckCache = {
+        checkedAt: Date.now(),
+        available: headRes.status === 200 || headRes.status === 301 || headRes.status === 302,
+        url: remoteUrl
+      };
+    } catch {
+      remoteApkCheckCache = { checkedAt: Date.now(), available: false, url: remoteUrl };
+    }
+  }
+  if (remoteApkCheckCache.available) {
+    res.redirect(302, remoteUrl);
+    return;
+  }
   const localCandidates = [
     path2.resolve(process.cwd(), "public", "downloads", "Ruptura-Android.apk"),
     path2.resolve(process.cwd(), "Ruptura-Android.apk")
@@ -7788,8 +7817,7 @@ app.get("/api/downloads/android-apk", (_req, res) => {
       return;
     }
   }
-  const fallbackUrl = (process.env.ANDROID_APK_DOWNLOAD_URL || "").trim() || "https://github.com/MarcioPereira001/Ruptura-App/releases/latest/download/Ruptura-Android.apk";
-  res.redirect(302, fallbackUrl);
+  res.redirect(302, remoteUrl);
 });
 app.get(["/api/health", "/api/cron/keep-alive", "/api/ping"], handleKeepAlive);
 app.head(["/api/health", "/api/cron/keep-alive", "/api/ping"], (_req, res) => {

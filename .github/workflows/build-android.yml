@@ -60,8 +60,12 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             ./gradlew assembleRelease bundleRelease \
+              -PrupturaVersionCode="${VERSION_CODE}" \
+              -PrupturaVersionName="${VERSION_NAME}" \
               -Pandroid.injected.signing.store.file="${{ github.workspace }}/android/app/release-keystore.jks" \
               -Pandroid.injected.signing.store.password="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" \
               -Pandroid.injected.signing.key.alias="${{ secrets.ANDROID_KEY_ALIAS }}" \
@@ -69,9 +73,11 @@ jobs:
             cp app/build/outputs/apk/release/app-release.apk ../Ruptura-Android.apk
             cp app/build/outputs/bundle/release/app-release.aab ../Ruptura-Android.aab
           else
-            ./gradlew assembleDebug bundleDebug
+            ./gradlew assembleDebug bundleRelease \
+              -PrupturaVersionCode="${VERSION_CODE}" \
+              -PrupturaVersionName="${VERSION_NAME}"
             cp app/build/outputs/apk/debug/app-debug.apk ../Ruptura-Android.apk
-            cp app/build/outputs/bundle/debug/app-debug.aab ../Ruptura-Android.aab
+            cp app/build/outputs/bundle/release/app-release.aab ../Ruptura-Android.aab
           fi
 
       - name: Upload APK & AAB as Workflow Artifacts
