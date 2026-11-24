@@ -8,9 +8,9 @@ export function buildDefaultBookTasks(
     {
       userId,
       goalId: null,
-      title: 'Silêncio & Foco Interior',
+      title: 'Meditação Matinal',
       description:
-        'Meditação, respiração cadenciada (inspire 3s, segure 3s, expire 3s), atenção plena e gratidão fora da cama para centrar a mente antes das demandas do dia.',
+        'Posicione-se confortavelmente fora da cama, faça 3 ciclos de respiração guiada (inspire 3s, pause 3s, expire 3s) e acompanhe a Meditação Matinal para centrar sua mente antes do dia.',
       saverType: 'SILENCE',
       fiee: 'ESPIRITUAL',
       lifeArea: 'ESPIRITUALIDADE',
@@ -22,8 +22,8 @@ export function buildDefaultBookTasks(
       targetMetricValue: 5,
       daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
       subtasks: [
-        { id: 'st-sil-1', label: 'Sentar com coluna ereta fora do quarto', done: false },
-        { id: 'st-sil-2', label: '3 ciclos de respiração 3-3-3 segundos', done: false },
+        { id: 'st-sil-1', label: 'Sentar em posição de meditação fora da cama', done: false },
+        { id: 'st-sil-2', label: '3 ciclos de respiração 3-3-3s + vídeo guiado', done: false },
       ],
       sortOrder: 1,
       isDefaultBookTask: true,

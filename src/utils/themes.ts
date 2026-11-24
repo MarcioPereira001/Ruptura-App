@@ -62,9 +62,9 @@ export const ACCENT_PRESETS: Array<{
 
 export const SAVER_LABELS: Record<SaverType, { title: string; letter: string; hint: string }> = {
   SILENCE: {
-    title: 'Silêncio',
-    letter: 'S',
-    hint: 'Meditação, respiração 3-3-3s, presença ou gratidão fora da cama.',
+    title: 'Meditação Matinal',
+    letter: 'M',
+    hint: 'Meditação guiada com 3 ciclos de respiração 3-3-3s e foco matinal fora da cama.',
   },
   AFFIRMATIONS: {
     title: 'Afirmações',

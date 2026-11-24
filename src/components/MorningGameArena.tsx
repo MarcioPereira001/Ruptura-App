@@ -187,6 +187,32 @@ export function MorningGameArena({
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
+
+  useEffect(() => {
+    const onCloseTopModal = (ev: Event) => {
+      if (stageConfirmOpen) {
+        ev.preventDefault();
+        setStageConfirmOpen(false);
+        return;
+      }
+      if (streakCalendarOpen) {
+        ev.preventDefault();
+        setStreakCalendarOpen(false);
+        return;
+      }
+      if (activePanel) {
+        ev.preventDefault();
+        setActivePanel(null);
+        return;
+      }
+      if (filterOpen) {
+        ev.preventDefault();
+        setFilterOpen(false);
+      }
+    };
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
+    return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
+  }, [stageConfirmOpen, streakCalendarOpen, activePanel, filterOpen]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -2374,7 +2400,9 @@ export function MorningGameArena({
                                 <span
                                   className={`text-sm font-semibold ${done ? 'line-through opacity-75' : ''}`}
                                 >
-                                  {task.title}
+                                  {task.saverType === 'SILENCE' && /sil[êe]ncio/i.test(task.title)
+                                    ? 'Meditação Matinal'
+                                    : task.title}
                                 </span>
                                 <span className="font-mono-tabular text-xs font-semibold text-accent">
                                   {done

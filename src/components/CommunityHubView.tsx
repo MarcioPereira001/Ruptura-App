@@ -199,6 +199,38 @@ export function CommunityHubView({
   const myJoinedGroups = useMemo(() => groups.filter((g) => g.joinedByMe), [groups]);
 
   useEffect(() => {
+    const onCloseTopModal = (ev: Event) => {
+      if (pickerOpen) {
+        ev.preventDefault();
+        setPickerOpen(false);
+        return;
+      }
+      if (publicProfile || loadingProfile) {
+        ev.preventDefault();
+        setPublicProfile(null);
+        setLoadingProfile(false);
+        return;
+      }
+      if (selectedGroupBoardId) {
+        ev.preventDefault();
+        setSelectedGroupBoardId(null);
+        return;
+      }
+      if (createChallengeOpen) {
+        ev.preventDefault();
+        setCreateChallengeOpen(false);
+        return;
+      }
+      if (createGroupOpen) {
+        ev.preventDefault();
+        setCreateGroupOpen(false);
+      }
+    };
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
+    return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
+  }, [pickerOpen, publicProfile, loadingProfile, selectedGroupBoardId, createChallengeOpen, createGroupOpen]);
+
+  useEffect(() => {
     if (!selectedGroupBoardId) return;
     let active = true;
     const isInitialLoad = !groupBoard || groupBoard.group.id !== selectedGroupBoardId;

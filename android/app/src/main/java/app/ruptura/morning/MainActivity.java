@@ -7,6 +7,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 
+import androidx.activity.OnBackPressedCallback;
+
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -24,6 +26,15 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         enableWakeAndShowWhenLocked();
         captureAlarmIntent(getIntent());
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge() != null) {
+                    getBridge().triggerWindowJSEvent("ruptura:hardware-back");
+                }
+            }
+        });
     }
 
     @Override
@@ -58,6 +69,10 @@ public class MainActivity extends BridgeActivity {
         if (alarmId != null && !alarmId.isEmpty()) {
             synchronized (MainActivity.class) {
                 pendingAlarmId = alarmId;
+            }
+            if (getBridge() != null) {
+                String safeId = alarmId.replace("\\", "\\\\").replace("\"", "\\\"");
+                getBridge().triggerWindowJSEvent("ruptura:native-alarm-launch", "{\"alarmId\":\"" + safeId + "\"}");
             }
         }
     }

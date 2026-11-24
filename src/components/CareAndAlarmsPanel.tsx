@@ -197,6 +197,16 @@ export function CareAndAlarmsPanel({
   const [playingAlarmId, setPlayingAlarmId] = useState<AlarmSoundPreset | null>(null);
   const [showAiInfoModal, setShowAiInfoModal] = useState(false);
 
+  useEffect(() => {
+    if (!showAiInfoModal) return;
+    const onCloseTopModal = (ev: Event) => {
+      ev.preventDefault();
+      setShowAiInfoModal(false);
+    };
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
+    return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
+  }, [showAiInfoModal]);
+
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);

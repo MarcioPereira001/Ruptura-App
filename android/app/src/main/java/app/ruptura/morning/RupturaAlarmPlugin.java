@@ -220,4 +220,40 @@ public class RupturaAlarmPlugin extends Plugin {
         ret.put("alarmId", alarmId);
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void scheduleSnooze(PluginCall call) {
+        String alarmId = call.getString("alarmId", "snooze");
+        String label = call.getString("label", "Alarme Ruptura");
+        String angryPhrase = call.getString("angryPhrase", "Levanta agora e vença a sabotagem!");
+        Integer delayMinutes = call.getInt("delayMinutes", 3);
+        boolean scheduled = RupturaAlarmScheduler.scheduleSnooze(
+                getContext(),
+                alarmId,
+                label,
+                angryPhrase,
+                delayMinutes != null ? delayMinutes : 3
+        );
+        JSObject ret = new JSObject();
+        ret.put("scheduled", scheduled);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelSnooze(PluginCall call) {
+        RupturaAlarmScheduler.cancelSnooze(getContext());
+        JSObject ret = new JSObject();
+        ret.put("cancelled", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void exitApp(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("exiting", true);
+        call.resolve(ret);
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> getActivity().finish());
+        }
+    }
 }

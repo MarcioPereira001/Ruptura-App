@@ -973,7 +973,7 @@ function getLocalIsoDate(date = /* @__PURE__ */ new Date()) {
   return `${y}-${m}-${d}`;
 }
 var SAVER_SHORT_NAMES = {
-  SILENCE: "Sil\xEAncio",
+  SILENCE: "Medita\xE7\xE3o Matinal",
   AFFIRMATIONS: "Afirma\xE7\xF5es",
   VISUALIZATION: "Visualiza\xE7\xE3o",
   EXERCISE: "Exerc\xEDcios",
@@ -2080,8 +2080,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
     {
       userId,
       goalId: null,
-      title: "Sil\xEAncio & Foco Interior",
-      description: "Medita\xE7\xE3o, respira\xE7\xE3o cadenciada (inspire 3s, segure 3s, expire 3s), aten\xE7\xE3o plena e gratid\xE3o fora da cama para centrar a mente antes das demandas do dia.",
+      title: "Medita\xE7\xE3o Matinal",
+      description: "Posicione-se confortavelmente fora da cama, fa\xE7a 3 ciclos de respira\xE7\xE3o guiada (inspire 3s, pause 3s, expire 3s) e acompanhe a Medita\xE7\xE3o Matinal para centrar sua mente antes do dia.",
       saverType: "SILENCE",
       fiee: "ESPIRITUAL",
       lifeArea: "ESPIRITUALIDADE",
@@ -2093,8 +2093,8 @@ function buildDefaultBookTasks(userId, starterGoalId) {
       targetMetricValue: 5,
       daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
       subtasks: [
-        { id: "st-sil-1", label: "Sentar com coluna ereta fora do quarto", done: false },
-        { id: "st-sil-2", label: "3 ciclos de respira\xE7\xE3o 3-3-3 segundos", done: false }
+        { id: "st-sil-1", label: "Sentar em posi\xE7\xE3o de medita\xE7\xE3o fora da cama", done: false },
+        { id: "st-sil-2", label: "3 ciclos de respira\xE7\xE3o 3-3-3s + v\xEDdeo guiado", done: false }
       ],
       sortOrder: 1,
       isDefaultBookTask: true,

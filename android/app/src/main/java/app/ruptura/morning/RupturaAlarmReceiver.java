@@ -124,6 +124,11 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
 
         // 4) Reagenda a próxima ocorrência semanal automaticamente
         RupturaAlarmScheduler.rescheduleAllFromStorage(context);
+
+        // 5) Garante soneca real automático de 3 em 3 minutos pelo sistema operacional
+        // Mesmo que o usuário não toque em nenhum botão ou desligue a tela, o alarme volta a tocar em 3 min
+        // até que o usuário confirme "Sim! Eu vou vencer." (que chama cancelSnooze).
+        RupturaAlarmScheduler.scheduleSnooze(context, alarmId, label, phrase, 3);
     }
 
     private static synchronized void startNativeRingtoneAndVibration(Context context) {

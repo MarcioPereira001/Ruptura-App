@@ -19,8 +19,80 @@ public final class RupturaAlarmScheduler {
     public static final String EXTRA_ALARM_ID = "ruptura_alarm_id";
     public static final String EXTRA_ALARM_LABEL = "ruptura_alarm_label";
     public static final String EXTRA_ALARM_PHRASE = "ruptura_alarm_phrase";
+    private static final int SNOOZE_REQ_CODE = 9900001;
 
     private RupturaAlarmScheduler() {}
+
+    public static boolean scheduleSnooze(
+            Context context,
+            String alarmId,
+            String label,
+            String angryPhrase,
+            int delayMinutes
+    ) {
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return false;
+
+        int safeMinutes = Math.max(1, Math.min(60, delayMinutes));
+        long triggerAtMillis = System.currentTimeMillis() + (safeMinutes * 60_000L);
+
+        Intent intent = new Intent(context, RupturaAlarmReceiver.class);
+        intent.putExtra(EXTRA_ALARM_ID, alarmId != null ? alarmId : "snooze");
+        intent.putExtra(EXTRA_ALARM_LABEL, label != null ? label : "Alarme Ruptura");
+        intent.putExtra(EXTRA_ALARM_PHRASE, angryPhrase != null ? angryPhrase : "Levanta agora e vença a sabotagem!");
+
+        PendingIntent operation = PendingIntent.getBroadcast(
+                context,
+                SNOOZE_REQ_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Intent showIntent = new Intent(context, MainActivity.class);
+        showIntent.putExtra(EXTRA_ALARM_ID, alarmId != null ? alarmId : "snooze");
+        showIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent showPi = PendingIntent.getActivity(
+                context,
+                SNOOZE_REQ_CODE + 1,
+                showIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        try {
+            boolean canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                    || alarmManager.canScheduleExactAlarms();
+            if (canExact) {
+                AlarmManager.AlarmClockInfo clockInfo =
+                        new AlarmManager.AlarmClockInfo(triggerAtMillis, showPi);
+                alarmManager.setAlarmClock(clockInfo, operation);
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
+            }
+            return true;
+        } catch (SecurityException ignored) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static void cancelSnooze(Context context) {
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return;
+        try {
+            Intent intent = new Intent(context, RupturaAlarmReceiver.class);
+            PendingIntent operation = PendingIntent.getBroadcast(
+                    context,
+                    SNOOZE_REQ_CODE,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            alarmManager.cancel(operation);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
 
     public static int saveAndScheduleAll(Context context, JSONArray alarmsArray) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);

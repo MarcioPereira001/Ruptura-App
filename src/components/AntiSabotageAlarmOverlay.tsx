@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { AlarmClock, CheckCircle2, Flame, Volume2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { AlarmClock, BellOff, CheckCircle2, Flame, Moon, ShieldAlert, Volume2 } from 'lucide-react';
 import type { AvatarConfig, SmartAlarm } from '../types/miracle';
 import { Avatar2D3D } from './Avatar2D3D';
 import { startAlarmLoop, stopActiveAlarmSound, isAudioContextRunning, unlockAudioContext } from '../utils/soundEngine';
@@ -12,13 +12,18 @@ interface AntiSabotageAlarmOverlayProps {
   customAngryPhrase?: string;
   startInAngryMode?: boolean;
   onConfirmDone: () => Promise<void> | void;
+  onScheduleRealSnooze?: (reason: 'inactivity' | 'decision_timeout' | 'snooze_sleep', delayMinutes?: number) => void;
 }
+
+const SNOOZE_INTERVAL_MINUTES = 3;
+const AUTO_SNOOZE_INACTIVITY_SECONDS = 60;
+const DECISION_TIMEOUT_SECONDS = 20;
 
 const EXTRA_ANTI_SNOOZE_LINES = [
   'Soneca bloqueada! Você prometeu que hoje não ia se sabotar!',
   'Nem pensar em soneca! Levanta daí — eu tô de olho em você!',
-  'O botão soneca não funciona aqui! Só paro de tocar quando você agir!',
-  'Mais 5 minutinhos vira 1 hora! Bora cumprir esse combinado agora!',
+  'Mais 3 minutinhos vira 1 hora perdida! Bora cumprir esse combinado agora!',
+  'Se você não levantar, vou tocar de 3 em 3 minutos até você vencer!',
 ];
 
 export function AntiSabotageAlarmOverlay({
@@ -28,8 +33,12 @@ export function AntiSabotageAlarmOverlay({
   customAngryPhrase,
   startInAngryMode = false,
   onConfirmDone,
+  onScheduleRealSnooze,
 }: AntiSabotageAlarmOverlayProps) {
   const [stage, setStage] = useState<'ringing' | 'angry'>(startInAngryMode ? 'angry' : 'ringing');
+  const [decisionModalOpen, setDecisionModalOpen] = useState(false);
+  const [decisionSecondsLeft, setDecisionSecondsLeft] = useState(DECISION_TIMEOUT_SECONDS);
+  const [inactivitySecondsLeft, setInactivitySecondsLeft] = useState(AUTO_SNOOZE_INACTIVITY_SECONDS);
   const [snoozeAttempts, setSnoozeAttempts] = useState(0);
   const [completing, setCompleting] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
@@ -39,13 +48,30 @@ export function AntiSabotageAlarmOverlay({
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   });
 
+  const activeRef = useRef(true);
+  const snoozeDispatchedRef = useRef(false);
+
+  const triggerRealSnooze = useCallback(
+    (reason: 'inactivity' | 'decision_timeout' | 'snooze_sleep') => {
+      if (snoozeDispatchedRef.current) return;
+      snoozeDispatchedRef.current = true;
+      stopActiveAlarmSound();
+      if (onScheduleRealSnooze) {
+        onScheduleRealSnooze(reason, SNOOZE_INTERVAL_MINUTES);
+      }
+    },
+    [onScheduleRealSnooze]
+  );
+
   useEffect(() => {
+    snoozeDispatchedRef.current = false;
     setStage(startInAngryMode ? 'angry' : 'ringing');
+    setDecisionModalOpen(false);
+    setDecisionSecondsLeft(DECISION_TIMEOUT_SECONDS);
+    setInactivitySecondsLeft(AUTO_SNOOZE_INACTIVITY_SECONDS);
     setSnoozeAttempts(0);
     setConfirmError(null);
   }, [alarm.id, startInAngryMode]);
-
-  const activeRef = useRef(true);
 
   useEffect(() => {
     activeRef.current = true;
@@ -94,6 +120,40 @@ export function AntiSabotageAlarmOverlay({
     };
   }, [alarm.sound]);
 
+  // Auto-soneca real (3 em 3 min) se o usuário não interagir com o alarme por 60s
+  useEffect(() => {
+    if (completing || decisionModalOpen) return;
+    const timer = window.setInterval(() => {
+      setInactivitySecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          triggerRealSnooze('inactivity');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [completing, decisionModalOpen, stage, snoozeAttempts, triggerRealSnooze]);
+
+  // Timeout do modal de decisão (20s): se demorar sem confirmar, volta para soneca real de 3 em 3 min
+  useEffect(() => {
+    if (!decisionModalOpen || completing) return;
+    setDecisionSecondsLeft(DECISION_TIMEOUT_SECONDS);
+    const timer = window.setInterval(() => {
+      setDecisionSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          setDecisionModalOpen(false);
+          triggerRealSnooze('decision_timeout');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [decisionModalOpen, completing, triggerRealSnooze]);
+
   async function handleUnlockAudio() {
     const ok = await unlockAudioContext();
     if (!activeRef.current) return;
@@ -123,6 +183,7 @@ export function AntiSabotageAlarmOverlay({
   }, []);
 
   function handleSnoozeTrap() {
+    setInactivitySecondsLeft(AUTO_SNOOZE_INACTIVITY_SECONDS);
     if (audioBlocked) {
       void handleUnlockAudio();
     }
@@ -133,20 +194,31 @@ export function AntiSabotageAlarmOverlay({
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
-        navigator.vibrate([200, 80, 200]);
+        navigator.vibrate([220, 80, 220]);
       } catch {
         // ignore
       }
     }
   }
 
-  async function handleConfirmNotSabotaged() {
+  function handleOpenDecisionModal() {
+    setInactivitySecondsLeft(AUTO_SNOOZE_INACTIVITY_SECONDS);
+    if (audioBlocked) {
+      void handleUnlockAudio();
+    }
+    setDecisionSecondsLeft(DECISION_TIMEOUT_SECONDS);
+    setDecisionModalOpen(true);
+  }
+
+  async function handleConfirmVictory() {
     setCompleting(true);
     setConfirmError(null);
     try {
-      await onConfirmDone();
+      snoozeDispatchedRef.current = true;
       stopActiveAlarmSound();
+      await onConfirmDone();
     } catch (err) {
+      snoozeDispatchedRef.current = false;
       setConfirmError(err instanceof Error ? err.message : 'Erro ao registrar vitória. Tente novamente.');
     } finally {
       setCompleting(false);
@@ -158,12 +230,12 @@ export function AntiSabotageAlarmOverlay({
       role="alertdialog"
       aria-modal="true"
       aria-label={`Alarme ${alarm.label}`}
-      className="safe-fullscreen-overlay fixed inset-0 z-[100] flex flex-col items-center overflow-y-auto text-white"
+      className="safe-fullscreen-overlay fixed inset-0 z-[350] flex flex-col items-center overflow-y-auto text-white"
       style={{
         background:
           stage === 'angry'
-            ? 'radial-gradient(circle at 50% 22%, rgba(185, 28, 28, 0.96), rgba(15, 23, 42, 0.99) 74%)'
-            : 'radial-gradient(circle at 50% 22%, rgba(217, 119, 6, 0.94), rgba(15, 23, 42, 0.99) 74%)',
+            ? 'radial-gradient(circle at 50% 20%, #991b1b 0%, #1e1b2e 55%, #070b14 100%)'
+            : 'radial-gradient(circle at 50% 20%, #b45309 0%, #172033 55%, #070b14 100%)',
       }}
     >
       <div className="mx-auto my-auto flex w-full max-w-md flex-col items-center py-4 text-center sm:max-w-lg">
@@ -182,16 +254,17 @@ export function AntiSabotageAlarmOverlay({
             {confirmError}
           </p>
         )}
+
         {/* Status badge */}
-        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/30 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider shadow-lg backdrop-blur-md sm:text-xs">
+        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/35 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider shadow-lg backdrop-blur-md sm:text-xs">
           <Volume2 className="h-4 w-4 animate-pulse text-amber-300" />
-          {stage === 'angry' ? 'Modo Anti-Sabotagem Ativo' : 'Alarme Tocando'}
+          {stage === 'angry' ? 'Modo Anti-Sabotagem Ativo' : 'Despertador Ruptura'}
         </div>
 
-        {/* Fluid phone-style clock */}
+        {/* Relógio estilo celular */}
         <div
           className="font-mono-tabular font-black leading-none tracking-tight drop-shadow-lg"
-          style={{ fontSize: 'clamp(3.25rem, 14vw, 5.25rem)' }}
+          style={{ fontSize: 'clamp(3.6rem, 16vw, 5.75rem)' }}
         >
           {clockText}
         </div>
@@ -204,31 +277,35 @@ export function AntiSabotageAlarmOverlay({
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            className="mt-8 w-full space-y-4"
+            className="mt-8 flex w-full flex-col items-center space-y-5"
           >
-            <div className="rounded-3xl border border-white/20 bg-white/10 p-5 backdrop-blur-xl">
+            <div className="w-full rounded-3xl border border-white/20 bg-white/10 p-5 backdrop-blur-xl">
               <p className="text-sm leading-relaxed text-white/90">
-                Hora do seu compromisso: <strong>{alarm.label}</strong>. O som só para quando você confirmar que agiu!
+                Hora do seu compromisso, <strong>{firstName}</strong>. Se não responder, o despertador volta a tocar automaticamente de <strong>3 em 3 minutos</strong> até você levantar!
+              </p>
+              <p className="mt-2 font-mono-tabular text-[11px] font-semibold text-amber-200/85">
+                Auto-soneca real em {inactivitySecondsLeft}s se não houver resposta
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 pt-2">
+            {/* Botões estilo despertador de celular: Soneca em destaque + Desativar/Tomar decisão */}
+            <div className="flex w-full flex-col gap-3.5 pt-2">
               <button
                 type="button"
                 onClick={handleSnoozeTrap}
-                className="w-full rounded-2xl border border-white/30 bg-white/15 px-5 py-4 text-base font-bold text-white transition hover:bg-white/25 active:scale-[0.98]"
+                className="flex w-full items-center justify-center gap-3 rounded-3xl bg-amber-400 px-6 py-5 text-lg font-black text-slate-950 shadow-[0_14px_38px_rgba(251,191,36,0.45)] transition hover:bg-amber-300 active:scale-[0.98]"
               >
-                😴 Soneca (5 min)
+                <Moon className="h-6 w-6 shrink-0" />
+                <span>Soneca ({SNOOZE_INTERVAL_MINUTES} min)</span>
               </button>
+
               <button
                 type="button"
-                onClick={() => {
-                  if (audioBlocked) void handleUnlockAudio();
-                  setStage('angry');
-                }}
-                className="w-full rounded-2xl bg-amber-400 px-5 py-4 text-base font-extrabold text-slate-950 shadow-xl transition hover:bg-amber-300 active:scale-[0.98]"
+                onClick={handleOpenDecisionModal}
+                className="flex w-full items-center justify-center gap-2.5 rounded-2xl border border-white/30 bg-white/12 px-5 py-4 text-base font-bold text-white transition hover:bg-white/20 active:scale-[0.98]"
               >
-                ⚡ Abrir e Encarar Agora
+                <BellOff className="h-5 w-5 shrink-0 text-emerald-300" />
+                <span>Desativar Alarme · Tomar Decisão</span>
               </button>
             </div>
           </motion.div>
@@ -251,7 +328,7 @@ export function AntiSabotageAlarmOverlay({
               </p>
               {snoozeAttempts > 0 && (
                 <p className="mt-1.5 text-xs font-bold text-red-600">
-                  Tentativas de soneca bloqueadas: {snoozeAttempts} 🚫
+                  Tentativas de soneca: {snoozeAttempts} · Vai tocar de 3 em 3 min até você levantar! 🚫
                 </p>
               )}
               <div className="absolute -bottom-2.5 left-1/2 h-5 w-5 -translate-x-1/2 rotate-45 border-b-2 border-r-2 border-red-300/70 bg-white" />
@@ -273,26 +350,90 @@ export function AntiSabotageAlarmOverlay({
             <div className="mt-4 w-full space-y-3">
               <button
                 type="button"
-                disabled={completing}
-                onClick={() => void handleConfirmNotSabotaged()}
-                className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-emerald-500 px-6 py-4 text-lg font-black text-slate-950 shadow-2xl shadow-emerald-500/30 transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-60"
+                onClick={handleOpenDecisionModal}
+                className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-emerald-500 px-6 py-4 text-lg font-black text-slate-950 shadow-2xl shadow-emerald-500/30 transition hover:bg-emerald-400 active:scale-[0.98]"
               >
                 <CheckCircle2 className="h-6 w-6 shrink-0" />
-                <span>{completing ? 'Registrando vitória...' : 'Fiz e não me sabotei!'}</span>
+                <span>Desativar e Levantar Agora!</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleSnoozeTrap}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/15"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-amber-300/45 bg-amber-500/20 px-4 py-3 text-sm font-bold text-amber-100 transition hover:bg-amber-500/30"
               >
-                <Flame className="h-3.5 w-3.5 text-amber-300" />
-                Tentar Soneca de novo (não vai funcionar!)
+                <Flame className="h-4 w-4 text-amber-300" />
+                Tentar Soneca de novo (toca de 3 em 3 min!)
               </button>
+
+              <p className="font-mono-tabular text-[11px] font-semibold text-white/65">
+                Sem resposta em {inactivitySecondsLeft}s → soneca real de {SNOOZE_INTERVAL_MINUTES} min ativada automaticamente
+              </p>
             </div>
           </motion.div>
         )}
       </div>
+
+      {/* Modal Motivacional de Decisão */}
+      <AnimatePresence>
+        {decisionModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[370] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0, y: 16 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.92, opacity: 0, y: 10 }}
+              className="w-full max-w-md rounded-3xl border border-amber-400/45 bg-slate-950 p-6 text-center text-white shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+            >
+              <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
+                <ShieldAlert className="h-7 w-7" />
+              </div>
+
+              <p className="text-[11px] font-extrabold tracking-widest text-amber-300 uppercase">
+                Decisão Real de Disciplina
+              </p>
+              <h3 className="font-display mt-2 text-2xl font-black leading-tight text-white">
+                Você realmente vai fazer isso por você e levantar?
+              </h3>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-300">
+                {firstName}, seu futuro começa nos próximos 5 segundos. Confirme agora — se demorar, o soneca volta automaticamente de <strong>3 em 3 minutos</strong>.
+              </p>
+
+              <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-rose-400/40 bg-rose-500/15 px-3.5 py-1 font-mono-tabular text-xs font-bold text-rose-200">
+                <span>⏱️ Volta ao soneca em {decisionSecondsLeft}s</span>
+              </div>
+
+              <div className="mt-6 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  disabled={completing}
+                  onClick={() => void handleConfirmVictory()}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-5 py-4 text-base font-black text-slate-950 shadow-xl shadow-emerald-500/30 transition hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-5 w-5 shrink-0" />
+                  <span>{completing ? 'Iniciando seu dia...' : 'Sim! Eu vou vencer.'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={completing}
+                  onClick={() => {
+                    setDecisionModalOpen(false);
+                    handleSnoozeTrap();
+                  }}
+                  className="w-full rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-xs font-bold text-white/75 transition hover:bg-white/10"
+                >
+                  Ainda não estou pronto (Soneca 3 min)
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

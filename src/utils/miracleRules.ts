@@ -571,7 +571,7 @@ export function getRecentDates(days: number, endDate = new Date()): string[] {
 }
 
 const SAVER_SHORT_NAMES: Record<SaverType, string> = {
-  SILENCE: 'Silêncio',
+  SILENCE: 'Meditação Matinal',
   AFFIRMATIONS: 'Afirmações',
   VISUALIZATION: 'Visualização',
   EXERCISE: 'Exercícios',

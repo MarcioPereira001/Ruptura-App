@@ -47,6 +47,14 @@ interface RupturaAlarmPluginContract {
   }): Promise<{ scheduledCount: number }>;
   stopRingingAlarm(): Promise<{ stopped: boolean }>;
   getPendingAlarmLaunch(): Promise<{ alarmId: string | null }>;
+  scheduleSnooze(options: {
+    alarmId: string;
+    label: string;
+    angryPhrase: string;
+    delayMinutes: number;
+  }): Promise<{ scheduled: boolean }>;
+  cancelSnooze(): Promise<{ cancelled: boolean }>;
+  exitApp(): Promise<{ exiting: boolean }>;
 }
 
 const RupturaAlarmNative = registerPlugin<RupturaAlarmPluginContract>('RupturaAlarm');
@@ -300,6 +308,81 @@ export async function consumePendingNativeAlarmLaunch(): Promise<string | null> 
   } catch {
     return null;
   }
+}
+
+export async function scheduleNativeSnooze(
+  alarm: Pick<SmartAlarm, 'id' | 'label' | 'angryPhrase'>,
+  delayMinutes = 3
+): Promise<boolean> {
+  const platform = getNativePlatformName();
+  const safeDelay = Math.max(1, Math.min(60, Math.round(delayMinutes)));
+  if (platform === 'android') {
+    try {
+      const res = await RupturaAlarmNative.scheduleSnooze({
+        alarmId: alarm.id,
+        label: alarm.label || 'Alarme Ruptura',
+        angryPhrase: alarm.angryPhrase || 'Levanta agora e vença a sabotagem!',
+        delayMinutes: safeDelay,
+      });
+      return Boolean(res?.scheduled);
+    } catch {
+      return false;
+    }
+  }
+  if (platform === 'ios') {
+    try {
+      const perm = await LocalNotifications.checkPermissions();
+      if (perm.display !== 'granted') return false;
+      const fireAt = new Date(Date.now() + safeDelay * 60_000);
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: 9900001,
+            title: `⏰ Soneca (${safeDelay} min) — ${alarm.label || 'Alarme Ruptura'}`,
+            body: alarm.angryPhrase || 'Levanta agora e vença a sabotagem!',
+            schedule: { at: fireAt, allowWhileIdle: true },
+            extra: {
+              alarmId: alarm.id,
+              angryPhrase: alarm.angryPhrase || '',
+            },
+          },
+        ],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function cancelNativeSnooze(): Promise<void> {
+  const platform = getNativePlatformName();
+  if (platform === 'android') {
+    try {
+      await RupturaAlarmNative.cancelSnooze();
+    } catch {
+      // ignore
+    }
+  } else if (platform === 'ios') {
+    try {
+      await LocalNotifications.cancel({ notifications: [{ id: 9900001 }] });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function exitNativeApp(): Promise<boolean> {
+  if (getNativePlatformName() === 'android') {
+    try {
+      await RupturaAlarmNative.exitApp();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function addNativeAlarmNotificationListener(

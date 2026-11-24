@@ -46,8 +46,11 @@ import {
 } from './lib/pushClient';
 import {
   addNativeAlarmNotificationListener,
+  cancelNativeSnooze,
   consumePendingNativeAlarmLaunch,
+  exitNativeApp,
   isNativePlatformApp,
+  scheduleNativeSnooze,
   stopNativeAlarmSound,
   syncAlarmsWithNativeDevice,
 } from './lib/nativeAlarmBridge';
@@ -197,8 +200,12 @@ export default function App() {
   const [dailyWelcomeReviewOnly, setDailyWelcomeReviewOnly] = useState(false);
   const [streakIntroOpen, setStreakIntroOpen] = useState(false);
   const [alarmPermsOpen, setAlarmPermsOpen] = useState(false);
+  const [exitBackToast, setExitBackToast] = useState(false);
   const dailyIntroCheckedRef = useRef<string | null>(null);
   const launchedFromAlarmRef = useRef<boolean>(false);
+  const snoozeTimerRef = useRef<number | null>(null);
+  const lastBackPressAtRef = useRef<number>(0);
+  const backGuardPushedRef = useRef<boolean>(false);
 
   const uiTimersRef = useRef<Set<number>>(new Set());
 
@@ -210,8 +217,114 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    return () => clearUiTimers();
+    return () => {
+      clearUiTimers();
+      if (snoozeTimerRef.current !== null) {
+        window.clearTimeout(snoozeTimerRef.current);
+        snoozeTimerRef.current = null;
+      }
+    };
   }, [clearUiTimers]);
+
+  // Controle global do botão Voltar (Android hardware back + Navegador):
+  // Fecha qualquer modal/guia aberto ou volta para a aba inicial;
+  // Só sai do app após 2 toques seguidos em Voltar estando na tela inicial sem modais.
+  const handleGlobalBackRef = useRef<() => boolean>(() => false);
+  handleGlobalBackRef.current = () => {
+    if (isAdminRoute) return false;
+    // Enquanto o alarme estiver tocando, o botão voltar não fecha o alarme
+    if (activeAlarmModal) return true;
+
+    // 1. Tenta fechar modais internos de componentes filhos (Calendário 14d, Provador da Loja, etc.)
+    const closeEv = new CustomEvent('ruptura:close-top-modal', { cancelable: true });
+    window.dispatchEvent(closeEv);
+    if (closeEv.defaultPrevented) {
+      return true;
+    }
+
+    // 2. Modais controlados por App.tsx
+    if (runnerOpen) {
+      setRunnerOpen(false);
+      return true;
+    }
+    if (visionBoardOpen && !visionBoardIntroMode) {
+      setVisionBoardOpen(false);
+      return true;
+    }
+    if (dailyWelcomeOpen && dailyWelcomeReviewOnly) {
+      setDailyWelcomeOpen(false);
+      setDailyWelcomeReviewOnly(false);
+      return true;
+    }
+    if (alarmPermsOpen) {
+      setAlarmPermsOpen(false);
+      return true;
+    }
+
+    // 3. Se estiver em aba secundária, volta para a tela inicial ('today')
+    if (activeTab !== 'today') {
+      setActiveTab('today');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return true;
+    }
+
+    // 4. Na tela inicial sem modais: exige 2 cliques seguidos em Voltar dentro de 2.2s
+    const now = Date.now();
+    if (now - lastBackPressAtRef.current <= 2200) {
+      lastBackPressAtRef.current = 0;
+      setExitBackToast(false);
+      void exitNativeApp();
+      return false;
+    }
+
+    lastBackPressAtRef.current = now;
+    setExitBackToast(true);
+    const tid = window.setTimeout(() => {
+      uiTimersRef.current.delete(tid);
+      setExitBackToast(false);
+    }, 2200);
+    uiTimersRef.current.add(tid);
+    return true;
+  };
+
+  useEffect(() => {
+    if (!workspace || isAdminRoute) return;
+
+    // Guarda de histórico no navegador/PWA para interceptar o botão Voltar sem sair do app
+    if (!backGuardPushedRef.current && !isNativePlatformApp()) {
+      try {
+        window.history.pushState({ rupturaBackGuard: true }, '');
+        backGuardPushedRef.current = true;
+      } catch {
+        // ignore
+      }
+    }
+
+    const onHardwareBack = () => {
+      handleGlobalBackRef.current();
+    };
+
+    const onBrowserPopState = () => {
+      if (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')) {
+        return;
+      }
+      const consumed = handleGlobalBackRef.current();
+      if (consumed) {
+        try {
+          window.history.pushState({ rupturaBackGuard: true }, '');
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('ruptura:hardware-back', onHardwareBack);
+    window.addEventListener('popstate', onBrowserPopState);
+    return () => {
+      window.removeEventListener('ruptura:hardware-back', onHardwareBack);
+      window.removeEventListener('popstate', onBrowserPopState);
+    };
+  }, [workspace?.user.id, isAdminRoute]);
 
   const dismissCelebration = useCallback((id: string) => {
     setCelebrations((prev) => prev.filter((item) => item.id !== id));
@@ -448,8 +561,26 @@ export default function App() {
     const onWindowFocus = () => {
       checkPendingNativeAlarm();
     };
+    const onNativeAlarmLaunchEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ alarmId?: string }>).detail;
+      const alarmId = detail?.alarmId;
+      if (!alarmId) {
+        checkPendingNativeAlarm();
+        return;
+      }
+      launchedFromAlarmRef.current = true;
+      const care = normalizeCareProfile(careProfileRef.current);
+      const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+      if (found) {
+        setActiveAlarmModal({
+          alarm: found,
+          startInAngryMode: false,
+        });
+      }
+    };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('ruptura:native-alarm-launch', onNativeAlarmLaunchEvent);
 
     const removeNativeNotifListener = addNativeAlarmNotificationListener(({ alarmId, angryPhrase }) => {
       launchedFromAlarmRef.current = true;
@@ -539,6 +670,7 @@ export default function App() {
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('ruptura:native-alarm-launch', onNativeAlarmLaunchEvent);
       removeNativeNotifListener();
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       window.clearInterval(alarmTimer);
@@ -1916,6 +2048,98 @@ export default function App() {
     bestStreak: user.bestStreak,
   });
 
+  // Isolamento Absoluto da Página do Alarme:
+  // Quando o alarme tocar, APENAS a tela do alarme é renderizada sobrepondo tudo (até com tela bloqueada).
+  // A Mensagem do Dia / sequência de abertura só inicia DEPOIS que o usuário desativar o alarme.
+  if (activeAlarmModal) {
+    const ringingAlarm = activeAlarmModal.alarm;
+    return (
+      <AntiSabotageAlarmOverlay
+        alarm={ringingAlarm}
+        userAvatar={user.avatar}
+        userName={user.fullName}
+        customAngryPhrase={activeAlarmModal.customAngryPhrase}
+        startInAngryMode={activeAlarmModal.startInAngryMode}
+        onScheduleRealSnooze={(_reason, delayMinutes = 3) => {
+          void stopNativeAlarmSound();
+          void scheduleNativeSnooze(ringingAlarm, delayMinutes);
+          if (snoozeTimerRef.current !== null) {
+            window.clearTimeout(snoozeTimerRef.current);
+          }
+          snoozeTimerRef.current = window.setTimeout(() => {
+            snoozeTimerRef.current = null;
+            setActiveAlarmModal({
+              alarm: ringingAlarm,
+              startInAngryMode: true,
+              customAngryPhrase: activeAlarmModal.customAngryPhrase,
+            });
+          }, delayMinutes * 60_000);
+          launchedFromAlarmRef.current = true;
+          setActiveAlarmModal(null);
+          pushCornerToast({
+            id: `snooze-${Date.now()}`,
+            category: 'care',
+            alarmId: ringingAlarm.id,
+            title: `⏰ Soneca real ativada (${delayMinutes} min)`,
+            body: `O despertador "${ringingAlarm.label}" voltará a tocar automaticamente em ${delayMinutes} minutos até você confirmar que levantou.`,
+            createdAt: new Date().toISOString(),
+          });
+        }}
+        onConfirmDone={async () => {
+          void stopNativeAlarmSound();
+          void cancelNativeSnooze();
+          if (snoozeTimerRef.current !== null) {
+            window.clearTimeout(snoozeTimerRef.current);
+            snoozeTimerRef.current = null;
+          }
+          const doneAlarm = ringingAlarm;
+          // Libera o protocolo normal de entrada (Mensagem do Dia -> Ofensiva -> Quadro dos Sonhos -> Home)
+          launchedFromAlarmRef.current = false;
+          dailyIntroCheckedRef.current = null;
+          setActiveAlarmModal(null);
+
+          let earnedXp = 0;
+          let earnedGold = 0;
+          try {
+            const res = await apiFetch<{
+              ok: boolean;
+              xpGain: number;
+              goldGain?: number;
+              user?: WorkspacePayload['user'];
+            }>(
+              '/api/care/alarm-complete',
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  alarmId: doneAlarm.id,
+                  label: doneAlarm.label,
+                  clientDate: getLocalIsoDate(),
+                }),
+              }
+            );
+            earnedXp = Number(res.xpGain ?? 0);
+            earnedGold = Number(res.goldGain ?? 0);
+            if (res.user) {
+              setWorkspace((prev) => (prev ? { ...prev, user: res.user! } : prev));
+            }
+          } catch {
+            // ignore network errors
+          }
+          triggerCelebration({
+            kind: 'wake_step',
+            title: 'Sim! Eu vou vencer! 🔥',
+            subtitle: `Você venceu o alarme "${doneAlarm.label}" e começou o seu dia!`,
+            badgeText: 'Vitória Anti-Sabotagem',
+            xpReward: earnedXp > 0 ? earnedXp : undefined,
+            goldReward: earnedGold > 0 ? earnedGold : undefined,
+            confetti: true,
+            avatars: [{ name: user.fullName.split(' ')[0], avatar: user.avatar, streak: user.streak }],
+          });
+        }}
+      />
+    );
+  }
+
   // Zero pisca-pisca na entrada (Desktop & Mobile):
   // Enquanto a sequência de abertura (Mensagem do Dia -> Ofensiva -> Quadro dos Sonhos)
   // estiver pendente ou em exibição, NÃO monta a tela inicial atrás (evita flash de 1 frame e flicker de GPU).
@@ -2497,6 +2721,7 @@ export default function App() {
         affirmations={affirmations}
         goals={goals}
         visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
+        userAvatar={user.avatar}
         onClose={() => setRunnerOpen(false)}
         onCompleteTask={(taskId, mins) => handleToggleTask(taskId, todayIso, mins)}
         onUpdateTask={handleUpdateTask}
@@ -2562,58 +2787,20 @@ export default function App() {
         }}
       />
 
-      {/* Full-Screen Anti-Sabotage Phone Alarm Overlay (Angry Avatar + Unstoppable Sound) */}
-      {activeAlarmModal && (
-        <AntiSabotageAlarmOverlay
-          alarm={activeAlarmModal.alarm}
-          userAvatar={user.avatar}
-          userName={user.fullName}
-          customAngryPhrase={activeAlarmModal.customAngryPhrase}
-          startInAngryMode={activeAlarmModal.startInAngryMode}
-          onConfirmDone={async () => {
-            void stopNativeAlarmSound();
-            const doneAlarm = activeAlarmModal.alarm;
-            setActiveAlarmModal(null);
-            let earnedXp = 0;
-            let earnedGold = 0;
-            try {
-              const res = await apiFetch<{
-                ok: boolean;
-                xpGain: number;
-                goldGain?: number;
-                user?: WorkspacePayload['user'];
-              }>(
-                '/api/care/alarm-complete',
-                {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    alarmId: doneAlarm.id,
-                    label: doneAlarm.label,
-                    clientDate: getLocalIsoDate(),
-                  }),
-                }
-              );
-              earnedXp = Number(res.xpGain ?? 0);
-              earnedGold = Number(res.goldGain ?? 0);
-              if (res.user) {
-                setWorkspace((prev) => (prev ? { ...prev, user: res.user! } : prev));
-              }
-            } catch {
-              // ignore network errors
-            }
-            triggerCelebration({
-              kind: 'wake_step',
-              title: 'Fiz e não me sabotei! 🔥',
-              subtitle: `Você venceu o alarme "${doneAlarm.label}" sem cair na soneca!`,
-              badgeText: 'Vitória Anti-Sabotagem',
-              xpReward: earnedXp > 0 ? earnedXp : undefined,
-              goldReward: earnedGold > 0 ? earnedGold : undefined,
-              confetti: true,
-              avatars: [{ name: user.fullName.split(' ')[0], avatar: user.avatar, streak: user.streak }],
-            });
-          }}
-        />
-      )}
+      {/* Toast discreto de duplo toque em Voltar para sair do app */}
+      <AnimatePresence>
+        {exitBackToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            role="status"
+            className="pointer-events-none fixed bottom-24 left-1/2 z-[120] -translate-x-1/2 rounded-full border border-white/20 bg-slate-950/92 px-4 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-md md:bottom-8"
+          >
+            Toque em Voltar novamente para sair do Ruptura
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

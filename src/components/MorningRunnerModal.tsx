@@ -18,8 +18,14 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import type { AffirmationItem, GoalLevel10, MorningTask, VisionBoardConfig } from '../types/miracle';
+import type { AffirmationItem, AvatarConfig, GoalLevel10, MorningTask, VisionBoardConfig } from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
+import { Avatar2D3D } from './Avatar2D3D';
+
+const MEDITATION_VIDEO_ID = 'ADxUH3o1dHw';
+const BREATHING_INTRO_CYCLES = 3;
+const BREATHING_CYCLE_SECONDS = 9; // 3s inspire + 3s pausa + 3s expire
+const BREATHING_INTRO_TOTAL_SECONDS = BREATHING_INTRO_CYCLES * BREATHING_CYCLE_SECONDS; // 27s
 
 interface MorningRunnerModalProps {
   open: boolean;
@@ -29,6 +35,7 @@ interface MorningRunnerModalProps {
   affirmations: AffirmationItem[];
   goals: GoalLevel10[];
   visionBoard?: VisionBoardConfig;
+  userAvatar?: AvatarConfig;
   onClose: () => void;
   onCompleteTask: (taskId: string, minutesFocused: number) => Promise<void>;
   onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
@@ -46,6 +53,7 @@ export function MorningRunnerModal({
   affirmations,
   goals,
   visionBoard,
+  userAvatar,
   onClose,
   onCompleteTask,
   onUpdateTask,
@@ -60,7 +68,8 @@ export function MorningRunnerModal({
   );
   const [stepIndex, setStepIndex] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
-  const [running, setRunning] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [hasStartedStep, setHasStartedStep] = useState(false);
   const [timerResetKey, setTimerResetKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [subtaskBusyId, setSubtaskBusyId] = useState<string | null>(null);
@@ -104,8 +113,9 @@ export function MorningRunnerModal({
     const initialSeconds =
       mode === 'six_min' ? currentTask.sixMinDurationSeconds : currentTask.durationMinutes * 60;
     setSecondsLeft(initialSeconds);
-    endAtRef.current = Date.now() + initialSeconds * 1000;
-    setRunning(true);
+    endAtRef.current = null;
+    setRunning(false);
+    setHasStartedStep(false);
     setStepError(null);
     setEditingTaskOpen(false);
     setEditingAffOpen(false);
@@ -179,12 +189,25 @@ export function MorningRunnerModal({
         }
       }
     };
+    const onCloseTopModal = (ev: Event) => {
+      if (editingTaskOpen) {
+        ev.preventDefault();
+        setEditingTaskOpen(false);
+        return;
+      }
+      if (editingAffOpen) {
+        ev.preventDefault();
+        setEditingAffOpen(false);
+      }
+    };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
   }, [open, onClose, editingTaskOpen, editingAffOpen]);
 
@@ -246,11 +269,38 @@ export function MorningRunnerModal({
   const currentGoal =
     displayGoals.length > 0 ? displayGoals[goalIdx % displayGoals.length] : null;
 
+  function handleTogglePlayPause() {
+    setRunning((prev) => {
+      const next = !prev;
+      if (next) {
+        setHasStartedStep(true);
+      }
+      return next;
+    });
+  }
+
   function handleResetTimer() {
     setSecondsLeft(totalSeconds);
-    endAtRef.current = running ? Date.now() + totalSeconds * 1000 : null;
+    setRunning(false);
+    setHasStartedStep(false);
+    endAtRef.current = null;
     setTimerResetKey((k) => k + 1);
   }
+
+  const displayTaskTitle =
+    currentTask.saverType === 'SILENCE' &&
+    /sil[êe]ncio/i.test(currentTask.title)
+      ? 'Meditação Matinal'
+      : currentTask.title;
+
+  const breathCycleNumber = Math.min(
+    BREATHING_INTRO_CYCLES,
+    Math.floor(elapsedSeconds / BREATHING_CYCLE_SECONDS) + 1
+  );
+  const meditationVideoActive =
+    currentTask.saverType === 'SILENCE' &&
+    hasStartedStep &&
+    elapsedSeconds >= BREATHING_INTRO_TOTAL_SECONDS;
 
   async function handleToggleSubtask(subId: string) {
     if (!onUpdateTask || !currentTask || subtaskBusyId) return;
@@ -402,7 +452,7 @@ export function MorningRunnerModal({
               <p className="mt-1 text-xs font-semibold text-rose-400">{stepError}</p>
             )}
             <h2 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">
-              {SAVER_LABELS[currentTask.saverType].letter} — {currentTask.title}
+              {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
             </h2>
           </div>
           <button
@@ -440,12 +490,24 @@ export function MorningRunnerModal({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setRunning((r) => !r)}
-              className="flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition hover:bg-white/5"
-              style={{ borderColor: 'var(--border-strong)' }}
+              onClick={handleTogglePlayPause}
+              className={`flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                !running && !hasStartedStep
+                  ? 'accent-glow-btn shadow-md'
+                  : 'border hover:bg-white/5'
+              }`}
+              style={
+                !running && !hasStartedStep
+                  ? undefined
+                  : { borderColor: 'var(--border-strong)' }
+              }
             >
-              {running ? <Pause className="h-4 w-4 text-accent" /> : <Play className="h-4 w-4 text-accent" />}
-              {running ? 'Pausar' : 'Retomar'}
+              {running ? (
+                <Pause className="h-4 w-4 text-accent" />
+              ) : (
+                <Play className={`h-4 w-4 ${!hasStartedStep ? '' : 'text-accent'}`} />
+              )}
+              {running ? 'Pausar' : hasStartedStep ? 'Retomar' : 'Play · Iniciar'}
             </button>
             <button
               type="button"
@@ -572,7 +634,7 @@ export function MorningRunnerModal({
             <p className="text-sm leading-relaxed opacity-85">{currentTask.description}</p>
           )}
 
-          {/* 1. SILENCE — Interactive Breathing Orb with 3-2-1 Countdown */}
+          {/* 1. SILENCE -> MEDITAÇÃO MATINAL (Avatar em Meditação antes do Play -> 3 Ciclos 3-3-3 -> Vídeo YouTube automático) */}
           {currentTask.saverType === 'SILENCE' && (
             <div
               className="surface-card relative overflow-hidden rounded-3xl border p-5 sm:p-6"
@@ -585,116 +647,217 @@ export function MorningRunnerModal({
                   </span>
                   <div>
                     <p className="text-xs font-semibold tracking-wider text-accent uppercase">
-                      Ciclo Respiratório Cadenciado
+                      Meditação Matinal Guiada
                     </p>
-                    <p className="text-[11px] opacity-70">Ritmo 3 · 3 · 3 segundos</p>
+                    <p className="text-[11px] opacity-70">
+                      {!hasStartedStep
+                        ? 'Posicione-se antes de dar Play'
+                        : meditationVideoActive
+                          ? 'Respiração concluída · Vídeo em reprodução'
+                          : `Ciclo ${breathCycleNumber} de ${BREATHING_INTRO_CYCLES} · Ritmo 3 · 3 · 3s`}
+                    </p>
                   </div>
                 </div>
                 <span className="rounded-full border border-accent-glow bg-accent-soft px-3 py-1 font-mono-tabular text-[11px] font-semibold text-accent">
-                  {running ? 'Sincronizado' : 'Pausado'}
+                  {!hasStartedStep
+                    ? 'Aguardando Play'
+                    : meditationVideoActive
+                      ? 'Vídeo Ativo'
+                      : running
+                        ? `Ciclo ${breathCycleNumber}/3`
+                        : 'Pausado'}
                 </span>
               </div>
 
-              {/* Circular Animated Breathing Orb + Countdown 3, 2, 1 */}
-              <div className="mt-5 flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-7">
-                <div className="relative flex h-36 w-36 shrink-0 items-center justify-center">
-                  {/* Ambient radial aura */}
-                  <div
-                    className="pointer-events-none absolute inset-1 rounded-full blur-xl transition-all duration-700 ease-in-out"
-                    style={{
-                      backgroundColor: 'var(--accent)',
-                      opacity: running ? breathMeta.glowOpacity * 0.45 : 0.14,
-                      transform: `scale(${running ? breathMeta.orbScale : 0.9})`,
-                    }}
-                  />
-
-                  {/* SVG Progress Ring (fills on Inspire, holds full on Segure, empties on Expire) */}
-                  <svg
-                    viewBox="0 0 128 128"
-                    className="absolute inset-0 h-full w-full -rotate-90"
-                    aria-hidden="true"
-                  >
-                    <circle
-                      cx="64"
-                      cy="64"
-                      r={ringRadius}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="6"
-                      className="opacity-15"
+              {!hasStartedStep ? (
+                /* Tela de Preparação: Avatar em posição de meditação pedindo para se posicionar antes do Play */
+                <div className="mt-5 flex flex-col items-center text-center">
+                  <div className="relative flex flex-col items-center justify-center py-2">
+                    <div
+                      className="pointer-events-none absolute h-36 w-36 rounded-full blur-2xl"
+                      style={{
+                        background:
+                          'radial-gradient(circle, color-mix(in srgb, var(--accent) 40%, transparent), transparent 72%)',
+                      }}
                     />
-                    <circle
-                      cx="64"
-                      cy="64"
-                      r={ringRadius}
-                      fill="none"
-                      stroke="var(--accent)"
-                      strokeWidth="6"
-                      strokeLinecap="round"
-                      strokeDasharray={ringCircumference}
-                      strokeDashoffset={ringDashOffset}
-                      className="transition-all duration-700 ease-in-out"
-                    />
-                  </svg>
-
-                  {/* Inner Breathing Orb (expands / holds / shrinks) */}
-                  <div
-                    className="relative flex h-24 w-24 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-all duration-700 ease-in-out"
-                    style={{
-                      borderColor: 'var(--accent)',
-                      background:
-                        'radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 42%, transparent), color-mix(in srgb, var(--accent) 12%, var(--bg-surface)))',
-                      transform: `scale(${running ? breathMeta.orbScale : 0.92})`,
-                    }}
-                  >
-                    <span className="font-mono-tabular text-3xl font-bold leading-none text-accent">
-                      {breathCountdown}
-                    </span>
-                    <span className="mt-1 text-[10px] font-bold tracking-widest uppercase">
-                      {breathMeta.title}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Live Phase Cue + 3-Step Pill Tracker */}
-                <div className="flex-1 space-y-3 text-center sm:text-left">
-                  <div>
-                    <p className="font-display text-xl font-semibold sm:text-2xl">
-                      {breathMeta.title}{' '}
-                      <span className="font-mono-tabular text-accent">({breathCountdown}s)</span>
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed opacity-80 sm:text-sm">
-                      {breathMeta.subtitle}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'inhale', label: 'Inspire', hint: 'Enche' },
-                        { id: 'hold', label: 'Segure', hint: 'Mantém' },
-                        { id: 'exhale', label: 'Expire', hint: 'Esvazia' },
-                      ] as const
-                    ).map((phase) => {
-                      const active = breathPhase === phase.id;
-                      return (
-                        <div
-                          key={phase.id}
-                          className={`rounded-xl border px-2 py-2 text-center transition-all duration-300 ${
-                            active
-                              ? 'border-accent-glow bg-accent-soft text-accent shadow-sm'
-                              : 'opacity-55'
-                          }`}
-                          style={!active ? { borderColor: 'var(--border-subtle)' } : undefined}
-                        >
-                          <p className="text-xs font-semibold">{phase.label}</p>
-                          <p className="text-[10px] opacity-80">{phase.hint}</p>
+                    <div className="relative z-10 flex flex-col items-center">
+                      {userAvatar && (
+                        <div className="relative -mb-4">
+                          <Avatar2D3D
+                            config={userAvatar}
+                            size="lg"
+                            pose="idle"
+                            className="drop-shadow-xl"
+                          />
                         </div>
-                      );
-                    })}
+                      )}
+                      {/* Base ilustrada de postura de lótus + almofada zen */}
+                      <svg
+                        viewBox="0 0 180 68"
+                        className="h-16 w-44 drop-shadow-md"
+                        aria-label="Avatar em posição de meditação"
+                      >
+                        <ellipse cx="90" cy="56" rx="74" ry="10" fill="var(--accent)" opacity="0.2" />
+                        <ellipse cx="90" cy="52" rx="56" ry="9" fill="#312e81" opacity="0.65" />
+                        {/* Pernas cruzadas em posição de lótus */}
+                        <path
+                          d="M42 46 C50 28, 72 28, 90 42 C108 28, 130 28, 138 46 C126 56, 106 54, 90 50 C74 54, 54 56, 42 46 Z"
+                          fill="#1e293b"
+                          stroke="var(--accent)"
+                          strokeWidth="2"
+                        />
+                        {/* Mãos em mudra sobre os joelhos */}
+                        <circle cx="46" cy="40" r="6" fill="#fbbf24" opacity="0.92" />
+                        <circle cx="134" cy="40" r="6" fill="#fbbf24" opacity="0.92" />
+                        <circle cx="46" cy="40" r="10" fill="none" stroke="var(--accent)" strokeWidth="1" opacity="0.45" />
+                        <circle cx="134" cy="40" r="10" fill="none" stroke="var(--accent)" strokeWidth="1" opacity="0.45" />
+                      </svg>
+                    </div>
+                  </div>
+
+                  <h3 className="font-display mt-2 text-lg font-bold sm:text-xl">
+                    Posicione-se em Meditação antes de dar Play
+                  </h3>
+                  <p className="mt-1.5 max-w-md text-xs leading-relaxed opacity-80 sm:text-sm">
+                    Sente-se confortavelmente fora da cama, mantenha a coluna alinhada e relaxe os ombros. Ao apertar <strong>Play</strong>, faremos <strong>3 ciclos de respiração (3s inspire · 3s pausa · 3s expire)</strong> e em seguida o vídeo da Meditação Matinal começará sozinho.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={handleTogglePlayPause}
+                    className="accent-glow-btn mt-4 inline-flex items-center justify-center gap-2.5 rounded-2xl px-7 py-3.5 text-sm font-extrabold shadow-xl transition active:scale-[0.98]"
+                  >
+                    <Play className="h-5 w-5 fill-current" />
+                    <span>Play · Iniciar Meditação Matinal</span>
+                  </button>
+                </div>
+              ) : meditationVideoActive ? (
+                /* Após os 3 ciclos de respiração: vídeo pequeno do YouTube inicia automaticamente */
+                <div className="mt-4 flex flex-col items-center space-y-3 text-center">
+                  <div
+                    className="mx-auto aspect-video w-full max-w-sm overflow-hidden rounded-2xl border bg-black shadow-2xl"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <iframe
+                      title="Meditação Matinal — Vídeo Guiado"
+                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
+                      className="h-full w-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowFullScreen
+                    />
+                  </div>
+                  <p className="text-xs leading-relaxed opacity-80">
+                    Feche os olhos ou acompanhe com serenidade enquanto o cronômetro da sua Meditação Matinal segue rodando.
+                  </p>
+                </div>
+              ) : (
+                /* 3 Ciclos de Respiração Guiada (3s Inspire, 3s Pausa, 3s Expire) antes do vídeo */
+                <div className="mt-5 space-y-4">
+                  <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-7">
+                    <div className="relative flex h-36 w-36 shrink-0 items-center justify-center">
+                      {/* Ambient radial aura */}
+                      <div
+                        className="pointer-events-none absolute inset-1 rounded-full blur-xl transition-all duration-700 ease-in-out"
+                        style={{
+                          backgroundColor: 'var(--accent)',
+                          opacity: running ? breathMeta.glowOpacity * 0.45 : 0.14,
+                          transform: `scale(${running ? breathMeta.orbScale : 0.9})`,
+                        }}
+                      />
+
+                      {/* SVG Progress Ring */}
+                      <svg
+                        viewBox="0 0 128 128"
+                        className="absolute inset-0 h-full w-full -rotate-90"
+                        aria-hidden="true"
+                      >
+                        <circle
+                          cx="64"
+                          cy="64"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="6"
+                          className="opacity-15"
+                        />
+                        <circle
+                          cx="64"
+                          cy="64"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="var(--accent)"
+                          strokeWidth="6"
+                          strokeLinecap="round"
+                          strokeDasharray={ringCircumference}
+                          strokeDashoffset={ringDashOffset}
+                          className="transition-all duration-700 ease-in-out"
+                        />
+                      </svg>
+
+                      {/* Inner Breathing Orb */}
+                      <div
+                        className="relative flex h-24 w-24 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-all duration-700 ease-in-out"
+                        style={{
+                          borderColor: 'var(--accent)',
+                          background:
+                            'radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 42%, transparent), color-mix(in srgb, var(--accent) 12%, var(--bg-surface)))',
+                          transform: `scale(${running ? breathMeta.orbScale : 0.92})`,
+                        }}
+                      >
+                        <span className="font-mono-tabular text-3xl font-bold leading-none text-accent">
+                          {breathCountdown}
+                        </span>
+                        <span className="mt-1 text-[10px] font-bold tracking-widest uppercase">
+                          {breathMeta.title}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Live Phase Cue + 3-Step Pill Tracker */}
+                    <div className="flex-1 space-y-3 text-center sm:text-left">
+                      <div>
+                        <p className="text-[11px] font-bold tracking-wider text-accent uppercase">
+                          Respiração {breathCycleNumber} de {BREATHING_INTRO_CYCLES} · Vídeo inicia em{' '}
+                          {Math.max(1, BREATHING_INTRO_TOTAL_SECONDS - elapsedSeconds)}s
+                        </p>
+                        <p className="font-display mt-0.5 text-xl font-semibold sm:text-2xl">
+                          {breathMeta.title}{' '}
+                          <span className="font-mono-tabular text-accent">({breathCountdown}s)</span>
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed opacity-80 sm:text-sm">
+                          {breathMeta.subtitle}
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: 'inhale', label: 'Inspire', hint: '3 seg' },
+                            { id: 'hold', label: 'Pausa', hint: '3 seg' },
+                            { id: 'exhale', label: 'Expire', hint: '3 seg' },
+                          ] as const
+                        ).map((phase) => {
+                          const active = breathPhase === phase.id;
+                          return (
+                            <div
+                              key={phase.id}
+                              className={`rounded-xl border px-2 py-2 text-center transition-all duration-300 ${
+                                active
+                                  ? 'border-accent-glow bg-accent-soft text-accent shadow-sm'
+                                  : 'opacity-55'
+                              }`}
+                              style={!active ? { borderColor: 'var(--border-subtle)' } : undefined}
+                            >
+                              <p className="text-xs font-semibold">{phase.label}</p>
+                              <p className="text-[10px] opacity-80">{phase.hint}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 

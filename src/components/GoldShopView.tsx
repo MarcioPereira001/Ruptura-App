@@ -217,9 +217,15 @@ export function GoldShopView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setTryOnModalItem(null);
     };
+    const onCloseTopModal = (ev: Event) => {
+      ev.preventDefault();
+      setTryOnModalItem(null);
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
       document.body.style.overflow = prevOverflow;
     };
   }, [tryOnModalItem]);
