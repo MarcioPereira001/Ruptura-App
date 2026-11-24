@@ -3,8 +3,13 @@ import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 import {initPWAInstallListener} from './lib/pwaInstallStore';
+import {isNativePlatformApp} from './lib/nativeAlarmBridge';
 
 initPWAInstallListener();
+
+if (typeof document !== 'undefined' && isNativePlatformApp()) {
+  document.documentElement.classList.add('ruptura-native-app');
+}
 
 // Trava nativa estilo aplicativo mobile: bloqueia pinch-to-zoom (2 dedos) no iOS Safari 10+
 // e Android, preservando 100% da rolagem fluida com 1 dedo e cliques rápidos em botões.

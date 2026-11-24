@@ -256,4 +256,24 @@ public class RupturaAlarmPlugin extends Plugin {
             getActivity().runOnUiThread(() -> getActivity().finish());
         }
     }
+
+    @PluginMethod
+    public void clearWebViewCache(PluginCall call) {
+        if (getActivity() != null && getBridge() != null && getBridge().getWebView() != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    getBridge().getWebView().clearCache(true);
+                } catch (Exception ignored) {
+                    // ignore
+                }
+                JSObject ret = new JSObject();
+                ret.put("cleared", true);
+                call.resolve(ret);
+            });
+        } else {
+            JSObject ret = new JSObject();
+            ret.put("cleared", false);
+            call.resolve(ret);
+        }
+    }
 }

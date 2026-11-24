@@ -55,6 +55,7 @@ interface RupturaAlarmPluginContract {
   }): Promise<{ scheduled: boolean }>;
   cancelSnooze(): Promise<{ cancelled: boolean }>;
   exitApp(): Promise<{ exiting: boolean }>;
+  clearWebViewCache(): Promise<{ cleared: boolean }>;
 }
 
 const RupturaAlarmNative = registerPlugin<RupturaAlarmPluginContract>('RupturaAlarm');
@@ -378,6 +379,18 @@ export async function exitNativeApp(): Promise<boolean> {
     try {
       await RupturaAlarmNative.exitApp();
       return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function clearNativeWebViewCache(): Promise<boolean> {
+  if (getNativePlatformName() === 'android') {
+    try {
+      const res = await RupturaAlarmNative.clearWebViewCache();
+      return Boolean(res?.cleared);
     } catch {
       return false;
     }

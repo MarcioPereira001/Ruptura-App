@@ -3,6 +3,8 @@
   "appName": "Ruptura",
   "webDir": "dist",
   "server": {
+    "url": "https://ruptura-app.onrender.com",
+    "cleartext": false,
     "androidScheme": "https",
     "iosScheme": "https",
     "allowNavigation": [

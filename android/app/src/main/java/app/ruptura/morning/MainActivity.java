@@ -5,7 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.WindowManager;
+import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 
@@ -26,6 +28,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         enableWakeAndShowWhenLocked();
         captureAlarmIntent(getIntent());
+        hideNativeWebViewScrollbars();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -35,6 +38,25 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        hideNativeWebViewScrollbars();
+    }
+
+    private void hideNativeWebViewScrollbars() {
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                WebView webView = getBridge().getWebView();
+                webView.setVerticalScrollBarEnabled(false);
+                webView.setHorizontalScrollBarEnabled(false);
+                webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
     }
 
     @Override

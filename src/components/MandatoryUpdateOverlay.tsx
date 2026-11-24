@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { CheckCircle2, Download, RefreshCw, ShieldCheck, Sparkles, Sunrise } from 'lucide-react';
 import type { ValidatedReleaseInfo } from '../types/miracle';
-import { resolveApiUrl } from '../lib/api';
-import { getNativePlatformName, isNativePlatformApp } from '../lib/nativeAlarmBridge';
+import { clearNativeWebViewCache, isNativePlatformApp } from '../lib/nativeAlarmBridge';
 
 interface MandatoryUpdateOverlayProps {
   release: ValidatedReleaseInfo;
@@ -72,9 +71,14 @@ export function MandatoryUpdateOverlay({
         }
       }
 
+      // 3) Em App Nativo (APK/AAB Android), limpa também o cache interno do WebView
+      if (isNativePlatformApp()) {
+        await clearNativeWebViewCache();
+      }
+
       setProgress(76);
       setStageLabel('Ativando nova versão no aplicativo...');
-      await sleep(280);
+      await sleep(260);
 
       setProgress(90);
       setStageLabel('Sincronizando versão instalada e validando integridade...');
@@ -90,30 +94,12 @@ export function MandatoryUpdateOverlay({
         }
       }
 
-      await sleep(260);
+      await sleep(240);
       setProgress(100);
-
-      // Em App Nativo (APK Android / iOS), baixa o novo pacote instalador em vez de recarregar localhost
-      if (isNativePlatformApp()) {
-        const nativePlatform = getNativePlatformName();
-        setStageLabel(
-          nativePlatform === 'android'
-            ? 'Baixando nova versão do Ruptura Android (.APK)...'
-            : 'Nova versão disponível! Atualize o aplicativo.'
-        );
-        await sleep(250);
-        if (nativePlatform === 'android') {
-          window.location.href = resolveApiUrl('/api/downloads/android-apk');
-          await sleep(1800);
-        }
-        window.location.reload();
-        return;
-      }
-
       setStageLabel('Atualização concluída! Reiniciando o Ruptura...');
-      await sleep(380);
+      await sleep(340);
 
-      // 5) Reinicia o app Web/PWA com cache-bust para renderizar 100% do novo bundle
+      // 5) Reinicia o app (Web, PWA ou APK/AAB Live) com cache-bust para renderizar 100% da nova versão do Render
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.set('v', release.versionTag);
       window.location.replace(nextUrl.toString());
