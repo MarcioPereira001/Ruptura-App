@@ -4,6 +4,7 @@
   "webDir": "dist",
   "server": {
     "url": "https://ruptura-app.onrender.com",
+    "errorPath": "offline.html",
     "cleartext": false,
     "androidScheme": "https",
     "iosScheme": "https",
