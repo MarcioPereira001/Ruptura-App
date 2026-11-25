@@ -65,6 +65,14 @@ export function DailyWelcomeMessageOverlay({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    const onCloseTopModal = (ev: Event) => {
+      if (reviewMode) {
+        ev.preventDefault();
+        onStartMyDay();
+      }
+    };
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
+
     const localInitial = buildLocalDailyWelcomeMessage({
       firstName: careProfile.userNickname || userFirstName,
       birthday: careProfile.userBirthday,
@@ -115,6 +123,7 @@ export function DailyWelcomeMessageOverlay({
     return () => {
       active = false;
       window.clearTimeout(fallbackTimer);
+      window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
       document.body.style.overflow = prevOverflow;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

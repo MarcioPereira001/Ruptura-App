@@ -944,7 +944,7 @@ export function ProfileCustomizerView({
                   <p className="mt-1 text-xs leading-relaxed opacity-80">{m.description}</p>
                 </div>
 
-                {unlocked && shareItem && prefs.shareAchievements && (
+                {unlocked && shareItem && user.preferences.shareAchievements && (
                   <div className="mt-3 border-t pt-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
                     {shareItem.alreadyShared ? (
                       <span className="font-mono-tabular inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent">

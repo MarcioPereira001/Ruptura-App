@@ -122,6 +122,7 @@ interface MorningGameArenaProps {
   onOpenShopTab?: () => void;
   onClaimCalendarReward?: (cycleDay: number) => Promise<void>;
   onOpenDailyWelcome?: () => void;
+  onOpenWeeklySummary?: () => void;
 }
 
 interface ArenaNode {
@@ -159,6 +160,7 @@ export function MorningGameArena({
   onOpenShopTab,
   onClaimCalendarReward,
   onOpenDailyWelcome,
+  onOpenWeeklySummary,
 }: MorningGameArenaProps) {
   const today = getLocalIsoDate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -748,7 +750,7 @@ export function MorningGameArena({
     cancelAvatarSequences();
 
     try {
-      e.currentTarget.setPointerCapture(e.pointerId);
+      stageEl.setPointerCapture(e.pointerId);
     } catch {
       // Some synthetic environments ignore pointer capture
     }
@@ -1293,6 +1295,35 @@ export function MorningGameArena({
                   </button>
                 )}
 
+                {onOpenWeeklySummary && (
+                  <button
+                    type="button"
+                    onClick={onOpenWeeklySummary}
+                    aria-label="Abrir Resumo da Semana"
+                    title="Resumo da sua Semana (Card Compartilhável)"
+                    className="group pointer-events-auto inline-flex min-h-[30px] items-center gap-1 rounded-full border border-sky-300/50 px-2.5 py-1 text-[10px] font-extrabold text-sky-200 shadow-[0_6px_16px_rgba(0,0,0,0.45)] backdrop-blur-md transition hover:scale-105 hover:border-sky-300 active:scale-95 sm:min-h-[32px] sm:px-3"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgba(56,189,248,0.26) 0%, rgba(15,23,42,0.92) 100%)',
+                    }}
+                  >
+                    <span aria-hidden="true">📊</span>
+                    <span className="leading-none">Semana</span>
+                  </button>
+                )}
+
+                {(walletMini.streakFreezeCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenShopTab?.()}
+                    title="Escudo de Gelo ativo — protege sua ofensiva em 1 dia de imprevisto"
+                    className="pointer-events-auto inline-flex min-h-[26px] items-center gap-1 rounded-full border border-cyan-300/55 bg-slate-950/90 px-2.5 py-0.5 font-mono-tabular text-[10px] font-extrabold text-cyan-200 shadow-md backdrop-blur-md"
+                  >
+                    <span>❄️</span>
+                    <span>{walletMini.streakFreezeCount}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1623,7 +1654,7 @@ export function MorningGameArena({
           className={`no-scrollbar relative overflow-x-auto select-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
-          style={{ touchAction: 'pan-x pan-y' }}
+          style={{ touchAction: playState.mode === 'grabbed' ? 'none' : 'pan-x pan-y' }}
         >
           <div
             ref={stageRef}

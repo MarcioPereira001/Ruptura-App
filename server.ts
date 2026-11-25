@@ -732,11 +732,50 @@ function recomputeUserConsistencyStats(userId: string, referenceDate?: string): 
   yesterdayDt.setDate(yesterdayDt.getDate() - 1);
   const yesterday = getLocalIsoDate(yesterdayDt);
 
+  const userPrefRow = db
+    .prepare('SELECT best_streak, preferences_json, xp, total_completed_days FROM users WHERE id = ?')
+    .get(userId) as
+    | { best_streak: number; preferences_json?: string; xp?: number; total_completed_days?: number }
+    | undefined;
+
+  let parsedPrefs: Record<string, unknown> = {};
+  try {
+    parsedPrefs = userPrefRow?.preferences_json ? JSON.parse(userPrefRow.preferences_json) : {};
+  } catch {
+    parsedPrefs = {};
+  }
+  const wallet = normalizeGoldWallet(
+    parsedPrefs.goldWallet as Parameters<typeof normalizeGoldWallet>[0],
+    {
+      xp: Number(userPrefRow?.xp ?? 0),
+      totalCompletedDays,
+    }
+  );
+  const frozenSet = new Set<string>(wallet.streakFreezeUsedDates ?? []);
+  let freezeConsumed = false;
+
+  const dayBeforeYesterdayDt = new Date(yesterdayDt);
+  dayBeforeYesterdayDt.setDate(dayBeforeYesterdayDt.getDate() - 1);
+  const dayBeforeYesterday = getLocalIsoDate(dayBeforeYesterdayDt);
+
+  // Escudo de Gelo automático: se faltou ontem, mas tinha sequência ativa anteontem e possui escudo, protege ontem
+  if (
+    !completedSet.has(yesterday) &&
+    !frozenSet.has(yesterday) &&
+    completedSet.has(dayBeforeYesterday) &&
+    (wallet.streakFreezeCount ?? 0) > 0
+  ) {
+    frozenSet.add(yesterday);
+    wallet.streakFreezeCount = Math.max(0, (wallet.streakFreezeCount ?? 0) - 1);
+    wallet.streakFreezeUsedDates = Array.from(frozenSet).slice(-60);
+    freezeConsumed = true;
+  }
+
   let streak = 0;
   let cursor: Date | null = null;
   if (completedSet.has(today)) {
     cursor = new Date(anchorDate);
-  } else if (completedSet.has(yesterday)) {
+  } else if (completedSet.has(yesterday) || frozenSet.has(yesterday)) {
     cursor = yesterdayDt;
   }
 
@@ -745,14 +784,26 @@ function recomputeUserConsistencyStats(userId: string, referenceDate?: string): 
     if (completedSet.has(iso)) {
       streak += 1;
       cursor.setDate(cursor.getDate() - 1);
+    } else if (frozenSet.has(iso)) {
+      // Dia protegido pelo Escudo de Gelo mantém a sequência viva sem somar dia falso
+      cursor.setDate(cursor.getDate() - 1);
     } else {
       break;
     }
   }
 
-  const userRow = db.prepare('SELECT best_streak FROM users WHERE id = ?').get(userId) as {
-    best_streak: number;
-  };
+  let nextPrefsToSync: Record<string, unknown> | null = null;
+  if (freezeConsumed) {
+    const nextPrefs = { ...parsedPrefs, goldWallet: wallet };
+    nextPrefsToSync = nextPrefs;
+    markLocalUserWrite(userId);
+    db.prepare('UPDATE users SET preferences_json = ? WHERE id = ?').run(
+      JSON.stringify(nextPrefs),
+      userId
+    );
+  }
+
+  const userRow = userPrefRow;
   const bestStreak = Math.max(Number(userRow?.best_streak ?? 0), streak, totalCompletedDays > 0 ? 1 : 0);
 
   const pagesFromJournals = db
@@ -791,19 +842,37 @@ function recomputeUserConsistencyStats(userId: string, referenceDate?: string): 
     total_completed_days: totalCompletedDays,
     total_pages_read: totalPagesRead,
     total_journal_entries: Number(journalCountRow.c ?? 0),
+    ...(nextPrefsToSync ? { preferences: nextPrefsToSync } : {}),
     updated_at: new Date().toISOString(),
   });
 }
 
 function refreshUserStreakIfStale(userId: string): void {
   const row = db
-    .prepare('SELECT streak, best_streak FROM users WHERE id = ?')
-    .get(userId) as { streak: number; best_streak: number } | undefined;
+    .prepare('SELECT streak, best_streak, preferences_json, xp, total_completed_days FROM users WHERE id = ?')
+    .get(userId) as
+    | { streak: number; best_streak: number; preferences_json?: string; xp?: number; total_completed_days?: number }
+    | undefined;
   if (!row) return;
   const completedRows = db
     .prepare('SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1')
     .all(userId) as Array<{ log_date: string }>;
   const completedSet = new Set(completedRows.map((r) => r.log_date));
+
+  let parsedPrefs: Record<string, unknown> = {};
+  try {
+    parsedPrefs = row.preferences_json ? JSON.parse(row.preferences_json) : {};
+  } catch {
+    parsedPrefs = {};
+  }
+  const wallet = normalizeGoldWallet(
+    parsedPrefs.goldWallet as Parameters<typeof normalizeGoldWallet>[0],
+    {
+      xp: Number(row.xp ?? 0),
+      totalCompletedDays: completedSet.size,
+    }
+  );
+  const frozenSet = new Set<string>(wallet.streakFreezeUsedDates ?? []);
 
   // Usa o fuso horário real do usuário (via push_subscriptions ou padrão Brasil UTC-3 = 180 min) para nunca zerar às 21h BRT em servidores UTC
   const tzRow = db
@@ -815,18 +884,34 @@ function refreshUserStreakIfStale(userId: string): void {
   const yesterdayDt = new Date(anchorDate);
   yesterdayDt.setUTCDate(yesterdayDt.getUTCDate() - 1);
   const yesterday = yesterdayDt.toISOString().slice(0, 10);
+  const dayBeforeDt = new Date(yesterdayDt);
+  dayBeforeDt.setUTCDate(dayBeforeDt.getUTCDate() - 1);
+  const dayBefore = dayBeforeDt.toISOString().slice(0, 10);
+
+  // Se faltou ontem mas tem Escudo de Gelo disponível e completou anteontem, delega para recomputeUserConsistencyStats consumir o escudo
+  if (
+    !completedSet.has(yesterday) &&
+    !frozenSet.has(yesterday) &&
+    completedSet.has(dayBefore) &&
+    (wallet.streakFreezeCount ?? 0) > 0
+  ) {
+    recomputeUserConsistencyStats(userId, today);
+    return;
+  }
 
   let computedStreak = 0;
   let cursor: Date | null = null;
   if (completedSet.has(today)) {
     cursor = new Date(anchorDate);
-  } else if (completedSet.has(yesterday)) {
+  } else if (completedSet.has(yesterday) || frozenSet.has(yesterday)) {
     cursor = yesterdayDt;
   }
   while (cursor) {
     const iso = cursor.toISOString().slice(0, 10);
     if (completedSet.has(iso)) {
       computedStreak += 1;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    } else if (frozenSet.has(iso)) {
       cursor.setUTCDate(cursor.getUTCDate() - 1);
     } else {
       break;
@@ -1768,9 +1853,9 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
   }
   const id = crypto.randomUUID();
   const lifeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : 'CARREIRA';
-  const currentScore = Math.min(10, Math.max(1, Number(b.currentScore ?? 5)));
-  const targetScore = Math.min(10, Math.max(1, Number(b.targetScore ?? 10)));
-  const progressPct = Math.min(100, Math.max(0, Number(b.progressPct ?? Math.round((currentScore / targetScore) * 100))));
+  const currentScore = clampInt(b.currentScore, 1, 10, 5);
+  const targetScore = clampInt(b.targetScore, 1, 10, 10);
+  const progressPct = clampInt(b.progressPct, 0, 100, Math.round((currentScore / targetScore) * 100));
   const status = progressPct >= 100 ? 'achieved' : 'active';
   const targetDate = sanitizeIsoDate(b.targetDate);
 
@@ -1828,14 +1913,14 @@ app.patch('/api/goals/:id', requireAuth, (req: AuthedRequest, res) => {
   const b = req.body as Record<string, unknown>;
   const nextTitle = b.title !== undefined ? String(b.title).trim().slice(0, 160) : String(existing.title);
   const nextArea = b.lifeArea !== undefined && ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : String(existing.life_area);
-  const nextCurrent = b.currentScore !== undefined ? Math.min(10, Math.max(1, Number(b.currentScore))) : Number(existing.current_score);
-  const nextTarget = b.targetScore !== undefined ? Math.min(10, Math.max(1, Number(b.targetScore))) : Number(existing.target_score);
+  const nextCurrent = b.currentScore !== undefined ? clampInt(b.currentScore, 1, 10, Number(existing.current_score)) : Number(existing.current_score);
+  const nextTarget = b.targetScore !== undefined ? clampInt(b.targetScore, 1, 10, Number(existing.target_score)) : Number(existing.target_score);
   const nextWhy = b.deepWhy !== undefined ? String(b.deepWhy).slice(0, 1000) : String(existing.deep_why);
   const nextIdentity = b.identityCommitment !== undefined ? String(b.identityCommitment).slice(0, 1000) : String(existing.identity_commitment);
   const nextAction = b.committedAction !== undefined ? String(b.committedAction).slice(0, 1000) : String(existing.committed_action);
   const nextFreq = b.frequencyLabel !== undefined ? String(b.frequencyLabel).slice(0, 60) : String(existing.frequency_label);
   const nextDate = b.targetDate !== undefined ? sanitizeIsoDate(b.targetDate) : String(existing.target_date);
-  const nextProgress = b.progressPct !== undefined ? Math.min(100, Math.max(0, Number(b.progressPct))) : Number(existing.progress_pct);
+  const nextProgress = b.progressPct !== undefined ? clampInt(b.progressPct, 0, 100, Number(existing.progress_pct)) : Number(existing.progress_pct);
   const rawStatus = b.status !== undefined ? String(b.status) : nextProgress >= 100 ? 'achieved' : String(existing.status);
   const nextStatus = rawStatus === 'achieved' ? 'achieved' : 'active';
 
@@ -2163,7 +2248,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
         body: 'Rotina matinal 100% contabilizada',
         source: 'fallback',
       });
-      autoAdvanceUserChallenges(userId, ['streak_squad', 'savers_30d'], 1);
+      autoAdvanceUserChallenges(userId, ['streak_squad', 'savers_30d', 'morning_pact_1v1'], 1);
     }
     const actorRow = db
       .prepare('SELECT full_name, streak FROM users WHERE id = ?')
@@ -3134,7 +3219,7 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
     }
   }
 
-  const allowedTypes = new Set(['streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d']);
+  const allowedTypes = new Set(['streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d', 'morning_pact_1v1']);
   const challengeType = allowedTypes.has(String(b.challengeType))
     ? String(b.challengeType)
     : 'shared_goal';
@@ -3147,7 +3232,7 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
     'ESPIRITUALIDADE',
   ]);
   const lifeArea = allowedAreas.has(String(b.lifeArea)) ? String(b.lifeArea) : 'MENTALIDADE';
-  const targetValue = Math.min(100000, Math.max(1, Math.round(Number(b.targetValue ?? 30))));
+  const targetValue = clampInt(b.targetValue, 1, 100000, 30);
   const metricLabel = String(b.metricLabel || 'dias').trim().slice(0, 32) || 'dias';
   const description =
     String(b.description || '').trim().slice(0, 280) ||
@@ -3302,7 +3387,7 @@ app.post('/api/community/challenges/:id/progress', requireAuth, (req: AuthedRequ
   }
   const challengeId = String(req.params.id || '').trim();
   const b = req.body as { delta?: number };
-  const delta = Math.min(500, Math.max(1, Math.round(Number(b.delta ?? 1))));
+  const delta = clampInt(b.delta, 1, 500, 1);
 
   const exists = db
     .prepare('SELECT id, group_id FROM community_challenges WHERE id = ?')
@@ -3994,7 +4079,18 @@ app.post('/api/shop/purchase', requireAuth, async (req: AuthedRequest, res) => {
     totalCompletedDays: current.totalCompletedDays,
   });
 
-  if (wallet.ownedItemIds.includes(shopItem.id)) {
+  const isConsumableFreeze = shopItem.consumableKind === 'streak_freeze';
+  const currentFreezeCount = wallet.streakFreezeCount ?? 0;
+  const maxFreezeStack = shopItem.maxStack ?? 3;
+
+  if (isConsumableFreeze) {
+    if (currentFreezeCount >= maxFreezeStack) {
+      res.status(409).json({
+        error: `Você já atingiu o estoque máximo de ${maxFreezeStack} Escudos de Gelo no inventário.`,
+      });
+      return;
+    }
+  } else if (wallet.ownedItemIds.includes(shopItem.id)) {
     res.status(409).json({ error: 'Você já possui este item desbloqueado na sua coleção.' });
     return;
   }
@@ -4010,7 +4106,10 @@ app.post('/api/shop/purchase', requireAuth, async (req: AuthedRequest, res) => {
     ...wallet,
     initialized: true,
     balance: wallet.balance - shopItem.priceGold,
-    ownedItemIds: [...wallet.ownedItemIds, shopItem.id],
+    ownedItemIds: isConsumableFreeze
+      ? wallet.ownedItemIds
+      : [...wallet.ownedItemIds, shopItem.id],
+    streakFreezeCount: isConsumableFreeze ? currentFreezeCount + 1 : currentFreezeCount,
     equippedCelebration: shopItem.celebrationId
       ? shopItem.celebrationId
       : wallet.equippedCelebration,
@@ -4568,7 +4667,7 @@ app.post('/api/feedback', requireAuth, (req: AuthedRequest, res) => {
   }
   const allowedCats = new Set(['sugestao', 'elogio', 'bug', 'duvida', 'outro']);
   const category = (allowedCats.has(String(b.category)) ? b.category : 'sugestao') as FeedbackCategory;
-  const rating = Math.min(5, Math.max(1, Math.round(Number(b.rating ?? 5))));
+  const rating = clampInt(b.rating, 1, 5, 5);
 
   const created = createUserFeedback({
     userId,

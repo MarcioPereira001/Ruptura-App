@@ -246,7 +246,13 @@ export function GoldShopView({
   const filteredItems = useMemo(() => {
     return GOLD_SHOP_ITEMS.filter((item) => {
       if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
-      if (onlyOwned && !ownedSet.has(item.id)) return false;
+      if (onlyOwned) {
+        const hasItem =
+          item.consumableKind === 'streak_freeze'
+            ? (wallet.streakFreezeCount ?? 0) > 0
+            : ownedSet.has(item.id);
+        if (!hasItem) return false;
+      }
       return true;
     });
   }, [selectedCategory, onlyOwned, ownedSet]);
@@ -347,6 +353,7 @@ export function GoldShopView({
   }
 
   function handleTryOnItem(item: GoldShopItem) {
+    if (item.consumableKind) return;
     setPreviewItem(item);
     setTryOnModalItem(item);
     setCompareOriginal(false);
@@ -847,61 +854,102 @@ export function GoldShopView({
 
                     {/* Action Buttons: Explicit [Provar & Ver Efeito] + [Comprar / Equipar] */}
                     <div className="mt-4 space-y-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleTryOnItem(item)}
-                        className={`flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
-                          isTryingNow
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-400 dark:text-amber-200'
-                            : 'hover:border-amber-400/60 hover:bg-white/5'
-                        }`}
-                        style={!isTryingNow ? { borderColor: 'var(--border-strong)' } : undefined}
-                      >
-                        <Eye className="h-3.5 w-3.5 text-amber-400" />
-                        <span>Provar &amp; Testar Efeito Ao Vivo</span>
-                      </button>
-
-                      {owned ? (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleEquipToggle(item)}
-                          className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                            equipped
-                              ? 'border border-emerald-500/50 bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
-                              : 'accent-glow-btn'
-                          }`}
-                        >
-                          <Check className="h-4 w-4" />
-                          {isBusy
-                            ? 'Atualizando...'
-                            : equipped
-                              ? 'Equipado ✓ (Clique p/ tirar)'
-                              : 'Equipar no Avatar'}
-                        </button>
+                      {item.consumableKind === 'streak_freeze' ? (
+                        <>
+                          <div className="flex items-center justify-between rounded-xl border border-sky-400/40 bg-sky-500/12 px-3 py-2 text-xs font-bold text-sky-300">
+                            <span>❄️ Escudos no Inventário</span>
+                            <span className="font-mono-tabular">
+                              {wallet.streakFreezeCount ?? 0} / {item.maxStack ?? 3}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isBusy || (wallet.streakFreezeCount ?? 0) >= (item.maxStack ?? 3)}
+                            onClick={() => void handleBuy(item)}
+                            className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition disabled:opacity-55 ${
+                              canAfford && (wallet.streakFreezeCount ?? 0) < (item.maxStack ?? 3)
+                                ? 'accent-glow-btn'
+                                : 'border opacity-75 hover:opacity-100'
+                            }`}
+                            style={
+                              !canAfford || (wallet.streakFreezeCount ?? 0) >= (item.maxStack ?? 3)
+                                ? { borderColor: 'var(--border-strong)' }
+                                : undefined
+                            }
+                          >
+                            {(wallet.streakFreezeCount ?? 0) >= (item.maxStack ?? 3) ? (
+                              <span>Estoque Máximo ({item.maxStack ?? 3}/{item.maxStack ?? 3}) ✓</span>
+                            ) : (
+                              <>
+                                <GoldNuggetIcon className="h-4 w-4" />
+                                <span>
+                                  {isBusy
+                                    ? 'Comprando...'
+                                    : `Comprar +1 Escudo · ${item.priceGold.toLocaleString('pt-BR')} Gold`}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleBuy(item)}
-                          className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
-                            canAfford
-                              ? 'accent-glow-btn'
-                              : 'border opacity-75 hover:opacity-100'
-                          }`}
-                          style={!canAfford ? { borderColor: 'var(--border-strong)' } : undefined}
-                        >
-                          {canAfford ? (
-                            <GoldNuggetIcon className="h-4 w-4" />
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleTryOnItem(item)}
+                            className={`flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                              isTryingNow
+                                ? 'border-amber-400 bg-amber-500/20 text-amber-400 dark:text-amber-200'
+                                : 'hover:border-amber-400/60 hover:bg-white/5'
+                            }`}
+                            style={!isTryingNow ? { borderColor: 'var(--border-strong)' } : undefined}
+                          >
+                            <Eye className="h-3.5 w-3.5 text-amber-400" />
+                            <span>Provar &amp; Testar Efeito Ao Vivo</span>
+                          </button>
+
+                          {owned ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleEquipToggle(item)}
+                              className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                                equipped
+                                  ? 'border border-emerald-500/50 bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                                  : 'accent-glow-btn'
+                              }`}
+                            >
+                              <Check className="h-4 w-4" />
+                              {isBusy
+                                ? 'Atualizando...'
+                                : equipped
+                                  ? 'Equipado ✓ (Clique p/ tirar)'
+                                  : 'Equipar no Avatar'}
+                            </button>
                           ) : (
-                            <Lock className="h-3.5 w-3.5 opacity-70" />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleBuy(item)}
+                              className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
+                                canAfford
+                                  ? 'accent-glow-btn'
+                                  : 'border opacity-75 hover:opacity-100'
+                              }`}
+                              style={!canAfford ? { borderColor: 'var(--border-strong)' } : undefined}
+                            >
+                              {canAfford ? (
+                                <GoldNuggetIcon className="h-4 w-4" />
+                              ) : (
+                                <Lock className="h-3.5 w-3.5 opacity-70" />
+                              )}
+                              <span>
+                                {isBusy
+                                  ? 'Comprando...'
+                                  : `Desbloquear · ${item.priceGold.toLocaleString('pt-BR')} Gold`}
+                              </span>
+                            </button>
                           )}
-                          <span>
-                            {isBusy
-                              ? 'Comprando...'
-                              : `Desbloquear · ${item.priceGold.toLocaleString('pt-BR')} Gold`}
-                          </span>
-                        </button>
+                        </>
                       )}
                     </div>
                   </div>

@@ -124,39 +124,37 @@ export function AntiSabotageAlarmOverlay({
   useEffect(() => {
     if (completing || decisionModalOpen) return;
     const timer = window.setInterval(() => {
-      setInactivitySecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          triggerRealSnooze('inactivity');
-          return 0;
-        }
-        return prev - 1;
-      });
+      setInactivitySecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [completing, decisionModalOpen, stage, snoozeAttempts, triggerRealSnooze]);
+  }, [completing, decisionModalOpen, stage, snoozeAttempts]);
+
+  useEffect(() => {
+    if (inactivitySecondsLeft === 0 && !completing && !decisionModalOpen) {
+      triggerRealSnooze('inactivity');
+    }
+  }, [inactivitySecondsLeft, completing, decisionModalOpen, triggerRealSnooze]);
 
   // Timeout do modal de decisão (20s): se demorar sem confirmar, volta para soneca real de 3 em 3 min
   useEffect(() => {
     if (!decisionModalOpen || completing) return;
     setDecisionSecondsLeft(DECISION_TIMEOUT_SECONDS);
     const timer = window.setInterval(() => {
-      setDecisionSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          setDecisionModalOpen(false);
-          triggerRealSnooze('decision_timeout');
-          return 0;
-        }
-        return prev - 1;
-      });
+      setDecisionSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [decisionModalOpen, completing, triggerRealSnooze]);
+  }, [decisionModalOpen, completing]);
+
+  useEffect(() => {
+    if (decisionModalOpen && decisionSecondsLeft === 0 && !completing) {
+      setDecisionModalOpen(false);
+      triggerRealSnooze('decision_timeout');
+    }
+  }, [decisionModalOpen, decisionSecondsLeft, completing, triggerRealSnooze]);
 
   async function handleUnlockAudio() {
     const ok = await unlockAudioContext();
-    if (!activeRef.current) return;
+    if (!activeRef.current || snoozeDispatchedRef.current) return;
     if (ok) {
       setAudioBlocked(false);
       startAlarmLoop(alarm.sound);
@@ -423,7 +421,7 @@ export function AntiSabotageAlarmOverlay({
                   disabled={completing}
                   onClick={() => {
                     setDecisionModalOpen(false);
-                    handleSnoozeTrap();
+                    triggerRealSnooze('snooze_sleep');
                   }}
                   className="w-full rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-xs font-bold text-white/75 transition hover:bg-white/10"
                 >

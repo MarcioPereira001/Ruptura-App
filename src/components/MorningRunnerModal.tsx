@@ -78,6 +78,7 @@ export function MorningRunnerModal({
   const [goalIdx, setGoalIdx] = useState(0);
   const endAtRef = useRef<number | null>(null);
   const wasRunningBeforeEditRef = useRef(false);
+  const youtubeIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   // Inline Pause & Edit states (saved directly to Supabase)
   const [editingTaskOpen, setEditingTaskOpen] = useState(false);
@@ -273,6 +274,10 @@ export function MorningRunnerModal({
     setRunning((prev) => {
       const next = !prev;
       if (next) {
+        if (secondsLeft <= 0) {
+          setSecondsLeft(totalSeconds);
+          endAtRef.current = Date.now() + totalSeconds * 1000;
+        }
         setHasStartedStep(true);
       }
       return next;
@@ -293,14 +298,36 @@ export function MorningRunnerModal({
       ? 'Meditação Matinal'
       : currentTask.title;
 
+  const effectiveIntroTotal =
+    totalSeconds <= 35 ? BREATHING_CYCLE_SECONDS : BREATHING_INTRO_TOTAL_SECONDS;
+  const effectiveIntroCycles = Math.max(1, Math.round(effectiveIntroTotal / BREATHING_CYCLE_SECONDS));
   const breathCycleNumber = Math.min(
-    BREATHING_INTRO_CYCLES,
+    effectiveIntroCycles,
     Math.floor(elapsedSeconds / BREATHING_CYCLE_SECONDS) + 1
   );
   const meditationVideoActive =
     currentTask.saverType === 'SILENCE' &&
     hasStartedStep &&
-    elapsedSeconds >= BREATHING_INTRO_TOTAL_SECONDS;
+    elapsedSeconds >= effectiveIntroTotal;
+
+  // Sincroniza Play/Pause do cronômetro com o player do YouTube via postMessage (enablejsapi=1)
+  useEffect(() => {
+    if (!meditationVideoActive) return;
+    const iframe = youtubeIframeRef.current;
+    if (!iframe?.contentWindow) return;
+    try {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({
+          event: 'command',
+          func: running ? 'playVideo' : 'pauseVideo',
+          args: '',
+        }),
+        '*'
+      );
+    } catch {
+      // ignore cross-origin postMessage errors
+    }
+  }, [meditationVideoActive, running]);
 
   async function handleToggleSubtask(subId: string) {
     if (!onUpdateTask || !currentTask || subtaskBusyId) return;
@@ -662,9 +689,11 @@ export function MorningRunnerModal({
                   {!hasStartedStep
                     ? 'Aguardando Play'
                     : meditationVideoActive
-                      ? 'Vídeo Ativo'
+                      ? running
+                        ? 'Vídeo Ativo'
+                        : 'Pausado'
                       : running
-                        ? `Ciclo ${breathCycleNumber}/3`
+                        ? `Ciclo ${breathCycleNumber}/${effectiveIntroCycles}`
                         : 'Pausado'}
                 </span>
               </div>
@@ -739,8 +768,9 @@ export function MorningRunnerModal({
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     <iframe
+                      ref={youtubeIframeRef}
                       title="Meditação Matinal — Vídeo Guiado"
-                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
+                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
                       className="h-full w-full border-0"
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       allowFullScreen

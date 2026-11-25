@@ -38,6 +38,22 @@
             android:exported="false" />
 
         <receiver
+            android:name=".RupturaPreAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".RupturaWidgetProvider"
+            android:exported="true"
+            android:label="Ruptura · Ofensiva e Guia Matinal">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ruptura_widget_info" />
+        </receiver>
+
+        <receiver
             android:name=".RupturaBootReceiver"
             android:enabled="true"
             android:exported="true">

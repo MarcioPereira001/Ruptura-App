@@ -288,10 +288,28 @@ export function VisionBoardModal({
         else onClose();
       }
     };
+    const onCloseTopModal = (ev: Event) => {
+      if (fullscreenMode) {
+        ev.preventDefault();
+        exitFullscreenLandscape();
+        return;
+      }
+      if (pickerOpen) {
+        ev.preventDefault();
+        setPickerOpen(false);
+        return;
+      }
+      if (!introMode) {
+        ev.preventDefault();
+        onClose();
+      }
+    };
     window.addEventListener('keydown', onKey, { capture: true });
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey, { capture: true });
+      window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
   }, [open, fullscreenMode, pickerOpen, introMode, onContinueIntro, onClose]);
 

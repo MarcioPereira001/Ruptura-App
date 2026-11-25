@@ -46,14 +46,24 @@ import {
 } from './lib/pushClient';
 import {
   addNativeAlarmNotificationListener,
+  cancelNativeMorningGuideReminders,
   cancelNativeSnooze,
   consumePendingNativeAlarmLaunch,
+  consumePendingNativeOpenRunner,
   exitNativeApp,
   isNativePlatformApp,
+  scheduleNativeMorningGuideReminders,
   scheduleNativeSnooze,
   stopNativeAlarmSound,
   syncAlarmsWithNativeDevice,
+  syncNativeWidgetState,
 } from './lib/nativeAlarmBridge';
+import {
+  buildMorningGuideReminderSteps,
+  loadPostWakeReminderState,
+  savePostWakeReminderState,
+  type MorningGuideReminderStep,
+} from './utils/morningGuideReminders';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import {
@@ -78,8 +88,10 @@ import { Avatar2D3D } from './components/Avatar2D3D';
 import { AuthView } from './components/AuthView';
 import { CelebrationOverlay, GoldNuggetIcon } from './components/CelebrationOverlay';
 import { MorningGameArena } from './components/MorningGameArena';
+import { MorningGuideReminderBanner } from './components/MorningGuideReminderBanner';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
 import { VisionBoardModal } from './components/VisionBoardModal';
+import { WeeklySummaryModal } from './components/WeeklySummaryModal';
 import { DailyStreakIntroOverlay } from './components/DailyStreakIntroOverlay';
 import { DailyWelcomeMessageOverlay } from './components/DailyWelcomeMessageOverlay';
 import { MandatoryUpdateOverlay } from './components/MandatoryUpdateOverlay';
@@ -200,7 +212,10 @@ export default function App() {
   const [dailyWelcomeReviewOnly, setDailyWelcomeReviewOnly] = useState(false);
   const [streakIntroOpen, setStreakIntroOpen] = useState(false);
   const [alarmPermsOpen, setAlarmPermsOpen] = useState(false);
+  const [weeklySummaryOpen, setWeeklySummaryOpen] = useState(false);
   const [exitBackToast, setExitBackToast] = useState(false);
+  const [activeMorningGuideReminder, setActiveMorningGuideReminder] =
+    useState<MorningGuideReminderStep | null>(null);
   const dailyIntroCheckedRef = useRef<string | null>(null);
   const launchedFromAlarmRef = useRef<boolean>(false);
   const snoozeTimerRef = useRef<number | null>(null);
@@ -232,10 +247,13 @@ export default function App() {
   const handleGlobalBackRef = useRef<() => boolean>(() => false);
   handleGlobalBackRef.current = () => {
     if (isAdminRoute) return false;
-    // Enquanto o alarme estiver tocando, o botão voltar não fecha o alarme
-    if (activeAlarmModal) return true;
+    // Enquanto o alarme, atualização obrigatória ou sequência de abertura estiver ativa, o botão voltar não sai do app
+    if (activeAlarmModal || pendingRelease) return true;
+    if (dailyWelcomeOpen && !dailyWelcomeReviewOnly) return true;
+    if (streakIntroOpen) return true;
+    if (visionBoardOpen && visionBoardIntroMode) return true;
 
-    // 1. Tenta fechar modais internos de componentes filhos (Calendário 14d, Provador da Loja, etc.)
+    // 1. Tenta fechar modais internos de componentes filhos (Calendário 14d, Provador da Loja, Resumo Semanal, etc.)
     const closeEv = new CustomEvent('ruptura:close-top-modal', { cancelable: true });
     window.dispatchEvent(closeEv);
     if (closeEv.defaultPrevented) {
@@ -243,6 +261,10 @@ export default function App() {
     }
 
     // 2. Modais controlados por App.tsx
+    if (weeklySummaryOpen) {
+      setWeeklySummaryOpen(false);
+      return true;
+    }
     if (runnerOpen) {
       setRunnerOpen(false);
       return true;
@@ -262,13 +284,13 @@ export default function App() {
     }
 
     // 3. Se estiver em aba secundária, volta para a tela inicial ('today')
-    if (activeTab !== 'today') {
+    if (workspace && activeTab !== 'today') {
       setActiveTab('today');
       window.scrollTo({ top: 0, behavior: 'auto' });
       return true;
     }
 
-    // 4. Na tela inicial sem modais: exige 2 cliques seguidos em Voltar dentro de 2.2s
+    // 4. Na tela inicial (ou login) sem modais: exige 2 cliques seguidos em Voltar dentro de 2.2s
     const now = Date.now();
     if (now - lastBackPressAtRef.current <= 2200) {
       lastBackPressAtRef.current = 0;
@@ -288,7 +310,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!workspace || isAdminRoute) return;
+    if (isAdminRoute) return;
 
     // Guarda de histórico no navegador/PWA para interceptar o botão Voltar sem sair do app
     if (!backGuardPushedRef.current && !isNativePlatformApp()) {
@@ -520,11 +542,128 @@ export default function App() {
   careProfileRef.current = workspace?.user.preferences.careProfile;
 
   // Sincroniza alarmes automaticamente com o AlarmManager nativo (Android) / LocalNotifications (iOS)
+  // e atualiza o Widget de Tela Inicial Android (Ofensiva + Próximo Alarme)
   useEffect(() => {
     if (!workspace?.user.id || isAdminRoute || !isNativePlatformApp()) return;
     const care = normalizeCareProfile(workspace.user.preferences.careProfile);
     void syncAlarmsWithNativeDevice(care.alarms);
-  }, [workspace?.user.id, workspace?.user.preferences.careProfile, isAdminRoute]);
+    const enabledAlarm = care.alarms.find((a) => a.enabled);
+    const userName =
+      care.userNickname || workspace.user.fullName.split(' ')[0] || 'Ruptura';
+    void syncNativeWidgetState({
+      streak: workspace.user.streak,
+      nextAlarm: enabledAlarm?.time || '--:--',
+      userName,
+    });
+  }, [workspace?.user.id, workspace?.user.streak, workspace?.user.fullName, workspace?.user.preferences.careProfile, isAdminRoute]);
+
+  const cancelPostWakeGuideReminders = useCallback(() => {
+    savePostWakeReminderState(null);
+    setActiveMorningGuideReminder(null);
+    void cancelNativeMorningGuideReminders();
+  }, []);
+
+  const openMorningGuideDirect = useCallback(() => {
+    cancelPostWakeGuideReminders();
+    const uid = workspaceRef.current?.user.id;
+    if (uid) {
+      dailyIntroCheckedRef.current = `${uid}:${getLocalIsoDate()}`;
+    }
+    setDailyWelcomeOpen(false);
+    setStreakIntroOpen(false);
+    setWeeklySummaryOpen(false);
+    setVisionBoardOpen(false);
+    setVisionBoardIntroMode(false);
+    setActiveTab('today');
+    setRunnerOpen(true);
+  }, [cancelPostWakeGuideReminders]);
+
+  const startPostWakeGuideReminders = useCallback((userId: string, firstName: string) => {
+    const wakeAtMs = Date.now();
+    savePostWakeReminderState({
+      userId,
+      wakeAtMs,
+      lastShownStep: 0,
+    });
+    void scheduleNativeMorningGuideReminders(firstName, wakeAtMs);
+  }, []);
+
+  // Motor dos 8 avisos pós-despertar (5 em 5 min por 40 min) para iniciar o Guia Matinal
+  useEffect(() => {
+    const activeUserId = workspace?.user.id;
+    if (!activeUserId || isAdminRoute) return;
+
+    const todayIsoNow = getLocalIsoDate();
+    const todayLogNow = workspace.logs.find((l) => l.date === todayIsoNow);
+    if (runnerOpen || todayLogNow?.routineCompleted) {
+      if (loadPostWakeReminderState(activeUserId)) {
+        cancelPostWakeGuideReminders();
+      }
+      return;
+    }
+
+    const firstName =
+      workspace.user.preferences.careProfile?.userNickname ||
+      workspace.user.fullName.split(' ')[0] ||
+      'Campeão';
+
+    const evaluatePostWakeStep = () => {
+      const state = loadPostWakeReminderState(activeUserId);
+      if (!state) return;
+      const elapsedMinutes = (Date.now() - state.wakeAtMs) / 60_000;
+      if (elapsedMinutes < 5) return;
+
+      const steps = buildMorningGuideReminderSteps(firstName);
+      // Encontra a etapa mais recente já vencida que ainda não foi exibida
+      const dueSteps = steps.filter((s) => elapsedMinutes >= s.delayMinutes);
+      const latestDue = dueSteps[dueSteps.length - 1];
+      if (!latestDue || latestDue.step <= state.lastShownStep) {
+        if (elapsedMinutes >= 42) {
+          savePostWakeReminderState(null);
+        }
+        return;
+      }
+
+      savePostWakeReminderState({
+        ...state,
+        lastShownStep: latestDue.step,
+      });
+      setActiveMorningGuideReminder(latestDue);
+      const soundPreset =
+        workspace.user.preferences.careProfile?.notificationSound ?? 'brisa_suave';
+      playNotificationSound(soundPreset);
+      if (!isNativePlatformApp()) {
+        void showNativeNotification(
+          latestDue.title,
+          `${latestDue.body} — Toque para fazer o Guia Matinal.`,
+          `ruptura-post-wake-${latestDue.step}`,
+          '/?openRunner=1'
+        );
+      }
+    };
+
+    evaluatePostWakeStep();
+    const timer = window.setInterval(evaluatePostWakeStep, 15_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        evaluatePostWakeStep();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [
+    workspace?.user.id,
+    workspace?.user.fullName,
+    workspace?.user.preferences.careProfile,
+    workspace?.logs,
+    runnerOpen,
+    isAdminRoute,
+    cancelPostWakeGuideReminders,
+    openMorningGuideDirect,
+  ]);
 
   // Activity ping for Absence-Rescue AI + ServiceWorker / URL Alarm Listener
   useEffect(() => {
@@ -540,6 +679,10 @@ export default function App() {
       if (!isNativePlatformApp()) return;
       void consumePendingNativeAlarmLaunch().then((nativeAlarmId) => {
         if (!nativeAlarmId) return;
+        if (snoozeTimerRef.current !== null) {
+          window.clearTimeout(snoozeTimerRef.current);
+          snoozeTimerRef.current = null;
+        }
         launchedFromAlarmRef.current = true;
         const care = normalizeCareProfile(careProfileRef.current);
         const found = care.alarms.find((a) => a.id === nativeAlarmId) || care.alarms[0];
@@ -550,6 +693,15 @@ export default function App() {
           });
         }
       });
+      void consumePendingNativeOpenRunner().then((shouldOpenRunner) => {
+        if (shouldOpenRunner) {
+          openMorningGuideDirect();
+        }
+      });
+    };
+
+    const onOpenGuideGlobalEvent = () => {
+      openMorningGuideDirect();
     };
 
     const onVisibility = () => {
@@ -581,24 +733,34 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onWindowFocus);
     window.addEventListener('ruptura:native-alarm-launch', onNativeAlarmLaunchEvent);
+    window.addEventListener('ruptura:open-morning-guide', onOpenGuideGlobalEvent);
 
-    const removeNativeNotifListener = addNativeAlarmNotificationListener(({ alarmId, angryPhrase }) => {
-      launchedFromAlarmRef.current = true;
-      const care = normalizeCareProfile(careProfileRef.current);
-      const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
-      if (found) {
-        setActiveAlarmModal({
-          alarm: found,
-          startInAngryMode: false,
-          customAngryPhrase: angryPhrase,
-        });
+    const removeNativeNotifListener = addNativeAlarmNotificationListener(
+      ({ alarmId, angryPhrase }) => {
+        launchedFromAlarmRef.current = true;
+        const care = normalizeCareProfile(careProfileRef.current);
+        const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+        if (found) {
+          setActiveAlarmModal({
+            alarm: found,
+            startInAngryMode: false,
+            customAngryPhrase: angryPhrase,
+          });
+        }
+      },
+      () => {
+        openMorningGuideDirect();
       }
-    });
+    );
 
-    // Check URL query ?alarmId=...&snooze=1 (when opened from Push Notification "Soneca" trap)
+    // Check URL query ?alarmId=...&snooze=1 or ?openRunner=1
     const params = new URLSearchParams(window.location.search);
     const urlAlarmId = params.get('alarmId');
-    if (urlAlarmId) {
+    const urlOpenRunner = params.get('openRunner') === '1';
+    if (urlOpenRunner) {
+      openMorningGuideDirect();
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (urlAlarmId) {
       launchedFromAlarmRef.current = true;
       const care = normalizeCareProfile(careProfileRef.current);
       const found = care.alarms.find((a) => a.id === urlAlarmId) || care.alarms[0];
@@ -671,6 +833,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('ruptura:native-alarm-launch', onNativeAlarmLaunchEvent);
+      window.removeEventListener('ruptura:open-morning-guide', onOpenGuideGlobalEvent);
       removeNativeNotifListener();
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       window.clearInterval(alarmTimer);
@@ -737,6 +900,7 @@ export default function App() {
 
   function handleStreakIntroStart() {
     setStreakIntroOpen(false);
+    setWeeklySummaryOpen(false);
     if (!workspace) return;
     const vb = normalizeVisionBoard(workspace.user.preferences.visionBoard);
     if (vb.configured && vb.items.length > 0) {
@@ -751,6 +915,7 @@ export default function App() {
   function markDailyIntroDone() {
     const wasIntro = visionBoardIntroMode;
     setStreakIntroOpen(false);
+    setWeeklySummaryOpen(false);
     setVisionBoardIntroMode(false);
     setVisionBoardOpen(false);
     if (wasIntro && shouldPromptAlarmPermissions()) {
@@ -1096,6 +1261,12 @@ export default function App() {
 
   const resetClientSessionState = useCallback(() => {
     clearUiTimers();
+    if (snoozeTimerRef.current !== null) {
+      window.clearTimeout(snoozeTimerRef.current);
+      snoozeTimerRef.current = null;
+    }
+    void cancelNativeSnooze();
+    cancelPostWakeGuideReminders();
     resetPushSyncState();
     setStoredToken(null);
     persistOfflineWorkspace(null);
@@ -1131,6 +1302,7 @@ export default function App() {
     setDailyWelcomeOpen(false);
     setDailyWelcomeReviewOnly(false);
     setStreakIntroOpen(false);
+    setWeeklySummaryOpen(false);
     setAlarmPermsOpen(false);
     setJournalTargetDate(undefined);
     dailyIntroCheckedRef.current = null;
@@ -1806,7 +1978,7 @@ export default function App() {
     );
   }
 
-  if (pendingRelease) {
+  if (pendingRelease && !activeAlarmModal) {
     return (
       <MandatoryUpdateOverlay
         release={pendingRelease}
@@ -2093,6 +2265,12 @@ export default function App() {
             snoozeTimerRef.current = null;
           }
           const doneAlarm = ringingAlarm;
+          // Inicia a sequência de 8 avisos (5 em 5 min por 40 min) para fazer o Guia Matinal
+          const wakeFirstName =
+            user.preferences.careProfile?.userNickname ||
+            user.fullName.split(' ')[0] ||
+            'Campeão';
+          startPostWakeGuideReminders(user.id, wakeFirstName);
           // Libera o protocolo normal de entrada (Mensagem do Dia -> Ofensiva -> Quadro dos Sonhos -> Home)
           launchedFromAlarmRef.current = false;
           dailyIntroCheckedRef.current = null;
@@ -2212,6 +2390,19 @@ export default function App() {
           onClose={markDailyIntroDone}
           onContinueIntro={markDailyIntroDone}
           onSaveVisionBoard={handleSaveVisionBoard}
+        />
+
+        <CelebrationOverlay
+          events={celebrations}
+          celebrationStyle={userGoldWallet.equippedCelebration}
+          onDismiss={dismissCelebration}
+        />
+
+        <MorningGuideReminderBanner
+          reminder={activeMorningGuideReminder}
+          userAvatar={user.avatar}
+          onStartGuide={openMorningGuideDirect}
+          onDismiss={() => setActiveMorningGuideReminder(null)}
         />
       </div>
     );
@@ -2498,6 +2689,7 @@ export default function App() {
                   setDailyWelcomeReviewOnly(true);
                   setDailyWelcomeOpen(true);
                 }}
+                onOpenWeeklySummary={() => setWeeklySummaryOpen(true)}
               />
             )}
 
@@ -2581,8 +2773,14 @@ export default function App() {
                   setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
                   triggerCelebration({
                     kind: 'victory_day',
-                    title: `Novo Item Desbloqueado: ${res.item.name}! ✨`,
-                    subtitle: 'Seu novo item exclusivo já foi equipado no seu Avatar!',
+                    title:
+                      res.item.id === 'shop-shield-ice-freeze'
+                        ? `❄️ +1 Escudo de Gelo Adquirido!`
+                        : `Novo Item Desbloqueado: ${res.item.name}! ✨`,
+                    subtitle:
+                      res.item.id === 'shop-shield-ice-freeze'
+                        ? 'Sua ofensiva está protegida contra 1 dia de imprevisto!'
+                        : 'Seu novo item exclusivo já foi equipado no seu Avatar!',
                     badgeText: 'Loja Gold',
                     confetti: true,
                     avatars: [
@@ -2785,6 +2983,23 @@ export default function App() {
           setActiveTab('care');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+      />
+
+      {/* Relatório Semanal Visual Compartilhável (WhatsApp / Instagram) */}
+      <WeeklySummaryModal
+        open={weeklySummaryOpen}
+        user={user}
+        logs={logs}
+        tasks={tasks}
+        onClose={() => setWeeklySummaryOpen(false)}
+      />
+
+      {/* Avisos escalonados pós-despertar (5 em 5 min por 40 min: Laranja Opaco -> Laranja -> Amarelo -> 3x Vermelho com Avatar Bravo) */}
+      <MorningGuideReminderBanner
+        reminder={activeMorningGuideReminder}
+        userAvatar={user.avatar}
+        onStartGuide={openMorningGuideDirect}
+        onDismiss={() => setActiveMorningGuideReminder(null)}
       />
 
       {/* Toast discreto de duplo toque em Voltar para sair do app */}

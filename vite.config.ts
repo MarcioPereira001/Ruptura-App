@@ -115,6 +115,36 @@ export default defineConfig(() => {
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'motion/react'],
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/');
+            if (!normalized.includes('/node_modules/')) return undefined;
+            if (
+              normalized.includes('/node_modules/react/') ||
+              normalized.includes('/node_modules/react-dom/') ||
+              normalized.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (normalized.includes('/node_modules/motion') || normalized.includes('/node_modules/framer-motion')) {
+              return 'vendor-motion';
+            }
+            if (normalized.includes('/node_modules/lucide-react/')) {
+              return 'vendor-lucide';
+            }
+            if (normalized.includes('/node_modules/@supabase/')) {
+              return 'vendor-supabase';
+            }
+            if (normalized.includes('/node_modules/@capacitor/')) {
+              return 'vendor-capacitor';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

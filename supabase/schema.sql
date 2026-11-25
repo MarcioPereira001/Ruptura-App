@@ -233,7 +233,7 @@ create table if not exists public.community_challenges (
   group_id uuid references public.accountability_groups(id) on delete cascade,
   title text not null,
   description text not null default '',
-  challenge_type text not null default 'shared_goal' check (challenge_type in ('streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d')),
+  challenge_type text not null default 'shared_goal' check (challenge_type in ('streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d', 'morning_pact_1v1')),
   life_area text not null default 'MENTALIDADE' check (life_area in ('SAUDE','FINANCAS','CARREIRA','RELACIONAMENTOS','MENTALIDADE','ESPIRITUALIDADE')),
   target_value integer not null default 30 check (target_value >= 1),
   metric_label text not null default 'dias',

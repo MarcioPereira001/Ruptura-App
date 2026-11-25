@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -18,10 +19,11 @@ import android.os.Vibrator;
 import androidx.core.app.NotificationCompat;
 
 public class RupturaAlarmReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "ruptura_alarm_channel_v1";
+    public static final String CHANNEL_ID = "ruptura_alarm_channel_v2";
     public static final int ALARM_NOTIFICATION_ID = 9901;
 
     private static Ringtone activeRingtone = null;
+    private static MediaPlayer activeMediaPlayer = null;
     private static Vibrator activeVibrator = null;
 
     @Override
@@ -29,6 +31,7 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
         String alarmId = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID);
         String label = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_LABEL);
         String phrase = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_PHRASE);
+        String soundPreset = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_SOUND);
 
         if (label == null || label.isEmpty()) label = "Alarme Ruptura";
         if (phrase == null || phrase.isEmpty()) phrase = "Levanta agora e vença a sabotagem!";
@@ -50,8 +53,8 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
             // ignore wakelock errors
         }
 
-        // 2) Toca som nativo no canal USAGE_ALARM (ignora silencioso) + vibração forte
-        startNativeRingtoneAndVibration(context);
+        // 2) Toca som nativo customizado em res/raw (ou padrão) no canal USAGE_ALARM + vibração forte
+        startNativeRingtoneAndVibration(context, soundPreset);
 
         // 3) Prepara FullScreenIntent para abrir o Ruptura por cima de qualquer app/tela bloqueada
         Intent fullScreenIntent = new Intent(context, MainActivity.class);
@@ -81,15 +84,9 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
                 channel.setDescription("Dispara o despertador anti-sabotagem em tela cheia acordando o celular.");
                 channel.setBypassDnd(true);
                 channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
-                channel.enableVibration(true);
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                if (alarmSound != null) {
-                    channel.setSound(alarmSound, attrs);
-                }
+                // Som e vibração são controlados exclusivamente pelo MediaPlayer + Vibrator (evita áudio duplo)
+                channel.enableVibration(false);
+                channel.setSound(null, null);
                 nm.createNotificationChannel(channel);
             }
 
@@ -128,36 +125,83 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
         // 5) Garante soneca real automático de 3 em 3 minutos pelo sistema operacional
         // Mesmo que o usuário não toque em nenhum botão ou desligue a tela, o alarme volta a tocar em 3 min
         // até que o usuário confirme "Sim! Eu vou vencer." (que chama cancelSnooze).
-        RupturaAlarmScheduler.scheduleSnooze(context, alarmId, label, phrase, 3);
+        RupturaAlarmScheduler.scheduleSnooze(context, alarmId, label, phrase, soundPreset, 3);
     }
 
-    private static synchronized void startNativeRingtoneAndVibration(Context context) {
+    private static int resolveRawSoundRes(String soundPreset) {
+        if (soundPreset == null) return R.raw.alarm_aurora;
+        String lower = soundPreset.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("sirene") || lower.contains("anti") || lower.contains("alerta")) {
+            return R.raw.alarm_siren;
+        }
+        if (lower.contains("pulso") || lower.contains("disciplina") || lower.contains("energia")) {
+            return R.raw.alarm_pulse;
+        }
+        if (lower.contains("zen") || lower.contains("sino") || lower.contains("suave")) {
+            return R.raw.alarm_zen;
+        }
+        return R.raw.alarm_aurora;
+    }
+
+    private static synchronized void startNativeRingtoneAndVibration(Context context, String soundPreset) {
         stopNativeAlarm(context);
+        boolean startedCustom = false;
+        MediaPlayer mp = null;
         try {
-            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (alarmUri == null) {
-                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            }
-            if (alarmUri != null) {
-                Ringtone ringtone = RingtoneManager.getRingtone(context, alarmUri);
-                if (ringtone != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        ringtone.setAudioAttributes(
-                                new AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_ALARM)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                        .build()
-                        );
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        ringtone.setLooping(true);
-                    }
-                    ringtone.play();
-                    activeRingtone = ringtone;
+            int rawResId = resolveRawSoundRes(soundPreset);
+            Uri rawUri = Uri.parse("android.resource://" + context.getPackageName() + "/" + rawResId);
+            mp = new MediaPlayer();
+            mp.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+            );
+            mp.setDataSource(context, rawUri);
+            mp.setLooping(true);
+            mp.prepare();
+            mp.start();
+            activeMediaPlayer = mp;
+            mp = null;
+            startedCustom = true;
+        } catch (Exception ignored) {
+            startedCustom = false;
+            if (mp != null) {
+                try {
+                    mp.release();
+                } catch (Exception ignored2) {
+                    // ignore
                 }
             }
-        } catch (Exception ignored) {
-            // ignore ringtone errors
+        }
+
+        if (!startedCustom) {
+            try {
+                Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+                if (alarmUri == null) {
+                    alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                }
+                if (alarmUri != null) {
+                    Ringtone ringtone = RingtoneManager.getRingtone(context, alarmUri);
+                    if (ringtone != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            ringtone.setAudioAttributes(
+                                    new AudioAttributes.Builder()
+                                            .setUsage(AudioAttributes.USAGE_ALARM)
+                                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                            .build()
+                            );
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            ringtone.setLooping(true);
+                        }
+                        ringtone.play();
+                        activeRingtone = ringtone;
+                    }
+                }
+            } catch (Exception ignored) {
+                // ignore ringtone errors
+            }
         }
 
         try {
@@ -179,6 +223,17 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
     }
 
     public static synchronized void stopNativeAlarm(Context context) {
+        try {
+            if (activeMediaPlayer != null) {
+                if (activeMediaPlayer.isPlaying()) {
+                    activeMediaPlayer.stop();
+                }
+                activeMediaPlayer.release();
+                activeMediaPlayer = null;
+            }
+        } catch (Exception ignored) {
+            activeMediaPlayer = null;
+        }
         try {
             if (activeRingtone != null) {
                 if (activeRingtone.isPlaying()) {

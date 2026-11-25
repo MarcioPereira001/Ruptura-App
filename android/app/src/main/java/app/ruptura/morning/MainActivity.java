@@ -15,6 +15,7 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private static String pendingAlarmId = null;
+    private static boolean pendingOpenRunner = false;
 
     public static synchronized String consumePendingAlarmId() {
         String value = pendingAlarmId;
@@ -22,19 +23,31 @@ public class MainActivity extends BridgeActivity {
         return value;
     }
 
+    public static synchronized boolean consumePendingOpenRunner() {
+        boolean value = pendingOpenRunner;
+        pendingOpenRunner = false;
+        return value;
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(RupturaAlarmPlugin.class);
         super.onCreate(savedInstanceState);
-        enableWakeAndShowWhenLocked();
         captureAlarmIntent(getIntent());
         hideNativeWebViewScrollbars();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (getBridge() != null) {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    String currentUrl = getBridge().getWebView().getUrl();
+                    if (currentUrl != null && currentUrl.contains("offline.html")) {
+                        finish();
+                        return;
+                    }
                     getBridge().triggerWindowJSEvent("ruptura:hardware-back");
+                } else {
+                    finish();
                 }
             }
         });
@@ -63,7 +76,6 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        enableWakeAndShowWhenLocked();
         captureAlarmIntent(intent);
     }
 
@@ -87,8 +99,17 @@ public class MainActivity extends BridgeActivity {
 
     private void captureAlarmIntent(Intent intent) {
         if (intent == null) return;
+        if (intent.getBooleanExtra(RupturaWidgetProvider.EXTRA_OPEN_RUNNER, false)) {
+            synchronized (MainActivity.class) {
+                pendingOpenRunner = true;
+            }
+            if (getBridge() != null) {
+                getBridge().triggerWindowJSEvent("ruptura:open-morning-guide");
+            }
+        }
         String alarmId = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID);
         if (alarmId != null && !alarmId.isEmpty()) {
+            enableWakeAndShowWhenLocked();
             synchronized (MainActivity.class) {
                 pendingAlarmId = alarmId;
             }

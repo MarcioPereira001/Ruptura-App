@@ -208,6 +208,9 @@ public class RupturaAlarmPlugin extends Plugin {
     @PluginMethod
     public void stopRingingAlarm(PluginCall call) {
         RupturaAlarmReceiver.stopNativeAlarm(getContext());
+        if (getActivity() != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            getActivity().runOnUiThread(() -> getActivity().setShowWhenLocked(false));
+        }
         JSObject ret = new JSObject();
         ret.put("stopped", true);
         call.resolve(ret);
@@ -222,16 +225,26 @@ public class RupturaAlarmPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getPendingOpenRunner(PluginCall call) {
+        boolean openRunner = MainActivity.consumePendingOpenRunner();
+        JSObject ret = new JSObject();
+        ret.put("openRunner", openRunner);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void scheduleSnooze(PluginCall call) {
         String alarmId = call.getString("alarmId", "snooze");
         String label = call.getString("label", "Alarme Ruptura");
         String angryPhrase = call.getString("angryPhrase", "Levanta agora e vença a sabotagem!");
+        String sound = call.getString("sound", "alvorada_epica");
         Integer delayMinutes = call.getInt("delayMinutes", 3);
         boolean scheduled = RupturaAlarmScheduler.scheduleSnooze(
                 getContext(),
                 alarmId,
                 label,
                 angryPhrase,
+                sound,
                 delayMinutes != null ? delayMinutes : 3
         );
         JSObject ret = new JSObject();
@@ -275,5 +288,25 @@ public class RupturaAlarmPlugin extends Plugin {
             ret.put("cleared", false);
             call.resolve(ret);
         }
+    }
+
+    @PluginMethod
+    public void updateWidgetState(PluginCall call) {
+        Integer streak = call.getInt("streak", 0);
+        String nextAlarm = call.getString("nextAlarm", "--:--");
+        String userName = call.getString("userName", "Ruptura");
+        try {
+            RupturaWidgetProvider.saveAndRefresh(
+                    getContext(),
+                    streak != null ? streak : 0,
+                    nextAlarm,
+                    userName
+            );
+        } catch (Exception ignored) {
+            // ignore widget refresh errors
+        }
+        JSObject ret = new JSObject();
+        ret.put("updated", true);
+        call.resolve(ret);
     }
 }

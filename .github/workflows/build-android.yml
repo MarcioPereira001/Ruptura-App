@@ -45,6 +45,7 @@ jobs:
         run: |
           npm run build
           npx cap sync android
+          rm -rf android/app/src/main/assets/public/downloads
 
       - name: Prepare release signing keystore (if configured) or debug fallback
         id: signing
@@ -60,8 +61,8 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          VERSION_CODE="${{ github.run_number }}"
-          VERSION_NAME="1.0.${{ github.run_number }}"
+          VERSION_CODE="$((100 + ${{ github.run_number }}))"
+          VERSION_NAME="1.2.${{ github.run_number }}"
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             ./gradlew assembleRelease bundleRelease \
               -PrupturaVersionCode="${VERSION_CODE}" \

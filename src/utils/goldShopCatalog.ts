@@ -26,6 +26,7 @@ export const GOLD_REWARDS = {
 
 export type ShopCategoryId =
   | 'all'
+  | 'consumables'
   | 'outfits'
   | 'accessories'
   | 'auras'
@@ -43,6 +44,8 @@ export interface GoldShopItem {
   priceGold: number;
   rarity: ShopRarity;
   badge: string;
+  consumableKind?: 'streak_freeze';
+  maxStack?: number;
   outfitId?: AvatarOutfitStyle;
   defaultOutfitColor?: string;
   accessoryId?: AvatarAccessory;
@@ -55,6 +58,7 @@ export interface GoldShopItem {
 
 export const SHOP_CATEGORIES: Array<{ id: ShopCategoryId; label: string; emoji: string }> = [
   { id: 'all', label: 'Todos os Itens', emoji: '✨' },
+  { id: 'consumables', label: 'Escudos & Poderes', emoji: '❄️' },
   { id: 'outfits', label: 'Roupas & Fantasias', emoji: '👑' },
   { id: 'vehicles', label: 'Skates & Pranchas', emoji: '🛹' },
   { id: 'pets', label: 'Pets Companheiros', emoji: '🐾' },
@@ -113,6 +117,19 @@ export function getEffortEstimateLabel(priceGold: number): string {
 }
 
 export const GOLD_SHOP_ITEMS: GoldShopItem[] = [
+  // 0. ESCUDO DE GELO — CONGELAMENTO DE OFENSIVA (CONSUMÍVEL, ATÉ 3 NO INVENTÁRIO)
+  {
+    id: 'shop-shield-ice-freeze',
+    category: 'consumables',
+    name: 'Escudo de Gelo (Congelar Ofensiva)',
+    subtitle:
+      'Protege automaticamente sua ofensiva por 1 dia de imprevisto sem zerar sua sequência (estoque máximo: 3 escudos).',
+    priceGold: 85,
+    rarity: 'epico',
+    badge: '❄️ Protege 1 Dia',
+    consumableKind: 'streak_freeze',
+    maxStack: 3,
+  },
   // 1. ROUPAS ESTILOSAS, FIGURINOS & FANTASIAS COM BRILHO E EFEITOS
   {
     id: 'shop-outfit-neon-overlord',
@@ -949,10 +966,17 @@ export function mergeGoldWallets(
 
   const mergedOwned = Array.from(new Set([...normLocal.ownedItemIds, ...normRemote.ownedItemIds]));
   const mergedKeys = compactRewardedKeys([...normLocal.rewardedKeys, ...normRemote.rewardedKeys]);
+  const mergedFreezeDates = Array.from(
+    new Set([...(normLocal.streakFreezeUsedDates ?? []), ...(normRemote.streakFreezeUsedDates ?? [])])
+  ).slice(-60);
+  const localFreezeUsed = normLocal.streakFreezeUsedDates?.length ?? 0;
+  const remoteFreezeUsed = normRemote.streakFreezeUsedDates?.length ?? 0;
   const primary =
     normLocal.ownedItemIds.length > normRemote.ownedItemIds.length ||
     normLocal.rewardedKeys.length > normRemote.rewardedKeys.length ||
-    normLocal.lifetimeEarned > normRemote.lifetimeEarned
+    normLocal.lifetimeEarned > normRemote.lifetimeEarned ||
+    localFreezeUsed > remoteFreezeUsed ||
+    (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0)
       ? normLocal
       : normRemote;
 
@@ -963,6 +987,8 @@ export function mergeGoldWallets(
     ownedItemIds: mergedOwned,
     rewardedKeys: mergedKeys,
     equippedCelebration: primary.equippedCelebration,
+    streakFreezeCount: primary.streakFreezeCount ?? 0,
+    streakFreezeUsedDates: mergedFreezeDates,
   };
 }
 
@@ -994,6 +1020,17 @@ export function normalizeGoldWallet(
       ? raw.equippedCelebration
       : 'classic';
 
+  const streakFreezeCount = Math.max(0, Math.min(3, Math.floor(Number(raw?.streakFreezeCount ?? 0))));
+  const streakFreezeUsedDates = Array.isArray(raw?.streakFreezeUsedDates)
+    ? Array.from(
+        new Set(
+          raw.streakFreezeUsedDates.filter(
+            (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
+          )
+        )
+      ).slice(-60)
+    : [];
+
   if (raw?.initialized) {
     const balance = Math.max(0, Math.floor(Number(raw.balance ?? 0)));
     const lifetimeEarned = Math.max(balance, Math.floor(Number(raw.lifetimeEarned ?? balance)));
@@ -1004,6 +1041,8 @@ export function normalizeGoldWallet(
       ownedItemIds,
       rewardedKeys,
       equippedCelebration,
+      streakFreezeCount,
+      streakFreezeUsedDates,
     };
   }
 
@@ -1019,6 +1058,8 @@ export function normalizeGoldWallet(
     ownedItemIds,
     rewardedKeys,
     equippedCelebration,
+    streakFreezeCount,
+    streakFreezeUsedDates,
   };
 }
 

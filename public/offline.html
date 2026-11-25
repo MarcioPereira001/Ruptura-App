@@ -90,6 +90,13 @@
         window.location.replace(TARGET_URL);
       }
       window.addEventListener('online', retryConnection);
+      window.setInterval(function () {
+        if (navigator.onLine) {
+          fetch(TARGET_URL + 'api/health', { mode: 'no-cors', cache: 'no-store' })
+            .then(function () { retryConnection(); })
+            .catch(function () {});
+        }
+      }, 8000);
     </script>
   </body>
 </html>

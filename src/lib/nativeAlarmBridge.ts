@@ -1,6 +1,10 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { SmartAlarm } from '../types/miracle';
+import {
+  buildMorningGuideReminderSteps,
+  NATIVE_MORNING_GUIDE_ID_BASE,
+} from '../utils/morningGuideReminders';
 
 export interface NativeAlarmPermissionStatus {
   isNativeApp: boolean;
@@ -40,6 +44,7 @@ interface RupturaAlarmPluginContract {
       id: string;
       label: string;
       time: string;
+      sound: string;
       daysOfWeek: number[];
       enabled: boolean;
       angryPhrase: string;
@@ -47,15 +52,22 @@ interface RupturaAlarmPluginContract {
   }): Promise<{ scheduledCount: number }>;
   stopRingingAlarm(): Promise<{ stopped: boolean }>;
   getPendingAlarmLaunch(): Promise<{ alarmId: string | null }>;
+  getPendingOpenRunner(): Promise<{ openRunner: boolean }>;
   scheduleSnooze(options: {
     alarmId: string;
     label: string;
     angryPhrase: string;
+    sound?: string;
     delayMinutes: number;
   }): Promise<{ scheduled: boolean }>;
   cancelSnooze(): Promise<{ cancelled: boolean }>;
   exitApp(): Promise<{ exiting: boolean }>;
   clearWebViewCache(): Promise<{ cleared: boolean }>;
+  updateWidgetState(options: {
+    streak: number;
+    nextAlarm: string;
+    userName: string;
+  }): Promise<{ updated: boolean }>;
 }
 
 const RupturaAlarmNative = registerPlugin<RupturaAlarmPluginContract>('RupturaAlarm');
@@ -219,6 +231,7 @@ export async function syncAlarmsWithNativeDevice(alarms: SmartAlarm[]): Promise<
     id: a.id,
     label: a.label || 'Alarme Ruptura',
     time: a.time || '06:00',
+    sound: a.sound || 'alvorada_epica',
     daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [1, 2, 3, 4, 5],
     enabled: Boolean(a.enabled),
     angryPhrase: a.angryPhrase || 'Levanta agora e vença a sabotagem!',
@@ -238,11 +251,16 @@ export async function syncAlarmsWithNativeDevice(alarms: SmartAlarm[]): Promise<
       const perm = await LocalNotifications.checkPermissions();
       if (perm.display !== 'granted') return 0;
 
-      // Cancela agendamentos locais antigos do Ruptura antes de reagendar os ativos
+      // Cancela apenas agendamentos regulares de alarmes do Ruptura (preserva soneca 9900001 e 8 avisos pós-despertar 8800001..8800008)
       const pending = await LocalNotifications.getPending();
-      if (pending.notifications.length > 0) {
+      const regularAlarmNotifs = pending.notifications.filter(
+        (n) =>
+          n.id !== 9900001 &&
+          !(n.id >= NATIVE_MORNING_GUIDE_ID_BASE && n.id <= NATIVE_MORNING_GUIDE_ID_BASE + 8)
+      );
+      if (regularAlarmNotifs.length > 0) {
         await LocalNotifications.cancel({
-          notifications: pending.notifications.map((n) => ({ id: n.id })),
+          notifications: regularAlarmNotifs.map((n) => ({ id: n.id })),
         });
       }
 
@@ -275,6 +293,27 @@ export async function syncAlarmsWithNativeDevice(alarms: SmartAlarm[]): Promise<
             extra: {
               alarmId: alarm.id,
               angryPhrase: alarm.angryPhrase,
+            },
+          });
+
+          // Notificação minimalista 12 horas antes no iOS
+          const preTotalMinutes = hour * 60 + minute - 12 * 60;
+          const prevDayShift = preTotalMinutes < 0 ? -1 : 0;
+          const normMins = ((preTotalMinutes % 1440) + 1440) % 1440;
+          const preHour = Math.floor(normMins / 60);
+          const preMinute = normMins % 60;
+          const preCapWeekday = (((d + prevDayShift) % 7) + 7) % 7 + 1;
+          toSchedule.push({
+            id: hashAlarmNotificationId(`${alarm.id}:pre12h`, d),
+            title: `⏰ Despertador às ${alarm.time}`,
+            body: `${alarm.label} · programado para amanhã`,
+            schedule: {
+              on: { weekday: preCapWeekday, hour: preHour, minute: preMinute },
+              allowWhileIdle: true,
+            },
+            extra: {
+              alarmId: '',
+              angryPhrase: '',
             },
           });
         }
@@ -311,8 +350,18 @@ export async function consumePendingNativeAlarmLaunch(): Promise<string | null> 
   }
 }
 
+export async function consumePendingNativeOpenRunner(): Promise<boolean> {
+  if (getNativePlatformName() !== 'android') return false;
+  try {
+    const res = await RupturaAlarmNative.getPendingOpenRunner();
+    return Boolean(res?.openRunner);
+  } catch {
+    return false;
+  }
+}
+
 export async function scheduleNativeSnooze(
-  alarm: Pick<SmartAlarm, 'id' | 'label' | 'angryPhrase'>,
+  alarm: Pick<SmartAlarm, 'id' | 'label' | 'angryPhrase'> & { sound?: string },
   delayMinutes = 3
 ): Promise<boolean> {
   const platform = getNativePlatformName();
@@ -323,6 +372,7 @@ export async function scheduleNativeSnooze(
         alarmId: alarm.id,
         label: alarm.label || 'Alarme Ruptura',
         angryPhrase: alarm.angryPhrase || 'Levanta agora e vença a sabotagem!',
+        sound: alarm.sound || 'alvorada_epica',
         delayMinutes: safeDelay,
       });
       return Boolean(res?.scheduled);
@@ -398,8 +448,25 @@ export async function clearNativeWebViewCache(): Promise<boolean> {
   return false;
 }
 
+export async function syncNativeWidgetState(payload: {
+  streak: number;
+  nextAlarm: string;
+  userName: string;
+}): Promise<boolean> {
+  if (getNativePlatformName() === 'android') {
+    try {
+      const res = await RupturaAlarmNative.updateWidgetState(payload);
+      return Boolean(res?.updated);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function addNativeAlarmNotificationListener(
-  onAlarmTriggered: (payload: { alarmId: string; angryPhrase?: string }) => void
+  onAlarmTriggered: (payload: { alarmId: string; angryPhrase?: string }) => void,
+  onOpenMorningGuide?: () => void
 ): () => void {
   if (!isNativePlatformApp()) return () => {};
   let removed = false;
@@ -408,7 +475,12 @@ export function addNativeAlarmNotificationListener(
     const extra = (event?.notification?.extra || {}) as {
       alarmId?: string;
       angryPhrase?: string;
+      openRunner?: boolean;
     };
+    if (extra.openRunner || event?.actionId === 'OPEN_MORNING_GUIDE') {
+      onOpenMorningGuide?.();
+      return;
+    }
     if (extra.alarmId) {
       onAlarmTriggered({
         alarmId: String(extra.alarmId),
@@ -431,4 +503,82 @@ export function addNativeAlarmNotificationListener(
       void removeHandle().catch(() => {});
     }
   };
+}
+
+export async function scheduleNativeMorningGuideReminders(
+  firstName: string,
+  wakeAtMs: number
+): Promise<number> {
+  if (!isNativePlatformApp()) return 0;
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') {
+      const req = await LocalNotifications.requestPermissions();
+      if (req.display !== 'granted') return 0;
+    }
+
+    await cancelNativeMorningGuideReminders();
+
+    try {
+      await LocalNotifications.registerActionTypes({
+        types: [
+          {
+            id: 'MORNING_GUIDE_ACTION',
+            actions: [
+              {
+                id: 'OPEN_MORNING_GUIDE',
+                title: 'Fazer o Guia Matinal',
+                foreground: true,
+              },
+            ],
+          },
+        ],
+      });
+    } catch {
+      // ignore action type registration failures on older OS
+    }
+
+    const steps = buildMorningGuideReminderSteps(firstName);
+    const now = Date.now();
+    const notifications = steps
+      .map((s) => ({
+        step: s,
+        fireAtMs: wakeAtMs + s.delayMinutes * 60_000,
+      }))
+      .filter((item) => item.fireAtMs > now + 2000)
+      .map(({ step, fireAtMs }) => ({
+        id: NATIVE_MORNING_GUIDE_ID_BASE + step.step,
+        title: step.title,
+        body: step.body,
+        iconColor: step.hexColor,
+        actionTypeId: 'MORNING_GUIDE_ACTION',
+        schedule: {
+          at: new Date(fireAtMs),
+          allowWhileIdle: true,
+        },
+        extra: {
+          openRunner: true,
+          reminderStep: step.step,
+        },
+      }));
+
+    if (notifications.length > 0) {
+      await LocalNotifications.schedule({ notifications });
+    }
+    return notifications.length;
+  } catch {
+    return 0;
+  }
+}
+
+export async function cancelNativeMorningGuideReminders(): Promise<void> {
+  if (!isNativePlatformApp()) return;
+  try {
+    const ids = Array.from({ length: 8 }, (_, idx) => ({
+      id: NATIVE_MORNING_GUIDE_ID_BASE + idx + 1,
+    }));
+    await LocalNotifications.cancel({ notifications: ids });
+  } catch {
+    // ignore
+  }
 }

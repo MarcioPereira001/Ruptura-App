@@ -99,6 +99,7 @@ const CHALLENGE_TYPE_LABELS: Record<string, string> = {
   shared_goal: 'Meta de Ápice Conjunta',
   reading_sprint: 'Maratona de Leitura',
   savers_30d: 'Desafio Protocolo de Ativação',
+  morning_pact_1v1: 'Pacto Matinal 1v1',
 };
 
 const GROUP_MESSAGE_TYPE_LABELS: Record<GroupMessageType, string> = {
@@ -1226,6 +1227,105 @@ export function CommunityHubView({
       {/* SECTION 3: DESAFIOS & METAS COLETIVAS ENTRE USUÁRIOS */}
       {section === 'challenges' && (
         <div className="space-y-6">
+          {/* Pacto Matinal 1v1 (Parceiro de Manhã) + Missões Relâmpago Semanais */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="surface-card relative overflow-hidden rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-500/12 via-transparent to-rose-500/10 p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-amber-300 uppercase">
+                    🤝 Pacto Matinal 1v1
+                  </span>
+                  <h3 className="font-display mt-2 text-base font-extrabold sm:text-lg">
+                    Convidar Parceiro de Manhã
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed opacity-80">
+                    Feche um pacto em dupla de 7 dias: quando os dois acordarem sem soneca no mesmo dia, ambos ganham bônus extra de <strong>+45 Gold</strong>!
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingChallenge}
+                onClick={async () => {
+                  setSavingChallenge(true);
+                  try {
+                    const targetDate = new Date();
+                    targetDate.setDate(targetDate.getDate() + 7);
+                    const firstName = currentUser.fullName.split(' ')[0] || 'Amigo';
+                    await onCreateChallenge?.({
+                      title: `Pacto Matinal 1v1 · ${firstName} & Parceiro`,
+                      challengeType: 'morning_pact_1v1',
+                      lifeArea: 'MENTALIDADE',
+                      targetValue: 7,
+                      metricLabel: 'manhãs sem soneca',
+                      targetDate: getLocalIsoDate(targetDate),
+                      description:
+                        'Pacto 1v1 de 7 dias: se ambos vencerem o despertador sem soneca no mesmo dia, cada um ganha bônus de +45 Gold!',
+                    });
+                    const inviteText = `🌅 ${firstName} te desafiou para um Pacto Matinal 1v1 no Ruptura! Se nós dois acordarmos sem soneca no mesmo dia, ganhamos +45 Gold. Entre agora: ${window.location.origin}`;
+                    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                      await navigator.share({ title: 'Pacto Matinal 1v1', text: inviteText }).catch(() => {});
+                    } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                      await navigator.clipboard.writeText(inviteText).catch(() => {});
+                    }
+                  } finally {
+                    setSavingChallenge(false);
+                  }
+                }}
+                className="accent-glow-btn mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold transition active:scale-[0.98] disabled:opacity-60"
+              >
+                <Users className="h-4 w-4" />
+                <span>{savingChallenge ? 'Criando pacto...' : 'Convidar Parceiro de Manhã (1v1)'}</span>
+              </button>
+            </div>
+
+            <div className="surface-card rounded-3xl border p-5" style={{ borderColor: 'var(--border-strong)' }}>
+              <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-sky-300 uppercase">
+                ⚡ Missões Relâmpago Semanais
+              </span>
+              <div className="mt-3 space-y-2.5">
+                {[
+                  {
+                    label: '3 manhãs seguidas sem soneca',
+                    progress: Math.min(3, currentUser.streak),
+                    target: 3,
+                    reward: '+35 Gold',
+                  },
+                  {
+                    label: '5 dias de ofensiva na semana',
+                    progress: Math.min(5, currentUser.streak),
+                    target: 5,
+                    reward: '+60 Gold',
+                  },
+                  {
+                    label: 'Participar de 1 desafio ou pacto',
+                    progress: Math.min(1, challenges.filter((c) => c.joinedByMe).length),
+                    target: 1,
+                    reward: '+25 Gold',
+                  },
+                ].map((m) => {
+                  const pct = Math.min(100, Math.round((m.progress / m.target) * 100));
+                  return (
+                    <div key={m.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold">{m.label}</span>
+                        <span className="font-mono-tabular text-[11px] font-bold text-amber-400">
+                          {m.progress}/{m.target} · {m.reward}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-semibold sm:text-xl">

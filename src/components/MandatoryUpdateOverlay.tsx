@@ -44,7 +44,13 @@ export function MandatoryUpdateOverlay({
     const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
     try {
-      await sleep(220);
+      // 0) Valida conectividade real com o servidor antes de limpar caches/SW
+      const probeRes = await fetch('/api/release/active', { cache: 'no-store' });
+      if (!probeRes.ok) {
+        throw new Error('Servidor indisponível no momento. Verifique sua conexão e tente novamente.');
+      }
+
+      await sleep(180);
       setProgress(22);
 
       // 1) Desregistra Service Workers antigos para evitar precache inconsistente ou SW zumbi

@@ -19,7 +19,11 @@ public final class RupturaAlarmScheduler {
     public static final String EXTRA_ALARM_ID = "ruptura_alarm_id";
     public static final String EXTRA_ALARM_LABEL = "ruptura_alarm_label";
     public static final String EXTRA_ALARM_PHRASE = "ruptura_alarm_phrase";
+    public static final String EXTRA_ALARM_TIME = "ruptura_alarm_time";
+    public static final String EXTRA_ALARM_SOUND = "ruptura_alarm_sound";
     private static final int SNOOZE_REQ_CODE = 9900001;
+    private static final int PRE_NOTIFY_OFFSET = 250000;
+    private static final long TWELVE_HOURS_MS = 12L * 60L * 60L * 1000L;
 
     private RupturaAlarmScheduler() {}
 
@@ -28,6 +32,7 @@ public final class RupturaAlarmScheduler {
             String alarmId,
             String label,
             String angryPhrase,
+            String soundPreset,
             int delayMinutes
     ) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
@@ -40,6 +45,7 @@ public final class RupturaAlarmScheduler {
         intent.putExtra(EXTRA_ALARM_ID, alarmId != null ? alarmId : "snooze");
         intent.putExtra(EXTRA_ALARM_LABEL, label != null ? label : "Alarme Ruptura");
         intent.putExtra(EXTRA_ALARM_PHRASE, angryPhrase != null ? angryPhrase : "Levanta agora e vença a sabotagem!");
+        intent.putExtra(EXTRA_ALARM_SOUND, soundPreset != null && !soundPreset.isEmpty() ? soundPreset : "alvorada_epica");
 
         PendingIntent operation = PendingIntent.getBroadcast(
                 context,
@@ -99,7 +105,11 @@ public final class RupturaAlarmScheduler {
         cancelPreviouslyScheduled(context, prefs);
 
         prefs.edit().putString(KEY_ALARMS_JSON, alarmsArray.toString()).apply();
-        return scheduleFromJsonArray(context, prefs, alarmsArray);
+        int count = scheduleFromJsonArray(context, prefs, alarmsArray);
+        if (count == 0) {
+            cancelSnooze(context);
+        }
+        return count;
     }
 
     public static int rescheduleAllFromStorage(Context context) {
@@ -128,9 +138,24 @@ public final class RupturaAlarmScheduler {
                         context,
                         reqCode,
                         intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
                 );
-                alarmManager.cancel(pi);
+                if (pi != null) {
+                    alarmManager.cancel(pi);
+                    pi.cancel();
+                }
+
+                Intent preIntent = new Intent(context, RupturaPreAlarmReceiver.class);
+                PendingIntent prePi = PendingIntent.getBroadcast(
+                        context,
+                        reqCode + PRE_NOTIFY_OFFSET,
+                        preIntent,
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+                );
+                if (prePi != null) {
+                    alarmManager.cancel(prePi);
+                    prePi.cancel();
+                }
             }
         } catch (Exception ignored) {
             // ignore
@@ -151,6 +176,7 @@ public final class RupturaAlarmScheduler {
             String id = alarm.optString("id", "");
             String label = alarm.optString("label", "Alarme Ruptura");
             String time = alarm.optString("time", "06:00");
+            String sound = alarm.optString("sound", "alvorada_epica");
             String angryPhrase = alarm.optString("angryPhrase", "Levanta agora e vença a sabotagem!");
             JSONArray days = alarm.optJSONArray("daysOfWeek");
             if (id.isEmpty() || days == null || days.length() == 0) continue;
@@ -178,6 +204,8 @@ public final class RupturaAlarmScheduler {
                 intent.putExtra(EXTRA_ALARM_ID, id);
                 intent.putExtra(EXTRA_ALARM_LABEL, label);
                 intent.putExtra(EXTRA_ALARM_PHRASE, angryPhrase);
+                intent.putExtra(EXTRA_ALARM_TIME, time);
+                intent.putExtra(EXTRA_ALARM_SOUND, sound);
 
                 PendingIntent operation = PendingIntent.getBroadcast(
                         context,
@@ -208,6 +236,21 @@ public final class RupturaAlarmScheduler {
                     }
                     newCodes.put(reqCode);
                     scheduledCount++;
+
+                    // Agenda notificação minimalista 12 horas antes do despertador
+                    long preTriggerAt = triggerAtMillis - TWELVE_HOURS_MS;
+                    if (preTriggerAt > System.currentTimeMillis() + 60_000L) {
+                        Intent preIntent = new Intent(context, RupturaPreAlarmReceiver.class);
+                        preIntent.putExtra(EXTRA_ALARM_LABEL, label);
+                        preIntent.putExtra(EXTRA_ALARM_TIME, time);
+                        PendingIntent prePi = PendingIntent.getBroadcast(
+                                context,
+                                reqCode + PRE_NOTIFY_OFFSET,
+                                preIntent,
+                                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        );
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, preTriggerAt, prePi);
+                    }
                 } catch (SecurityException ignored) {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation);
                     newCodes.put(reqCode);

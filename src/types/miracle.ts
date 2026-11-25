@@ -458,6 +458,8 @@ export interface GoldWallet {
   ownedItemIds: string[];
   rewardedKeys: string[];
   equippedCelebration?: VictoryCelebrationStyle;
+  streakFreezeCount?: number;
+  streakFreezeUsedDates?: string[];
 }
 
 export interface UserPreferences {
@@ -699,7 +701,7 @@ export interface ContactMatchResponse {
   unmatchedContacts: ContactInputItem[];
 }
 
-export type ChallengeType = 'streak_squad' | 'shared_goal' | 'reading_sprint' | 'savers_30d';
+export type ChallengeType = 'streak_squad' | 'shared_goal' | 'reading_sprint' | 'savers_30d' | 'morning_pact_1v1';
 
 export interface CommunityChallengeParticipant {
   userId: string;

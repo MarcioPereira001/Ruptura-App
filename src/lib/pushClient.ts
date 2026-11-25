@@ -63,7 +63,8 @@ export function isWebPushSupported(): boolean {
 export async function showNativeNotification(
   title: string,
   body: string,
-  tag = 'ruptura-morning-reminder'
+  tag = 'ruptura-morning-reminder',
+  targetUrl = '/'
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
@@ -77,7 +78,7 @@ export async function showNativeNotification(
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           tag,
-          data: { url: '/' },
+          data: { url: targetUrl },
         });
         return true;
       }
@@ -87,11 +88,19 @@ export async function showNativeNotification(
   }
 
   try {
-    new Notification(title, {
+    const n = new Notification(title, {
       body,
       icon: '/pwa-192x192.png',
       tag,
     });
+    if (targetUrl && targetUrl !== '/') {
+      n.onclick = () => {
+        window.focus();
+        if (targetUrl.includes('openRunner=1')) {
+          window.dispatchEvent(new CustomEvent('ruptura:open-morning-guide'));
+        }
+      };
+    }
     return true;
   } catch {
     return false;
