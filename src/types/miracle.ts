@@ -422,6 +422,8 @@ export interface CareProfile {
   wakeUpGoalTime: string; // Horário objetivo futuro
   notificationSound: NotificationSoundPreset;
   alarmSound: AlarmSoundPreset;
+  nativeAlarmSoundUri?: string;
+  nativeAlarmSoundTitle?: string;
   aiNudgesEnabled: boolean;
   aiCheckInFrequency: 'suave' | 'equilibrado' | 'ativo';
   quietHoursStart?: string;

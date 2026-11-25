@@ -38,6 +38,13 @@ import type {
 } from '../types/miracle';
 import { apiFetch } from '../lib/api';
 import { getActivePushSubscription, subscribeToWebPush } from '../lib/pushClient';
+import {
+  getNativePlatformName,
+  getNativeSystemAlarmSounds,
+  previewNativeSystemAlarmSound,
+  stopNativePreviewSound,
+  type NativeSystemAlarmSound,
+} from '../lib/nativeAlarmBridge';
 import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
 import {
   CARE_SETUP_CURRENT_VERSION,
@@ -196,6 +203,45 @@ export function CareAndAlarmsPanel({
   const [playingNotifId, setPlayingNotifId] = useState<NotificationSoundPreset | null>(null);
   const [playingAlarmId, setPlayingAlarmId] = useState<AlarmSoundPreset | null>(null);
   const [showAiInfoModal, setShowAiInfoModal] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<
+    'alarms' | 'messages' | 'loved_ones' | 'wake_ai' | 'about'
+  >('alarms');
+  const isNativeAndroid = getNativePlatformName() === 'android';
+  const [nativeSystemSounds, setNativeSystemSounds] = useState<NativeSystemAlarmSound[]>([]);
+  const [loadingNativeSounds, setLoadingNativeSounds] = useState(false);
+  const [playingNativeUri, setPlayingNativeUri] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    let active = true;
+    setLoadingNativeSounds(true);
+    void getNativeSystemAlarmSounds()
+      .then((res) => {
+        if (!active) return;
+        setNativeSystemSounds(res.sounds);
+      })
+      .finally(() => {
+        if (active) setLoadingNativeSounds(false);
+      });
+    return () => {
+      active = false;
+      void stopNativePreviewSound();
+    };
+  }, [isNativeAndroid]);
+
+  function togglePlayNativeSystemSound(uri: string) {
+    stopActiveAlarmSound();
+    setPlayingAlarmId(null);
+    stopNotificationSound();
+    setPlayingNotifId(null);
+    if (playingNativeUri === uri) {
+      void stopNativePreviewSound();
+      setPlayingNativeUri(null);
+      return;
+    }
+    setPlayingNativeUri(uri);
+    void previewNativeSystemAlarmSound(uri);
+  }
 
   useEffect(() => {
     if (!showAiInfoModal) return;
@@ -677,7 +723,7 @@ export function CareAndAlarmsPanel({
                 que você mais gosta e lembra com carinho das pessoas e pets importantes na sua jornada.
               </li>
               <li>
-                <strong>4. Suas Afirmações Pessoais &amp; Metas Nível 10:</strong> lê o que você escreveu nas
+                <strong>4. Suas Afirmações Pessoais &amp; Metas de Ápice:</strong> lê o que você escreveu nas
                 suas afirmações e objetivos para alinhar a mensagem com o futuro que você está co-criando.
               </li>
               <li>
@@ -1493,8 +1539,121 @@ export function CareAndAlarmsPanel({
         </div>
       </div>
 
-      {/* Intense & Varied Alarm Sounds Catalog (14 options with Play/Pause + Equalizer) */}
+      {/* Alarm Sounds: Native System Sounds on Android APK/AAB, Web Audio Catalog on Browser */}
       <div className="space-y-2.5">
+        {isNativeAndroid ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+                  <AlarmClock className="h-5 w-5 text-rose-400" />
+                  Toques Nativos do seu Celular ({nativeSystemSounds.length})
+                </h3>
+                <p className="text-[11px] opacity-70">
+                  Escolha diretamente um toque real de alarme do seu Android. Toque em Play para ouvir antes de selecionar — sem áudio duplicado.
+                </p>
+              </div>
+              {playingNativeUri && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void stopNativePreviewSound();
+                    setPlayingNativeUri(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200"
+                >
+                  <Pause className="h-3.5 w-3.5" /> Parar Prévia
+                </button>
+              )}
+            </div>
+            {loadingNativeSounds ? (
+              <p className="text-xs opacity-70">Carregando toques nativos do celular...</p>
+            ) : nativeSystemSounds.length === 0 ? (
+              <div
+                className="rounded-2xl border p-4 text-xs opacity-80"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+              >
+                Usando o toque padrão de alarme do sistema Android.
+              </div>
+            ) : (
+              <div className="grid max-h-[340px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {nativeSystemSounds.map((sound) => {
+                  const selected =
+                    care.nativeAlarmSoundUri
+                      ? care.nativeAlarmSoundUri === sound.uri
+                      : sound.isDefault;
+                  const isPlaying = playingNativeUri === sound.uri;
+                  return (
+                    <div
+                      key={sound.uri}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        setCare((p) => ({
+                          ...p,
+                          nativeAlarmSoundUri: sound.uri,
+                          nativeAlarmSoundTitle: sound.title,
+                        }));
+                        setHasUnsavedChanges(true);
+                        togglePlayNativeSystemSound(sound.uri);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setCare((p) => ({
+                            ...p,
+                            nativeAlarmSoundUri: sound.uri,
+                            nativeAlarmSoundTitle: sound.title,
+                          }));
+                          setHasUnsavedChanges(true);
+                          togglePlayNativeSystemSound(sound.uri);
+                        }
+                      }}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                        selected ? 'ring-2 ring-rose-400/80' : 'opacity-85 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-xs font-bold">{sound.title}</p>
+                          {sound.isDefault && (
+                            <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 uppercase">
+                              Padrão
+                            </span>
+                          )}
+                          {selected && (
+                            <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 uppercase">
+                              Selecionado
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] opacity-60">Toque real do sistema Android</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePlayNativeSystemSound(sound.uri);
+                        }}
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
+                          isPlaying
+                            ? 'border-rose-400 bg-rose-500/25 text-rose-200'
+                            : 'hover:border-accent'
+                        }`}
+                        style={!isPlaying ? { borderColor: 'var(--border-subtle)' } : undefined}
+                        aria-label={isPlaying ? `Pausar ${sound.title}` : `Ouvir ${sound.title}`}
+                      >
+                        {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-3.5 w-3.5 text-rose-400" />}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-2 font-display text-lg font-bold">
@@ -1591,6 +1750,8 @@ export function CareAndAlarmsPanel({
             );
           })}
         </div>
+          </>
+        )}
       </div>
 
       {/* Phone-Style Anti-Sabotage Alarms */}
@@ -2311,23 +2472,85 @@ export function CareAndAlarmsPanel({
         </div>
       </div>
 
-      {/* Preferências de Mensagens do Dia & Crenças (Full Width Section) */}
-      <section className="surface-card rounded-3xl p-4 sm:p-6">
-        {sectionDailyMessagePreferences}
-      </section>
-
-      {/* Bento 2-Column Layout on Wide Desktop (xl+), Clean 1-Column Stack on Square Monitors/Tablet/Mobile */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="min-w-0 space-y-5 xl:col-span-7">
-          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionAlarmsAndSounds}</section>
-          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionLovedOnes}</section>
-        </div>
-
-        <div className="min-w-0 space-y-5 xl:col-span-5">
-          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionWakeAndAi}</section>
-          <section className="surface-card rounded-3xl p-4 sm:p-6">{sectionAboutYou}</section>
-        </div>
+      {/* Menu Interno em Abas (Organização limpa sem rolagem infinita) */}
+      <div
+        role="tablist"
+        aria-label="Seções de Cuidado, Preferências e Alarmes"
+        className="no-scrollbar flex gap-2 overflow-x-auto pb-1"
+      >
+        {(
+          [
+            {
+              id: 'alarms',
+              label: 'Alarmes & Toques',
+              Icon: AlarmClock,
+              badge: activeAlarmsCount > 0 ? String(activeAlarmsCount) : undefined,
+            },
+            {
+              id: 'messages',
+              label: 'Mensagens & Crenças',
+              Icon: Sparkles,
+              badge: String((care.messagePreferences ?? []).length),
+            },
+            {
+              id: 'loved_ones',
+              label: 'Quem Você Ama',
+              Icon: Heart,
+              badge: care.lovedOnes.length > 0 ? String(care.lovedOnes.length) : undefined,
+            },
+            {
+              id: 'wake_ai',
+              label: 'Horários & IA',
+              Icon: Clock,
+              badge: undefined,
+            },
+            {
+              id: 'about',
+              label: 'Sobre Você',
+              Icon: MapPin,
+              badge: undefined,
+            },
+          ] as const
+        ).map(({ id, label, Icon, badge }) => {
+          const active = activeSubTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveSubTab(id)}
+              className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-extrabold whitespace-nowrap transition active:scale-95 sm:px-4 sm:text-sm ${
+                active
+                  ? 'accent-glow-btn border-transparent shadow-md'
+                  : 'surface-interactive opacity-80 hover:opacity-100'
+              }`}
+              style={!active ? { borderColor: 'var(--border-subtle)' } : undefined}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{label}</span>
+              {badge && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono-tabular text-[10px] font-black ${
+                    active ? 'bg-black/20 text-slate-950' : 'bg-white/10 text-amber-300'
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
+
+      {/* Conteúdo da Aba Selecionada */}
+      <section className="surface-card rounded-3xl p-4 sm:p-6">
+        {activeSubTab === 'alarms' && sectionAlarmsAndSounds}
+        {activeSubTab === 'messages' && sectionDailyMessagePreferences}
+        {activeSubTab === 'loved_ones' && sectionLovedOnes}
+        {activeSubTab === 'wake_ai' && sectionWakeAndAi}
+        {activeSubTab === 'about' && sectionAboutYou}
+      </section>
     </div>
   );
 }

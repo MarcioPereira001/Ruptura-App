@@ -4,6 +4,8 @@ import android.app.AlarmManager;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -307,6 +309,74 @@ public class RupturaAlarmPlugin extends Plugin {
         }
         JSObject ret = new JSObject();
         ret.put("updated", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getSystemAlarmSounds(PluginCall call) {
+        Context context = getContext();
+        JSArray list = new JSArray();
+        Uri defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        String defaultUriStr = defaultUri != null ? defaultUri.toString() : "";
+
+        RingtoneManager manager = new RingtoneManager(context);
+        manager.setType(RingtoneManager.TYPE_ALARM);
+        Cursor cursor = null;
+        try {
+            cursor = manager.getCursor();
+            int count = 0;
+            while (cursor != null && cursor.moveToNext() && count < 40) {
+                String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
+                Uri itemUri = manager.getRingtoneUri(cursor.getPosition());
+                if (itemUri == null) continue;
+                String uriStr = itemUri.toString();
+                JSObject obj = new JSObject();
+                obj.put("title", title != null && !title.isEmpty() ? title : "Alarme do Sistema");
+                obj.put("uri", uriStr);
+                obj.put("isDefault", uriStr.equals(defaultUriStr));
+                list.put(obj);
+                count++;
+            }
+        } catch (Exception ignored) {
+            // fallback abaixo
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+        }
+
+        if (list.length() == 0 && !defaultUriStr.isEmpty()) {
+            JSObject obj = new JSObject();
+            obj.put("title", "Alarme Padrão do Celular");
+            obj.put("uri", defaultUriStr);
+            obj.put("isDefault", true);
+            list.put(obj);
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("sounds", list);
+        ret.put("defaultUri", defaultUriStr);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void previewSystemAlarmSound(PluginCall call) {
+        String uri = call.getString("uri", "");
+        RupturaAlarmReceiver.startPreviewSound(getContext(), uri);
+        JSObject ret = new JSObject();
+        ret.put("playing", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopPreviewSound(PluginCall call) {
+        RupturaAlarmReceiver.stopPreviewSound();
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
         call.resolve(ret);
     }
 }

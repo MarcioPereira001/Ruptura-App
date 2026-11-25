@@ -4,6 +4,12 @@ import { AlarmClock, BellOff, CheckCircle2, Flame, Moon, ShieldAlert, Volume2 } 
 import type { AvatarConfig, SmartAlarm } from '../types/miracle';
 import { Avatar2D3D } from './Avatar2D3D';
 import { startAlarmLoop, stopActiveAlarmSound, isAudioContextRunning, unlockAudioContext } from '../utils/soundEngine';
+import {
+  getNativePlatformName,
+  previewNativeSystemAlarmSound,
+  stopNativeAlarmSound,
+  stopNativePreviewSound,
+} from '../lib/nativeAlarmBridge';
 
 interface AntiSabotageAlarmOverlayProps {
   alarm: SmartAlarm;
@@ -11,6 +17,8 @@ interface AntiSabotageAlarmOverlayProps {
   userName: string;
   customAngryPhrase?: string;
   startInAngryMode?: boolean;
+  nativeAlarmSoundUri?: string;
+  launchedFromNativeReceiver?: boolean;
   onConfirmDone: () => Promise<void> | void;
   onScheduleRealSnooze?: (reason: 'inactivity' | 'decision_timeout' | 'snooze_sleep', delayMinutes?: number) => void;
 }
@@ -32,6 +40,8 @@ export function AntiSabotageAlarmOverlay({
   userName,
   customAngryPhrase,
   startInAngryMode = false,
+  nativeAlarmSoundUri,
+  launchedFromNativeReceiver = false,
   onConfirmDone,
   onScheduleRealSnooze,
 }: AntiSabotageAlarmOverlayProps) {
@@ -75,10 +85,27 @@ export function AntiSabotageAlarmOverlay({
 
   useEffect(() => {
     activeRef.current = true;
-    const stopLoop = startAlarmLoop(alarm.sound);
-    const checkAudioTimer = window.setTimeout(() => {
-      if (activeRef.current) setAudioBlocked(!isAudioContextRunning());
-    }, 350);
+    const isNativeAndroid = getNativePlatformName() === 'android';
+    let stopLoop: () => void = () => {};
+    let checkAudioTimer: number | null = null;
+
+    if (isNativeAndroid) {
+      // No Android nativo, NUNCA toca Web Audio por cima do toque do sistema (elimina 100% áudio duplo).
+      // Se veio de teste manual (não disparado pelo Receiver), toca o toque real escolhido do celular via nativo.
+      setAudioBlocked(false);
+      if (!launchedFromNativeReceiver) {
+        void previewNativeSystemAlarmSound(nativeAlarmSoundUri || '');
+      }
+      stopLoop = () => {
+        void stopNativePreviewSound();
+        void stopNativeAlarmSound();
+      };
+    } else {
+      stopLoop = startAlarmLoop(alarm.sound);
+      checkAudioTimer = window.setTimeout(() => {
+        if (activeRef.current) setAudioBlocked(!isAudioContextRunning());
+      }, 350);
+    }
 
     let wakeLockCancelled = false;
     let wakeLockSentinel: { release: () => Promise<void> } | null = null;
@@ -113,12 +140,12 @@ export function AntiSabotageAlarmOverlay({
       activeRef.current = false;
       wakeLockCancelled = true;
       document.removeEventListener('visibilitychange', onVisibilityWake);
-      window.clearTimeout(checkAudioTimer);
+      if (checkAudioTimer !== null) window.clearTimeout(checkAudioTimer);
       stopLoop();
       window.clearInterval(clockInterval);
       void wakeLockSentinel?.release().catch(() => {});
     };
-  }, [alarm.sound]);
+  }, [alarm.sound, launchedFromNativeReceiver, nativeAlarmSoundUri]);
 
   // Auto-soneca real (3 em 3 min) se o usuário não interagir com o alarme por 60s
   useEffect(() => {

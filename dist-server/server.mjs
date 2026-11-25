@@ -337,9 +337,9 @@ var DAILY_MESSAGE_PREFERENCES = [
     label: "Grandes Livros & Mentores da Humanidade",
     shortLabel: "Livros & Sabedoria",
     emoji: "\u{1F4DA}",
-    subtitle: "Sabedoria de O Milagre da Manh\xE3, H\xE1bitos At\xF4micos, Viktor Frankl e cl\xE1ssicos.",
-    unifiedTerms: "Inclui: Resumos de Best-Sellers, Literatura de Sabedoria, Grandes Autores",
-    aiKnowledgeGuide: "Cite ou destile uma grande li\xE7\xE3o pr\xE1tica de obras consagradas (como O Milagre da Manh\xE3 de Hal Elrod, H\xE1bitos At\xF4micos de James Clear, Em Busca de Sentido de Viktor Frankl, Mindset de Carol Dweck ou O Almanaque de Naval Ravikant)."
+    subtitle: "Sabedoria de grandes pensadores, psicologia comportamental e cl\xE1ssicos.",
+    unifiedTerms: "Inclui: Literatura de Sabedoria, Grandes Autores, Filosofia Pr\xE1tica",
+    aiKnowledgeGuide: "Cite ou destile uma grande li\xE7\xE3o pr\xE1tica de grandes pensadores cl\xE1ssicos e modernos sobre disciplina, sentido e evolu\xE7\xE3o (como S\xEAneca, Marco Aur\xE9lio, Viktor Frankl e psicologia comportamental)."
   },
   {
     id: "atividades_fisicas",
@@ -357,9 +357,9 @@ var DAILY_MESSAGE_PREFERENCES = [
     label: "Prosperidade, Carreira & Realiza\xE7\xE3o",
     shortLabel: "Prosperidade & Metas",
     emoji: "\u{1F451}",
-    subtitle: "Mentalidade de abund\xE2ncia, foco em metas de n\xEDvel 10, execu\xE7\xE3o e colheita.",
+    subtitle: "Mentalidade de abund\xE2ncia, foco em metas de \xE1pice, execu\xE7\xE3o e colheita.",
     unifiedTerms: "Inclui: Educa\xE7\xE3o Financeira, Lideran\xE7a, Alta Performance Profissional",
-    aiKnowledgeGuide: "Foque em vis\xE3o de longo prazo, execu\xE7\xE3o disciplinada das metas de n\xEDvel 10 do usu\xE1rio, constru\xE7\xE3o de valor real e mentalidade de prosperidade com \xE9tica e consist\xEAncia."
+    aiKnowledgeGuide: "Foque em vis\xE3o de longo prazo, execu\xE7\xE3o disciplinada das metas de \xE1pice do usu\xE1rio, constru\xE7\xE3o de valor real e mentalidade de prosperidade com \xE9tica e consist\xEAncia."
   }
 ];
 var VALID_PREF_IDS = new Set(
@@ -634,7 +634,7 @@ function buildLocalDailyWelcomeMessage(params) {
       message = `${name}, a diferen\xE7a entre quem sonha e quem realiza est\xE1 nos primeiros minutos do dia. Rompa o piloto autom\xE1tico agora e assuma o protagonismo de ${dreamAnchor}.`;
       break;
     case "livros_sabedoria":
-      message = `${name}, como lembra a sabedoria de O Milagre da Manh\xE3 e H\xE1bitos At\xF4micos: o seu n\xEDvel de sucesso raramente excede o seu n\xEDvel de desenvolvimento pessoal. Dedique esta manh\xE3 a elevar quem voc\xEA \xE9 para conquistar ${dreamAnchor}.`;
+      message = `${name}, os grandes mestres da disciplina ensinam: o seu n\xEDvel de resultados raramente excede o seu n\xEDvel de desenvolvimento pessoal. Dedique esta manh\xE3 a elevar quem voc\xEA \xE9 para conquistar ${dreamAnchor}.`;
       break;
     case "atividades_fisicas":
       message = `${name}, o movimento do corpo desperta a clareza da mente. Oxigene suas c\xE9lulas, ative sua energia vital nesta manh\xE3 e use essa disposi\xE7\xE3o f\xEDsica para impulsionar ${dreamAnchor}.`;
@@ -773,6 +773,8 @@ function normalizeCareProfile(raw) {
     wakeUpGoalTime: typeof raw.wakeUpGoalTime === "string" && VALID_HHMM_RE.test(raw.wakeUpGoalTime) ? raw.wakeUpGoalTime : "05:30",
     notificationSound: raw.notificationSound || "brisa_suave",
     alarmSound: raw.alarmSound || "despertar_suave",
+    nativeAlarmSoundUri: typeof raw.nativeAlarmSoundUri === "string" && raw.nativeAlarmSoundUri.trim() ? raw.nativeAlarmSoundUri.trim().slice(0, 500) : void 0,
+    nativeAlarmSoundTitle: typeof raw.nativeAlarmSoundTitle === "string" && raw.nativeAlarmSoundTitle.trim() ? raw.nativeAlarmSoundTitle.trim().slice(0, 120) : void 0,
     aiNudgesEnabled: raw.aiNudgesEnabled !== false,
     aiCheckInFrequency: raw.aiCheckInFrequency || "equilibrado",
     quietHoursStart: typeof raw.quietHoursStart === "string" && VALID_HHMM_RE.test(raw.quietHoursStart) ? raw.quietHoursStart : "23:00",

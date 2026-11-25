@@ -236,10 +236,10 @@ export const DAILY_MESSAGE_PREFERENCES: DailyMessagePreferenceOption[] = [
     label: 'Grandes Livros & Mentores da Humanidade',
     shortLabel: 'Livros & Sabedoria',
     emoji: '📚',
-    subtitle: 'Sabedoria de O Milagre da Manhã, Hábitos Atômicos, Viktor Frankl e clássicos.',
-    unifiedTerms: 'Inclui: Resumos de Best-Sellers, Literatura de Sabedoria, Grandes Autores',
+    subtitle: 'Sabedoria de grandes pensadores, psicologia comportamental e clássicos.',
+    unifiedTerms: 'Inclui: Literatura de Sabedoria, Grandes Autores, Filosofia Prática',
     aiKnowledgeGuide:
-      'Cite ou destile uma grande lição prática de obras consagradas (como O Milagre da Manhã de Hal Elrod, Hábitos Atômicos de James Clear, Em Busca de Sentido de Viktor Frankl, Mindset de Carol Dweck ou O Almanaque de Naval Ravikant).',
+      'Cite ou destile uma grande lição prática de grandes pensadores clássicos e modernos sobre disciplina, sentido e evolução (como Sêneca, Marco Aurélio, Viktor Frankl e psicologia comportamental).',
   },
   {
     id: 'atividades_fisicas',
@@ -258,10 +258,10 @@ export const DAILY_MESSAGE_PREFERENCES: DailyMessagePreferenceOption[] = [
     label: 'Prosperidade, Carreira & Realização',
     shortLabel: 'Prosperidade & Metas',
     emoji: '👑',
-    subtitle: 'Mentalidade de abundância, foco em metas de nível 10, execução e colheita.',
+    subtitle: 'Mentalidade de abundância, foco em metas de ápice, execução e colheita.',
     unifiedTerms: 'Inclui: Educação Financeira, Liderança, Alta Performance Profissional',
     aiKnowledgeGuide:
-      'Foque em visão de longo prazo, execução disciplinada das metas de nível 10 do usuário, construção de valor real e mentalidade de prosperidade com ética e consistência.',
+      'Foque em visão de longo prazo, execução disciplinada das metas de ápice do usuário, construção de valor real e mentalidade de prosperidade com ética e consistência.',
   },
 ];
 
@@ -676,7 +676,7 @@ export function buildLocalDailyWelcomeMessage(params: {
       message = `${name}, a diferença entre quem sonha e quem realiza está nos primeiros minutos do dia. Rompa o piloto automático agora e assuma o protagonismo de ${dreamAnchor}.`;
       break;
     case 'livros_sabedoria':
-      message = `${name}, como lembra a sabedoria de O Milagre da Manhã e Hábitos Atômicos: o seu nível de sucesso raramente excede o seu nível de desenvolvimento pessoal. Dedique esta manhã a elevar quem você é para conquistar ${dreamAnchor}.`;
+      message = `${name}, os grandes mestres da disciplina ensinam: o seu nível de resultados raramente excede o seu nível de desenvolvimento pessoal. Dedique esta manhã a elevar quem você é para conquistar ${dreamAnchor}.`;
       break;
     case 'atividades_fisicas':
       message = `${name}, o movimento do corpo desperta a clareza da mente. Oxigene suas células, ative sua energia vital nesta manhã e use essa disposição física para impulsionar ${dreamAnchor}.`;

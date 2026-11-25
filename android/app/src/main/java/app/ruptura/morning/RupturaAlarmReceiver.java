@@ -24,6 +24,7 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
 
     private static Ringtone activeRingtone = null;
     private static MediaPlayer activeMediaPlayer = null;
+    private static MediaPlayer previewMediaPlayer = null;
     private static Vibrator activeVibrator = null;
 
     @Override
@@ -128,28 +129,17 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
         RupturaAlarmScheduler.scheduleSnooze(context, alarmId, label, phrase, soundPreset, 3);
     }
 
-    private static int resolveRawSoundRes(String soundPreset) {
-        if (soundPreset == null) return R.raw.alarm_aurora;
-        String lower = soundPreset.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("sirene") || lower.contains("anti") || lower.contains("alerta")) {
-            return R.raw.alarm_siren;
-        }
-        if (lower.contains("pulso") || lower.contains("disciplina") || lower.contains("energia")) {
-            return R.raw.alarm_pulse;
-        }
-        if (lower.contains("zen") || lower.contains("sino") || lower.contains("suave")) {
-            return R.raw.alarm_zen;
-        }
-        return R.raw.alarm_aurora;
-    }
-
-    private static synchronized void startNativeRingtoneAndVibration(Context context, String soundPreset) {
-        stopNativeAlarm(context);
-        boolean startedCustom = false;
+    public static synchronized void startPreviewSound(Context context, String uriString) {
+        stopPreviewSound();
         MediaPlayer mp = null;
         try {
-            int rawResId = resolveRawSoundRes(soundPreset);
-            Uri rawUri = Uri.parse("android.resource://" + context.getPackageName() + "/" + rawResId);
+            Uri targetUri = (uriString != null && !uriString.isEmpty())
+                    ? Uri.parse(uriString)
+                    : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (targetUri == null) {
+                targetUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            }
+            if (targetUri == null) return;
             mp = new MediaPlayer();
             mp.setAudioAttributes(
                     new AudioAttributes.Builder()
@@ -157,13 +147,69 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
             );
-            mp.setDataSource(context, rawUri);
+            mp.setDataSource(context, targetUri);
             mp.setLooping(true);
             mp.prepare();
             mp.start();
-            activeMediaPlayer = mp;
+            previewMediaPlayer = mp;
             mp = null;
-            startedCustom = true;
+        } catch (Exception ignored) {
+            if (mp != null) {
+                try {
+                    mp.release();
+                } catch (Exception ignored2) {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    public static synchronized void stopPreviewSound() {
+        try {
+            if (previewMediaPlayer != null) {
+                if (previewMediaPlayer.isPlaying()) {
+                    previewMediaPlayer.stop();
+                }
+                previewMediaPlayer.release();
+                previewMediaPlayer = null;
+            }
+        } catch (Exception ignored) {
+            previewMediaPlayer = null;
+        }
+    }
+
+    private static synchronized void startNativeRingtoneAndVibration(Context context, String soundPreset) {
+        stopPreviewSound();
+        stopNativeAlarm(context);
+        boolean startedCustom = false;
+        MediaPlayer mp = null;
+        try {
+            Uri targetUri = null;
+            if (soundPreset != null && (soundPreset.startsWith("content://") || soundPreset.startsWith("file://") || soundPreset.startsWith("android.resource://"))) {
+                targetUri = Uri.parse(soundPreset);
+            }
+            if (targetUri == null) {
+                targetUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            }
+            if (targetUri == null) {
+                targetUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            }
+            if (targetUri != null) {
+                mp = new MediaPlayer();
+                mp.setAudioAttributes(
+                        new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                );
+                mp.setDataSource(context, targetUri);
+                mp.setLooping(true);
+                mp.prepare();
+                mp.start();
+                activeMediaPlayer = mp;
+                mp = null;
+                startedCustom = true;
+            }
         } catch (Exception ignored) {
             startedCustom = false;
             if (mp != null) {
@@ -223,6 +269,7 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
     }
 
     public static synchronized void stopNativeAlarm(Context context) {
+        stopPreviewSound();
         try {
             if (activeMediaPlayer != null) {
                 if (activeMediaPlayer.isPlaying()) {

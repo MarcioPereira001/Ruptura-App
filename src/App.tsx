@@ -565,7 +565,7 @@ export default function App() {
   useEffect(() => {
     if (!workspace?.user.id || isAdminRoute || !isNativePlatformApp()) return;
     const care = normalizeCareProfile(workspace.user.preferences.careProfile);
-    void syncAlarmsWithNativeDevice(care.alarms);
+    void syncAlarmsWithNativeDevice(care.alarms, care.nativeAlarmSoundUri);
     const enabledAlarm = care.alarms.find((a) => a.enabled);
     const userName =
       care.userNickname || workspace.user.fullName.split(' ')[0] || 'Ruptura';
@@ -2248,6 +2248,7 @@ export default function App() {
   // A Mensagem do Dia / sequência de abertura só inicia DEPOIS que o usuário desativar o alarme.
   if (activeAlarmModal) {
     const ringingAlarm = activeAlarmModal.alarm;
+    const activeCareProfile = normalizeCareProfile(user.preferences.careProfile);
     return (
       <AntiSabotageAlarmOverlay
         alarm={ringingAlarm}
@@ -2255,9 +2256,17 @@ export default function App() {
         userName={user.fullName}
         customAngryPhrase={activeAlarmModal.customAngryPhrase}
         startInAngryMode={activeAlarmModal.startInAngryMode}
+        nativeAlarmSoundUri={activeCareProfile.nativeAlarmSoundUri}
+        launchedFromNativeReceiver={launchedFromAlarmRef.current}
         onScheduleRealSnooze={(_reason, delayMinutes = 3) => {
           void stopNativeAlarmSound();
-          void scheduleNativeSnooze(ringingAlarm, delayMinutes);
+          void scheduleNativeSnooze(
+            {
+              ...ringingAlarm,
+              sound: activeCareProfile.nativeAlarmSoundUri || ringingAlarm.sound,
+            },
+            delayMinutes
+          );
           if (snoozeTimerRef.current !== null) {
             window.clearTimeout(snoozeTimerRef.current);
           }

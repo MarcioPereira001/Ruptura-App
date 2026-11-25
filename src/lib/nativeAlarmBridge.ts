@@ -68,6 +68,18 @@ interface RupturaAlarmPluginContract {
     nextAlarm: string;
     userName: string;
   }): Promise<{ updated: boolean }>;
+  getSystemAlarmSounds(): Promise<{
+    sounds: Array<{ title: string; uri: string; isDefault: boolean }>;
+    defaultUri: string;
+  }>;
+  previewSystemAlarmSound(options: { uri: string }): Promise<{ playing: boolean }>;
+  stopPreviewSound(): Promise<{ stopped: boolean }>;
+}
+
+export interface NativeSystemAlarmSound {
+  title: string;
+  uri: string;
+  isDefault: boolean;
 }
 
 const RupturaAlarmNative = registerPlugin<RupturaAlarmPluginContract>('RupturaAlarm');
@@ -223,7 +235,10 @@ function hashAlarmNotificationId(alarmId: string, dayOfWeek: number): number {
   return Math.abs(hash % 2000000000) + 1000;
 }
 
-export async function syncAlarmsWithNativeDevice(alarms: SmartAlarm[]): Promise<number> {
+export async function syncAlarmsWithNativeDevice(
+  alarms: SmartAlarm[],
+  nativeAlarmSoundUri?: string
+): Promise<number> {
   const platform = getNativePlatformName();
   if (platform === 'web') return 0;
 
@@ -231,7 +246,7 @@ export async function syncAlarmsWithNativeDevice(alarms: SmartAlarm[]): Promise<
     id: a.id,
     label: a.label || 'Alarme Ruptura',
     time: a.time || '06:00',
-    sound: a.sound || 'alvorada_epica',
+    sound: nativeAlarmSoundUri || a.sound || '',
     daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [1, 2, 3, 4, 5],
     enabled: Boolean(a.enabled),
     angryPhrase: a.angryPhrase || 'Levanta agora e vença a sabotagem!',
@@ -608,5 +623,42 @@ export async function notifyNativeAppUpdate(
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function getNativeSystemAlarmSounds(): Promise<{
+  sounds: NativeSystemAlarmSound[];
+  defaultUri: string;
+}> {
+  if (getNativePlatformName() !== 'android') {
+    return { sounds: [], defaultUri: '' };
+  }
+  try {
+    const res = await RupturaAlarmNative.getSystemAlarmSounds();
+    return {
+      sounds: Array.isArray(res?.sounds) ? res.sounds : [],
+      defaultUri: typeof res?.defaultUri === 'string' ? res.defaultUri : '',
+    };
+  } catch {
+    return { sounds: [], defaultUri: '' };
+  }
+}
+
+export async function previewNativeSystemAlarmSound(uri: string): Promise<boolean> {
+  if (getNativePlatformName() !== 'android') return false;
+  try {
+    const res = await RupturaAlarmNative.previewSystemAlarmSound({ uri: uri || '' });
+    return Boolean(res?.playing);
+  } catch {
+    return false;
+  }
+}
+
+export async function stopNativePreviewSound(): Promise<void> {
+  if (getNativePlatformName() !== 'android') return;
+  try {
+    await RupturaAlarmNative.stopPreviewSound();
+  } catch {
+    // ignore
   }
 }

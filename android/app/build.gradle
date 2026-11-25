@@ -7,8 +7,8 @@ android {
         applicationId "app.ruptura.morning"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode project.hasProperty('rupturaVersionCode') ? project.property('rupturaVersionCode').toInteger() : 3
-        versionName project.hasProperty('rupturaVersionName') ? project.property('rupturaVersionName').toString() : "1.2.0"
+        versionCode project.hasProperty('rupturaVersionCode') ? project.property('rupturaVersionCode').toInteger() : 4
+        versionName project.hasProperty('rupturaVersionName') ? project.property('rupturaVersionName').toString() : "1.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

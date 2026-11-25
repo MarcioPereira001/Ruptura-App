@@ -155,6 +155,14 @@ export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CarePro
         : '05:30',
     notificationSound: raw.notificationSound || 'brisa_suave',
     alarmSound: raw.alarmSound || 'despertar_suave',
+    nativeAlarmSoundUri:
+      typeof raw.nativeAlarmSoundUri === 'string' && raw.nativeAlarmSoundUri.trim()
+        ? raw.nativeAlarmSoundUri.trim().slice(0, 500)
+        : undefined,
+    nativeAlarmSoundTitle:
+      typeof raw.nativeAlarmSoundTitle === 'string' && raw.nativeAlarmSoundTitle.trim()
+        ? raw.nativeAlarmSoundTitle.trim().slice(0, 120)
+        : undefined,
     aiNudgesEnabled: raw.aiNudgesEnabled !== false,
     aiCheckInFrequency: raw.aiCheckInFrequency || 'equilibrado',
     quietHoursStart:
