@@ -11055,7 +11055,9 @@ app.patch("/api/admin/feedbacks/:id", requireAdmin, (req, res) => {
 app.post("/api/admin/releases/validate", requireAdmin, async (req, res) => {
   const b = req.body;
   const rawTag = String(b.versionTag || "").trim();
-  const versionTag = rawTag || `${SERVER_BUILD_ID}-${(/* @__PURE__ */ new Date()).toISOString().slice(11, 16).replace(":", "")}`;
+  const currentActive = getActiveValidatedRelease();
+  const nowStamp = (/* @__PURE__ */ new Date()).toISOString().slice(11, 19).replace(/:/g, "");
+  const versionTag = !rawTag || currentActive && currentActive.versionTag === rawTag ? `${SERVER_BUILD_ID}-${nowStamp}` : rawTag;
   const notes = String(b.notes || "").trim() || "Nova atualiza\xE7\xE3o validada dispon\xEDvel! Clique em Atualizar Agora para carregar as novidades.";
   const adminTokenPayload = verifyAdminToken(extractAdminTokenFromRequest(req));
   const release = setActiveValidatedRelease({

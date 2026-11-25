@@ -582,3 +582,31 @@ export async function cancelNativeMorningGuideReminders(): Promise<void> {
     // ignore
   }
 }
+
+export async function notifyNativeAppUpdate(
+  versionTag: string,
+  notes?: string
+): Promise<boolean> {
+  if (!isNativePlatformApp()) return false;
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return false;
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: 8899001,
+          title: `🚀 Atualização do Ruptura (${versionTag})`,
+          body:
+            notes?.trim() ||
+            'Nova versão liberada! Abra o app para instalar as novidades automaticamente.',
+          iconColor: '#F59E0B',
+          schedule: { at: new Date(Date.now() + 800), allowWhileIdle: true },
+          extra: { updateVersionTag: versionTag },
+        },
+      ],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}

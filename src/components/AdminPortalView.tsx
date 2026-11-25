@@ -149,9 +149,10 @@ export const AdminPortalView: React.FC = () => {
           `/api/admin/overview?level=${encodeURIComponent(level)}&search=${encodeURIComponent(search)}${forceParam}`
         );
         setOverview(data);
-        if (!releaseInitializedRef.current && data.metrics.validatedRelease?.versionTag) {
+        if (!releaseInitializedRef.current) {
           releaseInitializedRef.current = true;
-          setReleaseVersion(data.metrics.validatedRelease.versionTag);
+          // Mantém vazio por padrão para que o servidor gere automaticamente a nova tag do build atual do Render
+          setReleaseVersion('');
         }
       } catch (err) {
         const isUnauth =
@@ -361,7 +362,7 @@ export const AdminPortalView: React.FC = () => {
           notes: releaseNotes.trim(),
         }),
       });
-      setReleaseVersion(res.release.versionTag);
+      setReleaseVersion('');
       showNotice(
         'ok',
         `Deploy ${res.release.versionTag} validado! Todos os usuários online e em segundo plano foram notificados para atualizar.`

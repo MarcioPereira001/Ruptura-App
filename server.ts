@@ -5007,9 +5007,13 @@ app.patch('/api/admin/feedbacks/:id', requireAdmin, (req, res) => {
 app.post('/api/admin/releases/validate', requireAdmin, async (req, res) => {
   const b = req.body as { versionTag?: string; notes?: string };
   const rawTag = String(b.versionTag || '').trim();
+  const currentActive = getActiveValidatedRelease();
+  const nowStamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
+  // Se vier vazio OU igual à tag já ativa, gera automaticamente uma nova tag única vinculada ao build atual do Render
   const versionTag =
-    rawTag ||
-    `${SERVER_BUILD_ID}-${new Date().toISOString().slice(11, 16).replace(':', '')}`;
+    !rawTag || (currentActive && currentActive.versionTag === rawTag)
+      ? `${SERVER_BUILD_ID}-${nowStamp}`
+      : rawTag;
   const notes =
     String(b.notes || '').trim() ||
     'Nova atualização validada disponível! Clique em Atualizar Agora para carregar as novidades.';

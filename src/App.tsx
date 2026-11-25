@@ -52,6 +52,7 @@ import {
   consumePendingNativeOpenRunner,
   exitNativeApp,
   isNativePlatformApp,
+  notifyNativeAppUpdate,
   scheduleNativeMorningGuideReminders,
   scheduleNativeSnooze,
   stopNativeAlarmSound,
@@ -385,10 +386,22 @@ export default function App() {
     uiTimersRef.current.add(tid);
   }, []);
 
+  const notifiedUpdateTagRef = useRef<string | null>(null);
+
+  const triggerMandatoryReleaseLock = useCallback((release: ValidatedReleaseInfo) => {
+    setPendingRelease(release);
+    if (notifiedUpdateTagRef.current !== release.versionTag) {
+      notifiedUpdateTagRef.current = release.versionTag;
+      if (isNativePlatformApp()) {
+        void notifyNativeAppUpdate(release.versionTag, release.notes);
+      }
+    }
+  }, []);
+
   const evaluateValidatedRelease = useCallback(
     async (
       release?: ValidatedReleaseInfo | null,
-      opts?: { forceBlock?: boolean }
+      opts?: { forceBlock?: boolean; serverBuildId?: string }
     ) => {
       if (!release || !release.versionTag) return;
       let installed: string | null = null;
@@ -404,13 +417,15 @@ export default function App() {
         }
       }
 
+      const buildMismatch =
+        Boolean(CLIENT_BUILD_ID) &&
+        Boolean(opts?.serverBuildId) &&
+        CLIENT_BUILD_ID !== opts?.serverBuildId;
+
       if (!installed) {
-        // Se storage não puder gravar nada, evita loop infinito de reload em modo privado extremo
         if (!storageWritable && !opts?.forceBlock) {
           return;
         }
-        // Só trava na 1ª execução se o release veio via push ao vivo do Admin (forceBlock)
-        // ou se já existe um Service Worker pendente aguardando ativação.
         let hasPendingSw = false;
         if ('serviceWorker' in navigator) {
           try {
@@ -420,7 +435,7 @@ export default function App() {
             hasPendingSw = false;
           }
         }
-        if (!hasPendingSw && !opts?.forceBlock) {
+        if (!hasPendingSw && !opts?.forceBlock && !buildMismatch) {
           try {
             window.localStorage.setItem(INSTALLED_RELEASE_KEY, release.versionTag);
           } catch {
@@ -432,16 +447,16 @@ export default function App() {
           }
           return;
         }
-        setPendingRelease(release);
+        triggerMandatoryReleaseLock(release);
         return;
       }
 
-      // Gate estrito: só trava quando o Admin validar/liberar uma nova versionTag
-      if (installed !== release.versionTag) {
-        setPendingRelease(release);
+      // Gate estrito: trava quando o Admin liberar nova versionTag OU quando o servidor estiver em build mais novo com forceBlock
+      if (installed !== release.versionTag || opts?.forceBlock || buildMismatch) {
+        triggerMandatoryReleaseLock(release);
       }
     },
-    []
+    [triggerMandatoryReleaseLock]
   );
 
   // Checagem prioritária de atualização validada pelo Admin antes mesmo de abrir o app,
@@ -474,7 +489,9 @@ export default function App() {
         const res = await fetchActiveRelease();
         if (!active) return;
         if (res.validatedRelease) {
-          await evaluateValidatedRelease(res.validatedRelease);
+          await evaluateValidatedRelease(res.validatedRelease, {
+            serverBuildId: res.currentBuildId,
+          });
         }
       } catch {
         // Offline ou erro transitório: segue com versão em cache
@@ -519,7 +536,9 @@ export default function App() {
       }
     }
     if (workspace?.validatedRelease) {
-      void evaluateValidatedRelease(workspace.validatedRelease);
+      void evaluateValidatedRelease(workspace.validatedRelease, {
+        serverBuildId: workspace.currentBuildId,
+      });
     }
   }, [
     workspace?.user.id,
@@ -1193,11 +1212,15 @@ export default function App() {
     },
     onAppUpdateAvailable: (release) => {
       void evaluateValidatedRelease(release, { forceBlock: true });
-      void showNativeNotification(
-        `🚀 Atualização Obrigatória (${release.versionTag})`,
-        release.notes,
-        `ruptura-release-${release.versionTag}`
-      );
+      if (isNativePlatformApp()) {
+        void notifyNativeAppUpdate(release.versionTag, release.notes);
+      } else {
+        void showNativeNotification(
+          `🚀 Atualização Obrigatória (${release.versionTag})`,
+          release.notes,
+          `ruptura-release-${release.versionTag}`
+        );
+      }
     },
   });
 
