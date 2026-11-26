@@ -196,8 +196,10 @@ function resolveVapidConfig(): { publicKey: string; privateKey: string; subject:
 }
 
 const vapidConfig = resolveVapidConfig();
+let vapidReady = false;
 try {
   webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
+  vapidReady = true;
 } catch (err) {
   console.error('[WebPush] Falha ao configurar chaves VAPID:', err);
 }
@@ -205,11 +207,11 @@ try {
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-const CAPACITOR_NATIVE_ORIGINS = new Set([
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-]);
+const CAPACITOR_NATIVE_ORIGINS = new Set(
+  process.env.NODE_ENV === 'production'
+    ? ['https://localhost', 'capacitor://localhost']
+    : ['https://localhost', 'http://localhost', 'capacitor://localhost']
+);
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -534,7 +536,7 @@ async function notifyUserInAppAndPush(params: {
   }
 
   const subs = getUserPushSubscriptions(params.targetUserId);
-  if (subs.length === 0) return;
+  if (!vapidReady || subs.length === 0) return;
 
   const pushPayload = JSON.stringify({
     title: params.title,
@@ -562,6 +564,126 @@ async function notifyUserInAppAndPush(params: {
         void deleteRecordFromSupabase('push_subscriptions', { endpoint: sub.endpoint });
       }
     }
+  }
+}
+
+function buildStreakPartnerMorningMessages(
+  senderName: string,
+  partnerName: string,
+  streakDays: number
+): { title: string; body: string } {
+  const safeStreak = Math.max(1, Math.round(streakDays || 1));
+  const variant = (safeStreak - 1) % 4;
+  switch (variant) {
+    case 0:
+      return {
+        title: `🔥 ${senderName} já venceu o dia!`,
+        body: `Ei, ${partnerName}! Já venci o meu dia — bora manter nossa ofensiva firme e cumprir nossos objetivos hoje!`,
+      };
+    case 1:
+      return {
+        title: `🌅 Guia Matinal concluído por ${senderName}!`,
+        body: `${partnerName}, acabei de finalizar o meu Guia Matinal! Sua vez de entrar em ação para protegermos nossa ofensiva e conquistar o dia!`,
+      };
+    case 2:
+      return {
+        title: `💪 Missão matinal cumprida (${safeStreak} dias)!`,
+        body: `Bora pra cima, ${partnerName}! Já garanti a minha parte da nossa ofensiva de hoje — vamos juntos rumo aos nossos objetivos!`,
+      };
+    default:
+      return {
+        title: `🏆 Chama da ofensiva acesa por ${senderName}!`,
+        body: `Ei, ${partnerName}, já venci minha manhã por aqui! Agora só falta você para mantermos nossa sequência invicta hoje!`,
+      };
+  }
+}
+
+function notifyStreakPartnersOnMorningComplete(
+  actorUserId: string,
+  targetDate: string
+): void {
+  const actorRow = db
+    .prepare('SELECT full_name, streak FROM users WHERE id = ?')
+    .get(actorUserId) as { full_name: string; streak: number } | undefined;
+  if (!actorRow) return;
+
+  const actorStreak = Math.max(0, Number(actorRow.streak ?? 0));
+  const senderName = String(actorRow.full_name || 'Seu parceiro').split(' ')[0];
+
+  // 1) Amigos mútuos (seguem um ao outro) com ofensiva ativa (ambos com streak >= 1)
+  const mutualRows =
+    actorStreak >= 1
+      ? (db
+          .prepare(
+            `SELECT u.id, u.full_name, u.streak
+             FROM user_follows f1
+             INNER JOIN user_follows f2
+               ON f2.follower_id = f1.following_id
+              AND f2.following_id = f1.follower_id
+             INNER JOIN users u ON u.id = f1.following_id
+             WHERE f1.follower_id = ?
+               AND u.id <> ?
+               AND u.streak >= 1
+             ORDER BY u.streak DESC
+             LIMIT 25`
+          )
+          .all(actorUserId, actorUserId) as Array<{ id: string; full_name: string; streak: number }>)
+      : [];
+
+  // 2) Parceiros em desafios ativos de ofensiva (Pacto Matinal 1v1 ou Esquadrão dentro de grupo)
+  const pactRows = db
+    .prepare(
+      `SELECT DISTINCT u.id, u.full_name, u.streak
+       FROM challenge_participants cp_me
+       INNER JOIN community_challenges c
+         ON c.id = cp_me.challenge_id
+        AND (
+          c.challenge_type = 'morning_pact_1v1'
+          OR (c.challenge_type = 'streak_squad' AND c.group_id IS NOT NULL)
+        )
+        AND (c.target_date = '' OR c.target_date >= ?)
+       INNER JOIN challenge_participants cp_other
+         ON cp_other.challenge_id = cp_me.challenge_id
+        AND cp_other.user_id <> cp_me.user_id
+       INNER JOIN users u ON u.id = cp_other.user_id
+       WHERE cp_me.user_id = ?
+       LIMIT 25`
+    )
+    .all(targetDate, actorUserId) as Array<{ id: string; full_name: string; streak: number }>;
+
+  const partnersMap = new Map<string, { id: string; full_name: string; streak: number }>();
+  for (const row of [...mutualRows, ...pactRows]) {
+    if (row.id && row.id !== actorUserId && !partnersMap.has(row.id)) {
+      partnersMap.set(row.id, row);
+    }
+  }
+
+  if (partnersMap.size === 0) return;
+
+  for (const partner of partnersMap.values()) {
+    const dedupKey = `partner-streak-morning:${actorUserId}:${targetDate}`;
+    if (hasCareNotificationSentRecently(partner.id, dedupKey, 20 * 60)) continue;
+
+    const partnerName = String(partner.full_name || 'Amigo').split(' ')[0];
+    const sharedDays = Math.max(1, Math.min(actorStreak || 1, Number(partner.streak ?? 0) || actorStreak || 1));
+    const msg = buildStreakPartnerMorningMessages(senderName, partnerName, sharedDays);
+
+    recordCareLogAndSync({
+      userId: partner.id,
+      triggerType: 'partner_streak_nudge',
+      eventKey: dedupKey,
+      title: msg.title,
+      body: msg.body,
+      source: 'fallback',
+    });
+
+    void notifyUserInAppAndPush({
+      targetUserId: partner.id,
+      title: msg.title,
+      body: msg.body,
+      category: 'social',
+      tag: `ruptura-streak-partner-${actorUserId}-${targetDate}`,
+    });
   }
 }
 
@@ -1859,11 +1981,13 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
   const status = progressPct >= 100 ? 'achieved' : 'active';
   const targetDate = sanitizeIsoDate(b.targetDate);
 
+  const createdAt = new Date().toISOString();
+
   db.prepare(`
     INSERT INTO goals_level10 (
       id, user_id, title, life_area, current_score, target_score, deep_why,
-      identity_commitment, committed_action, frequency_label, target_date, progress_pct, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      identity_commitment, committed_action, frequency_label, target_date, progress_pct, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     userId,
@@ -1877,7 +2001,8 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
     String(b.frequencyLabel || 'Diário').slice(0, 60),
     targetDate,
     progressPct,
-    status
+    status,
+    createdAt
   );
 
   void syncRecordToSupabase('goals_level10', {
@@ -2237,7 +2362,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
   // Recompensas do Calendário de 14 Dias (Gold de Ofensiva + Itens Especiais) agora são resgatadas manualmente
   // pelo usuário clicando em "Receber Recompensa" no Calendário (POST /api/rewards/streak-calendar/claim).
 
-  if (!wasRoutineDone && isRoutineDoneNow) {
+  if (!wasRoutineDone && isRoutineDoneNow && canRewardDate) {
     const routineChallengeKey = `challenge-routine:${targetDate}`;
     if (!hasCareNotificationSentRecently(userId, routineChallengeKey, 24 * 60)) {
       recordCareLogAndSync({
@@ -2250,18 +2375,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
       });
       autoAdvanceUserChallenges(userId, ['streak_squad', 'savers_30d', 'morning_pact_1v1'], 1);
     }
-    const actorRow = db
-      .prepare('SELECT full_name, streak FROM users WHERE id = ?')
-      .get(userId) as { full_name: string; streak: number } | undefined;
-    if (actorRow) {
-      const firstName = actorRow.full_name.split(' ')[0];
-      notifyFollowersOfUser(
-        userId,
-        `🌅 ${firstName} concluiu 100% da manhã!`,
-        `Ofensiva atual de ${actorRow.streak} dia(s)! Bora manter a chama de vocês acessa hoje?`,
-        'social'
-      );
-    }
+    notifyStreakPartnersOnMorningComplete(userId, targetDate);
   }
   if (taskRow.saver_type === 'READING' && !wasCompleted && shouldComplete) {
     const readingChallengeKey = `challenge-reading:${targetDate}:${taskId}`;
@@ -2422,6 +2536,8 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     energyScore?: number;
     pagesRead?: number;
     bookTitle?: string;
+    readingInsights?: string;
+    morningCheckIn?: Record<string, unknown>;
     sharedToFeed?: boolean;
   };
 
@@ -2431,23 +2547,53 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     .get(userId, targetDate) as Record<string, unknown> | undefined;
 
   const nowIso = new Date().toISOString();
-  const pagesRead = clampInt(b.pagesRead, 0, 500, 0);
-  const moodScore = clampInt(b.moodScore, 1, 10, 8);
-  const energyScore = clampInt(b.energyScore, 1, 10, 8);
-  const sharedToFeed = Boolean(b.sharedToFeed);
+  const pagesRead = b.pagesRead !== undefined ? clampInt(b.pagesRead, 0, 500, 0) : Number(existing?.pages_read ?? 0);
+  const moodScore = b.moodScore !== undefined ? clampInt(b.moodScore, 1, 10, 8) : Number(existing?.mood_score ?? 8);
+  const energyScore = b.energyScore !== undefined ? clampInt(b.energyScore, 1, 10, 8) : Number(existing?.energy_score ?? 8);
+  const sharedToFeed = b.sharedToFeed !== undefined ? Boolean(b.sharedToFeed) : Boolean(existing?.shared_to_feed ?? 0);
 
-  const gratitude = String(b.gratitude ?? '').slice(0, 3000);
-  const accomplishments = String(b.accomplishments ?? '').slice(0, 3000);
-  const improvements = String(b.improvements ?? '').slice(0, 3000);
-  const commitments = String(b.commitments ?? '').slice(0, 3000);
-  const dailySynopsis = String(b.dailySynopsis ?? '').slice(0, 3000);
-  const dominantFeeling = String(b.dominantFeeling ?? '').slice(0, 120);
-  const whatIDid = String(b.whatIDid ?? '').slice(0, 4000);
-  const likedMost = String(b.likedMost ?? '').slice(0, 3000);
-  const dislikedMost = String(b.dislikedMost ?? '').slice(0, 3000);
-  const feelingsNotes = String(b.feelingsNotes ?? '').slice(0, 4000);
-  const privateDiaryText = String(b.privateDiaryText ?? '').slice(0, 20000);
-  const bookTitle = String(b.bookTitle ?? '').slice(0, 180);
+  const gratitude = b.gratitude !== undefined ? String(b.gratitude).slice(0, 3000) : String(existing?.gratitude ?? '');
+  const accomplishments = b.accomplishments !== undefined ? String(b.accomplishments).slice(0, 3000) : String(existing?.accomplishments ?? '');
+  const improvements = b.improvements !== undefined ? String(b.improvements).slice(0, 3000) : String(existing?.improvements ?? '');
+  const commitments = b.commitments !== undefined ? String(b.commitments).slice(0, 3000) : String(existing?.commitments ?? '');
+  const dailySynopsis = b.dailySynopsis !== undefined ? String(b.dailySynopsis).slice(0, 3000) : String(existing?.daily_synopsis ?? '');
+  const dominantFeeling = b.dominantFeeling !== undefined ? String(b.dominantFeeling).slice(0, 120) : String(existing?.dominant_feeling ?? '');
+  const whatIDid = b.whatIDid !== undefined ? String(b.whatIDid).slice(0, 4000) : String(existing?.what_i_did ?? '');
+  const likedMost = b.likedMost !== undefined ? String(b.likedMost).slice(0, 3000) : String(existing?.liked_most ?? '');
+  const dislikedMost = b.dislikedMost !== undefined ? String(b.dislikedMost).slice(0, 3000) : String(existing?.disliked_most ?? '');
+  const feelingsNotes = b.feelingsNotes !== undefined ? String(b.feelingsNotes).slice(0, 4000) : String(existing?.feelings_notes ?? '');
+  const privateDiaryText = b.privateDiaryText !== undefined ? String(b.privateDiaryText).slice(0, 20000) : String(existing?.private_diary_text ?? '');
+  const bookTitle = b.bookTitle !== undefined ? String(b.bookTitle).slice(0, 180) : String(existing?.book_title ?? '');
+  const readingInsights = b.readingInsights !== undefined ? String(b.readingInsights).slice(0, 6000) : String(existing?.reading_insights ?? '');
+
+  let existingMorning: Record<string, unknown> = {};
+  try {
+    if (existing?.morning_checkin_json) {
+      const parsed = JSON.parse(String(existing.morning_checkin_json));
+      if (parsed && typeof parsed === 'object') existingMorning = parsed as Record<string, unknown>;
+    }
+  } catch {
+    existingMorning = {};
+  }
+  const mergedMorningCheckIn: Record<string, unknown> =
+    b.morningCheckIn && typeof b.morningCheckIn === 'object'
+      ? {
+          ...existingMorning,
+          ...(b.morningCheckIn.dominantFeeling !== undefined ? { dominantFeeling: String(b.morningCheckIn.dominantFeeling).slice(0, 80) } : {}),
+          ...(b.morningCheckIn.moodScore !== undefined ? { moodScore: clampInt(b.morningCheckIn.moodScore, 1, 10, 8) } : {}),
+          ...(b.morningCheckIn.energyScore !== undefined ? { energyScore: clampInt(b.morningCheckIn.energyScore, 1, 10, 8) } : {}),
+          ...(b.morningCheckIn.sleepQuality !== undefined ? { sleepQuality: String(b.morningCheckIn.sleepQuality).slice(0, 30) } : {}),
+          ...(b.morningCheckIn.sleepNotes !== undefined ? { sleepNotes: String(b.morningCheckIn.sleepNotes).slice(0, 1000) } : {}),
+          ...(b.morningCheckIn.somethingBetter !== undefined ? { somethingBetter: String(b.morningCheckIn.somethingBetter).slice(0, 30) } : {}),
+          ...(b.morningCheckIn.badFeelingCalmed !== undefined ? { badFeelingCalmed: String(b.morningCheckIn.badFeelingCalmed).slice(0, 30) } : {}),
+          ...(b.morningCheckIn.thankedForWaking !== undefined ? { thankedForWaking: Boolean(b.morningCheckIn.thankedForWaking) } : {}),
+          ...(b.morningCheckIn.restedAndReady !== undefined ? { restedAndReady: String(b.morningCheckIn.restedAndReady).slice(0, 30) } : {}),
+          ...(b.morningCheckIn.morningNote !== undefined ? { morningNote: String(b.morningCheckIn.morningNote).slice(0, 3000) } : {}),
+          ...(b.morningCheckIn.completedAt !== undefined ? { completedAt: String(b.morningCheckIn.completedAt).slice(0, 40) } : {}),
+          ...(b.morningCheckIn.eveningCompleted !== undefined ? { eveningCompleted: Boolean(b.morningCheckIn.eveningCompleted) } : {}),
+        }
+      : existingMorning;
+  const morningCheckInJson = JSON.stringify(mergedMorningCheckIn);
 
   const journalId = existing ? String(existing.id) : crypto.randomUUID();
 
@@ -2458,7 +2604,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
         daily_synopsis = ?, dominant_feeling = ?, what_i_did = ?, liked_most = ?,
         disliked_most = ?, feelings_notes = ?, private_diary_text = ?,
         mood_score = ?, energy_score = ?, pages_read = ?,
-        book_title = ?, shared_to_feed = ?, updated_at = ?
+        book_title = ?, reading_insights = ?, morning_checkin_json = ?, shared_to_feed = ?, updated_at = ?
       WHERE id = ?
     `).run(
       gratitude,
@@ -2476,6 +2622,8 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       energyScore,
       pagesRead,
       bookTitle,
+      readingInsights,
+      morningCheckInJson,
       sharedToFeed ? 1 : 0,
       nowIso,
       journalId
@@ -2486,8 +2634,8 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
         id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
         daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
         feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-        book_title, shared_to_feed, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        book_title, reading_insights, morning_checkin_json, shared_to_feed, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       journalId,
       userId,
@@ -2507,6 +2655,8 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       energyScore,
       pagesRead,
       bookTitle,
+      readingInsights,
+      morningCheckInJson,
       sharedToFeed ? 1 : 0,
       nowIso
     );
@@ -2557,7 +2707,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
   const user = mapUserRow(userRow);
 
-  const cleanSynopsis = String(b.dailySynopsis || '').trim();
+  const cleanSynopsis = dailySynopsis.trim();
   if (sharedToFeed && user.preferences.shareAchievements && cleanSynopsis.length > 0) {
     // ID determinístico por (user_id, entry_date) impede duplicação ao re-salvar o diário
     const postId = deterministicAchievementUuid(userId, `journal:${targetDate}`);
@@ -2607,6 +2757,8 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
       energy_score: energyScore,
       pages_read: pagesRead,
       book_title: bookTitle,
+      reading_insights: readingInsights,
+      morning_checkin: mergedMorningCheckIn,
       shared_to_feed: sharedToFeed,
       updated_at: nowIso,
     },
@@ -3531,8 +3683,8 @@ app.get('/api/community/feed', requireAuth, async (req: AuthedRequest, res) => {
 // Web Push VAPID Public Key
 app.get('/api/push/vapid-public-key', (_req, res) => {
   res.json({
-    publicKey: vapidConfig.publicKey,
-    enabled: Boolean(vapidConfig.publicKey && vapidConfig.privateKey),
+    publicKey: vapidReady ? vapidConfig.publicKey : '',
+    enabled: vapidReady,
   });
 });
 
@@ -4616,25 +4768,36 @@ app.get('/api/account/export', requireAuth, (req: AuthedRequest, res) => {
   res.json(archive);
 });
 
-// LGPD: Permanently delete user account (local SQLite + Supabase Auth/Cascade)
+// LGPD: Permanently delete user account (Supabase Auth/Cascade FIRST, then local SQLite)
 app.delete('/api/account', requireAuth, async (req: AuthedRequest, res) => {
-  const userId = req.userId as string;
-  if (userId === 'seed-demo') {
-    res.status(403).json({ error: 'A conta de demonstração não pode ser excluída.' });
-    return;
+  try {
+    const userId = req.userId as string;
+    if (userId === 'seed-demo') {
+      res.status(403).json({ error: 'A conta de demonstração não pode ser excluída.' });
+      return;
+    }
+    if (isSupabaseConfigured() && isValidUuid(userId)) {
+      const deletedRemote = await deleteAuthUserFromSupabase(userId);
+      if (!deletedRemote) {
+        res.status(502).json({
+          error: 'Não foi possível concluir a exclusão na nuvem agora. Tente novamente em instantes.',
+        });
+        return;
+      }
+    }
+    deleteUserAccountLocal(userId);
+    res.clearCookie('ruptura_token', {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+    });
+    broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[LGPD][DELETE /api/account] Falha inesperada:', err);
+    res.status(500).json({ error: 'Erro interno ao excluir conta.' });
   }
-  deleteUserAccountLocal(userId);
-  if (isSupabaseConfigured() && isValidUuid(userId)) {
-    await deleteAuthUserFromSupabase(userId);
-  }
-  res.clearCookie('ruptura_token', {
-    path: '/',
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-  });
-  broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
-  res.json({ ok: true });
 });
 
 // ============================================================================
@@ -4840,10 +5003,59 @@ app.get('/api/admin/overview', requireAdmin, async (req, res) => {
   const search = typeof req.query.search === 'string' ? req.query.search : '';
   res.json({
     metrics: computeMetricsSummary(),
-    logs: getSystemLogs({ limit: 200, level, search }),
+    logs: getSystemLogs({ limit: 300, level, search }),
     users: getAdminUsersSummaryList(),
     feedbacks: getAllFeedbacksForAdmin(),
   });
+});
+
+// Client-side runtime error telemetry (captures React/JS crashes on APK, iOS, PWA & Desktop into Admin Logs)
+const rateLimitClientError = createRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+app.post('/api/client-error', (req, res) => {
+  const ipKey = req.ip || 'unknown';
+  if (!rateLimitClientError.check(`client-err:${ipKey}`).allowed) {
+    res.status(429).json({ ok: false });
+    return;
+  }
+  const b = (req.body || {}) as {
+    message?: string;
+    stack?: string;
+    source?: string;
+    platform?: string;
+    url?: string;
+  };
+  const msg = String(b.message || 'Erro de cliente sem mensagem').trim().slice(0, 300);
+  const stack = String(b.stack || '').trim().slice(0, 1200);
+  const source = String(b.source || 'window.error').trim().slice(0, 60);
+  const platform = String(b.platform || 'web').trim().slice(0, 40);
+  const clientUrl = String(b.url || '').trim().slice(0, 200);
+
+  let reportedUserId: string | null = null;
+  try {
+    const token = extractTokenFromRequest(req);
+    if (token) {
+      const payload = verifySessionToken(token);
+      if (payload?.userId) reportedUserId = payload.userId;
+    }
+  } catch {
+    // optional auth
+  }
+
+  logSystemEvent({
+    level: 'ERROR',
+    method: 'CLIENT',
+    path: `CLIENT:${platform}`,
+    statusCode: 500,
+    userId: reportedUserId,
+    message: `[${source}] ${msg}`,
+    meta: {
+      platform,
+      url: clientUrl,
+      stack: stack || undefined,
+    },
+    persistRemote: true,
+  });
+  res.json({ ok: true });
 });
 
 app.get('/api/admin/users/:id/full', requireAdmin, async (req, res) => {
@@ -4959,6 +5171,175 @@ app.patch('/api/admin/users/:id/credentials', requireAdmin, async (req, res) => 
     detail,
     users: getAdminUsersSummaryList(),
   });
+});
+
+// Admin: Adjust user economy & progress (Gold, Streak Freezes, XP, Streak) synced with Supabase + Realtime
+app.post('/api/admin/users/:id/economy', requireAdmin, async (req, res) => {
+  try {
+    const targetUserId = String(req.params.id || '').trim();
+    const b = (req.body || {}) as {
+      deltaGold?: number;
+      deltaStreakFreezes?: number;
+      deltaXp?: number;
+      setStreak?: number | null;
+      reason?: string;
+      notifyUser?: boolean;
+    };
+
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!userRow) {
+      res.status(404).json({ error: 'Usuário não encontrado.' });
+      return;
+    }
+
+    const deltaGold = Number.isFinite(Number(b.deltaGold))
+      ? Math.max(-100000, Math.min(100000, Math.round(Number(b.deltaGold))))
+      : 0;
+    const deltaFreezes = Number.isFinite(Number(b.deltaStreakFreezes))
+      ? Math.max(-50, Math.min(50, Math.round(Number(b.deltaStreakFreezes))))
+      : 0;
+    const deltaXp = Number.isFinite(Number(b.deltaXp))
+      ? Math.max(-100000, Math.min(100000, Math.round(Number(b.deltaXp))))
+      : 0;
+    const hasSetStreak = b.setStreak !== undefined && b.setStreak !== null && String(b.setStreak) !== '';
+    const nextStreak = hasSetStreak
+      ? Math.max(0, Math.min(3650, Math.round(Number(b.setStreak))))
+      : Number(userRow.streak ?? 0);
+    const nextBestStreak = Math.max(Number(userRow.best_streak ?? 0), nextStreak);
+    const nextXp = Math.max(0, Number(userRow.xp ?? 0) + deltaXp);
+    const reason = String(b.reason || 'Ajuste administrativo').trim().slice(0, 180);
+
+    const parsedPrefs = JSON.parse(String(userRow.preferences_json || '{}')) as Record<string, unknown>;
+    const currentWallet = normalizeGoldWallet(parsedPrefs.goldWallet as Record<string, unknown> | undefined, {
+      xp: Number(userRow.xp ?? 0),
+      totalCompletedDays: Number(userRow.total_completed_days ?? 0),
+      streak: Number(userRow.streak ?? 0),
+      bestStreak: Number(userRow.best_streak ?? 0),
+    });
+
+    const nextBalance = Math.max(0, currentWallet.balance + deltaGold);
+    const nextLifetime =
+      deltaGold > 0 ? currentWallet.lifetimeEarned + deltaGold : currentWallet.lifetimeEarned;
+    const nextFreezes = Math.max(0, (currentWallet.streakFreezeCount ?? 0) + deltaFreezes);
+
+    const nextPrefs = {
+      ...parsedPrefs,
+      goldWallet: {
+        ...currentWallet,
+        initialized: true,
+        balance: nextBalance,
+        lifetimeEarned: nextLifetime,
+        streakFreezeCount: nextFreezes,
+      },
+    };
+
+    db.prepare(
+      'UPDATE users SET xp = ?, streak = ?, best_streak = ?, preferences_json = ? WHERE id = ?'
+    ).run(nextXp, nextStreak, nextBestStreak, JSON.stringify(nextPrefs), targetUserId);
+    markLocalUserWrite(targetUserId);
+
+    if (isSupabaseConfigured() && isValidUuid(targetUserId)) {
+      await syncRecordToSupabase('profiles', {
+        id: targetUserId,
+        username: String(userRow.username),
+        email: String(userRow.email),
+        full_name: String(userRow.full_name),
+        xp: nextXp,
+        gold: nextBalance,
+        streak: nextStreak,
+        best_streak: nextBestStreak,
+        preferences: nextPrefs,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    logSystemEvent({
+      level: 'ADMIN',
+      method: 'POST',
+      path: `/api/admin/users/${targetUserId}/economy`,
+      statusCode: 200,
+      userId: targetUserId,
+      message: `Ajuste ADM para @${String(userRow.username)}: Gold ${deltaGold >= 0 ? `+${deltaGold}` : deltaGold} (saldo ${nextBalance}), Escudos ${deltaFreezes >= 0 ? `+${deltaFreezes}` : deltaFreezes} (total ${nextFreezes}), XP ${deltaXp >= 0 ? `+${deltaXp}` : deltaXp}, Ofensiva ${nextStreak}d. Motivo: ${reason}`,
+      meta: { deltaGold, nextBalance, deltaFreezes, nextFreezes, deltaXp, nextXp, nextStreak, reason },
+      persistRemote: true,
+    });
+
+    broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'profiles' });
+    broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+
+    if (b.notifyUser !== false && (deltaGold > 0 || deltaFreezes > 0 || deltaXp > 0)) {
+      const parts: string[] = [];
+      if (deltaGold > 0) parts.push(`+${deltaGold} Gold 🪙`);
+      if (deltaFreezes > 0) parts.push(`+${deltaFreezes} Escudo(s) de Gelo 🧊`);
+      if (deltaXp > 0) parts.push(`+${deltaXp} XP ⚡`);
+      void notifyUserInAppAndPush({
+        targetUserId,
+        title: '🎁 Presente / Bônus do Administrador!',
+        body: `Você recebeu ${parts.join(', ')}! ${reason ? `(${reason})` : ''}`.trim(),
+        category: 'social',
+      });
+    }
+
+    const detail = getAdminUserFullDetail(targetUserId);
+    res.json({
+      ok: true,
+      detail,
+      users: getAdminUsersSummaryList(),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro ao atualizar economia do usuário.';
+    logSystemEvent({
+      level: 'ERROR',
+      method: 'POST',
+      path: `/api/admin/users/${String(req.params.id || '')}/economy`,
+      statusCode: 500,
+      message: msg,
+      persistRemote: true,
+    });
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Admin: Send direct notification (Push + In-App) to a specific user
+app.post('/api/admin/users/:id/notify', requireAdmin, async (req, res) => {
+  const targetUserId = String(req.params.id || '').trim();
+  const b = (req.body || {}) as { title?: string; body?: string };
+  const title = String(b.title || '').trim().slice(0, 120);
+  const body = String(b.body || '').trim().slice(0, 300);
+  if (!title || !body) {
+    res.status(400).json({ error: 'Informe título e mensagem para enviar a notificação.' });
+    return;
+  }
+  const userRow = db.prepare('SELECT id, username FROM users WHERE id = ?').get(targetUserId) as
+    | { id: string; username: string }
+    | undefined;
+  if (!userRow) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  await notifyUserInAppAndPush({
+    targetUserId,
+    title,
+    body,
+    category: 'social',
+    tag: `ruptura-admin-direct-${Date.now()}`,
+  });
+
+  logSystemEvent({
+    level: 'ADMIN',
+    method: 'POST',
+    path: `/api/admin/users/${targetUserId}/notify`,
+    statusCode: 200,
+    userId: targetUserId,
+    message: `Notificação direta enviada pelo Admin para @${userRow.username}: "${title}"`,
+    meta: { title, body },
+    persistRemote: true,
+  });
+
+  res.json({ ok: true });
 });
 
 app.patch('/api/admin/feedbacks/:id', requireAdmin, (req, res) => {
@@ -5730,7 +6111,7 @@ async function startServer(): Promise<void> {
           pendingRealtimeSyncTimer = null;
           const waiters = pendingRealtimeResolvers;
           pendingRealtimeResolvers = [];
-          void syncCommunityFromSupabase(false).finally(() => {
+          void syncCommunityFromSupabase(true).finally(() => {
             for (const done of waiters) done();
           });
         }, 1200);
@@ -5878,11 +6259,37 @@ async function startServer(): Promise<void> {
 }
 
 process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
   console.error('[Process] Unhandled Rejection:', reason);
+  try {
+    logSystemEvent({
+      level: 'ERROR',
+      method: 'PROCESS',
+      path: 'unhandledRejection',
+      statusCode: 500,
+      message: msg.slice(0, 300),
+      persistRemote: true,
+    });
+  } catch {
+    // ignore logger failure
+  }
 });
 
 process.on('uncaughtException', (err) => {
   console.error('[Process] Uncaught Exception:', err);
+  try {
+    logSystemEvent({
+      level: 'ERROR',
+      method: 'PROCESS',
+      path: 'uncaughtException',
+      statusCode: 500,
+      message: (err?.message || String(err)).slice(0, 300),
+      meta: { stack: err?.stack?.slice(0, 800) },
+      persistRemote: true,
+    });
+  } catch {
+    // ignore logger failure
+  }
 });
 
 void startServer();

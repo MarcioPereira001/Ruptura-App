@@ -62,7 +62,7 @@ jobs:
         run: |
           chmod +x gradlew
           VERSION_CODE="$((100 + ${{ github.run_number }}))"
-          VERSION_NAME="1.2.${{ github.run_number }}"
+          VERSION_NAME="1.3.${{ github.run_number }}"
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             ./gradlew assembleRelease bundleRelease \
               -PrupturaVersionCode="${VERSION_CODE}" \

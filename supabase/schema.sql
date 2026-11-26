@@ -145,6 +145,8 @@ alter table public.journal_entries add column if not exists liked_most text not 
 alter table public.journal_entries add column if not exists disliked_most text not null default '';
 alter table public.journal_entries add column if not exists feelings_notes text not null default '';
 alter table public.journal_entries add column if not exists private_diary_text text not null default '';
+alter table public.journal_entries add column if not exists reading_insights text not null default '';
+alter table public.journal_entries add column if not exists morning_checkin jsonb not null default '{}'::jsonb;
 
 -- 7. Medalhas & Conquistas Desbloqueadas
 create table if not exists public.user_medals (
@@ -243,6 +245,25 @@ create table if not exists public.community_challenges (
 
 alter table public.community_challenges
   add column if not exists group_id uuid references public.accountability_groups(id) on delete cascade;
+
+-- Migração idempotente para bancos já provisionados: garante 'morning_pact_1v1' no CHECK de challenge_type
+do $$
+declare
+  c_name text;
+begin
+  for c_name in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.community_challenges'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) ilike '%challenge_type%'
+  loop
+    execute format('alter table public.community_challenges drop constraint if exists %I', c_name);
+  end loop;
+  alter table public.community_challenges
+    add constraint community_challenges_challenge_type_check
+    check (challenge_type in ('streak_squad', 'shared_goal', 'reading_sprint', 'savers_30d', 'morning_pact_1v1'));
+end $$;
 
 create index if not exists idx_community_challenges_group_id
   on public.community_challenges(group_id)

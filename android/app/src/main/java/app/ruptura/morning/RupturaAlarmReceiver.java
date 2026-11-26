@@ -130,6 +130,13 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
     }
 
     public static synchronized void startPreviewSound(Context context, String uriString) {
+        if (activeMediaPlayer != null) {
+            try {
+                if (activeMediaPlayer.isPlaying()) return;
+            } catch (Exception ignored) {
+                // ignore
+            }
+        }
         stopPreviewSound();
         MediaPlayer mp = null;
         try {

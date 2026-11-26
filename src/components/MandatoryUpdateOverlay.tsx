@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { CheckCircle2, Download, RefreshCw, ShieldCheck, Sparkles, Sunrise } from 'lucide-react';
 import type { ValidatedReleaseInfo } from '../types/miracle';
+import { resolveApiUrl } from '../lib/api';
 import { clearNativeWebViewCache, isNativePlatformApp } from '../lib/nativeAlarmBridge';
 
 interface MandatoryUpdateOverlayProps {
@@ -45,7 +46,7 @@ export function MandatoryUpdateOverlay({
 
     try {
       // 0) Valida conectividade real com o servidor antes de limpar caches/SW
-      const probeRes = await fetch('/api/release/active', { cache: 'no-store' });
+      const probeRes = await fetch(resolveApiUrl('/api/release/active'), { cache: 'no-store' });
       if (!probeRes.ok) {
         throw new Error('Servidor indisponível no momento. Verifique sua conexão e tente novamente.');
       }

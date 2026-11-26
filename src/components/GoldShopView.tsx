@@ -255,7 +255,7 @@ export function GoldShopView({
       }
       return true;
     });
-  }, [selectedCategory, onlyOwned, ownedSet]);
+  }, [selectedCategory, onlyOwned, ownedSet, wallet.streakFreezeCount]);
 
   function applyItemToAvatar(base: AvatarConfig, item: GoldShopItem): AvatarConfig {
     const next = { ...base };

@@ -501,6 +501,11 @@ export async function fetchFullUserWorkspaceFromSupabase(
         energyScore: Number(j.energy_score ?? 8),
         pagesRead: Number(j.pages_read ?? 0),
         bookTitle: String(j.book_title ?? ''),
+        readingInsights: String(j.reading_insights ?? ''),
+        morningCheckIn:
+          j.morning_checkin && typeof j.morning_checkin === 'object' && Object.keys(j.morning_checkin as object).length > 0
+            ? (j.morning_checkin as JournalEntry['morningCheckIn'])
+            : undefined,
         sharedToFeed: Boolean(j.shared_to_feed),
         updatedAt: String(j.updated_at ?? new Date().toISOString()),
       })),
@@ -918,6 +923,11 @@ export async function fetchUserHistoryRangeFromSupabase(
         energyScore: Number(j.energy_score ?? 8),
         pagesRead: Number(j.pages_read ?? 0),
         bookTitle: String(j.book_title ?? ''),
+        readingInsights: String(j.reading_insights ?? ''),
+        morningCheckIn:
+          j.morning_checkin && typeof j.morning_checkin === 'object' && Object.keys(j.morning_checkin as object).length > 0
+            ? (j.morning_checkin as JournalEntry['morningCheckIn'])
+            : undefined,
         sharedToFeed: Boolean(j.shared_to_feed),
         updatedAt: String(j.updated_at ?? new Date().toISOString()),
       })),
@@ -1029,7 +1039,25 @@ async function executeUpsert(
     ? await client.from(table).upsert(payload, { onConflict })
     : await client.from(table).upsert(payload);
 
-  if (res.error && table === 'journal_entries') {
+  if (
+    res.error &&
+    table === 'journal_entries' &&
+    (res.error.code === '42703' || /PGRST204|column|schema cache/i.test(res.error.message || ''))
+  ) {
+    console.warn(
+      '[SupabaseSync] Fallback journal_entries por coluna ausente no schema:',
+      res.error.message
+    );
+    const {
+      reading_insights: _ri,
+      morning_checkin: _mc,
+      ...withoutMorningCols
+    } = payload;
+    const midFallback = onConflict
+      ? await client.from(table).upsert(withoutMorningCols, { onConflict })
+      : await client.from(table).upsert(withoutMorningCols);
+    if (!midFallback.error) return { ok: true };
+
     const {
       dominant_feeling: _df,
       what_i_did: _wd,
@@ -1038,7 +1066,7 @@ async function executeUpsert(
       feelings_notes: _fn,
       private_diary_text: _pd,
       ...corePayload
-    } = payload;
+    } = withoutMorningCols;
     const fallback = onConflict
       ? await client.from(table).upsert(corePayload, { onConflict })
       : await client.from(table).upsert(corePayload);

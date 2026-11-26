@@ -11,7 +11,7 @@ import {
   Save,
   Sparkles,
 } from 'lucide-react';
-import type { DailyLog, JournalEntry, MorningTask } from '../types/miracle';
+import type { DailyLog, JournalEntry, MorningJournalCheckIn, MorningTask } from '../types/miracle';
 import {
   buildConsistencySeries,
   getLocalIsoDate,
@@ -44,6 +44,8 @@ interface JournalCalendarViewProps {
     energyScore: number;
     pagesRead: number;
     bookTitle: string;
+    readingInsights?: string;
+    morningCheckIn?: MorningJournalCheckIn;
     sharedToFeed: boolean;
   }) => Promise<void>;
 }
@@ -138,6 +140,7 @@ export function JournalCalendarView({
   const [dailySynopsis, setDailySynopsis] = useState('');
   const [pagesRead, setPagesRead] = useState(10);
   const [bookTitle, setBookTitle] = useState('Leitura de Alta Performance & Foco');
+  const [readingInsights, setReadingInsights] = useState('');
   const [sharedToFeed, setSharedToFeed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -162,13 +165,21 @@ export function JournalCalendarView({
     lastLoadedUpdatedAtRef.current = existing?.updatedAt ?? null;
 
     // Se existir rascunho não salvo localmente para esta data (ex: após reload inesperado), restaura sem perder nada
+    // — mas se o servidor/Guia Matinal salvou uma revisão mais recente (`existing.updatedAt > draft.draftUpdatedAt`),
+    // prioriza os dados mais novos do servidor para não sobrescrever Leitura Ativa ou Diário da Manhã.
     let draft: Record<string, unknown> | null = null;
     try {
       const raw = window.localStorage.getItem(getDraftKey(selectedDate));
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         if (parsed && typeof parsed === 'object') {
-          draft = parsed;
+          const draftTs = typeof parsed.draftUpdatedAt === 'number' ? parsed.draftUpdatedAt : 0;
+          const serverTs = existing?.updatedAt ? Date.parse(existing.updatedAt) : 0;
+          if (!serverTs || draftTs >= serverTs) {
+            draft = parsed;
+          } else {
+            window.localStorage.removeItem(getDraftKey(selectedDate));
+          }
         }
       }
     } catch {
@@ -191,6 +202,7 @@ export function JournalCalendarView({
       setDailySynopsis(typeof draft.dailySynopsis === 'string' ? draft.dailySynopsis : existing?.dailySynopsis || '');
       setPagesRead(typeof draft.pagesRead === 'number' ? draft.pagesRead : existing?.pagesRead ?? 10);
       setBookTitle(typeof draft.bookTitle === 'string' ? draft.bookTitle : existing?.bookTitle || 'Leitura de Alta Performance & Foco');
+      setReadingInsights(typeof draft.readingInsights === 'string' ? draft.readingInsights : existing?.readingInsights || '');
       setSharedToFeed(typeof draft.sharedToFeed === 'boolean' ? draft.sharedToFeed : existing?.sharedToFeed ?? false);
     } else if (existing) {
       setDominantFeeling(existing.dominantFeeling || 'Gratidão');
@@ -208,6 +220,7 @@ export function JournalCalendarView({
       setDailySynopsis(existing.dailySynopsis);
       setPagesRead(existing.pagesRead);
       setBookTitle(existing.bookTitle || 'Leitura de Alta Performance & Foco');
+      setReadingInsights(existing.readingInsights || '');
       setSharedToFeed(existing.sharedToFeed);
     } else {
       setDominantFeeling('Gratidão');
@@ -225,6 +238,7 @@ export function JournalCalendarView({
       setDailySynopsis('');
       setPagesRead(10);
       setBookTitle('Leitura de Alta Performance & Foco');
+      setReadingInsights('');
       setSharedToFeed(false);
     }
     if (!sameDate) {
@@ -252,13 +266,15 @@ export function JournalCalendarView({
         dislikedMost.trim() ||
         feelingsNotes.trim() ||
         privateDiaryText.trim() ||
-        dailySynopsis.trim()
+        dailySynopsis.trim() ||
+        readingInsights.trim()
     );
     try {
       if (hasAnyContent) {
         window.localStorage.setItem(
           getDraftKey(selectedDate),
           JSON.stringify({
+            draftUpdatedAt: Date.now(),
             dominantFeeling,
             moodScore,
             energyScore,
@@ -274,6 +290,7 @@ export function JournalCalendarView({
             dailySynopsis,
             pagesRead,
             bookTitle,
+            readingInsights,
             sharedToFeed,
           })
         );
@@ -300,6 +317,7 @@ export function JournalCalendarView({
     dailySynopsis,
     pagesRead,
     bookTitle,
+    readingInsights,
     sharedToFeed,
   ]);
 
@@ -365,12 +383,27 @@ export function JournalCalendarView({
     });
   }, [chartDays, recentChartDates, onRequestHistoryRange]);
 
+  const selectedJournalEntry = useMemo(
+    () => journals.find((j) => j.date === selectedDate) ?? null,
+    [journals, selectedDate]
+  );
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
     setSavedMsg(null);
     setSaveError(null);
     try {
+      const hasEveningContent = Boolean(
+        whatIDid.trim() ||
+          likedMost.trim() ||
+          dislikedMost.trim() ||
+          feelingsNotes.trim() ||
+          privateDiaryText.trim() ||
+          dailySynopsis.trim() ||
+          accomplishments.trim() ||
+          new Date().getHours() >= 18
+      );
       await onSaveJournal({
         date: selectedDate,
         gratitude: gratitude.slice(0, 2000),
@@ -388,6 +421,11 @@ export function JournalCalendarView({
         energyScore: Math.min(10, Math.max(1, Math.round(energyScore))),
         pagesRead: Math.max(0, Math.round(pagesRead)),
         bookTitle: bookTitle.slice(0, 160),
+        readingInsights: readingInsights.slice(0, 6000),
+        morningCheckIn: {
+          ...(selectedJournalEntry?.morningCheckIn || {}),
+          eveningCompleted: hasEveningContent || selectedJournalEntry?.morningCheckIn?.eveningCompleted || false,
+        },
         sharedToFeed: shareEnabled && sharedToFeed,
       });
       try {
@@ -462,6 +500,83 @@ export function JournalCalendarView({
               {saveError}
             </div>
           )}
+
+          {/* COMPARATIVO: Como Começou (Manhã no Guia Matinal) x Como Finalizou (Fim do Dia) */}
+          {selectedJournalEntry?.morningCheckIn?.completedAt && (() => {
+            const mc = selectedJournalEntry.morningCheckIn!;
+            const mMood = mc.moodScore ?? 8;
+            const mEnergy = mc.energyScore ?? 8;
+            const moodDelta = moodScore - mMood;
+            const energyDelta = energyScore - mEnergy;
+            const sleepLabel =
+              mc.sleepQuality === 'otimo'
+                ? '😴 Dormiu bem'
+                : mc.sleepQuality === 'agitado'
+                  ? '😵 Noite agitada'
+                  : '🙂 Sono razoável';
+            const readyLabel =
+              mc.restedAndReady === 'disposto'
+                ? 'Disposto(a)'
+                : mc.restedAndReady === 'cansado'
+                  ? 'Cansado(a)'
+                  : 'Mais ou menos';
+            return (
+              <div
+                className="space-y-3 rounded-2xl border border-amber-400/35 bg-amber-500/5 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold tracking-wider text-accent uppercase">
+                    🌅 Comparativo do Dia · Como Começou × Como Finalizou
+                  </p>
+                  <span className="font-mono-tabular text-[11px] font-bold opacity-80">
+                    Humor: {moodDelta > 0 ? `+${moodDelta} ↑` : moodDelta < 0 ? `${moodDelta} ↓` : 'estável'} · Energia:{' '}
+                    {energyDelta > 0 ? `+${energyDelta} ↑` : energyDelta < 0 ? `${energyDelta} ↓` : 'estável'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div
+                    className="space-y-1.5 rounded-xl border p-3 text-xs"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    <p className="font-bold text-amber-300">☀️ Manhã (Guia Matinal)</p>
+                    <p>
+                      <strong>Sentimento:</strong> {mc.dominantFeeling || '—'} ·{' '}
+                      <strong>Humor:</strong> {mMood}/10 · <strong>Energia:</strong> {mEnergy}/10
+                    </p>
+                    <p className="text-[11px] opacity-85">
+                      {sleepLabel} · <strong>Estado:</strong> {readyLabel} ·{' '}
+                      <strong>Agradeceu ao acordar:</strong> {mc.thankedForWaking ? 'Sim 🙏' : 'Pendente'}
+                    </p>
+                    <p className="text-[11px] opacity-80">
+                      <strong>Algo melhor:</strong> {mc.somethingBetter === 'sim' ? 'Sim' : mc.somethingBetter === 'em_processo' ? 'Melhorando' : 'Difícil'} ·{' '}
+                      <strong>Sentimento ruim acalmou:</strong> {mc.badFeelingCalmed === 'sim' ? 'Sim' : mc.badFeelingCalmed === 'parcialmente' ? 'Parcialmente' : 'Ainda não'}
+                    </p>
+                    {mc.sleepNotes && (
+                      <p className="text-[11px] italic opacity-80">Sono: “{mc.sleepNotes}”</p>
+                    )}
+                    {mc.morningNote && (
+                      <p className="text-[11px] opacity-85">Nota da manhã: “{mc.morningNote}”</p>
+                    )}
+                  </div>
+                  <div
+                    className="space-y-1.5 rounded-xl border p-3 text-xs"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    <p className="font-bold text-sky-300">🌙 Fim do Dia (Encerramento)</p>
+                    <p>
+                      <strong>Sentimento:</strong> {dominantFeeling || '—'} ·{' '}
+                      <strong>Humor:</strong> {moodScore}/10 · <strong>Energia:</strong> {energyScore}/10
+                    </p>
+                    <p className="text-[11px] opacity-80">
+                      {whatIDid.trim()
+                        ? `Resumo: “${whatIDid.trim().slice(0, 140)}${whatIDid.trim().length > 140 ? '…' : ''}”`
+                        : 'Preencha abaixo como foi o seu dia para concluir o comparativo de hoje.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* SECTION 1: Perguntas Guiadas (Ritual Matinal) */}
           <div className="space-y-4">
@@ -741,6 +856,21 @@ export function JournalCalendarView({
                   style={{ borderColor: 'var(--border-strong)' }}
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="j-reading-insights" className="mb-1 block text-xs font-medium opacity-85">
+                Bloco de Anotações da Leitura Ativa (insights, ideias e aprendizados do livro)
+              </label>
+              <textarea
+                id="j-reading-insights"
+                rows={3}
+                value={readingInsights}
+                onChange={(e) => setReadingInsights(e.target.value)}
+                placeholder="Seus insights, ideias práticas e aprendizados da leitura do dia (sincronizado com o Guia Matinal)..."
+                className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              />
             </div>
 
             <div>

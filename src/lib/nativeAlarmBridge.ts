@@ -246,7 +246,7 @@ export async function syncAlarmsWithNativeDevice(
     id: a.id,
     label: a.label || 'Alarme Ruptura',
     time: a.time || '06:00',
-    sound: nativeAlarmSoundUri || a.sound || '',
+    sound: a.nativeSoundUri || nativeAlarmSoundUri || a.sound || '',
     daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek : [1, 2, 3, 4, 5],
     enabled: Boolean(a.enabled),
     angryPhrase: a.angryPhrase || 'Levanta agora e vença a sabotagem!',
@@ -266,11 +266,16 @@ export async function syncAlarmsWithNativeDevice(
       const perm = await LocalNotifications.checkPermissions();
       if (perm.display !== 'granted') return 0;
 
-      // Cancela apenas agendamentos regulares de alarmes do Ruptura (preserva soneca 9900001 e 8 avisos pós-despertar 8800001..8800008)
+      // Cancela apenas agendamentos regulares de alarmes do Ruptura (preserva soneca 9900001, 8 avisos pós-despertar, lembretes 19h/21h do Diário e update)
       const pending = await LocalNotifications.getPending();
       const regularAlarmNotifs = pending.notifications.filter(
         (n) =>
           n.id !== 9900001 &&
+          n.id !== 72019 &&
+          n.id !== 72021 &&
+          n.id !== 72119 &&
+          n.id !== 72121 &&
+          n.id !== 8899001 &&
           !(n.id >= NATIVE_MORNING_GUIDE_ID_BASE && n.id <= NATIVE_MORNING_GUIDE_ID_BASE + 8)
       );
       if (regularAlarmNotifs.length > 0) {
@@ -481,7 +486,8 @@ export async function syncNativeWidgetState(payload: {
 
 export function addNativeAlarmNotificationListener(
   onAlarmTriggered: (payload: { alarmId: string; angryPhrase?: string }) => void,
-  onOpenMorningGuide?: () => void
+  onOpenMorningGuide?: () => void,
+  onOpenJournal?: () => void
 ): () => void {
   if (!isNativePlatformApp()) return () => {};
   let removed = false;
@@ -491,7 +497,12 @@ export function addNativeAlarmNotificationListener(
       alarmId?: string;
       angryPhrase?: string;
       openRunner?: boolean;
+      openJournal?: boolean;
     };
+    if (extra.openJournal || event?.actionId === 'OPEN_JOURNAL') {
+      onOpenJournal?.();
+      return;
+    }
     if (extra.openRunner || event?.actionId === 'OPEN_MORNING_GUIDE') {
       onOpenMorningGuide?.();
       return;
@@ -660,5 +671,115 @@ export async function stopNativePreviewSound(): Promise<void> {
     await RupturaAlarmNative.stopPreviewSound();
   } catch {
     // ignore
+  }
+}
+
+export async function syncNativeEveningJournalReminders(
+  hasCompletedEveningToday: boolean,
+  firstName = 'Você',
+  cancelAllIncludingTomorrow = false
+): Promise<void> {
+  if (!isNativePlatformApp()) return;
+  const ids = [72019, 72021, 72119, 72121];
+  try {
+    await LocalNotifications.cancel({
+      notifications: ids.map((id) => ({ id })),
+    });
+  } catch {
+    // ignore cancel errors
+  }
+  if (cancelAllIncludingTomorrow) return;
+
+  try {
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+
+    const now = new Date();
+    const notifications: Array<{
+      id: number;
+      title: string;
+      body: string;
+      schedule: { at: Date; allowWhileIdle: boolean };
+      extra: { openJournal: boolean };
+    }> = [];
+
+    const buildSlotsForDayOffset = (dayOffset: 0 | 1) => {
+      const id19 = dayOffset === 0 ? 72019 : 72119;
+      const id21 = dayOffset === 0 ? 72021 : 72121;
+      return [
+        {
+          id: id19,
+          hour: 19,
+          dayOffset,
+          title: `📓 Ei, ${firstName}, vamos escrever no diário!`,
+          body: 'Conte como foi o seu dia para comparar como você começou de manhã e como está finalizando agora.',
+        },
+        {
+          id: id21,
+          hour: 21,
+          dayOffset,
+          title: `🌙 Último lembrete do seu Diário, ${firstName}`,
+          body: 'Antes de descansar, registre suas vitórias, sentimentos e fechamento do dia no seu Diário.',
+        },
+      ];
+    };
+
+    const slots = [
+      ...(hasCompletedEveningToday ? [] : buildSlotsForDayOffset(0)),
+      ...buildSlotsForDayOffset(1),
+    ];
+
+    for (const slot of slots) {
+      const target = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + slot.dayOffset,
+        slot.hour,
+        0,
+        0,
+        0
+      );
+      if (target.getTime() > now.getTime() + 15_000) {
+        notifications.push({
+          id: slot.id,
+          title: slot.title,
+          body: slot.body,
+          schedule: { at: target, allowWhileIdle: true },
+          extra: { openJournal: true },
+        });
+      }
+    }
+
+    if (notifications.length > 0) {
+      await LocalNotifications.schedule({ notifications });
+    }
+  } catch {
+    // ignore native scheduling errors
+  }
+}
+
+export async function enableNativeNotifications(): Promise<{ ok: boolean; message: string }> {
+  if (!isNativePlatformApp()) {
+    return { ok: false, message: 'Não está em ambiente nativo.' };
+  }
+  try {
+    const req = await LocalNotifications.requestPermissions();
+    if (req.display === 'granted') {
+      return {
+        ok: true,
+        message: 'Notificações nativas em segundo plano ativadas no celular!',
+      };
+    }
+    await openNativePermissionScreen('notifications');
+    return {
+      ok: false,
+      message: 'Libere as notificações na tela de configurações do celular que acabou de abrir.',
+    };
+  } catch {
+    await openNativePermissionScreen('notifications');
+    return {
+      ok: false,
+      message: 'Abrindo configurações de notificação do sistema...',
+    };
   }
 }

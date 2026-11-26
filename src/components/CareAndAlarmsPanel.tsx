@@ -39,12 +39,16 @@ import type {
 import { apiFetch } from '../lib/api';
 import { getActivePushSubscription, subscribeToWebPush } from '../lib/pushClient';
 import {
+  enableNativeNotifications,
+  getNativeAlarmPermissions,
   getNativePlatformName,
   getNativeSystemAlarmSounds,
+  isNativePlatformApp,
   previewNativeSystemAlarmSound,
   stopNativePreviewSound,
   type NativeSystemAlarmSound,
 } from '../lib/nativeAlarmBridge';
+import { isMorningGuideTriggerAlarm } from '../utils/morningGuideReminders';
 import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
 import {
   CARE_SETUP_CURRENT_VERSION,
@@ -204,12 +208,30 @@ export function CareAndAlarmsPanel({
   const [playingAlarmId, setPlayingAlarmId] = useState<AlarmSoundPreset | null>(null);
   const [showAiInfoModal, setShowAiInfoModal] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState<
-    'alarms' | 'messages' | 'loved_ones' | 'wake_ai' | 'about'
+    'alarms' | 'about' | 'preferences' | 'permissions'
   >('alarms');
+  const [unsavedLeaveModalOpen, setUnsavedLeaveModalOpen] = useState(false);
+  const [savingBeforeLeave, setSavingBeforeLeave] = useState(false);
+  const pendingLeaveActionRef = useRef<(() => void) | null>(null);
   const isNativeAndroid = getNativePlatformName() === 'android';
   const [nativeSystemSounds, setNativeSystemSounds] = useState<NativeSystemAlarmSound[]>([]);
   const [loadingNativeSounds, setLoadingNativeSounds] = useState(false);
   const [playingNativeUri, setPlayingNativeUri] = useState<string | null>(null);
+  const [newAlarmNativeUri, setNewAlarmNativeUri] = useState('');
+  const [newAlarmNativeTitle, setNewAlarmNativeTitle] = useState('');
+  const [newAlarmTriggersGuide, setNewAlarmTriggersGuide] = useState(false);
+
+  useEffect(() => {
+    const onBeforeLeaveCare = (ev: Event) => {
+      if (!hasUnsavedRef.current) return;
+      ev.preventDefault();
+      const detail = (ev as CustomEvent<{ proceed?: () => void }>).detail;
+      pendingLeaveActionRef.current = detail?.proceed ?? null;
+      setUnsavedLeaveModalOpen(true);
+    };
+    window.addEventListener('ruptura:before-leave-care', onBeforeLeaveCare);
+    return () => window.removeEventListener('ruptura:before-leave-care', onBeforeLeaveCare);
+  }, []);
 
   useEffect(() => {
     if (!isNativeAndroid) return;
@@ -244,14 +266,19 @@ export function CareAndAlarmsPanel({
   }
 
   useEffect(() => {
-    if (!showAiInfoModal) return;
+    if (!showAiInfoModal && !unsavedLeaveModalOpen) return;
     const onCloseTopModal = (ev: Event) => {
       ev.preventDefault();
-      setShowAiInfoModal(false);
+      if (unsavedLeaveModalOpen) {
+        setUnsavedLeaveModalOpen(false);
+        pendingLeaveActionRef.current = null;
+      } else if (showAiInfoModal) {
+        setShowAiInfoModal(false);
+      }
     };
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-  }, [showAiInfoModal]);
+  }, [showAiInfoModal, unsavedLeaveModalOpen]);
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -269,9 +296,20 @@ export function CareAndAlarmsPanel({
     };
   }, []);
 
+  function stopAllAudioPreviews() {
+    stopNotificationSound();
+    stopActiveAlarmSound();
+    void stopNativePreviewSound();
+    setPlayingNotifId(null);
+    setPlayingAlarmId(null);
+    setPlayingNativeUri(null);
+  }
+
   function togglePlayNotification(id: NotificationSoundPreset) {
     stopActiveAlarmSound();
+    void stopNativePreviewSound();
     setPlayingAlarmId(null);
+    setPlayingNativeUri(null);
     if (playingNotifId === id) {
       stopNotificationSound();
       setPlayingNotifId(null);
@@ -285,7 +323,9 @@ export function CareAndAlarmsPanel({
 
   function togglePlayAlarm(id: AlarmSoundPreset) {
     stopNotificationSound();
+    void stopNativePreviewSound();
     setPlayingNotifId(null);
+    setPlayingNativeUri(null);
     if (playingAlarmId === id) {
       stopActiveAlarmSound();
       setPlayingAlarmId(null);
@@ -297,7 +337,9 @@ export function CareAndAlarmsPanel({
 
   function startPlayAlarmDirect(id: AlarmSoundPreset) {
     stopNotificationSound();
+    void stopNativePreviewSound();
     setPlayingNotifId(null);
+    setPlayingNativeUri(null);
     setPlayingAlarmId(id);
     startAlarmLoop(id);
   }
@@ -378,11 +420,36 @@ export function CareAndAlarmsPanel({
         if (mounted) setGeminiActive(Boolean(res.geminiConfigured));
       })
       .catch(() => {});
-    void getActivePushSubscription().then((sub) => {
-      if (mounted) setPushSubscribed(Boolean(sub));
-    });
+    if (!isNativePlatformApp()) {
+      void getActivePushSubscription().then((sub) => {
+        if (mounted) setPushSubscribed(Boolean(sub));
+      });
+    }
     return () => {
       mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isNativePlatformApp()) return;
+    let active = true;
+    const refreshNativePerm = () => {
+      void getNativeAlarmPermissions().then((perm) => {
+        if (active) {
+          setPushSubscribed(Boolean(perm.notifications));
+        }
+      });
+    };
+    refreshNativePerm();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshNativePerm();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', refreshNativePerm);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', refreshNativePerm);
     };
   }, []);
 
@@ -390,6 +457,16 @@ export function CareAndAlarmsPanel({
     setPushBusy(true);
     setPushStatusMsg(null);
     try {
+      if (isNativePlatformApp()) {
+        const nativeRes = await enableNativeNotifications();
+        setPushSubscribed(nativeRes.ok);
+        setPushStatusMsg(nativeRes.message);
+        if (nativeRes.ok) {
+          setReminderEnabled(true);
+          setHasUnsavedChanges(true);
+        }
+        return;
+      }
       const res = await subscribeToWebPush();
       setPushSubscribed(res.ok);
       setPushStatusMsg(res.message);
@@ -398,7 +475,7 @@ export function CareAndAlarmsPanel({
         setHasUnsavedChanges(true);
       }
     } catch (err) {
-      setPushStatusMsg(err instanceof Error ? err.message : 'Erro ao ativar notificações Push.');
+      setPushStatusMsg(err instanceof Error ? err.message : 'Erro ao ativar notificações.');
     } finally {
       setPushBusy(false);
     }
@@ -502,6 +579,16 @@ export function CareAndAlarmsPanel({
       daysOfWeek: newAlarmDays.length > 0 ? newAlarmDays : [0, 1, 2, 3, 4, 5, 6],
       enabled: true,
       sound: newAlarmSound,
+      nativeSoundUri: newAlarmNativeUri || undefined,
+      nativeSoundTitle: newAlarmNativeTitle || undefined,
+      triggersMorningGuide:
+        newAlarmCat === 'medication'
+          ? false
+          : newAlarmTriggersGuide
+            ? true
+            : newAlarmCat === 'wake'
+              ? undefined
+              : false,
       angryPhrase: (newAlarmPhrase.trim() || 'Hey, vamos cumprir esse combinado agora!').slice(0, 160),
       category: newAlarmCat,
       antiSnoozeEnabled: true,
@@ -509,6 +596,9 @@ export function CareAndAlarmsPanel({
     setCare((prev) => ({ ...prev, alarms: [...prev.alarms.slice(0, 14), alarm] }));
     setHasUnsavedChanges(true);
     setNewAlarmLabel('');
+    setNewAlarmNativeUri('');
+    setNewAlarmNativeTitle('');
+    setNewAlarmTriggersGuide(false);
     setShowNewAlarm(false);
   }
 
@@ -626,20 +716,18 @@ export function CareAndAlarmsPanel({
   });
 
   function toggleMessagePreference(id: DailyMessagePreferenceId) {
-    setCare((prev) => {
-      const current: DailyMessagePreferenceId[] =
-        prev.messagePreferences && prev.messagePreferences.length > 0
-          ? prev.messagePreferences
-          : [...DEFAULT_MESSAGE_PREFERENCES];
-      const exists = current.includes(id);
-      if (exists && current.length <= 1) {
-        return prev;
-      }
-      const next: DailyMessagePreferenceId[] = exists
-        ? current.filter((item) => item !== id)
-        : [...current, id];
-      return { ...prev, messagePreferences: next };
-    });
+    const current: DailyMessagePreferenceId[] =
+      care.messagePreferences && care.messagePreferences.length > 0
+        ? care.messagePreferences
+        : [...DEFAULT_MESSAGE_PREFERENCES];
+    const exists = current.includes(id);
+    if (exists && current.length <= 1) {
+      return;
+    }
+    const next: DailyMessagePreferenceId[] = exists
+      ? current.filter((item) => item !== id)
+      : [...current, id];
+    setCare((prev) => ({ ...prev, messagePreferences: next }));
   }
 
   function selectAllMessagePreferences() {
@@ -676,10 +764,10 @@ export function CareAndAlarmsPanel({
             </span>
             <div>
               <h3 id="ai-info-modal-title" className="font-display text-base font-extrabold sm:text-lg">
-                Como funciona a IA de Mensagens Personalizadas do Dia
+                Como funcionam as Mensagens Personalizadas do Dia
               </h3>
               <p className="text-[11px] opacity-75">
-                Entenda por que preencher seus dados e tudo que a IA cruza para falar com você
+                Entenda por que preencher seus dados e como o Ruptura cruza suas preferências para falar com você
               </p>
             </div>
           </div>
@@ -702,7 +790,7 @@ export function CareAndAlarmsPanel({
               ✨ Por que preencher suas preferências, aniversário, afirmações e diário?
             </p>
             <p className="mt-1 opacity-85">
-              A IA do Ruptura não envia frases genéricas da internet. Todos os dias ela constrói uma
+              O Ruptura não envia frases genéricas da internet. Todos os dias o sistema constrói uma
               <strong> mensagem inédita feita exclusivamente para o seu momento de vida</strong>, cruzando
               6 fontes reais do seu perfil:
             </p>
@@ -745,21 +833,21 @@ export function CareAndAlarmsPanel({
               🔄 Looping Inteligente (1 tema por dia sem misturar) + Prioridade de Força do Dia
             </p>
             <p className="mt-1 opacity-85">
-              Se você escolher várias (ou todas) as preferências, a IA <strong>não mistura assuntos diferentes
+              Se você escolher várias (ou todas) as preferências, o sistema <strong>não mistura assuntos diferentes
               na mesma mensagem</strong> para nunca ficar confuso:
             </p>
             <ul className="mt-2 space-y-1.5 pl-1 opacity-90">
               <li>
-                • <strong>Rotação em Looping Justo:</strong> cada dia a IA entrega uma mensagem 100% aprofundada
+                • <strong>Rotação em Looping Justo:</strong> cada dia você recebe uma mensagem 100% aprofundada
                 em <strong>uma única preferência da sua lista</strong>, avançando dia após dia até completar todas
                 e retornando à primeira em looping contínuo.
               </li>
               <li>
-                • <strong>Inteligência de Força do Dia:</strong> se a IA detectar que uma das suas preferências
+                • <strong>Prioridade de Força do Dia:</strong> quando uma das suas preferências
                 tem uma força especial hoje — por exemplo, <em>Numerologia</em> em um Dia Pessoal Mestre (11, 22)
                 ou portal numérico (11/11, 07/07), <em>Horóscopo</em> no seu aniversário ou virada de ciclo solar,
                 <em> Deus / Espiritualidade</em> no domingo ou data sagrada, ou <em>Reflexões / Gratidão</em> quando
-                seu humor no diário precisar de acolhimento — ela prioriza esse tema no dia!
+                seu humor no diário precisar de acolhimento — o Ruptura prioriza esse tema no dia!
               </li>
             </ul>
           </div>
@@ -774,7 +862,7 @@ export function CareAndAlarmsPanel({
             <ul className="mt-1.5 space-y-1.5 pl-1 opacity-90">
               <li>
                 • <strong>Antes de Tocar o Alarme:</strong> todos os dias, minutos antes do seu alarme matinal
-                tocar, a IA envia uma notificação com a mensagem nova do dia para preparar sua mente ao despertar.
+                tocar, você recebe uma notificação com a mensagem nova do dia para preparar sua mente ao despertar.
               </li>
               <li>
                 • <strong>Ao Iniciar o Aplicativo (1ª vez no dia):</strong> assim que você abre o app pela primeira
@@ -815,17 +903,17 @@ export function CareAndAlarmsPanel({
             <button
               type="button"
               onClick={() => setShowAiInfoModal(true)}
-              title="Entenda por que preencher e como a IA gera suas mensagens personalizadas"
+              title="Entenda por que preencher e como suas mensagens personalizadas são geradas"
               className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/25 active:scale-95"
             >
               <span className="flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 font-serif text-[11px] font-black text-slate-950">
                 i
               </span>
-              <span>Como funciona a IA</span>
+              <span>Como funciona</span>
             </button>
           </div>
           <p className="mt-1.5 w-full text-xs leading-relaxed opacity-80">
-            Escolha uma, várias ou todas as sabedorias abaixo. A IA enviará notificações (inclusive antes do seu
+            Escolha uma, várias ou todas as sabedorias abaixo. Você receberá notificações (inclusive antes do seu
             alarme tocar) e uma mensagem entre &ldquo;aspas&rdquo; ao abrir o app no dia, rotacionando em looping
             1 tema por dia ou priorizando o tema com mais força na data.
           </p>
@@ -973,7 +1061,7 @@ export function CareAndAlarmsPanel({
           </span>
           <p className="text-[11px] opacity-75">
             Se você segue alguma tradição específica, vertente espiritual, autor ou livro favorito, escreva abaixo
-            para a IA incorporar esse conhecimento nas suas mensagens:
+            para incorporarmos esse conhecimento nas suas mensagens:
           </p>
           <input
             type="text"
@@ -996,8 +1084,8 @@ export function CareAndAlarmsPanel({
           Sobre você & sua localização
         </h3>
         <p className="mt-1 text-xs opacity-75">
-          Usamos seu apelido, aniversário e cidade para que as mensagens silenciosas da IA cheguem
-          com acolhimento real e datas especiais da sua região (como Sexta-feira 13, feriados e seu dia).
+          Usamos seu apelido, aniversário e cidade para que as mensagens silenciosas do dia cheguem
+          com acolhimento real e datas especiais da sua região (como feriados e seu aniversário).
         </p>
       </div>
 
@@ -1105,7 +1193,7 @@ export function CareAndAlarmsPanel({
             Quem você ama (Pessoas &amp; Pets)
           </h3>
           <p className="mt-1 text-xs opacity-75">
-            Nos dias em que a energia estiver baixa, a IA usa esses vínculos com carinho para te lembrar
+            Nos dias em que a energia estiver baixa, usamos esses vínculos com carinho para te lembrar
             por quem e pelo que vale a pena dar um passo — ex.: “Volte pra sua rotina, a Julinha agradece” ou
             “Se você está bem, a Mel também!”.
           </p>
@@ -1190,7 +1278,7 @@ export function CareAndAlarmsPanel({
               className="h-4 w-4 accent-[var(--accent)]"
             />
             <span>
-              Tornar este vínculo <strong>público no meu perfil</strong> (desmarcado = 100% privado só para você e sua IA)
+              Tornar este vínculo <strong>público no meu perfil</strong> (desmarcado = 100% privado só para você)
             </span>
           </label>
         </div>
@@ -1261,11 +1349,11 @@ export function CareAndAlarmsPanel({
       <div>
         <h3 className="flex items-center gap-2 font-display text-lg font-bold">
           <Clock className="h-5 w-5 text-accent" />
-          Horários de Despertar & Acompanhamento Silencioso por IA
+          Horários de Despertar &amp; Acompanhamento Diário
         </h3>
         <p className="mt-1 text-xs opacity-75">
           Comece no horário possível hoje e caminhe sem culpa até o horário que sonha acordar no futuro.
-          Se você sumir do app, a IA vai chamando você de volta com carinho.
+          Se você se afastar da rotina, o app envia lembretes gentis para te chamar de volta.
         </p>
       </div>
 
@@ -1379,11 +1467,10 @@ export function CareAndAlarmsPanel({
           <div>
             <p className="flex items-center gap-1.5 text-sm font-bold">
               <Sparkles className="h-4 w-4 text-accent" />
-              Notificações Inteligentes (Dentro e Fora da Rotina)
+              Lembretes Personalizados (Dentro e Fora da Rotina)
             </p>
             <p className="mt-0.5 text-[11px] opacity-75">
-              A IA lê silenciosamente seu contexto, diários, vínculos e datas sazonais para enviar
-              mensagens personalizadas e te chamar de volta se você sumir.
+              Envia mensagens personalizadas de acordo com suas preferências, diários, vínculos e datas especiais para manter seu ritmo em dia.
             </p>
           </div>
           <input
@@ -1398,7 +1485,7 @@ export function CareAndAlarmsPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold opacity-75">Frequência dos toques da IA:</span>
+          <span className="text-xs font-semibold opacity-75">Frequência das mensagens silenciosas:</span>
           {(['suave', 'equilibrado', 'ativo'] as const).map((freq) => (
             <button
               key={freq}
@@ -1416,13 +1503,13 @@ export function CareAndAlarmsPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
           <span className="text-[11px] opacity-75">
-            Motor Gemini:{' '}
+            Mensagens personalizadas:{' '}
             <strong className={geminiActive ? 'text-emerald-400' : 'text-amber-400'}>
               {geminiActive === null
                 ? 'verificando...'
                 : geminiActive
-                  ? 'Conectado (IA Ativa)'
-                  : 'Modo Local (aguardando GEMINI_API_KEY no servidor)'}
+                  ? 'Conectado e Ativo'
+                  : 'Modo Local'}
             </strong>
           </span>
           <button
@@ -1433,7 +1520,7 @@ export function CareAndAlarmsPanel({
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <Bell className="h-3.5 w-3.5 text-accent" />
-            {previewLoading ? 'Gerando...' : 'Testar Notificação da IA'}
+            {previewLoading ? 'Gerando...' : 'Testar Mensagem Silenciosa'}
           </button>
         </div>
 
@@ -1447,347 +1534,130 @@ export function CareAndAlarmsPanel({
     </div>
   );
 
-  const sectionAlarmsAndSounds = (
-    <div className="space-y-5">
-      {/* Permissões Nativas do Sistema: Alarme Padrão, Sobrepor Apps & Segundo Plano (Opcional) */}
-      <NativeAlarmPermissionsCard
-        compact={onboardingMode}
-        onRequestWebPush={async () => {
-          await subscribeToWebPush();
-        }}
-      />
-
-      {/* Gentle Notification Sounds */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 font-display text-lg font-bold">
-            <Volume2 className="h-5 w-5 text-accent" />
-            Som Suave das Notificações
-          </h3>
-          {playingNotifId && (
-            <button
-              type="button"
-              onClick={() => {
-                stopNotificationSound();
-                setPlayingNotifId(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300"
-            >
-              <Pause className="h-3 w-3" /> Pausar prévia
-            </button>
-          )}
-        </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {NOTIFICATION_SOUND_CATALOG.map((sound) => {
-            const active = care.notificationSound === sound.id;
-            const isPlaying = playingNotifId === sound.id;
-            return (
-              <div
-                key={sound.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => {
-                  setCare((p) => ({ ...p, notificationSound: sound.id as NotificationSoundPreset }));
-                  togglePlayNotification(sound.id);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setCare((p) => ({ ...p, notificationSound: sound.id as NotificationSoundPreset }));
-                    togglePlayNotification(sound.id);
-                  }
-                }}
-                className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
-                  active ? 'ring-2 ring-amber-400/70' : 'opacity-80 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-xs font-bold">{sound.label}</p>
-                    {isPlaying && (
-                      <span className="inline-flex items-end gap-0.5 h-3.5" aria-label="Tocando">
-                        <span className="w-0.5 animate-bounce rounded-full bg-amber-400" style={{ height: '65%', animationDuration: '450ms' }} />
-                        <span className="w-0.5 animate-bounce rounded-full bg-amber-300" style={{ height: '100%', animationDuration: '580ms', animationDelay: '90ms' }} />
-                        <span className="w-0.5 animate-bounce rounded-full bg-amber-400" style={{ height: '50%', animationDuration: '420ms', animationDelay: '180ms' }} />
-                        <span className="w-0.5 animate-bounce rounded-full bg-amber-300" style={{ height: '85%', animationDuration: '520ms', animationDelay: '60ms' }} />
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] opacity-65">{sound.description}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePlayNotification(sound.id);
-                  }}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
-                    isPlaying
-                      ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                      : 'hover:border-accent'
-                  }`}
-                  style={!isPlaying ? { borderColor: 'var(--border-subtle)' } : undefined}
-                  title={isPlaying ? 'Pausar som' : 'Ouvir som'}
-                  aria-label={isPlaying ? `Pausar ${sound.label}` : `Ouvir ${sound.label}`}
-                >
-                  {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-3.5 w-3.5 text-accent" />}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Alarm Sounds: Native System Sounds on Android APK/AAB, Web Audio Catalog on Browser */}
-      <div className="space-y-2.5">
-        {isNativeAndroid ? (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="flex items-center gap-2 font-display text-lg font-bold">
-                  <AlarmClock className="h-5 w-5 text-rose-400" />
-                  Toques Nativos do seu Celular ({nativeSystemSounds.length})
-                </h3>
-                <p className="text-[11px] opacity-70">
-                  Escolha diretamente um toque real de alarme do seu Android. Toque em Play para ouvir antes de selecionar — sem áudio duplicado.
-                </p>
-              </div>
-              {playingNativeUri && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void stopNativePreviewSound();
-                    setPlayingNativeUri(null);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200"
-                >
-                  <Pause className="h-3.5 w-3.5" /> Parar Prévia
-                </button>
-              )}
-            </div>
-            {loadingNativeSounds ? (
-              <p className="text-xs opacity-70">Carregando toques nativos do celular...</p>
-            ) : nativeSystemSounds.length === 0 ? (
-              <div
-                className="rounded-2xl border p-4 text-xs opacity-80"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-              >
-                Usando o toque padrão de alarme do sistema Android.
-              </div>
-            ) : (
-              <div className="grid max-h-[340px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-                {nativeSystemSounds.map((sound) => {
-                  const selected =
-                    care.nativeAlarmSoundUri
-                      ? care.nativeAlarmSoundUri === sound.uri
-                      : sound.isDefault;
-                  const isPlaying = playingNativeUri === sound.uri;
-                  return (
-                    <div
-                      key={sound.uri}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        setCare((p) => ({
-                          ...p,
-                          nativeAlarmSoundUri: sound.uri,
-                          nativeAlarmSoundTitle: sound.title,
-                        }));
-                        setHasUnsavedChanges(true);
-                        togglePlayNativeSystemSound(sound.uri);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setCare((p) => ({
-                            ...p,
-                            nativeAlarmSoundUri: sound.uri,
-                            nativeAlarmSoundTitle: sound.title,
-                          }));
-                          setHasUnsavedChanges(true);
-                          togglePlayNativeSystemSound(sound.uri);
-                        }
-                      }}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
-                        selected ? 'ring-2 ring-rose-400/80' : 'opacity-85 hover:opacity-100'
-                      }`}
-                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="truncate text-xs font-bold">{sound.title}</p>
-                          {sound.isDefault && (
-                            <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 uppercase">
-                              Padrão
-                            </span>
-                          )}
-                          {selected && (
-                            <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 uppercase">
-                              Selecionado
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[10px] opacity-60">Toque real do sistema Android</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          togglePlayNativeSystemSound(sound.uri);
-                        }}
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
-                          isPlaying
-                            ? 'border-rose-400 bg-rose-500/25 text-rose-200'
-                            : 'hover:border-accent'
-                        }`}
-                        style={!isPlaying ? { borderColor: 'var(--border-subtle)' } : undefined}
-                        aria-label={isPlaying ? `Pausar ${sound.title}` : `Ouvir ${sound.title}`}
-                      >
-                        {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-3.5 w-3.5 text-rose-400" />}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="flex items-center gap-2 font-display text-lg font-bold">
-              <AlarmClock className="h-5 w-5 text-rose-400" />
-              Sons do Despertador ({ALARM_SOUND_CATALOG.length} opções — do Suave ao Extremo)
-            </h3>
-            <p className="text-[11px] opacity-70">
-              Toque em Play para ouvir em loop contínuo e Pause para parar. Escolha o toque padrão dos seus alarmes.
-            </p>
-          </div>
-          {playingAlarmId && (
-            <button
-              type="button"
-              onClick={() => {
-                stopActiveAlarmSound();
-                setPlayingAlarmId(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-xs font-bold text-rose-200"
-            >
-              <Pause className="h-3.5 w-3.5" /> Parar Alarme
-            </button>
-          )}
-        </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {ALARM_SOUND_CATALOG.map((sound) => {
-            const active = care.alarmSound === sound.id;
-            const isPlaying = playingAlarmId === sound.id;
-            const badgeClass =
-              sound.intensity === 'extremo'
-                ? 'border-rose-500/50 bg-rose-500/20 text-rose-300'
-                : sound.intensity === 'forte'
-                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-300'
-                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300';
-            return (
-              <div
-                key={sound.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => {
-                  setCare((p) => ({ ...p, alarmSound: sound.id as AlarmSoundPreset }));
-                  setNewAlarmSound(sound.id as AlarmSoundPreset);
-                  togglePlayAlarm(sound.id);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setCare((p) => ({ ...p, alarmSound: sound.id as AlarmSoundPreset }));
-                    setNewAlarmSound(sound.id as AlarmSoundPreset);
-                    togglePlayAlarm(sound.id);
-                  }
-                }}
-                className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
-                  active ? 'ring-2 ring-rose-400/75' : 'opacity-85 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="text-xs font-bold">{sound.label}</p>
-                    {sound.intensity && (
-                      <span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${badgeClass}`}>
-                        {sound.intensity}
-                      </span>
-                    )}
-                    {isPlaying && (
-                      <span className="inline-flex items-end gap-0.5 h-3.5" aria-label="Alarme tocando">
-                        <span className="w-0.5 animate-bounce rounded-full bg-rose-400" style={{ height: '75%', animationDuration: '320ms' }} />
-                        <span className="w-0.5 animate-bounce rounded-full bg-amber-300" style={{ height: '100%', animationDuration: '410ms', animationDelay: '70ms' }} />
-                        <span className="w-0.5 animate-bounce rounded-full bg-rose-400" style={{ height: '60%', animationDuration: '300ms', animationDelay: '140ms' }} />
-                        <span className="w-0.5 animate-bounce rounded-full bg-amber-300" style={{ height: '95%', animationDuration: '380ms', animationDelay: '40ms' }} />
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-[11px] opacity-65">{sound.description}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePlayAlarm(sound.id);
-                  }}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
-                    isPlaying
-                      ? 'border-rose-400 bg-rose-500/25 text-rose-200'
-                      : 'hover:border-rose-400'
-                  }`}
-                  style={!isPlaying ? { borderColor: 'var(--border-subtle)' } : undefined}
-                  title={isPlaying ? 'Pausar alarme' : 'Ouvir alarme'}
-                  aria-label={isPlaying ? `Pausar ${sound.label}` : `Ouvir ${sound.label}`}
-                >
-                  {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-3.5 w-3.5 text-rose-400" />}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-          </>
+  const sectionNotificationSounds = (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 font-display text-lg font-bold">
+          <Volume2 className="h-5 w-5 text-accent" />
+          Som Suave das Notificações
+        </h3>
+        {playingNotifId && (
+          <button
+            type="button"
+            onClick={() => {
+              stopNotificationSound();
+              setPlayingNotifId(null);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300"
+          >
+            <Pause className="h-3 w-3" /> Pausar prévia
+          </button>
         )}
       </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {NOTIFICATION_SOUND_CATALOG.map((sound) => {
+          const active = care.notificationSound === sound.id;
+          const isPlaying = playingNotifId === sound.id;
+          return (
+            <div
+              key={sound.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                setCare((p) => ({ ...p, notificationSound: sound.id as NotificationSoundPreset }));
+                setHasUnsavedChanges(true);
+                togglePlayNotification(sound.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setCare((p) => ({ ...p, notificationSound: sound.id as NotificationSoundPreset }));
+                  setHasUnsavedChanges(true);
+                  togglePlayNotification(sound.id);
+                }
+              }}
+              className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                active ? 'ring-2 ring-amber-400/70' : 'opacity-80 hover:opacity-100'
+              }`}
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-bold">{sound.label}</p>
+                  {isPlaying && (
+                    <span className="inline-flex h-3.5 items-end gap-0.5" aria-label="Tocando">
+                      <span className="w-0.5 animate-bounce rounded-full bg-amber-400" style={{ height: '65%', animationDuration: '450ms' }} />
+                      <span className="w-0.5 animate-bounce rounded-full bg-amber-300" style={{ height: '100%', animationDuration: '580ms', animationDelay: '90ms' }} />
+                      <span className="w-0.5 animate-bounce rounded-full bg-amber-400" style={{ height: '50%', animationDuration: '420ms', animationDelay: '180ms' }} />
+                      <span className="w-0.5 animate-bounce rounded-full bg-amber-300" style={{ height: '85%', animationDuration: '520ms', animationDelay: '60ms' }} />
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] opacity-65">{sound.description}</p>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePlayNotification(sound.id);
+                }}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
+                  isPlaying
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                    : 'hover:border-accent'
+                }`}
+                style={!isPlaying ? { borderColor: 'var(--border-subtle)' } : undefined}
+                title={isPlaying ? 'Pausar som' : 'Ouvir som'}
+                aria-label={isPlaying ? `Pausar ${sound.label}` : `Ouvir ${sound.label}`}
+              >
+                {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-3.5 w-3.5 text-accent" />}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 
-      {/* Phone-Style Anti-Sabotage Alarms */}
+  const activeAlarmsCount = care.alarms.filter((a) => a.enabled).length;
+
+  const sectionAlarmsAndSounds = (
+    <div className="space-y-5">
+      {/* 1. Alarmes Atuais (Ativos e Inativos) + Botão Novo Alarme + Som por Alarme */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-2 font-display text-lg font-bold">
               <AlarmClock className="h-5 w-5 text-rose-400" />
-              Alarmes Anti-Sabotagem (Estilo Celular)
+              Meus Alarmes ({activeAlarmsCount} ativo{activeAlarmsCount === 1 ? '' : 's'} de {care.alarms.length})
             </h3>
             <p className="mt-0.5 text-xs opacity-75">
-              O botão <strong>Soneca nunca funciona</strong>: ao tentar adiar, seu avatar aparece bravo
-              falando sua frase personalizada e o som só para quando você clica em{' '}
-              <strong>“Fiz e não me sabotei!”</strong>.
+              O primeiro alarme do dia é automaticamente o padrão que inicia os 8 avisos do <strong>Guia Matinal</strong> após acordar. Alarmes de remédio ou lembretes não disparam essa cobrança.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setShowNewAlarm((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-slate-950"
+            className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold"
           >
-            <Plus className="h-4 w-4" /> Novo Alarme
+            <Plus className="h-4 w-4" /> {showNewAlarm ? 'Fechar Formulário' : 'Novo Alarme'}
           </button>
         </div>
 
         {showNewAlarm && (
           <div
-            className="space-y-3 rounded-2xl border p-4"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            className="space-y-3 rounded-2xl border border-amber-400/40 p-4"
+            style={{ backgroundColor: 'var(--bg-surface)' }}
           >
+            <p className="text-xs font-extrabold tracking-wider text-amber-300 uppercase">
+              Criar Novo Alarme Personalizado
+            </p>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <input
                 type="text"
                 value={newAlarmLabel}
                 onChange={(e) => setNewAlarmLabel(e.target.value)}
-                placeholder="Nome (ex.: Tomar remédio)"
+                placeholder="Motivo / Nome (ex.: Tomar remédio, Treino)"
                 className="rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
                 style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
               />
@@ -1819,48 +1689,98 @@ export function CareAndAlarmsPanel({
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="block space-y-1 text-xs font-semibold">
-                <span>Frase do seu Avatar Bravo (quando clicar em Soneca)</span>
+                <span>Recado / Frase do Avatar Bravo (se tentar soneca)</span>
                 <input
                   type="text"
                   value={newAlarmPhrase}
                   onChange={(e) => setNewAlarmPhrase(e.target.value)}
-                  placeholder="Ex.: Bora tomar o remédio!"
+                  placeholder="Ex.: Bora tomar o remédio agora!"
                   className="w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
                   style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
                 />
               </label>
 
               <label className="block space-y-1 text-xs font-semibold">
-                <span>Toque do Alarme</span>
+                <span>{isNativeAndroid ? 'Toque Nativo do Celular' : 'Toque do Alarme'}</span>
                 <div className="flex gap-2">
-                  <select
-                    value={newAlarmSound}
-                    onChange={(e) => setNewAlarmSound(e.target.value as AlarmSoundPreset)}
-                    className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
-                    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-                  >
-                    {ALARM_SOUND_CATALOG.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => togglePlayAlarm(newAlarmSound)}
-                    className="rounded-xl border px-3 py-2 text-xs font-bold hover:border-accent"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                    title={playingAlarmId === newAlarmSound ? 'Pausar som' : 'Ouvir som'}
-                  >
-                    {playingAlarmId === newAlarmSound ? (
-                      <Pause className="h-4 w-4 text-rose-400" />
-                    ) : (
-                      <Play className="h-4 w-4 text-accent" />
-                    )}
-                  </button>
+                  {isNativeAndroid && nativeSystemSounds.length > 0 ? (
+                    <>
+                      <select
+                        value={newAlarmNativeUri || care.nativeAlarmSoundUri || ''}
+                        onChange={(e) => {
+                          const uri = e.target.value;
+                          const found = nativeSystemSounds.find((s) => s.uri === uri);
+                          setNewAlarmNativeUri(uri);
+                          setNewAlarmNativeTitle(found?.title || '');
+                        }}
+                        className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        <option value="">Toque padrão do celular</option>
+                        {nativeSystemSounds.map((s) => (
+                          <option key={s.uri} value={s.uri}>
+                            {s.title}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          togglePlayNativeSystemSound(newAlarmNativeUri || care.nativeAlarmSoundUri || '')
+                        }
+                        className="rounded-xl border px-3 py-2 text-xs font-bold hover:border-accent"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        {playingNativeUri === (newAlarmNativeUri || care.nativeAlarmSoundUri || '') ? (
+                          <Pause className="h-4 w-4 text-rose-400" />
+                        ) : (
+                          <Play className="h-4 w-4 text-accent" />
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <select
+                        value={newAlarmSound}
+                        onChange={(e) => setNewAlarmSound(e.target.value as AlarmSoundPreset)}
+                        className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-accent"
+                        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        {ALARM_SOUND_CATALOG.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => togglePlayAlarm(newAlarmSound)}
+                        className="rounded-xl border px-3 py-2 text-xs font-bold hover:border-accent"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        {playingAlarmId === newAlarmSound ? (
+                          <Pause className="h-4 w-4 text-rose-400" />
+                        ) : (
+                          <Play className="h-4 w-4 text-accent" />
+                        )}
+                      </button>
+                    </>
+                  )}
                 </div>
               </label>
             </div>
+
+            {newAlarmCat !== 'medication' && (
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold opacity-90">
+                <input
+                  type="checkbox"
+                  checked={newAlarmTriggersGuide}
+                  onChange={(e) => setNewAlarmTriggersGuide(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>Cobrar o Guia Matinal (8 avisos de 5 em 5 min) após acordar neste alarme</span>
+              </label>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
@@ -1891,7 +1811,7 @@ export function CareAndAlarmsPanel({
                 disabled={!newAlarmLabel.trim()}
                 className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 disabled:opacity-40"
               >
-                Salvar Alarme na Lista
+                Adicionar Alarme
               </button>
             </div>
           </div>
@@ -1899,10 +1819,14 @@ export function CareAndAlarmsPanel({
 
         {/* Existing Alarms */}
         <div className="space-y-2.5">
-          {care.alarms.map((alarm) => (
+          {care.alarms.map((alarm) => {
+            const isGuideAlarm = isMorningGuideTriggerAlarm(alarm, care.alarms);
+            return (
             <div
               key={alarm.id}
-              className="space-y-2.5 rounded-2xl border p-3.5"
+              className={`space-y-2.5 rounded-2xl border p-3.5 transition ${
+                alarm.enabled ? '' : 'opacity-65'
+              }`}
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1915,39 +1839,91 @@ export function CareAndAlarmsPanel({
                     style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold">{alarm.label}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-bold">{alarm.label}</p>
+                      {isGuideAlarm && (
+                        <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+                          🌅 Guia Matinal
+                        </span>
+                      )}
+                      {!alarm.enabled && (
+                        <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-bold opacity-70">
+                          Desativado
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-1 flex min-w-0 items-center gap-1.5">
-                      <select
-                        value={alarm.sound}
-                        onChange={(e) => {
-                          const nextSound = e.target.value as AlarmSoundPreset;
-                          updateAlarmField(alarm.id, 'sound', nextSound);
-                          startPlayAlarmDirect(nextSound);
-                        }}
-                        aria-label={`Selecionar som do alarme ${alarm.label}`}
-                        className="w-full min-w-0 max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
-                        style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
-                      >
-                        {ALARM_SOUND_CATALOG.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.label} {s.intensity === 'extremo' ? '🔊' : ''}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => togglePlayAlarm(alarm.sound)}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border hover:border-rose-400"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                        title={playingAlarmId === alarm.sound ? 'Pausar toque' : 'Ouvir toque'}
-                        aria-label={playingAlarmId === alarm.sound ? 'Pausar toque' : 'Ouvir toque'}
-                      >
-                        {playingAlarmId === alarm.sound ? (
-                          <Pause className="h-3.5 w-3.5 text-rose-400" />
-                        ) : (
-                          <Play className="h-3 w-3 text-accent" />
-                        )}
-                      </button>
+                      {isNativeAndroid && nativeSystemSounds.length > 0 ? (
+                        <>
+                          <select
+                            value={alarm.nativeSoundUri ?? ''}
+                            onChange={(e) => {
+                              const uri = e.target.value;
+                              const found = nativeSystemSounds.find((s) => s.uri === uri);
+                              updateAlarmField(alarm.id, 'nativeSoundUri', uri || undefined);
+                              updateAlarmField(alarm.id, 'nativeSoundTitle', found?.title || undefined);
+                              togglePlayNativeSystemSound(uri);
+                            }}
+                            aria-label={`Selecionar toque nativo do alarme ${alarm.label}`}
+                            className="w-full min-w-0 max-w-[220px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
+                            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                          >
+                            <option value="">Toque padrão do celular</option>
+                            {nativeSystemSounds.map((s) => (
+                              <option key={s.uri} value={s.uri}>
+                                {s.title}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => togglePlayNativeSystemSound(alarm.nativeSoundUri ?? '')}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border hover:border-rose-400"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title="Ouvir / Pausar toque nativo"
+                          >
+                            {playingNativeUri === (alarm.nativeSoundUri ?? '') ? (
+                              <Pause className="h-3.5 w-3.5 text-rose-400" />
+                            ) : (
+                              <Play className="h-3 w-3 text-accent" />
+                            )}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <select
+                            value={alarm.sound}
+                            onChange={(e) => {
+                              const nextSound = e.target.value as AlarmSoundPreset;
+                              updateAlarmField(alarm.id, 'sound', nextSound);
+                              startPlayAlarmDirect(nextSound);
+                            }}
+                            aria-label={`Selecionar som do alarme ${alarm.label}`}
+                            className="w-full min-w-0 max-w-[200px] rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none focus:border-accent"
+                            style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+                          >
+                            {ALARM_SOUND_CATALOG.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.label} {s.intensity === 'extremo' ? '🔊' : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => togglePlayAlarm(alarm.sound)}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border hover:border-rose-400"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title={playingAlarmId === alarm.sound ? 'Pausar toque' : 'Ouvir toque'}
+                            aria-label={playingAlarmId === alarm.sound ? 'Pausar toque' : 'Ouvir toque'}
+                          >
+                            {playingAlarmId === alarm.sound ? (
+                              <Pause className="h-3.5 w-3.5 text-rose-400" />
+                            ) : (
+                              <Play className="h-3 w-3 text-accent" />
+                            )}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1955,10 +1931,7 @@ export function CareAndAlarmsPanel({
                   <button
                     type="button"
                     onClick={() => {
-                      stopNotificationSound();
-                      stopActiveAlarmSound();
-                      setPlayingNotifId(null);
-                      setPlayingAlarmId(null);
+                      stopAllAudioPreviews();
                       onTestAlarm(alarm, false);
                     }}
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-400/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 transition hover:bg-rose-500/20"
@@ -1991,7 +1964,8 @@ export function CareAndAlarmsPanel({
                 style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
               />
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Mobile System Alarm Integration Card (Android & iOS) */}
@@ -2007,7 +1981,7 @@ export function CareAndAlarmsPanel({
               </h4>
               <p className="mt-1 text-xs leading-relaxed opacity-80">
                 Para garantir que o Ruptura acorde você com máxima confiabilidade mesmo com a tela bloqueada,
-                instale o app na Tela de Início (PWA), ative o Push acima e exporte seus alarmes para o
+                instale o app na Tela de Início (PWA), ative as notificações na guia <strong>Permissões</strong> e exporte seus alarmes para o
                 calendário/despertador nativo do aparelho.
               </p>
             </div>
@@ -2281,7 +2255,7 @@ export function CareAndAlarmsPanel({
               </h2>
               <p className="mt-1.5 w-full text-xs leading-relaxed opacity-80">
                 {isExistingUserUpdating
-                  ? 'Escolha os temas das suas mensagens personalizadas pela IA (Deus, Horóscopo, Numerologia, Ciência, Estoicismo, Física Quântica, Lei da Atração e mais) e revise seus dados.'
+                  ? 'Escolha os temas das suas mensagens personalizadas do dia (Deus, Horóscopo, Numerologia, Ciência, Estoicismo, Física Quântica, Lei da Atração e mais) e revise seus dados.'
                   : 'Configure suas preferências de mensagens do dia, vínculos, notificações, horários, alarmes, hábitos e metas para liberar todas as funções do app.'}
               </p>
             </div>
@@ -2391,8 +2365,6 @@ export function CareAndAlarmsPanel({
     );
   }
 
-  const activeAlarmsCount = care.alarms.filter((a) => a.enabled).length;
-
   // Full Management Panel — Responsive Bento Architecture (Mobile 1-col -> Desktop 12-col)
   return (
     <div className="space-y-5">
@@ -2403,10 +2375,10 @@ export function CareAndAlarmsPanel({
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 font-display text-lg font-extrabold tracking-tight sm:text-2xl">
               <Heart className="h-5 w-5 shrink-0 text-rose-400 sm:h-6 sm:w-6" />
-              <span>Acolhimento, Vínculos &amp; Alarmes</span>
+              <span>Alarmes, Preferências &amp; Cuidado</span>
             </h2>
             <p className="mt-1 text-xs leading-relaxed opacity-75 sm:text-sm">
-              Sua central de apoio emocional, IA silenciosa personalizada e alarmes anti-sabotagem estilo celular.
+              Sua central de alarmes anti-sabotagem, vínculos afetivos, preferências pessoais e notificações do celular.
             </p>
           </div>
           <button
@@ -2464,50 +2436,44 @@ export function CareAndAlarmsPanel({
             </p>
           </div>
           <div className="surface-interactive rounded-2xl p-3 sm:p-3.5">
-            <p className="text-[11px] font-semibold opacity-65">IA Silenciosa</p>
-            <p className={`mt-1 text-xs font-extrabold sm:text-sm ${geminiActive ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {geminiActive === null ? 'Verificando...' : geminiActive ? 'Gemini Conectado' : 'Modo Local Ativo'}
+            <p className="text-[11px] font-semibold opacity-65">Notificações</p>
+            <p className={`mt-1 text-xs font-extrabold sm:text-sm ${pushSubscribed ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {pushSubscribed ? 'Ativas no Celular' : 'Configurar'}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Menu Interno em Abas (Organização limpa sem rolagem infinita) */}
+      {/* 4 Guias Responsivas (Todas visíveis na tela sem precisar arrastar) */}
       <div
         role="tablist"
-        aria-label="Seções de Cuidado, Preferências e Alarmes"
-        className="no-scrollbar flex gap-2 overflow-x-auto pb-1"
+        aria-label="Guias de Alarmes, Sobre você, Preferências e Permissões"
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
       >
         {(
           [
             {
               id: 'alarms',
-              label: 'Alarmes & Toques',
+              label: 'Alarmes',
               Icon: AlarmClock,
               badge: activeAlarmsCount > 0 ? String(activeAlarmsCount) : undefined,
             },
             {
-              id: 'messages',
-              label: 'Mensagens & Crenças',
-              Icon: Sparkles,
-              badge: String((care.messagePreferences ?? []).length),
-            },
-            {
-              id: 'loved_ones',
-              label: 'Quem Você Ama',
+              id: 'about',
+              label: 'Sobre você',
               Icon: Heart,
               badge: care.lovedOnes.length > 0 ? String(care.lovedOnes.length) : undefined,
             },
             {
-              id: 'wake_ai',
-              label: 'Horários & IA',
-              Icon: Clock,
-              badge: undefined,
+              id: 'preferences',
+              label: 'Preferências',
+              Icon: Sparkles,
+              badge: String((care.messagePreferences ?? []).length),
             },
             {
-              id: 'about',
-              label: 'Sobre Você',
-              Icon: MapPin,
+              id: 'permissions',
+              label: 'Permissões e Notificações',
+              Icon: Bell,
               badge: undefined,
             },
           ] as const
@@ -2519,16 +2485,19 @@ export function CareAndAlarmsPanel({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setActiveSubTab(id)}
-              className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-extrabold whitespace-nowrap transition active:scale-95 sm:px-4 sm:text-sm ${
+              onClick={() => {
+                stopAllAudioPreviews();
+                setActiveSubTab(id);
+              }}
+              className={`inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-2xl border px-2.5 py-2 text-center text-xs font-extrabold transition active:scale-[0.98] sm:px-3 sm:text-sm ${
                 active
                   ? 'accent-glow-btn border-transparent shadow-md'
-                  : 'surface-interactive opacity-80 hover:opacity-100'
+                  : 'surface-interactive opacity-85 hover:opacity-100'
               }`}
               style={!active ? { borderColor: 'var(--border-subtle)' } : undefined}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span>{label}</span>
+              <span className="truncate">{label}</span>
               {badge && (
                 <span
                   className={`rounded-full px-1.5 py-0.5 font-mono-tabular text-[10px] font-black ${
@@ -2543,14 +2512,114 @@ export function CareAndAlarmsPanel({
         })}
       </div>
 
-      {/* Conteúdo da Aba Selecionada */}
-      <section className="surface-card rounded-3xl p-4 sm:p-6">
+      {/* Conteúdo da Guia Selecionada */}
+      <section className="surface-card space-y-6 rounded-3xl p-4 sm:p-6">
         {activeSubTab === 'alarms' && sectionAlarmsAndSounds}
-        {activeSubTab === 'messages' && sectionDailyMessagePreferences}
-        {activeSubTab === 'loved_ones' && sectionLovedOnes}
-        {activeSubTab === 'wake_ai' && sectionWakeAndAi}
-        {activeSubTab === 'about' && sectionAboutYou}
+        {activeSubTab === 'about' && (
+          <div className="space-y-6">
+            {sectionLovedOnes}
+            <div className="border-t pt-6" style={{ borderColor: 'var(--border-subtle)' }}>
+              {sectionAboutYou}
+            </div>
+          </div>
+        )}
+        {activeSubTab === 'preferences' && sectionDailyMessagePreferences}
+        {activeSubTab === 'permissions' && (
+          <div className="space-y-6">
+            <NativeAlarmPermissionsCard
+              compact={onboardingMode}
+              onRequestWebPush={async () => {
+                await handleActivatePushInCare();
+              }}
+            />
+            <div className="border-t pt-6" style={{ borderColor: 'var(--border-subtle)' }}>
+              {sectionWakeAndAi}
+            </div>
+            <div className="border-t pt-6" style={{ borderColor: 'var(--border-subtle)' }}>
+              {sectionNotificationSounds}
+            </div>
+          </div>
+        )}
       </section>
+
+      {/* Modal Guiado de Alterações Não Salvas ao Tentar Sair */}
+      {unsavedLeaveModalOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Você ainda não salvou as alterações"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingBeforeLeave) {
+              setUnsavedLeaveModalOpen(false);
+              pendingLeaveActionRef.current = null;
+            }
+          }}
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="surface-elevated w-full max-w-sm rounded-3xl border border-amber-400/45 p-6 text-center shadow-2xl">
+            <h3 className="font-display text-lg font-extrabold">
+              Você ainda não salvou as alterações
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed opacity-80">
+              Deseja salvar suas mudanças antes de sair desta página?
+            </p>
+            {saveError && (
+              <p className="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] font-semibold text-rose-300">
+                {saveError}
+              </p>
+            )}
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                disabled={savingBeforeLeave}
+                onClick={async () => {
+                  setSavingBeforeLeave(true);
+                  try {
+                    const ok = await persistAll(true);
+                    if (!ok) return;
+                    setUnsavedLeaveModalOpen(false);
+                    const proceed = pendingLeaveActionRef.current;
+                    pendingLeaveActionRef.current = null;
+                    proceed?.();
+                  } finally {
+                    setSavingBeforeLeave(false);
+                  }
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-2.5 text-sm font-black text-slate-950 shadow-lg transition hover:bg-emerald-400 disabled:opacity-60"
+              >
+                <Check className="h-4 w-4" />
+                <span>{savingBeforeLeave ? 'Salvando...' : 'Salvar e voltar'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingBeforeLeave}
+                onClick={() => {
+                  setHasUnsavedChanges(false);
+                  setUnsavedLeaveModalOpen(false);
+                  const proceed = pendingLeaveActionRef.current;
+                  pendingLeaveActionRef.current = null;
+                  proceed?.();
+                }}
+                className="inline-flex min-h-[42px] w-full items-center justify-center rounded-2xl border px-4 py-2 text-xs font-bold opacity-85 transition hover:bg-current/5 hover:opacity-100"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                Não salvar
+              </button>
+              <button
+                type="button"
+                disabled={savingBeforeLeave}
+                onClick={() => {
+                  setUnsavedLeaveModalOpen(false);
+                  pendingLeaveActionRef.current = null;
+                }}
+                className="inline-flex min-h-[36px] w-full items-center justify-center rounded-xl px-3 py-1.5 text-[11px] font-semibold opacity-70 transition hover:opacity-100"
+              >
+                Continuar editando
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

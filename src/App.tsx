@@ -21,6 +21,7 @@ import type {
   CelebrationEvent,
   GoalLevel10,
   InAppNotificationToast,
+  MorningJournalCheckIn,
   MorningTask,
   SmartAlarm,
   UserPreferences,
@@ -51,16 +52,24 @@ import {
   consumePendingNativeAlarmLaunch,
   consumePendingNativeOpenRunner,
   exitNativeApp,
+  getNativePlatformName,
   isNativePlatformApp,
   notifyNativeAppUpdate,
   scheduleNativeMorningGuideReminders,
   scheduleNativeSnooze,
   stopNativeAlarmSound,
+  stopNativePreviewSound,
   syncAlarmsWithNativeDevice,
+  syncNativeEveningJournalReminders,
   syncNativeWidgetState,
 } from './lib/nativeAlarmBridge';
 import {
+  EVENING_JOURNAL_REMINDER_HOURS,
+  hasCompletedEveningJournal,
+} from './utils/eveningJournalReminder';
+import {
   buildMorningGuideReminderSteps,
+  isMorningGuideTriggerAlarm,
   loadPostWakeReminderState,
   savePostWakeReminderState,
   type MorningGuideReminderStep,
@@ -205,6 +214,7 @@ export default function App() {
     alarm: SmartAlarm;
     startInAngryMode: boolean;
     customAngryPhrase?: string;
+    isTest?: boolean;
   } | null>(null);
   const [visionBoardOpen, setVisionBoardOpen] = useState(false);
   const [visionBoardEditMode, setVisionBoardEditMode] = useState(false);
@@ -284,8 +294,23 @@ export default function App() {
       return true;
     }
 
-    // 3. Se estiver em aba secundária, volta para a tela inicial ('today')
+    // 3. Se estiver em aba secundária, volta para a tela inicial ('today') — respeitando guarda de alterações não salvas em 'care'
     if (workspace && activeTab !== 'today') {
+      if (activeTab === 'care') {
+        const leaveEv = new CustomEvent('ruptura:before-leave-care', {
+          cancelable: true,
+          detail: {
+            proceed: () => {
+              setActiveTab('today');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            },
+          },
+        });
+        window.dispatchEvent(leaveEv);
+        if (leaveEv.defaultPrevented) {
+          return true;
+        }
+      }
       setActiveTab('today');
       window.scrollTo({ top: 0, behavior: 'auto' });
       return true;
@@ -348,6 +373,29 @@ export default function App() {
       window.removeEventListener('popstate', onBrowserPopState);
     };
   }, [workspace?.user.id, isAdminRoute]);
+
+  const navigateToTab = useCallback(
+    (nextTab: AppTab, scrollBehavior: ScrollBehavior = 'auto') => {
+      if (activeTab === 'care' && nextTab !== 'care') {
+        const leaveEv = new CustomEvent('ruptura:before-leave-care', {
+          cancelable: true,
+          detail: {
+            proceed: () => {
+              setActiveTab(nextTab);
+              window.scrollTo({ top: 0, behavior: scrollBehavior });
+            },
+          },
+        });
+        window.dispatchEvent(leaveEv);
+        if (leaveEv.defaultPrevented) {
+          return;
+        }
+      }
+      setActiveTab(nextTab);
+      window.scrollTo({ top: 0, behavior: scrollBehavior });
+    },
+    [activeTab]
+  );
 
   const dismissCelebration = useCallback((id: string) => {
     setCelebrations((prev) => prev.filter((item) => item.id !== id));
@@ -566,7 +614,9 @@ export default function App() {
     if (!workspace?.user.id || isAdminRoute || !isNativePlatformApp()) return;
     const care = normalizeCareProfile(workspace.user.preferences.careProfile);
     void syncAlarmsWithNativeDevice(care.alarms, care.nativeAlarmSoundUri);
-    const enabledAlarm = care.alarms.find((a) => a.enabled);
+    const enabledAlarm = [...care.alarms]
+      .filter((a) => a.enabled)
+      .sort((a, b) => String(a.time || '23:59').localeCompare(String(b.time || '23:59')))[0];
     const userName =
       care.userNickname || workspace.user.fullName.split(' ')[0] || 'Ruptura';
     void syncNativeWidgetState({
@@ -575,6 +625,76 @@ export default function App() {
       userName,
     });
   }, [workspace?.user.id, workspace?.user.streak, workspace?.user.fullName, workspace?.user.preferences.careProfile, isAdminRoute]);
+
+  // Agenda/cancela os 2 lembretes do Diário da Noite (19h e 21h no horário local do usuário)
+  // tanto no Android/iOS nativo quanto no Web/PWA.
+  useEffect(() => {
+    if (!workspace?.user.id || isAdminRoute) return;
+    const today = getLocalIsoDate();
+    const todayJ = (workspace.journals ?? []).find((j) => j.date === today) ?? null;
+    const doneEvening = hasCompletedEveningJournal(todayJ);
+    const firstName =
+      workspace.user.preferences.careProfile?.userNickname ||
+      workspace.user.fullName.split(' ')[0] ||
+      'Você';
+
+    if (isNativePlatformApp()) {
+      void syncNativeEveningJournalReminders(doneEvening, firstName);
+    }
+
+    if (doneEvening) return;
+
+    const checkWebEveningJournalReminder = () => {
+      if (isNativePlatformApp()) return;
+      const now = new Date();
+      const iso = getLocalIsoDate(now);
+      const hr = now.getHours();
+      if (!EVENING_JOURNAL_REMINDER_HOURS.includes(hr as 19 | 21)) return;
+      const key = `ruptura_evening_journal_reminded:${workspace.user.id}:${iso}:${hr}`;
+      try {
+        if (window.localStorage.getItem(key)) return;
+        window.localStorage.setItem(key, '1');
+      } catch {
+        // ignore storage errors
+      }
+      const title =
+        hr === 19
+          ? `📓 Ei, ${firstName}, vamos escrever no diário!`
+          : `🌙 Último lembrete do seu Diário, ${firstName}`;
+      const body =
+        'Conte como foi o seu dia para comparar como você começou de manhã e como está finalizando agora.';
+      pushCornerToast({
+        id: `evening-journal-${iso}-${hr}`,
+        category: 'care',
+        title,
+        body,
+        createdAt: new Date().toISOString(),
+      });
+      void showNativeNotification(title, body, `evening-journal-${iso}-${hr}`, '/?openJournal=1');
+    };
+
+    checkWebEveningJournalReminder();
+    const timer = window.setInterval(checkWebEveningJournalReminder, 60_000);
+    return () => window.clearInterval(timer);
+  }, [workspace?.user.id, workspace?.user.fullName, workspace?.user.preferences.careProfile?.userNickname, workspace?.journals, isAdminRoute, pushCornerToast]);
+
+  const openJournalDirect = useCallback(() => {
+    const today = getLocalIsoDate();
+    const uid = workspaceRef.current?.user.id;
+    if (uid) {
+      dailyIntroCheckedRef.current = `${uid}:${today}`;
+    }
+    setRunnerOpen(false);
+    setDailyWelcomeOpen(false);
+    setStreakIntroOpen(false);
+    setWeeklySummaryOpen(false);
+    setVisionBoardOpen(false);
+    setVisionBoardIntroMode(false);
+    setAlarmPermsOpen(false);
+    setJournalTargetDate(today);
+    setActiveTab('journal');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const cancelPostWakeGuideReminders = useCallback(() => {
     savePostWakeReminderState(null);
@@ -769,14 +889,21 @@ export default function App() {
       },
       () => {
         openMorningGuideDirect();
+      },
+      () => {
+        openJournalDirect();
       }
     );
 
-    // Check URL query ?alarmId=...&snooze=1 or ?openRunner=1
+    // Check URL query ?alarmId=...&snooze=1 or ?openRunner=1 or ?openJournal=1
     const params = new URLSearchParams(window.location.search);
     const urlAlarmId = params.get('alarmId');
     const urlOpenRunner = params.get('openRunner') === '1';
-    if (urlOpenRunner) {
+    const urlOpenJournal = params.get('openJournal') === '1';
+    if (urlOpenJournal) {
+      openJournalDirect();
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (urlOpenRunner) {
       openMorningGuideDirect();
       window.history.replaceState({}, '', window.location.pathname);
     } else if (urlAlarmId) {
@@ -817,7 +944,10 @@ export default function App() {
     navigator.serviceWorker?.addEventListener('message', onSwMessage);
 
     // Client-side local alarm clock monitor (every 20s)
+    // No Android nativo o AlarmManager + RupturaAlarmReceiver já disparam o alarme com áudio único.
+    // Evita áudio duplo e re-disparo no mesmo minuto após desativar o despertador.
     const checkLocalAlarms = () => {
+      if (getNativePlatformName() === 'android') return;
       const care = normalizeCareProfile(careProfileRef.current);
       const now = new Date();
       const iso = getLocalIsoDate(now);
@@ -1330,6 +1460,7 @@ export default function App() {
     setJournalTargetDate(undefined);
     dailyIntroCheckedRef.current = null;
     launchedFromAlarmRef.current = false;
+    void syncNativeEveningJournalReminders(true, '', true);
     setActiveTab('today');
   }, [clearUiTimers, persistOfflineWorkspace]);
 
@@ -1610,38 +1741,43 @@ export default function App() {
 
   async function handleSaveJournal(payload: {
     date: string;
-    gratitude: string;
-    accomplishments: string;
-    improvements: string;
-    commitments: string;
-    dailySynopsis: string;
-    dominantFeeling: string;
-    whatIDid: string;
-    likedMost: string;
-    dislikedMost: string;
-    feelingsNotes: string;
-    privateDiaryText: string;
-    moodScore: number;
-    energyScore: number;
-    pagesRead: number;
-    bookTitle: string;
-    sharedToFeed: boolean;
-  }) {
-    const isFirstForDate = !(workspace?.journals ?? []).some((j) => j.date === payload.date);
+    gratitude?: string;
+    accomplishments?: string;
+    improvements?: string;
+    commitments?: string;
+    dailySynopsis?: string;
+    dominantFeeling?: string;
+    whatIDid?: string;
+    likedMost?: string;
+    dislikedMost?: string;
+    feelingsNotes?: string;
+    privateDiaryText?: string;
+    moodScore?: number;
+    energyScore?: number;
+    pagesRead?: number;
+    bookTitle?: string;
+    readingInsights?: string;
+    morningCheckIn?: MorningJournalCheckIn;
+    sharedToFeed?: boolean;
+  }, options?: { silent?: boolean }) {
+    const prevXp = workspace?.user.xp ?? 0;
     const updated = await apiFetch<WorkspacePayload & { goldGain?: number }>('/api/journal', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
     setWorkspace((prev) => (prev ? { ...prev, ...updated } : updated));
     notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
-    triggerCelebration({
-      kind: 'task_done',
-      title: 'Diário Pessoal Sincronizado ✍️',
-      subtitle: `Registro de ${payload.date.split('-').reverse().join('/')} salvo com criptografia e privacidade.`,
-      xpReward: isFirstForDate ? 25 : undefined,
-      goldReward:
-        typeof updated.goldGain === 'number' && updated.goldGain > 0 ? updated.goldGain : undefined,
-    });
+    if (!options?.silent) {
+      const actualXpDelta = Math.max(0, (updated.user?.xp ?? prevXp) - prevXp);
+      triggerCelebration({
+        kind: 'task_done',
+        title: 'Diário Pessoal Sincronizado ✍️',
+        subtitle: `Registro de ${payload.date.split('-').reverse().join('/')} salvo com criptografia e privacidade.`,
+        xpReward: actualXpDelta > 0 ? actualXpDelta : undefined,
+        goldReward:
+          typeof updated.goldGain === 'number' && updated.goldGain > 0 ? updated.goldGain : undefined,
+      });
+    }
   }
 
   async function handleToggleLike(postId: string) {
@@ -2197,9 +2333,10 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'auto' });
               }
             }}
-            onTestAlarm={(alarm, startAngry) =>
-              setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
-            }
+            onTestAlarm={(alarm, startAngry) => {
+              launchedFromAlarmRef.current = false;
+              setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) });
+            }}
           />
           </Suspense>
         </main>
@@ -2211,7 +2348,18 @@ export default function App() {
             userName={user.fullName}
             customAngryPhrase={activeAlarmModal.customAngryPhrase}
             startInAngryMode={activeAlarmModal.startInAngryMode}
+            nativeAlarmSoundUri={
+              activeAlarmModal.alarm.nativeSoundUri ||
+              normalizeCareProfile(user.preferences.careProfile).nativeAlarmSoundUri
+            }
+            launchedFromNativeReceiver={launchedFromAlarmRef.current}
+            onScheduleRealSnooze={() => {
+              void stopNativePreviewSound();
+              void stopNativeAlarmSound();
+              setActiveAlarmModal(null);
+            }}
             onConfirmDone={async () => {
+              void stopNativePreviewSound();
               void stopNativeAlarmSound();
               setActiveAlarmModal(null);
             }}
@@ -2256,28 +2404,41 @@ export default function App() {
         userName={user.fullName}
         customAngryPhrase={activeAlarmModal.customAngryPhrase}
         startInAngryMode={activeAlarmModal.startInAngryMode}
-        nativeAlarmSoundUri={activeCareProfile.nativeAlarmSoundUri}
+        nativeAlarmSoundUri={ringingAlarm.nativeSoundUri || activeCareProfile.nativeAlarmSoundUri}
         launchedFromNativeReceiver={launchedFromAlarmRef.current}
         onScheduleRealSnooze={(_reason, delayMinutes = 3) => {
+          void stopNativePreviewSound();
           void stopNativeAlarmSound();
+          if (activeAlarmModal.isTest) {
+            setActiveAlarmModal(null);
+            return;
+          }
           void scheduleNativeSnooze(
             {
               ...ringingAlarm,
-              sound: activeCareProfile.nativeAlarmSoundUri || ringingAlarm.sound,
+              sound:
+                ringingAlarm.nativeSoundUri ||
+                activeCareProfile.nativeAlarmSoundUri ||
+                ringingAlarm.sound,
             },
             delayMinutes
           );
           if (snoozeTimerRef.current !== null) {
             window.clearTimeout(snoozeTimerRef.current);
-          }
-          snoozeTimerRef.current = window.setTimeout(() => {
             snoozeTimerRef.current = null;
-            setActiveAlarmModal({
-              alarm: ringingAlarm,
-              startInAngryMode: true,
-              customAngryPhrase: activeAlarmModal.customAngryPhrase,
-            });
-          }, delayMinutes * 60_000);
+          }
+          // No Android nativo o scheduleNativeSnooze (AlarmManager) já reabre o alarme na hora exata;
+          // no Web/PWA/iOS usamos o timer em memória como fallback.
+          if (getNativePlatformName() !== 'android') {
+            snoozeTimerRef.current = window.setTimeout(() => {
+              snoozeTimerRef.current = null;
+              setActiveAlarmModal({
+                alarm: ringingAlarm,
+                startInAngryMode: true,
+                customAngryPhrase: activeAlarmModal.customAngryPhrase,
+              });
+            }, delayMinutes * 60_000);
+          }
           launchedFromAlarmRef.current = true;
           setActiveAlarmModal(null);
           pushCornerToast({
@@ -2290,19 +2451,26 @@ export default function App() {
           });
         }}
         onConfirmDone={async () => {
+          void stopNativePreviewSound();
           void stopNativeAlarmSound();
+          if (activeAlarmModal.isTest) {
+            setActiveAlarmModal(null);
+            return;
+          }
           void cancelNativeSnooze();
           if (snoozeTimerRef.current !== null) {
             window.clearTimeout(snoozeTimerRef.current);
             snoozeTimerRef.current = null;
           }
           const doneAlarm = ringingAlarm;
-          // Inicia a sequência de 8 avisos (5 em 5 min por 40 min) para fazer o Guia Matinal
-          const wakeFirstName =
-            user.preferences.careProfile?.userNickname ||
-            user.fullName.split(' ')[0] ||
-            'Campeão';
-          startPostWakeGuideReminders(user.id, wakeFirstName);
+          // Inicia a sequência de 8 avisos (5 em 5 min por 40 min) APENAS se for o primeiro alarme do dia (Guia Matinal)
+          if (isMorningGuideTriggerAlarm(doneAlarm, activeCareProfile.alarms, new Date().getDay())) {
+            const wakeFirstName =
+              user.preferences.careProfile?.userNickname ||
+              user.fullName.split(' ')[0] ||
+              'Campeão';
+            startPostWakeGuideReminders(user.id, wakeFirstName);
+          }
           // Libera o protocolo normal de entrada (Mensagem do Dia -> Ofensiva -> Quadro dos Sonhos -> Home)
           launchedFromAlarmRef.current = false;
           dailyIntroCheckedRef.current = null;
@@ -2458,8 +2626,7 @@ export default function App() {
             aria-label="Ruptura — Início"
             title="Ruptura — Início"
             onClick={() => {
-              setActiveTab('today');
-              window.scrollTo({ top: 0, behavior: 'auto' });
+              navigateToTab('today');
             }}
             className="group flex shrink-0 items-center justify-center rounded-xl transition active:scale-95"
           >
@@ -2489,8 +2656,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    setActiveTab(item.id);
-                    window.scrollTo({ top: 0, behavior: 'auto' });
+                    navigateToTab(item.id);
                   }}
                   className={`relative shrink-0 rounded-xl px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition lg:px-3.5 ${
                     active ? 'accent-glow-btn' : 'opacity-75 hover:bg-white/5 hover:opacity-100'
@@ -2530,8 +2696,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('shop');
-                window.scrollTo({ top: 0, behavior: 'auto' });
+                navigateToTab('shop');
               }}
               aria-label={`Saldo de ${userGoldWallet.balance} Gold — Abrir Loja Gold`}
               title="Pepitas de Ouro (Gold) — Toque para abrir a Loja Gold"
@@ -2551,8 +2716,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('care');
-                window.scrollTo({ top: 0, behavior: 'auto' });
+                navigateToTab('care');
               }}
               aria-label="Abrir Cuidado, Vínculos e Alarmes Anti-Sabotagem"
               title="Cuidado, Vínculos & Alarmes"
@@ -2573,8 +2737,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('profile');
-                window.scrollTo({ top: 0, behavior: 'auto' });
+                navigateToTab('profile');
               }}
               aria-label="Abrir Perfil e Personalização"
               className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-1 py-0.5 text-xs font-semibold whitespace-nowrap transition active:scale-95 sm:h-10 sm:gap-2 sm:rounded-xl sm:px-3 sm:py-1 ${
@@ -2753,9 +2916,10 @@ export default function App() {
                 onSavePreferences={async (nextPrefs) => {
                   await handleSaveProfile({ preferences: nextPrefs });
                 }}
-                onTestAlarm={(alarm, startAngry) =>
-                  setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) })
-                }
+                onTestAlarm={(alarm, startAngry) => {
+                  launchedFromAlarmRef.current = false;
+                  setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry), isTest: true });
+                }}
                 onOpenPermissionsGuide={() => setAlarmPermsOpen(true)}
               />
             )}
@@ -2913,8 +3077,7 @@ export default function App() {
               key={id}
               type="button"
               onClick={() => {
-                setActiveTab(id);
-                window.scrollTo({ top: 0, behavior: 'auto' });
+                navigateToTab(id);
               }}
               aria-current={active ? 'page' : undefined}
               className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-2xl px-0.5 py-1 text-[10px] font-semibold transition active:scale-95 min-[375px]:px-1 min-[375px]:text-[11px] ${
@@ -2952,6 +3115,8 @@ export default function App() {
         goals={goals}
         visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
         userAvatar={user.avatar}
+        todayJournal={journals.find((j) => j.date === todayIso) ?? null}
+        onSaveJournal={(payload) => handleSaveJournal(payload, { silent: true })}
         onClose={() => setRunnerOpen(false)}
         onCompleteTask={(taskId, mins) => handleToggleTask(taskId, todayIso, mins)}
         onUpdateTask={handleUpdateTask}

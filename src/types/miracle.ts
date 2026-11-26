@@ -404,6 +404,9 @@ export interface SmartAlarm {
   daysOfWeek: number[]; // 0=Dom..6=Sab
   enabled: boolean;
   sound: AlarmSoundPreset;
+  nativeSoundUri?: string;
+  nativeSoundTitle?: string;
+  triggersMorningGuide?: boolean;
   angryPhrase: string;
   category: SmartAlarmCategory;
   antiSnoozeEnabled: boolean;
@@ -563,6 +566,21 @@ export interface DailyLog {
   routineCompleted: boolean;
 }
 
+export interface MorningJournalCheckIn {
+  dominantFeeling?: string;
+  moodScore?: number; // 1..10
+  energyScore?: number; // 1..10
+  sleepQuality?: 'otimo' | 'razoavel' | 'agitado';
+  sleepNotes?: string;
+  somethingBetter?: 'sim' | 'em_processo' | 'dificil';
+  badFeelingCalmed?: 'sim' | 'parcialmente' | 'nao';
+  thankedForWaking?: boolean;
+  restedAndReady?: 'disposto' | 'mais_ou_menos' | 'cansado';
+  morningNote?: string;
+  completedAt?: string;
+  eveningCompleted?: boolean;
+}
+
 export interface JournalEntry {
   id: string;
   userId: string;
@@ -582,6 +600,8 @@ export interface JournalEntry {
   energyScore: number; // 1..10
   pagesRead: number;
   bookTitle: string;
+  readingInsights?: string;
+  morningCheckIn?: MorningJournalCheckIn;
   sharedToFeed: boolean;
   updatedAt: string;
 }

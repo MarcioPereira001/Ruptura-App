@@ -3,9 +3,50 @@ import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 import {initPWAInstallListener} from './lib/pwaInstallStore';
-import {isNativePlatformApp} from './lib/nativeAlarmBridge';
+import {getNativePlatformName, isNativePlatformApp} from './lib/nativeAlarmBridge';
+import {resolveApiUrl} from './lib/api';
 
 initPWAInstallListener();
+
+// Telemetria global de erros do cliente (APK Android, iOS, PWA e Desktop) -> Logs do Painel ADM
+if (typeof window !== 'undefined') {
+  const recentErrors = new Map<string, number>();
+  const reportClientError = (source: string, message: string, stack?: string) => {
+    const cleanMsg = String(message || 'Erro desconhecido').slice(0, 300);
+    if (!cleanMsg || cleanMsg.includes('ResizeObserver loop')) return;
+    const key = `${source}:${cleanMsg}`;
+    const now = Date.now();
+    const prev = recentErrors.get(key) ?? 0;
+    if (now - prev < 30_000) return;
+    recentErrors.set(key, now);
+    try {
+      void fetch(resolveApiUrl('/api/client-error'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          source,
+          message: cleanMsg,
+          stack: stack ? String(stack).slice(0, 1200) : undefined,
+          platform: getNativePlatformName(),
+          url: window.location.pathname,
+        }),
+      }).catch(() => {});
+    } catch {
+      // ignore telemetry network errors
+    }
+  };
+
+  window.addEventListener('error', (ev) => {
+    reportClientError('window.error', ev.message || 'Runtime error', ev.error?.stack);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev.reason;
+    const msg = reason instanceof Error ? reason.message : String(reason || 'Unhandled promise rejection');
+    const stack = reason instanceof Error ? reason.stack : undefined;
+    reportClientError('unhandledrejection', msg, stack);
+  });
+}
 
 if (typeof document !== 'undefined' && isNativePlatformApp()) {
   document.documentElement.classList.add('ruptura-native-app');

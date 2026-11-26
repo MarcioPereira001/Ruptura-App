@@ -120,7 +120,7 @@ export function NativeAlarmPermissionsCard({
       key: 'battery',
       title: '3. Funcionar Sempre em Segundo Plano (Bateria Livre)',
       benefit:
-        'Impede que o sistema desligue o Ruptura durante a madrugada, garantindo que alarmes, IA e lembretes fiquem 100% interligados e ativos.',
+        'Impede que o sistema desligue o Ruptura durante a madrugada, garantindo que alarmes e lembretes fiquem 100% ativos.',
       granted: Boolean(status?.batteryOptimizationIgnored),
       buttonLabel: 'Liberar Segundo Plano (Sem Restrição)',
       Icon: BatteryCharging,
@@ -161,13 +161,8 @@ export function NativeAlarmPermissionsCard({
             </span>
           </div>
           <h3 className="font-display mt-1.5 text-base font-extrabold sm:text-lg">
-            Transforme o Ruptura no seu Alarme Real do Celular
+            Transforme o Ruptura no seu Alarme do Celular
           </h3>
-          <p className="mt-1 text-xs leading-relaxed opacity-80">
-            Configuração opcional, mas altamente recomendada: ao liberar essas permissões no sistema do
-            celular, o Ruptura deixa de depender apenas de notificações comuns e passa a operar em
-            segundo plano, acordando a tela na hora exata do seu ritual.
-          </p>
         </div>
 
         <button
@@ -190,8 +185,8 @@ export function NativeAlarmPermissionsCard({
           </p>
           <p className="mt-0.5 opacity-85">
             No aplicativo instalado pela <strong>Play Store / APK Android</strong>, os botões abaixo
-            abrem diretamente as telas oficiais do sistema Android (*Sobrepor outros apps*, *Bateria
-            sem restrições* e *Alarmes exatos*) para acordar a tela bloqueada por cima de tudo. No
+            abrem diretamente as telas oficiais do sistema Android (<em>Sobrepor outros apps</em>, <em>Bateria
+            sem restrições</em> e <em>Alarmes exatos</em>) para acordar a tela bloqueada por cima de tudo. No
             navegador, ative as notificações abaixo e instale o app na tela inicial.
           </p>
         </div>

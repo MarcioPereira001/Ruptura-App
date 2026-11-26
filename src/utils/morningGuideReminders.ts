@@ -1,4 +1,41 @@
+import type { SmartAlarm } from '../types/miracle';
+
 export type MorningGuideReminderTier = 'orange_muted' | 'orange_vivid' | 'yellow' | 'red_angry';
+
+/**
+ * Determina se um alarme deve iniciar a sequência de 8 avisos pós-despertar (5 em 5 min) para o Guia Matinal.
+ * Regra: apenas o primeiro alarme de despertar do dia (`category === 'wake'`, horário mais cedo) cobra o Guia Matinal,
+ * a menos que o usuário marque/desmarque explicitamente `triggersMorningGuide`.
+ * Alarmes de remédio, hidratação, rotina ou compromisso não disparam automaticamente.
+ */
+export function isMorningGuideTriggerAlarm(
+  alarm: SmartAlarm,
+  allAlarms: SmartAlarm[],
+  dayOfWeek?: number
+): boolean {
+  if (alarm.triggersMorningGuide === false) return false;
+  if (alarm.triggersMorningGuide === true) return true;
+  if (alarm.category !== 'wake') return false;
+
+  const candidates = (allAlarms || []).filter((a) => {
+    if (a.category !== 'wake' || a.triggersMorningGuide === false) return false;
+    if (typeof dayOfWeek === 'number' && Array.isArray(a.daysOfWeek) && a.daysOfWeek.length > 0) {
+      return a.daysOfWeek.includes(dayOfWeek);
+    }
+    return true;
+  });
+  const pool = candidates.some((a) => a.enabled)
+    ? candidates.filter((a) => a.enabled)
+    : candidates;
+  if (pool.length === 0) return true;
+
+  const toMinutes = (hhmm: string) => {
+    const [h, m] = String(hhmm || '23:59').split(':').map(Number);
+    return (Number.isFinite(h) ? h : 23) * 60 + (Number.isFinite(m) ? m : 59);
+  };
+  const earliest = [...pool].sort((a, b) => toMinutes(a.time) - toMinutes(b.time))[0];
+  return earliest ? earliest.id === alarm.id : true;
+}
 
 export interface MorningGuideReminderStep {
   step: number; // 1..8

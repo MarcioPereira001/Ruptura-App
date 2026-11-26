@@ -59,6 +59,7 @@ import {
   normalizeGoldWallet,
 } from '../utils/goldShopCatalog';
 import { showNativeNotification, subscribeToWebPush } from '../lib/pushClient';
+import { shouldShowEveningAvatarCall } from '../utils/eveningJournalReminder';
 import { Avatar2D3D, getAvatarCollarRatio } from './Avatar2D3D';
 import { GoldNuggetIcon } from './CelebrationOverlay';
 
@@ -189,6 +190,24 @@ export function MorningGameArena({
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
+  const [arenaOptionsOpen, setArenaOptionsOpen] = useState(false);
+  const [eveningClockTick, setEveningClockTick] = useState(() => Math.floor(Date.now() / 60_000));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setEveningClockTick(Math.floor(Date.now() / 60_000));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const todayJournalEntry = useMemo(
+    () => journals.find((j) => j.date === todayLog.date),
+    [journals, todayLog.date]
+  );
+  const showEveningJournalPrompt = useMemo(() => {
+    void eveningClockTick;
+    return shouldShowEveningAvatarCall(todayJournalEntry, new Date());
+  }, [todayJournalEntry, eveningClockTick]);
 
   useEffect(() => {
     const onCloseTopModal = (ev: Event) => {
@@ -207,6 +226,11 @@ export function MorningGameArena({
         setActivePanel(null);
         return;
       }
+      if (arenaOptionsOpen) {
+        ev.preventDefault();
+        setArenaOptionsOpen(false);
+        return;
+      }
       if (filterOpen) {
         ev.preventDefault();
         setFilterOpen(false);
@@ -214,7 +238,7 @@ export function MorningGameArena({
     };
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-  }, [stageConfirmOpen, streakCalendarOpen, activePanel, filterOpen]);
+  }, [stageConfirmOpen, streakCalendarOpen, activePanel, arenaOptionsOpen, filterOpen]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -434,6 +458,7 @@ export function MorningGameArena({
       if (e.key === 'Escape') {
         if (stageConfirmOpen) setStageConfirmOpen(false);
         else if (streakCalendarOpen) setStreakCalendarOpen(false);
+        else if (arenaOptionsOpen) setArenaOptionsOpen(false);
         else if (filterOpen) setFilterOpen(false);
         else if (activePanel) setActivePanel(null);
       }
@@ -449,17 +474,19 @@ export function MorningGameArena({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onDocPointerDown);
     };
-  }, [activePanel, filterOpen, stageConfirmOpen, streakCalendarOpen]);
+  }, [activePanel, arenaOptionsOpen, filterOpen, stageConfirmOpen, streakCalendarOpen]);
 
   useEffect(() => {
-    const hasModalOpen = Boolean(activePanel || stageConfirmOpen || streakCalendarOpen);
+    const hasModalOpen = Boolean(
+      activePanel || arenaOptionsOpen || stageConfirmOpen || streakCalendarOpen
+    );
     if (!hasModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [activePanel, stageConfirmOpen, streakCalendarOpen]);
+  }, [activePanel, arenaOptionsOpen, stageConfirmOpen, streakCalendarOpen]);
 
   // Mouse drag-to-pan without visible scrollbars (touch uses native kinetic swipe)
   useEffect(() => {
@@ -618,8 +645,9 @@ export function MorningGameArena({
           window.setTimeout(() => resolve(!isCancelled()), prefersReducedMotion ? 20 : ms);
         });
 
+      const GRAB_FINGER_OFFSET_Y = 28;
       const collarRatio = getAvatarCollarRatio(user.avatar.avatarScale);
-      const startFootY = startPinchY + Math.round((1 - collarRatio.yRatio) * 64);
+      const startFootY = startPinchY + GRAB_FINGER_OFFSET_Y + Math.round((1 - collarRatio.yRatio) * 64);
       const dropFootX = dropPt.x;
       const dropFootY = dropPt.y - footOffset;
 
@@ -745,7 +773,6 @@ export function MorningGameArena({
     const stageEl = stageRef.current;
     if (!stageEl || points.length === 0) return;
 
-    e.stopPropagation();
     e.preventDefault();
     cancelAvatarSequences();
 
@@ -755,11 +782,13 @@ export function MorningGameArena({
       // Some synthetic environments ignore pointer capture
     }
 
+    const GRAB_FINGER_OFFSET_Y = 28;
+    const maxPinchY = Math.max(40, stageHeight - 92);
     const rect = stageEl.getBoundingClientRect();
     const pinchX = Math.max(28, Math.min(stageWidth - 28, e.clientX - rect.left));
-    const pinchY = Math.max(36, Math.min(stageHeight - 28, e.clientY - rect.top));
+    const pinchY = Math.max(36, Math.min(maxPinchY, e.clientY - rect.top));
     const collarRatio = getAvatarCollarRatio(user.avatar.avatarScale);
-    const estFootY = pinchY + Math.round((1 - collarRatio.yRatio) * 64);
+    const estFootY = pinchY + GRAB_FINGER_OFFSET_Y + Math.round((1 - collarRatio.yRatio) * 64);
     const hoverIndex = findNearestNodeIndex(pinchX, estFootY);
 
     grabPhysicsRef.current = {
@@ -809,7 +838,7 @@ export function MorningGameArena({
 
       const stRect = curStage.getBoundingClientRect();
       const targetX = Math.max(28, Math.min(stageWidth - 28, phys.clientX - stRect.left));
-      const targetY = Math.max(36, Math.min(stageHeight - 28, phys.clientY - stRect.top));
+      const targetY = Math.max(36, Math.min(maxPinchY, phys.clientY - stRect.top));
 
       const vx = targetX - phys.lastPinchX;
       phys.lastPinchX = targetX;
@@ -822,7 +851,7 @@ export function MorningGameArena({
       phys.angularVel += accel;
       phys.angle = Math.max(-36, Math.min(36, phys.angle + phys.angularVel));
 
-      const footEstimateY = targetY + Math.round((1 - collarRatio.yRatio) * 64);
+      const footEstimateY = targetY + GRAB_FINGER_OFFSET_Y + Math.round((1 - collarRatio.yRatio) * 64);
       const nextHover = findNearestNodeIndex(targetX, footEstimateY);
       phys.hoverIndex = nextHover;
 
@@ -1568,7 +1597,8 @@ export function MorningGameArena({
               </AnimatePresence>
             </div>
 
-            {/* Floating 3D Mini Vision Board Button on the top-right corner overlapping the climb */}
+            {/* Floating 3D Mini Vision Board + Chamativo Opções da Arena Button */}
+            <div className="pointer-events-none flex shrink-0 flex-col items-end gap-2">
             {onOpenVisionBoard && (
               <button
                 type="button"
@@ -1630,6 +1660,22 @@ export function MorningGameArena({
                 </span>
               </button>
             )}
+
+              {/* Botão Flutuante Chamativo: Opções da Arena (abaixo do Quadro Visual) */}
+              <button
+                type="button"
+                onClick={() => setArenaOptionsOpen(true)}
+                aria-label="Abrir Opções da Arena"
+                title="Opções da Arena (Diário, Protocolo, Metas e Mais)"
+                className="group pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-2xl border border-amber-300/75 px-3 py-1.5 text-[10px] font-black tracking-wide text-slate-950 uppercase shadow-[0_10px_28px_rgba(245,158,11,0.45)] transition hover:scale-105 active:scale-95 sm:min-h-[38px] sm:px-3.5 sm:text-[11px]"
+                style={{
+                  background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 55%, #f97316 100%)',
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>Opções da Arena</span>
+              </button>
+            </div>
           </div>
 
           {/* Open-background scrollbar-free draggable SVG climb */}
@@ -1867,16 +1913,22 @@ export function MorningGameArena({
                       className="pointer-events-auto absolute z-30 h-0 w-0 cursor-grabbing select-none"
                       style={{
                         left: `${playState.pinchX}px`,
-                        top: `${playState.pinchY}px`,
+                        // Posiciona o avatar abaixo do dedo para parecer pendurado pela gola da camisa por trás
+                        top: `${playState.pinchY + 28}px`,
                         touchAction: 'none',
                       }}
                     >
+                      {/* Elo sutil de "pegada pela gola das costas" acima do avatar */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-3 left-1/2 h-3.5 w-2.5 -translate-x-1/2 rounded-full border border-amber-300/70 bg-slate-900/80 shadow"
+                      />
                       <div
                         style={{
                           width: '50px',
                           height: '64px',
-                          transform: `translate(${-collarRatio.xRatio * 100}%, ${-collarRatio.yRatio * 100}%) rotate(${playState.swingDeg.toFixed(2)}deg)`,
-                          transformOrigin: `${collarRatio.xRatio * 100}% ${collarRatio.yRatio * 100}%`,
+                          transform: `translate(${-collarRatio.xRatio * 100}%, -8%) rotate(${playState.swingDeg.toFixed(2)}deg)`,
+                          transformOrigin: '50% 6%',
                         }}
                       >
                         <Avatar2D3D
@@ -1884,7 +1936,7 @@ export function MorningGameArena({
                           size="sm"
                           pose="hanging"
                           motionMode="hang"
-                          lowerBodySwingDeg={playState.swingDeg * 0.48}
+                          lowerBodySwingDeg={playState.swingDeg * 0.58}
                         />
                       </div>
                     </div>
@@ -1996,7 +2048,9 @@ export function MorningGameArena({
                         ? { duration: 0 }
                         : { type: 'spring', stiffness: 190, damping: 20, mass: 0.85 }
                     }
-                    className="pointer-events-none absolute z-20 h-0 w-0"
+                    className={`pointer-events-none absolute h-0 w-0 ${
+                      showEveningJournalPrompt ? 'z-[35]' : 'z-20'
+                    }`}
                   >
                     <div
                       onPointerDown={handleAvatarPointerDown}
@@ -2006,9 +2060,37 @@ export function MorningGameArena({
                       className="pointer-events-auto relative flex w-max -translate-x-1/2 -translate-y-full cursor-grab flex-col items-center select-none active:cursor-grabbing"
                       style={{ touchAction: 'none' }}
                     >
-                      <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
-                        {horizon === 'day' && allTasksDone ? '🏆 Ápice Concluído' : firstName}
-                      </span>
+                      {showEveningJournalPrompt && (
+                        <motion.button
+                          type="button"
+                          initial={{ opacity: 0, y: 6, scale: 0.92 }}
+                          animate={{ opacity: 1, y: [0, -3, 0], scale: 1 }}
+                          transition={{
+                            opacity: { duration: 0.25 },
+                            y: { duration: 2.2, repeat: Infinity, ease: 'easeInOut' },
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenJournal(todayLog.date);
+                          }}
+                          className={`relative mb-1.5 flex items-center gap-1.5 rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-400 via-orange-400 to-amber-300 px-3 py-1.5 text-[11px] font-extrabold whitespace-nowrap text-slate-950 shadow-[0_8px_24px_rgba(245,158,11,0.45)] transition hover:scale-105 active:scale-95 ${
+                            avatarNodeIndex >= Math.max(0, nodes.length - 2) ? '-translate-x-8' : ''
+                          }`}
+                        >
+                          <Feather className="h-3.5 w-3.5 shrink-0" />
+                          <span>Ei, vamos escrever no diário!</span>
+                          <span
+                            aria-hidden="true"
+                            className="absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-r border-b border-amber-300/80 bg-orange-400"
+                          />
+                        </motion.button>
+                      )}
+                      {!showEveningJournalPrompt && (
+                        <span className="mb-0.5 font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap text-accent">
+                          {horizon === 'day' && allTasksDone ? '🏆 Ápice Concluído' : firstName}
+                        </span>
+                      )}
                       <motion.div
                         animate={{
                           scale:
@@ -2024,15 +2106,17 @@ export function MorningGameArena({
                         <Avatar2D3D
                           config={user.avatar}
                           size="sm"
-                          pose="victory"
+                          pose={showEveningJournalPrompt ? 'journal_call' : 'victory'}
                           motionMode={
                             isAvatarMoving ||
                             playState.mode === 'step_hops' ||
                             playState.mode === 'landing_hop'
                               ? 'climb'
-                              : horizon === 'day' && allTasksDone
-                                ? 'celebrate'
-                                : 'float'
+                              : showEveningJournalPrompt
+                                ? 'float'
+                                : horizon === 'day' && allTasksDone
+                                  ? 'celebrate'
+                                  : 'float'
                           }
                         />
                       </motion.div>
@@ -2144,96 +2228,123 @@ export function MorningGameArena({
         </div>
       </section>
 
-      {/* 3. Real User Metrics Directly Below the Climb */}
-      <section aria-label="Resumo real do praticante" className="pt-1 text-center">
-        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono-tabular text-[11px] font-semibold tracking-wide text-accent uppercase sm:text-xs">
-          <span>{phaseInfo.phaseName}</span>
-          <span aria-hidden="true">·</span>
-          <span>
-            Nível {levelInfo.level} ({levelInfo.title})
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1">
-            <Flame className="h-3.5 w-3.5" />
-            {user.streak}d ofensiva
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>{user.xp} XP</span>
-        </div>
-      </section>
-
-      {/* 4. Below User Stats: Interactive Game HUD Triggers & Direct Diary Launch */}
-      <section aria-label="Painéis e opções interativas da rotina" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-mono-tabular text-[11px] font-semibold tracking-wider uppercase opacity-70">
-            Opções da Arena · Clique para abrir cada painel animado
-          </p>
-          <button
-            type="button"
-            onClick={onOpenTasksTab}
-            className="text-xs font-semibold text-accent hover:underline"
-          >
-            Gerenciar Rotina & Metas →
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-          {/* Direct Personal Diary Launcher Trigger */}
-          <button
-            type="button"
-            onClick={() => onOpenJournal(today)}
-            className="group flex min-h-[72px] items-center gap-3 rounded-2xl border px-3.5 py-3 text-left backdrop-blur-md transition-transform hover:-translate-y-0.5 hover:border-[var(--accent)]"
-            style={{
-              borderColor: hasTodayJournal ? 'var(--accent-glow)' : 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface)',
+      {/* Modal Flutuante: Opções da Arena (mantém a tela inicial limpa estilo jogo sem rolagem) */}
+      <AnimatePresence>
+        {arenaOptionsOpen && (
+          <motion.div
+            key="arena-options-modal-backdrop"
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setArenaOptionsOpen(false);
             }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Opções da Arena"
           >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent transition-transform group-hover:scale-105">
-              <Feather className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold sm:text-sm">Diário Pessoal</p>
-              <p className="font-mono-tabular truncate text-[11px] text-accent">
-                {hasTodayJournal ? 'Registrado hoje ✓' : 'Escrever hoje'}
-              </p>
-            </div>
-          </button>
+            <motion.div
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 20 }}
+              transition={{ type: 'spring', damping: 24, stiffness: 320 }}
+              className="surface-elevated mobile-sheet-pad max-h-[86dvh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display flex items-center gap-2 text-lg font-extrabold sm:text-xl">
+                    <Sparkles className="h-5 w-5 text-accent" />
+                    Opções da Arena
+                  </h2>
+                  <p className="mt-0.5 text-xs opacity-75">
+                    Escolha um painel interativo ou abra seu Diário Pessoal.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setArenaOptionsOpen(false)}
+                  aria-label="Fechar opções da arena"
+                  className="rounded-xl border p-2 opacity-75 transition hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-          {visibleHudOptions.map((opt) => {
-            const Icon = opt.Icon;
-            const isOpen = activePanel === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setActivePanel(opt.id)}
-                className={`group flex min-h-[72px] items-center gap-3 rounded-2xl border px-3.5 py-3 text-left backdrop-blur-md transition-transform hover:-translate-y-0.5 hover:border-[var(--accent)] ${
-                  isOpen ? 'border-accent-glow bg-accent-soft' : ''
-                }`}
-                style={
-                  !isOpen
-                    ? {
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArenaOptionsOpen(false);
+                    onOpenJournal(today);
+                  }}
+                  className="group flex min-h-[70px] items-center gap-3 rounded-2xl border px-3.5 py-3 text-left transition hover:border-[var(--accent)]"
+                  style={{
+                    borderColor: hasTodayJournal ? 'var(--accent-glow)' : 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent transition-transform group-hover:scale-105">
+                    <Feather className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold sm:text-sm">Diário Pessoal</p>
+                    <p className="font-mono-tabular truncate text-[11px] text-accent">
+                      {hasTodayJournal ? 'Registrado hoje ✓' : 'Escrever hoje'}
+                    </p>
+                  </div>
+                </button>
+
+                {visibleHudOptions.map((opt) => {
+                  const Icon = opt.Icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setArenaOptionsOpen(false);
+                        setActivePanel(opt.id);
+                      }}
+                      className="group flex min-h-[70px] items-center gap-3 rounded-2xl border px-3.5 py-3 text-left transition hover:border-[var(--accent)]"
+                      style={{
                         borderColor: 'var(--border-subtle)',
                         backgroundColor: 'var(--bg-surface)',
-                      }
-                    : undefined
-                }
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent transition-transform group-hover:scale-105">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold sm:text-sm">{opt.label}</p>
-                  <p className="font-mono-tabular truncate text-[11px] font-semibold text-accent">
-                    {opt.metric}
-                  </p>
-                  <p className="truncate text-[10px] opacity-65">{opt.sub}</p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                      }}
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent transition-transform group-hover:scale-105">
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold sm:text-sm">{opt.label}</p>
+                        <p className="font-mono-tabular truncate text-[11px] font-semibold text-accent">
+                          {opt.metric}
+                        </p>
+                        <p className="truncate text-[10px] opacity-65">{opt.sub}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArenaOptionsOpen(false);
+                    onOpenTasksTab();
+                  }}
+                  className="text-xs font-bold text-accent hover:underline"
+                >
+                  Gerenciar Rotina &amp; Metas →
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 4. Animated Pop-Out Panels (Open & Close Springs via motion/react) */}
       <AnimatePresence>

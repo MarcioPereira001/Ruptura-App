@@ -61,10 +61,16 @@ export function AlarmPermissionsModal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const onCloseTopModal = (ev: Event) => {
+      ev.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', onKey);
+    window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
   }, [open, onClose]);
 

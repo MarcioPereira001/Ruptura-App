@@ -38,7 +38,7 @@ export function getAvatarCollarRatio(avatarScale?: number): { xRatio: number; yR
 interface Avatar2D3DProps {
   config: AvatarConfig;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'tile';
-  pose?: 'idle' | 'victory' | 'hanging' | 'flex';
+  pose?: 'idle' | 'victory' | 'hanging' | 'flex' | 'journal_call';
   motionMode?: AvatarMotionMode;
   moodOverride?: 'angry' | 'sad';
   divineGlow?: boolean;
@@ -157,6 +157,7 @@ const Avatar2D3DInner = ({
   const isHanging = pose === 'hanging' && !isTile;
   const isVictory = pose === 'victory' && !isTile;
   const isFlex = pose === 'flex' && !isTile;
+  const isJournalCall = pose === 'journal_call' && !isTile;
   const isAngry = moodOverride === 'angry' && !isTile;
   const isSad = moodOverride === 'sad' && !isTile;
 
@@ -1783,6 +1784,25 @@ const Avatar2D3DInner = ({
               fill={`url(#outfit-${uid})`}
             />
             <circle cx={shoulderR + 7} cy="197" r="7.4" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isJournalCall ? (
+          <g>
+            {/* Braço direito estendido para o lado/cima chamando para o diário */}
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 16} 122, ${shoulderR + 34} 106, ${shoulderR + 46} 90 L ${shoulderR + 38} 82 C ${shoulderR + 26} 96, ${shoulderR + 12} 110, ${shoulderR - 7} 120 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 126 C ${shoulderR + 13} 120, ${shoulderR + 23} 112, ${shoulderR + 27} 104 L ${shoulderR + 18} 96 C ${shoulderR + 12} 104, ${shoulderR + 4} 112, ${shoulderR - 8} 119 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <g transform={`translate(${shoulderR + 45}, 82)`}>
+              <circle cx="0" cy="3" r="7.8" fill={`url(#skin-${uid})`} />
+              <rect x="-7" y="-3" width="3.8" height="8" rx="1.9" transform="rotate(-24 -5 2)" fill={`url(#skin-${uid})`} />
+              <rect x="-3" y="-9" width="3.8" height="11" rx="1.9" transform="rotate(-6 -1 -3)" fill={`url(#skin-${uid})`} />
+              <rect x="1.2" y="-10" width="3.8" height="12" rx="1.9" transform="rotate(8 3 -3)" fill={`url(#skin-${uid})`} />
+              <rect x="5" y="-6" width="3.5" height="9" rx="1.7" transform="rotate(20 6.5 -1)" fill={`url(#skin-${uid})`} />
+            </g>
           </g>
         ) : isVictory ? (
           <g>

@@ -183,6 +183,16 @@ export function normalizeCareProfile(raw?: Partial<CareProfile> | null): CarePro
             label: typeof a.label === 'string' ? a.label.trim().slice(0, 80) : 'Alarme',
             time: typeof a.time === 'string' && VALID_HHMM_RE.test(a.time) ? a.time : '06:00',
             antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
+            nativeSoundUri:
+              typeof a.nativeSoundUri === 'string' && a.nativeSoundUri.trim()
+                ? a.nativeSoundUri.trim().slice(0, 500)
+                : undefined,
+            nativeSoundTitle:
+              typeof a.nativeSoundTitle === 'string' && a.nativeSoundTitle.trim()
+                ? a.nativeSoundTitle.trim().slice(0, 120)
+                : undefined,
+            triggersMorningGuide:
+              typeof a.triggersMorningGuide === 'boolean' ? a.triggersMorningGuide : undefined,
             daysOfWeek: Array.isArray(a.daysOfWeek)
               ? a.daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
               : [0, 1, 2, 3, 4, 5, 6],

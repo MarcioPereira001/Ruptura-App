@@ -110,7 +110,8 @@ export function initDatabase(): void {
       frequency_label TEXT NOT NULL DEFAULT 'Diário',
       target_date TEXT NOT NULL,
       progress_pct INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active'
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS morning_tasks (
@@ -357,6 +358,16 @@ export function initDatabase(): void {
 }
 
 function ensureSeedGenderAndUuidConsistency(): void {
+  // Garante coluna created_at em goals_level10 em bancos SQLite pré-existentes (trava anti-farm)
+  try {
+    const goalCols = db.prepare('PRAGMA table_info(goals_level10)').all() as Array<{ name: string }>;
+    if (!goalCols.some((c) => c.name === 'created_at')) {
+      db.exec("ALTER TABLE goals_level10 ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
+    }
+  } catch {
+    // ignore pragma/alter errors on fresh DB
+  }
+
   // Purge legacy fictional NPC/bot profiles and posts from pre-existing local SQLite databases
   const legacyFictionalUserIds = ['seed-marina', 'seed-rafael', 'seed-camila'];
   const purgeLegacyFictional = db.transaction(() => {
@@ -418,6 +429,8 @@ function ensureSeedGenderAndUuidConsistency(): void {
     'disliked_most',
     'feelings_notes',
     'private_diary_text',
+    'reading_insights',
+    'morning_checkin_json',
   ];
   for (const col of newJournalCols) {
     if (!journalCols.has(col)) {
@@ -861,6 +874,15 @@ export function getUserWorkspace(userId: string): {
     energyScore: Number(r.energy_score),
     pagesRead: Number(r.pages_read),
     bookTitle: String(r.book_title),
+    readingInsights: String(r.reading_insights ?? ''),
+    morningCheckIn: (() => {
+      try {
+        const raw = r.morning_checkin_json ? JSON.parse(String(r.morning_checkin_json)) : null;
+        return raw && typeof raw === 'object' && Object.keys(raw).length > 0 ? raw : undefined;
+      } catch {
+        return undefined;
+      }
+    })(),
     sharedToFeed: Boolean(r.shared_to_feed),
     updatedAt: String(r.updated_at),
   }));
@@ -915,6 +937,15 @@ export function getUserHistoryRange(
       energyScore: Number(r.energy_score),
       pagesRead: Number(r.pages_read),
       bookTitle: String(r.book_title),
+      readingInsights: String(r.reading_insights ?? ''),
+      morningCheckIn: (() => {
+        try {
+          const raw = r.morning_checkin_json ? JSON.parse(String(r.morning_checkin_json)) : null;
+          return raw && typeof raw === 'object' && Object.keys(raw).length > 0 ? raw : undefined;
+        } catch {
+          return undefined;
+        }
+      })(),
       sharedToFeed: Boolean(r.shared_to_feed),
       updatedAt: String(r.updated_at),
     })),
@@ -955,9 +986,9 @@ export function mergeUserHistoryRangeIntoSqlite(
           id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
           daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
           feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-          book_title, shared_to_feed, updated_at
+          book_title, reading_insights, morning_checkin_json, shared_to_feed, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         j.id,
         userId,
@@ -977,6 +1008,8 @@ export function mergeUserHistoryRangeIntoSqlite(
         j.energyScore,
         j.pagesRead,
         j.bookTitle,
+        j.readingInsights ?? '',
+        j.morningCheckIn ? JSON.stringify(j.morningCheckIn) : '{}',
         j.sharedToFeed ? 1 : 0,
         j.updatedAt
       );
@@ -1683,7 +1716,7 @@ export function getPublicProfile(targetUserId: string, viewerUserId: string): Pu
     followingCount: Number(followingRow?.c ?? 0),
     isFollowedByMe: Boolean(isFollowedRow),
     followsMe: Boolean(followsMeRow),
-    sharedStreakWithMe: user.streak + Number(viewerRow?.streak ?? 0),
+    sharedStreakWithMe: Math.min(user.streak, Number(viewerRow?.streak ?? 0)),
     publicBirthday,
     publicCity,
     publicLovedOnes,
@@ -1896,9 +1929,9 @@ export function upsertHydratedUserFromSupabase(
           id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
           daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
           feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-          book_title, shared_to_feed, updated_at
+          book_title, reading_insights, morning_checkin_json, shared_to_feed, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         j.id,
         hydrated.uid,
@@ -1918,6 +1951,8 @@ export function upsertHydratedUserFromSupabase(
         j.energyScore,
         j.pagesRead,
         j.bookTitle,
+        j.readingInsights ?? '',
+        j.morningCheckIn ? JSON.stringify(j.morningCheckIn) : '{}',
         j.sharedToFeed ? 1 : 0,
         j.updatedAt
       );
@@ -2322,16 +2357,14 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
         if (loadedProfileIds.has(ps.userId)) {
+          const existingPush = db
+            .prepare('SELECT last_sent_date FROM push_subscriptions WHERE id = ? OR endpoint = ? LIMIT 1')
+            .get(ps.id, ps.endpoint) as { last_sent_date?: string | null } | undefined;
+          const preservedLastSent = ps.lastSentDate ?? existingPush?.last_sent_date ?? null;
+          db.prepare('DELETE FROM push_subscriptions WHERE id = ? OR endpoint = ?').run(ps.id, ps.endpoint);
           db.prepare(`
             INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(endpoint) DO UPDATE SET
-              user_id = excluded.user_id,
-              p256dh = excluded.p256dh,
-              auth = excluded.auth,
-              timezone_offset_minutes = excluded.timezone_offset_minutes,
-              last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
-              updated_at = excluded.updated_at
           `).run(
             ps.id,
             ps.userId,
@@ -2339,7 +2372,7 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
             ps.p256dh,
             ps.auth,
             ps.timezoneOffsetMinutes,
-            ps.lastSentDate,
+            preservedLastSent,
             ps.createdAt,
             ps.updatedAt
           );
@@ -2824,7 +2857,13 @@ export function exportUserArchive(userId: string): Record<string, unknown> | nul
 }
 
 export function deleteUserAccountLocal(userId: string): void {
-  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM ai_care_log WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM ai_pregenerated_queue WHERE user_id = ?').run(userId);
+    db.prepare('UPDATE system_logs SET user_id = NULL WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  });
+  tx();
 }
 
 let systemLogInsertCounter = 0;

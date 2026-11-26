@@ -18,9 +18,31 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import type { AffirmationItem, AvatarConfig, GoalLevel10, MorningTask, VisionBoardConfig } from '../types/miracle';
+import type {
+  AffirmationItem,
+  AvatarConfig,
+  GoalLevel10,
+  JournalEntry,
+  MorningJournalCheckIn,
+  MorningTask,
+  VisionBoardConfig,
+} from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
+import { getLocalIsoDate } from '../utils/miracleRules';
+import { hasCompletedEveningJournal } from '../utils/eveningJournalReminder';
+import { playNotificationSound } from '../utils/soundEngine';
 import { Avatar2D3D } from './Avatar2D3D';
+
+const MORNING_FEELING_PRESETS = [
+  'Gratidão',
+  'Calma',
+  'Disposição',
+  'Esperança',
+  'Foco',
+  'Alívio',
+  'Sono',
+  'Ansiedade',
+];
 
 const MEDITATION_VIDEO_ID = 'ADxUH3o1dHw';
 const BREATHING_INTRO_CYCLES = 3;
@@ -36,6 +58,17 @@ interface MorningRunnerModalProps {
   goals: GoalLevel10[];
   visionBoard?: VisionBoardConfig;
   userAvatar?: AvatarConfig;
+  todayJournal?: JournalEntry | null;
+  onSaveJournal?: (payload: {
+    date: string;
+    gratitude?: string;
+    dominantFeeling?: string;
+    moodScore?: number;
+    energyScore?: number;
+    bookTitle?: string;
+    readingInsights?: string;
+    morningCheckIn?: MorningJournalCheckIn;
+  }) => Promise<void>;
   onClose: () => void;
   onCompleteTask: (taskId: string, minutesFocused: number) => Promise<void>;
   onUpdateTask?: (id: string, payload: Partial<MorningTask>) => Promise<void>;
@@ -54,6 +87,8 @@ export function MorningRunnerModal({
   goals,
   visionBoard,
   userAvatar,
+  todayJournal,
+  onSaveJournal,
   onClose,
   onCompleteTask,
   onUpdateTask,
@@ -94,6 +129,60 @@ export function MorningRunnerModal({
   const [editAffIdentity, setEditAffIdentity] = useState('');
   const [editAffAction, setEditAffAction] = useState('');
   const [savingInlineAff, setSavingInlineAff] = useState(false);
+
+  // Ativação Corporal: contagem regressiva configurável para troca de exercícios + respiro
+  const [exerciseIntervalEnabled, setExerciseIntervalEnabled] = useState(true);
+  const [workSecInput, setWorkSecInput] = useState('15');
+  const [restSecInput, setRestSecInput] = useState('5');
+  const lastExercisePhaseKeyRef = useRef<string>('');
+  const wasModalOpenRef = useRef(false);
+
+  // Leitura Ativa: livro atual + bloco de insights/ideias/aprendizados
+  const [readingBookTitle, setReadingBookTitle] = useState('');
+  const [readingInsightsText, setReadingInsightsText] = useState('');
+  const [readingSavedMsg, setReadingSavedMsg] = useState<string | null>(null);
+  const [savingReading, setSavingReading] = useState(false);
+
+  // Escrever no Diário (Manhã): sincronizado com o Diário do app para comparar Manhã x Fim do Dia
+  const [morningFeeling, setMorningFeeling] = useState('Gratidão');
+  const [morningMood, setMorningMood] = useState(8);
+  const [morningEnergy, setMorningEnergy] = useState(8);
+  const [sleepQuality, setSleepQuality] = useState<'otimo' | 'razoavel' | 'agitado'>('otimo');
+  const [sleepNotes, setSleepNotes] = useState('');
+  const [somethingBetter, setSomethingBetter] = useState<'sim' | 'em_processo' | 'dificil'>('sim');
+  const [badFeelingCalmed, setBadFeelingCalmed] = useState<'sim' | 'parcialmente' | 'nao'>('sim');
+  const [thankedForWaking, setThankedForWaking] = useState(true);
+  const [restedAndReady, setRestedAndReady] = useState<'disposto' | 'mais_ou_menos' | 'cansado'>('disposto');
+  const [morningGratitudeText, setMorningGratitudeText] = useState('');
+  const [morningJournalSavedMsg, setMorningJournalSavedMsg] = useState<string | null>(null);
+  const [savingMorningJournal, setSavingMorningJournal] = useState(false);
+
+  // Hidrata Leitura Ativa e Diário da Manhã APENAS na transição de abertura do modal (false -> true)
+  // para nunca apagar a mensagem verde de confirmação nem sobrescrever rascunhos ao salvar.
+  useEffect(() => {
+    if (!open) {
+      wasModalOpenRef.current = false;
+      return;
+    }
+    if (wasModalOpenRef.current) return;
+    wasModalOpenRef.current = true;
+    setReadingBookTitle(todayJournal?.bookTitle || '');
+    setReadingInsightsText(todayJournal?.readingInsights || '');
+    setReadingSavedMsg(null);
+
+    const mc = todayJournal?.morningCheckIn;
+    setMorningFeeling(mc?.dominantFeeling || todayJournal?.dominantFeeling || 'Gratidão');
+    setMorningMood(mc?.moodScore ?? todayJournal?.moodScore ?? 8);
+    setMorningEnergy(mc?.energyScore ?? todayJournal?.energyScore ?? 8);
+    setSleepQuality(mc?.sleepQuality || 'otimo');
+    setSleepNotes(mc?.sleepNotes || '');
+    setSomethingBetter(mc?.somethingBetter || 'sim');
+    setBadFeelingCalmed(mc?.badFeelingCalmed || 'sim');
+    setThankedForWaking(mc?.thankedForWaking ?? true);
+    setRestedAndReady(mc?.restedAndReady || 'disposto');
+    setMorningGratitudeText(mc?.morningNote || todayJournal?.gratitude || '');
+    setMorningJournalSavedMsg(null);
+  }, [open, todayJournal]);
 
   const safeStepIndex = activeTasks.length > 0 ? Math.min(stepIndex, activeTasks.length - 1) : 0;
   const currentTask = activeTasks[safeStepIndex];
@@ -212,11 +301,12 @@ export function MorningRunnerModal({
     };
   }, [open, onClose, editingTaskOpen, editingAffOpen]);
 
-  if (!open || !currentTask) return null;
-
-  const isCompleted = completedTaskIds.includes(currentTask.id);
-  const totalSeconds =
-    mode === 'six_min' ? currentTask.sixMinDurationSeconds : currentTask.durationMinutes * 60;
+  const isCompleted = currentTask ? completedTaskIds.includes(currentTask.id) : false;
+  const totalSeconds = currentTask
+    ? mode === 'six_min'
+      ? currentTask.sixMinDurationSeconds
+      : currentTask.durationMinutes * 60
+    : 60;
   const elapsedPct = Math.min(100, Math.round(((totalSeconds - secondsLeft) / Math.max(1, totalSeconds)) * 100));
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
@@ -224,6 +314,47 @@ export function MorningRunnerModal({
 
   // 3-3-3 breathing cycle (9 seconds total) derived deterministically from real elapsed seconds
   const elapsedSeconds = Math.max(0, totalSeconds - secondsLeft);
+
+  // Ativação Corporal: ciclo regressivo determinístico (Exercício 15..0 -> Respiro 5..0, ambos editáveis)
+  const parsedWork = Number.parseInt(workSecInput, 10);
+  const parsedRest = Number.parseInt(restSecInput, 10);
+  const safeWorkSecs = Number.isFinite(parsedWork) ? Math.min(180, Math.max(5, parsedWork)) : 15;
+  const safeRestSecs = Number.isFinite(parsedRest) ? Math.min(60, Math.max(0, parsedRest)) : 5;
+  const exerciseCycleLen = safeWorkSecs + safeRestSecs;
+  const isExerciseFinished = secondsLeft <= 0 && hasStartedStep;
+  const exercisePosInCycle = elapsedSeconds % Math.max(1, exerciseCycleLen);
+  const exerciseRoundNumber = Math.floor(elapsedSeconds / Math.max(1, exerciseCycleLen)) + 1;
+  const isExerciseRestPhase = !isExerciseFinished && safeRestSecs > 0 && exercisePosInCycle >= safeWorkSecs;
+  const exercisePhaseRemaining = isExerciseFinished
+    ? 0
+    : isExerciseRestPhase
+      ? Math.max(0, exerciseCycleLen - exercisePosInCycle)
+      : Math.max(0, safeWorkSecs - exercisePosInCycle);
+  const exercisePhaseTotal = isExerciseRestPhase ? safeRestSecs : safeWorkSecs;
+  const exercisePhasePct = isExerciseFinished
+    ? 100
+    : Math.min(
+        100,
+        Math.round(((exercisePhaseTotal - exercisePhaseRemaining) / Math.max(1, exercisePhaseTotal)) * 100)
+      );
+
+  useEffect(() => {
+    lastExercisePhaseKeyRef.current = '';
+  }, [safeWorkSecs, safeRestSecs]);
+
+  useEffect(() => {
+    if (!open || !running || currentTask?.saverType !== 'EXERCISE' || !exerciseIntervalEnabled) {
+      lastExercisePhaseKeyRef.current = '';
+      return;
+    }
+    const phaseKey = `${exerciseRoundNumber}:${isExerciseRestPhase ? 'rest' : 'work'}`;
+    if (lastExercisePhaseKeyRef.current && lastExercisePhaseKeyRef.current !== phaseKey) {
+      playNotificationSound('gota_cristal');
+    }
+    lastExercisePhaseKeyRef.current = phaseKey;
+  }, [open, running, currentTask?.saverType, exerciseIntervalEnabled, exerciseRoundNumber, isExerciseRestPhase]);
+
+  void visionBoard;
   const breathPhaseIndex = elapsedSeconds % 9;
   const breathPhase: 'inhale' | 'hold' | 'exhale' =
     breathPhaseIndex < 3 ? 'inhale' : breathPhaseIndex < 6 ? 'hold' : 'exhale';
@@ -293,10 +424,10 @@ export function MorningRunnerModal({
   }
 
   const displayTaskTitle =
-    currentTask.saverType === 'SILENCE' &&
+    currentTask?.saverType === 'SILENCE' &&
     /sil[êe]ncio/i.test(currentTask.title)
       ? 'Meditação Matinal'
-      : currentTask.title;
+      : currentTask?.title || '';
 
   const effectiveIntroTotal =
     totalSeconds <= 35 ? BREATHING_CYCLE_SECONDS : BREATHING_INTRO_TOTAL_SECONDS;
@@ -306,7 +437,7 @@ export function MorningRunnerModal({
     Math.floor(elapsedSeconds / BREATHING_CYCLE_SECONDS) + 1
   );
   const meditationVideoActive =
-    currentTask.saverType === 'SILENCE' &&
+    currentTask?.saverType === 'SILENCE' &&
     hasStartedStep &&
     elapsedSeconds >= effectiveIntroTotal;
 
@@ -369,7 +500,11 @@ export function MorningRunnerModal({
     setStepError(null);
     try {
       const safeMins = Math.min(180, Math.max(1, Math.round(editTaskMinutes || 1)));
-      const safeMetric = Math.max(1, Math.round(editTaskMetricVal || 1));
+      const labelLower = (editTaskMetricLabel || '').trim().toLowerCase();
+      const isMinuteMetric = labelLower === 'minutos' || labelLower === 'min' || labelLower === 'minuto';
+      const safeMetric = isMinuteMetric
+        ? safeMins
+        : Math.max(1, Math.round(editTaskMetricVal || 1));
       await onUpdateTask(currentTask.id, {
         title: editTaskTitle.trim().slice(0, 140),
         description: editTaskDesc.trim().slice(0, 1000),
@@ -388,6 +523,60 @@ export function MorningRunnerModal({
       setStepError(err instanceof Error ? err.message : 'Erro ao salvar configuração da etapa.');
     } finally {
       setSavingInlineConfig(false);
+    }
+  }
+
+  async function saveReadingNotes() {
+    if (!onSaveJournal) return;
+    setSavingReading(true);
+    setReadingSavedMsg(null);
+    try {
+      await onSaveJournal({
+        date: getLocalIsoDate(),
+        bookTitle: readingBookTitle.trim().slice(0, 180),
+        readingInsights: readingInsightsText.trim().slice(0, 6000),
+      });
+      setReadingSavedMsg('Livro e insights salvos e sincronizados com seu Diário!');
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Erro ao salvar anotações de leitura.');
+    } finally {
+      setSavingReading(false);
+    }
+  }
+
+  async function saveMorningJournalCheckIn() {
+    if (!onSaveJournal) return;
+    setSavingMorningJournal(true);
+    setMorningJournalSavedMsg(null);
+    try {
+      const checkIn: MorningJournalCheckIn = {
+        dominantFeeling: morningFeeling.trim().slice(0, 80) || 'Gratidão',
+        moodScore: Math.min(10, Math.max(1, Math.round(morningMood))),
+        energyScore: Math.min(10, Math.max(1, Math.round(morningEnergy))),
+        sleepQuality,
+        sleepNotes: sleepNotes.trim().slice(0, 1000),
+        somethingBetter,
+        badFeelingCalmed,
+        thankedForWaking,
+        restedAndReady,
+        morningNote: morningGratitudeText.trim().slice(0, 3000),
+        completedAt: new Date().toISOString(),
+        eveningCompleted: todayJournal?.morningCheckIn?.eveningCompleted ?? false,
+      };
+      const eveningAlreadyDone = hasCompletedEveningJournal(todayJournal);
+      await onSaveJournal({
+        date: getLocalIsoDate(),
+        gratitude: morningGratitudeText.trim() || todayJournal?.gratitude || '',
+        dominantFeeling: eveningAlreadyDone ? todayJournal?.dominantFeeling : checkIn.dominantFeeling,
+        moodScore: eveningAlreadyDone ? todayJournal?.moodScore : checkIn.moodScore,
+        energyScore: eveningAlreadyDone ? todayJournal?.energyScore : checkIn.energyScore,
+        morningCheckIn: checkIn,
+      });
+      setMorningJournalSavedMsg('Check-in da manhã salvo no seu Diário! À noite você poderá comparar como começou e como finalizou.');
+    } catch (err) {
+      setStepError(err instanceof Error ? err.message : 'Erro ao salvar diário da manhã.');
+    } finally {
+      setSavingMorningJournal(false);
     }
   }
 
@@ -440,6 +629,12 @@ export function MorningRunnerModal({
     setSaving(true);
     setStepError(null);
     try {
+      // Salva automaticamente anotações da Leitura Ativa ou Diário da Manhã antes de concluir a etapa
+      if (currentTask.saverType === 'READING' && (readingBookTitle.trim() || readingInsightsText.trim())) {
+        await saveReadingNotes();
+      } else if (currentTask.saverType === 'SCRIBING') {
+        await saveMorningJournalCheckIn();
+      }
       const focusedMins = Math.max(1, Math.round((totalSeconds - secondsLeft) / 60) || 1);
       if (!isCompleted) {
         await onCompleteTask(currentTask.id, focusedMins);
@@ -450,9 +645,6 @@ export function MorningRunnerModal({
         setStepIndex(safeStepIndex + 1);
       } else {
         onClose();
-        if (currentTask.saverType === 'SCRIBING') {
-          onOpenJournal();
-        }
       }
     } catch (err) {
       setStepError(err instanceof Error ? err.message : 'Erro ao concluir etapa. Tente novamente.');
@@ -460,6 +652,8 @@ export function MorningRunnerModal({
       setSaving(false);
     }
   }
+
+  if (!open || !currentTask) return null;
 
   return (
     <div
@@ -596,7 +790,14 @@ export function MorningRunnerModal({
                   min={1}
                   max={180}
                   value={editTaskMinutes}
-                  onChange={(e) => setEditTaskMinutes(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextMins = Number(e.target.value);
+                    setEditTaskMinutes(nextMins);
+                    const lbl = (editTaskMetricLabel || '').trim().toLowerCase();
+                    if (lbl === 'minutos' || lbl === 'min' || lbl === 'minuto') {
+                      setEditTaskMetricVal(nextMins);
+                    }
+                  }}
                   className="w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
                   style={{ borderColor: 'var(--border-strong)' }}
                 />
@@ -1062,16 +1263,16 @@ export function MorningRunnerModal({
             </div>
           )}
 
-          {/* 3. VISUALIZATION — Interactive Mental Rehearsal */}
+          {/* 3. VISUALIZATION — Visualização Criativa Guiada (sem Quadro dos Sonhos) */}
           {currentTask.saverType === 'VISUALIZATION' && (
             <div
-              className="surface-card space-y-3.5 rounded-3xl border p-5"
+              className="surface-card space-y-4 rounded-3xl border p-5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
                   <Eye className="h-4 w-4" />
-                  Ensaio Mental em Foco
+                  Visualização Criativa do Seu Dia
                 </span>
                 {displayGoals.length > 1 && (
                   <div className="flex items-center gap-1">
@@ -1102,7 +1303,31 @@ export function MorningRunnerModal({
                 )}
               </div>
 
-              {currentGoal ? (
+              {/* Roteiro escrito claro para imaginar cenas específicas acontecendo e trazendo os resultados esperados */}
+              <div
+                className="space-y-3 rounded-2xl border p-4 text-xs leading-relaxed sm:text-sm"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                <p className="font-semibold text-accent">
+                  Feche os olhos, respire fundo e crie mentalmente o seu dia como um filme real acontecendo agora:
+                </p>
+                <ol className="space-y-2.5 pl-1">
+                  <li>
+                    <strong>1. Veja o seu dia fluindo:</strong> imagine-se atravessando cada compromisso de hoje com calma, foco, postura firme e clareza mental — sem pressa e sem distração.
+                  </li>
+                  <li>
+                    <strong>2. Imagine cenas específicas acontecendo:</strong> visualize situações concretas que você espera realizar hoje — aquela conversa importante dando certo, a tarefa decisiva concluída com excelência, uma boa oportunidade ou conquista chegando até você e gerando resultados reais.
+                  </li>
+                  <li>
+                    <strong>3. Sinta a vitória e a gratidão no peito:</strong> antes de abrir os olhos, experimente agora a sensação de dever cumprido, leveza, orgulho e gratidão profunda como se essas vitórias já fossem realidade.
+                  </li>
+                </ol>
+              </div>
+
+              {currentGoal && (
                 <div
                   className="rounded-2xl border p-3.5"
                   style={{
@@ -1113,13 +1338,13 @@ export function MorningRunnerModal({
                   <div className="flex items-center justify-between gap-2">
                     <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
                       <Target className="h-4 w-4 text-accent" />
-                      {currentGoal.title}
+                      Meta em foco: {currentGoal.title}
                     </p>
                     <span className="font-mono-tabular text-xs font-semibold text-accent">
                       {currentGoal.progressPct}%
                     </span>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--border-subtle)' }}>
                     <div
                       className="h-full rounded-full transition-all duration-500"
                       style={{
@@ -1130,21 +1355,17 @@ export function MorningRunnerModal({
                   </div>
                   {currentGoal.committedAction && (
                     <p className="mt-2.5 text-xs leading-relaxed opacity-85">
-                      <strong>Cena de hoje:</strong> {currentGoal.committedAction}
+                      <strong>Cena específica de hoje:</strong> {currentGoal.committedAction}
                     </p>
                   )}
                 </div>
-              ) : (
-                <p className="text-xs leading-relaxed opacity-85">
-                  Feche os olhos e visualize seu dia acontecendo com fluidez, foco e energia do início ao fim.
-                </p>
               )}
 
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { step: '1. Ver', desc: 'Imagine a cena em detalhes' },
-                  { step: '2. Sentir', desc: 'Sinta a emoção de realizar' },
-                  { step: '3. Agir', desc: 'Visualize o primeiro passo' },
+                  { step: '1. Criar Cena', desc: 'Veja acontecimentos reais' },
+                  { step: '2. Sentir Vitória', desc: 'Alegria e gratidão agora' },
+                  { step: '3. Trazer pro Dia', desc: 'Visualize o resultado pronto' },
                 ].map((item) => (
                   <div
                     key={item.step}
@@ -1155,73 +1376,131 @@ export function MorningRunnerModal({
                   </div>
                 ))}
               </div>
-
-              {/* Integrated Vision Board Collage Preview inside Visualization Pillar */}
-              {onOpenVisionBoard && (
-                <div
-                  className="rounded-2xl border p-3"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent">
-                      <ImageIcon className="h-3.5 w-3.5" />
-                      {visionBoard?.title || 'Quadro de Visualizações'} ({visionBoard?.items.length ?? 0}/10)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRunning(false);
-                        onOpenVisionBoard(!visionBoard?.items.length);
-                      }}
-                      className="rounded-xl border border-accent-glow bg-accent-soft px-3 py-1 text-[11px] font-semibold text-accent transition hover:opacity-90"
-                    >
-                      {visionBoard?.items.length ? 'Abrir / Editar Quadro' : 'Montar meu Quadro'}
-                    </button>
-                  </div>
-                  {visionBoard && visionBoard.items.length > 0 && (
-                    <div className="mt-2.5 grid grid-cols-4 gap-1.5 sm:grid-cols-5">
-                      {visionBoard.items.slice(0, 5).map((img) => (
-                        <button
-                          key={img.id}
-                          type="button"
-                          onClick={() => {
-                            setRunning(false);
-                            onOpenVisionBoard(false);
-                          }}
-                          className="aspect-[4/3] overflow-hidden rounded-lg border border-white/15"
-                        >
-                          <img
-                            src={img.thumbUrl || img.url}
-                            alt={img.caption || img.title}
-                            className="h-full w-full object-cover transition hover:scale-105"
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
-          {/* 4. EXERCISE — Physical Activation Card */}
+          {/* 4. EXERCISE — Ativação Corporal Sincronizada + Cronômetro Regressivo de Troca + Respiro */}
           {currentTask.saverType === 'EXERCISE' && (
             <div
-              className="surface-card space-y-3 rounded-3xl border p-5"
+              className="surface-card space-y-4 rounded-3xl border p-5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
                   <Dumbbell className="h-4 w-4" />
                   Ativação Corporal Agora
                 </span>
                 <span className="rounded-full border border-accent-glow bg-accent-soft px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-accent">
-                  {currentTask.targetMetricValue} {currentTask.targetMetricLabel}
+                  {mode === 'six_min'
+                    ? `${currentTask.sixMinDurationSeconds}s · Restam ${mins}:${secs}`
+                    : `${currentTask.durationMinutes} min · Restam ${mins}:${secs}`}
                 </span>
               </div>
+
+              {/* Controle de Contagem Regressiva para Troca de Exercícios + Respiro Editável */}
+              <div
+                className="space-y-3 rounded-2xl border p-3.5"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold">Contagem regressiva para troca de exercício</p>
+                    <p className="text-[11px] opacity-75">
+                      Cronometra decrescente ({safeWorkSecs}s → 0s) por exercício
+                      {safeRestSecs > 0 ? ` com ${safeRestSecs}s de respiro para trocar.` : ' sem pausa.'}
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Ativar contagem regressiva para troca de exercícios"
+                    checked={exerciseIntervalEnabled}
+                    onChange={(e) => setExerciseIntervalEnabled(e.target.checked)}
+                    className="h-5 w-5 shrink-0 accent-[var(--accent)]"
+                  />
+                </div>
+
+                {exerciseIntervalEnabled && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="space-y-1 text-[11px]">
+                        <span className="font-semibold opacity-80">Tempo por exercício (seg)</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={5}
+                          max={180}
+                          value={workSecInput}
+                          onChange={(e) => setWorkSecInput(e.target.value)}
+                          onBlur={() => setWorkSecInput(String(safeWorkSecs))}
+                          className="w-full rounded-xl border bg-transparent px-3 py-1.5 font-mono-tabular text-xs font-bold outline-none focus:border-[var(--accent)]"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        />
+                      </label>
+                      <label className="space-y-1 text-[11px]">
+                        <span className="font-semibold opacity-80">Respiro p/ troca (seg)</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={60}
+                          value={restSecInput}
+                          onChange={(e) => setRestSecInput(e.target.value)}
+                          onBlur={() => setRestSecInput(String(safeRestSecs))}
+                          className="w-full rounded-xl border bg-transparent px-3 py-1.5 font-mono-tabular text-xs font-bold outline-none focus:border-[var(--accent)]"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        />
+                      </label>
+                    </div>
+
+                    {/* Display ao vivo da Contagem Regressiva (Exercício vs Respiro) */}
+                    <div
+                      className={`rounded-2xl border p-3.5 transition-colors ${
+                        isExerciseRestPhase
+                          ? 'border-sky-400/60 bg-sky-500/15'
+                          : 'border-emerald-400/55 bg-emerald-500/15'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className={`text-[11px] font-extrabold tracking-wider uppercase ${
+                            isExerciseRestPhase ? 'text-sky-300' : 'text-emerald-300'
+                          }`}>
+                            {isExerciseRestPhase
+                              ? `😮‍💨 Respiro · Prepare o Exercício #${exerciseRoundNumber + 1}`
+                              : `🔥 Exercício #${exerciseRoundNumber} em andamento`}
+                          </p>
+                          <p className="mt-0.5 text-[11px] opacity-80">
+                            {!running
+                              ? 'Aperte Play no cronômetro acima para iniciar a contagem'
+                              : isExerciseRestPhase
+                                ? 'Respire fundo e troque de posição agora!'
+                                : 'Mantenha o ritmo firme até zerar!'}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <span className={`font-mono-tabular text-3xl font-black leading-none ${
+                            isExerciseRestPhase ? 'text-sky-300' : 'text-emerald-300'
+                          }`}>
+                            {String(exercisePhaseRemaining).padStart(2, '0')}s
+                          </span>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-black/25">
+                        <div
+                          className={`h-full transition-all duration-500 ${
+                            isExerciseRestPhase ? 'bg-sky-400' : 'bg-emerald-400'
+                          }`}
+                          style={{ width: `${exercisePhasePct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
               <div className="grid gap-2 sm:grid-cols-3">
                 {[
                   { title: '1. Mobilize', desc: 'Solte ombros, pescoço e coluna' },
@@ -1241,13 +1520,13 @@ export function MorningRunnerModal({
             </div>
           )}
 
-          {/* 5. READING — Active Reading Focus Card */}
+          {/* 5. READING — Leitura Ativa com Nome do Livro + Bloco de Insights & Aprendizados */}
           {currentTask.saverType === 'READING' && (
             <div
-              className="surface-card space-y-3 rounded-3xl border p-5"
+              className="surface-card space-y-3.5 rounded-3xl border p-5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
                   <BookOpen className="h-4 w-4" />
                   Leitura Ativa de Alta Absorção
@@ -1256,22 +1535,76 @@ export function MorningRunnerModal({
                   Meta: {currentTask.targetMetricValue} {currentTask.targetMetricLabel}
                 </span>
               </div>
-              <p className="rounded-2xl border border-accent-glow bg-accent-soft/60 p-3.5 text-xs leading-relaxed sm:text-sm">
-                Leia sem distrações e identifique <strong>1 ideia prática</strong> que você pode aplicar ainda hoje.
+
+              <p className="rounded-2xl border border-accent-glow bg-accent-soft/60 p-3 text-xs leading-relaxed">
+                Leia sem distrações e registre abaixo o livro que está lendo e os <strong>insights, ideias e aprendizados</strong> que teve hoje.
               </p>
+
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="runner-book-title" className="mb-1 block text-xs font-semibold opacity-85">
+                    Nome do livro
+                  </label>
+                  <input
+                    id="runner-book-title"
+                    type="text"
+                    value={readingBookTitle}
+                    onChange={(e) => setReadingBookTitle(e.target.value)}
+                    placeholder="Ex.: Hábitos Atômicos, Essencialismo, O Poder do Agora..."
+                    className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="runner-reading-insights" className="mb-1 block text-xs font-semibold opacity-85">
+                    Bloco de Anotações · Insights, Ideias &amp; Aprendizados
+                  </label>
+                  <textarea
+                    id="runner-reading-insights"
+                    rows={4}
+                    value={readingInsightsText}
+                    onChange={(e) => setReadingInsightsText(e.target.value)}
+                    placeholder="Escreva os principais insights, frases marcantes, ideias que surgiram e o que você aprendeu nesta leitura..."
+                    className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  />
+                </div>
+
+                {onSaveJournal && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {readingSavedMsg ? (
+                      <span className="text-xs font-semibold text-emerald-400">{readingSavedMsg}</span>
+                    ) : (
+                      <span className="text-[11px] opacity-70">
+                        Salvo automaticamente no seu Diário ao concluir a etapa.
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingReading}
+                      onClick={() => void saveReadingNotes()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-accent-glow bg-accent-soft px-3.5 py-1.5 text-xs font-bold text-accent transition hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {savingReading ? 'Salvando...' : 'Salvar Anotações'}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {/* 6. SCRIBING — Journaling Prompt Card */}
+          {/* 6. SCRIBING — Diário da Manhã Sincronizado (para comparar Manhã x Fim do Dia no Diário) */}
           {currentTask.saverType === 'SCRIBING' && (
             <div
-              className="surface-card space-y-3 rounded-3xl border p-5"
+              className="surface-card space-y-4 rounded-3xl border p-5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-accent uppercase">
                   <Feather className="h-4 w-4" />
-                  Escrita & Clareza Mental
+                  Diário da Manhã · Como Você Está Começando
                 </span>
                 <button
                   type="button"
@@ -1282,21 +1615,239 @@ export function MorningRunnerModal({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-accent-glow bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition hover:opacity-90"
                 >
                   <Feather className="h-3.5 w-3.5" />
-                  Abrir Diário Agora
+                  Abrir Diário Completo
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {['Gratidão', 'Avanços', 'Ajustes', 'Compromisso'].map((pillar, i) => (
-                  <div
-                    key={pillar}
-                    className="rounded-xl border p-2.5 text-center"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <p className="font-mono-tabular text-[10px] text-accent">0{i + 1}</p>
-                    <p className="mt-0.5 text-xs font-semibold">{pillar}</p>
-                  </div>
-                ))}
+
+              {/* Sentimento ao acordar */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold opacity-85">
+                  Como você está se sentindo nesta manhã?
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {MORNING_FEELING_PRESETS.map((emotion) => {
+                    const selected = morningFeeling.toLowerCase() === emotion.toLowerCase();
+                    return (
+                      <button
+                        key={emotion}
+                        type="button"
+                        onClick={() => setMorningFeeling(emotion)}
+                        className={`rounded-xl border px-2.5 py-1 text-xs font-semibold transition ${
+                          selected
+                            ? 'accent-glow-btn border-transparent'
+                            : 'opacity-80 hover:bg-current/5 hover:opacity-100'
+                        }`}
+                        style={!selected ? { borderColor: 'var(--border-subtle)' } : undefined}
+                      >
+                        {emotion}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
+              {/* Humor e Energia da Manhã */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span>Humor ao Acordar</span>
+                    <span className="font-mono-tabular font-bold text-accent">{morningMood}/10</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    value={morningMood}
+                    onChange={(e) => setMorningMood(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-[var(--accent)]"
+                  />
+                </div>
+                <div className="rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span>Energia ao Acordar</span>
+                    <span className="font-mono-tabular font-bold text-accent">{morningEnergy}/10</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    value={morningEnergy}
+                    onChange={(e) => setMorningEnergy(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-[var(--accent)]"
+                  />
+                </div>
+              </div>
+
+              {/* Noite de sono */}
+              <div className="space-y-2 rounded-2xl border p-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <p className="text-xs font-semibold opacity-85">Como foi sua noite de sono?</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'otimo', label: '😴 Dormi bem' },
+                      { id: 'razoavel', label: '🙂 Razoável' },
+                      { id: 'agitado', label: '😵 Agitada' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSleepQuality(opt.id)}
+                      className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold transition ${
+                        sleepQuality === opt.id
+                          ? 'border-accent-glow bg-accent-soft text-accent'
+                          : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={sleepQuality !== opt.id ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={sleepNotes}
+                  onChange={(e) => setSleepNotes(e.target.value)}
+                  placeholder="Quer anotar algo sobre seu sono ou sonhos da noite? (opcional)"
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+
+              {/* Check-in emocional e disposição da manhã */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1.5 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[11px] font-semibold opacity-85">Algo está melhor hoje?</p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {([
+                      { id: 'sim', label: 'Sim' },
+                      { id: 'em_processo', label: 'Melhorando' },
+                      { id: 'dificil', label: 'Difícil' },
+                    ] as const).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => setSomethingBetter(o.id)}
+                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold ${
+                          somethingBetter === o.id ? 'border-accent-glow bg-accent-soft text-accent' : 'opacity-70'
+                        }`}
+                        style={somethingBetter !== o.id ? { borderColor: 'var(--border-subtle)' } : undefined}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[11px] font-semibold opacity-85">Algum sentimento ruim se acalmou?</p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {([
+                      { id: 'sim', label: 'Sim' },
+                      { id: 'parcialmente', label: 'Um pouco' },
+                      { id: 'nao', label: 'Ainda não' },
+                    ] as const).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => setBadFeelingCalmed(o.id)}
+                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold ${
+                          badFeelingCalmed === o.id ? 'border-accent-glow bg-accent-soft text-accent' : 'opacity-70'
+                        }`}
+                        style={badFeelingCalmed !== o.id ? { borderColor: 'var(--border-subtle)' } : undefined}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[11px] font-semibold opacity-85">Já agradeceu por ter acordado?</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setThankedForWaking(true)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                        thankedForWaking ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300' : 'opacity-70'
+                      }`}
+                      style={!thankedForWaking ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      🙏 Sim, já agradeci
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setThankedForWaking(false)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                        !thankedForWaking ? 'border-amber-400/60 bg-amber-500/15 text-amber-300' : 'opacity-70'
+                      }`}
+                      style={thankedForWaking ? { borderColor: 'var(--border-subtle)' } : undefined}
+                    >
+                      Vou agradecer agora
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <p className="text-[11px] font-semibold opacity-85">Está descansado e disposto?</p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {([
+                      { id: 'disposto', label: 'Disposto' },
+                      { id: 'mais_ou_menos', label: 'Mais/menos' },
+                      { id: 'cansado', label: 'Cansado' },
+                    ] as const).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => setRestedAndReady(o.id)}
+                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-bold ${
+                          restedAndReady === o.id ? 'border-accent-glow bg-accent-soft text-accent' : 'opacity-70'
+                        }`}
+                        style={restedAndReady !== o.id ? { borderColor: 'var(--border-subtle)' } : undefined}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Gratidão / Nota da manhã */}
+              <div>
+                <label htmlFor="runner-morning-note" className="mb-1 block text-xs font-semibold opacity-85">
+                  Gratidão &amp; Intenção desta Manhã (sincroniza com seu Diário)
+                </label>
+                <textarea
+                  id="runner-morning-note"
+                  rows={3}
+                  value={morningGratitudeText}
+                  onChange={(e) => setMorningGratitudeText(e.target.value)}
+                  placeholder="Escreva pelo que é grato hoje, como acordou e qual intenção quer carregar ao longo do dia..."
+                  className="w-full rounded-xl border bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+
+              {onSaveJournal && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {morningJournalSavedMsg ? (
+                    <span className="text-xs font-semibold text-emerald-400">{morningJournalSavedMsg}</span>
+                  ) : (
+                    <span className="text-[11px] opacity-70">
+                      À noite (19h/21h) você poderá comparar como começou de manhã vs. como terminou o dia.
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingMorningJournal}
+                    onClick={() => void saveMorningJournalCheckIn()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent-glow bg-accent-soft px-3.5 py-1.5 text-xs font-bold text-accent transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {savingMorningJournal ? 'Salvando...' : 'Salvar Diário da Manhã'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

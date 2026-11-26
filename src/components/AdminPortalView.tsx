@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Coins,
+  Copy,
   Database,
   Eye,
   KeyRound,
@@ -15,6 +17,7 @@ import {
   RefreshCw,
   Rocket,
   Search,
+  Send,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -37,6 +40,7 @@ import type {
 } from '../types/miracle';
 import { ApiError, adminFetch, getStoredAdminToken, setStoredAdminToken } from '../lib/api';
 import { normalizeCareProfile } from '../utils/miracleRules';
+import { normalizeGoldWallet } from '../utils/goldShopCatalog';
 import { Avatar2D3D } from './Avatar2D3D';
 
 interface OverviewResponse {
@@ -97,6 +101,20 @@ export const AdminPortalView: React.FC = () => {
   const [editEmail, setEditEmail] = useState('');
   const [editPassword, setEditPassword] = useState('');
   const [savingCredentials, setSavingCredentials] = useState(false);
+
+  // Economy & Progress adjustment form (Gold, Escudos de Gelo, XP, Ofensiva)
+  const [deltaGold, setDeltaGold] = useState<string>('100');
+  const [deltaFreezes, setDeltaFreezes] = useState<string>('0');
+  const [deltaXp, setDeltaXp] = useState<string>('0');
+  const [setStreakInput, setSetStreakInput] = useState<string>('');
+  const [economyReason, setEconomyReason] = useState<string>('Bônus do Administrador');
+  const [notifyEconomyUser, setNotifyEconomyUser] = useState<boolean>(true);
+  const [savingEconomy, setSavingEconomy] = useState(false);
+
+  // Direct Notification to User form
+  const [directNotifTitle, setDirectNotifTitle] = useState('');
+  const [directNotifBody, setDirectNotifBody] = useState('');
+  const [sendingDirectNotif, setSendingDirectNotif] = useState(false);
 
   // Feedbacks
   const [feedbackFilter, setFeedbackFilter] = useState<'TODOS' | FeedbackStatus>('TODOS');
@@ -534,6 +552,111 @@ export const AdminPortalView: React.FC = () => {
   const metrics = overview?.metrics;
   const activeRelease = metrics?.validatedRelease;
 
+  const copyTextToClipboard = async (text: string, okMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showNotice('ok', okMsg);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showNotice('ok', okMsg);
+      } catch {
+        showNotice('err', 'Não foi possível copiar automaticamente. Selecione e copie manualmente.');
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+  };
+
+  const formatLogsForDiagnostic = (logsList: SystemLogEntry[], titleLabel: string) => {
+    const header = [
+      `# Diagnóstico Ruptura ADM — ${titleLabel}`,
+      `Data: ${new Date().toLocaleString('pt-BR')}`,
+      `Build: ${metrics?.currentBuildId || 'n/d'} | Release Ativa: ${activeRelease?.versionTag || 'nenhuma'} | Supabase: ${metrics?.supabaseConfigured ? 'ATIVO' : 'OFF'} | Online: ${metrics?.onlineClients ?? 0} | Erros: ${metrics?.errorCount ?? 0} | Memória: ${metrics?.memoryRssMb ?? 0}MB`,
+      `Total de logs copiados: ${logsList.length}`,
+      '---',
+    ].join('\n');
+    const lines = logsList.map((l) => {
+      const ts = new Date(l.createdAt).toLocaleString('pt-BR');
+      const route = l.method ? `[${l.method} ${l.path}]` : '';
+      const status = l.statusCode > 0 ? `HTTP ${l.statusCode}` : '';
+      const usr = l.userId ? `user=${l.userId}` : '';
+      const metaStr = l.meta && Object.keys(l.meta).length > 0 ? ` | meta=${JSON.stringify(l.meta)}` : '';
+      return `[${ts}] [${l.level}] ${route} ${status} (${l.latencyMs}ms) ${usr} — ${l.message}${metaStr}`.replace(/\s+/g, ' ').trim();
+    });
+    return `${header}\n${lines.join('\n')}`;
+  };
+
+  const handleApplyEconomy = async (
+    override?: { deltaGold?: number; deltaStreakFreezes?: number; deltaXp?: number; reason?: string }
+  ) => {
+    if (!selectedUserId) return;
+    setSavingEconomy(true);
+    try {
+      const gVal = override?.deltaGold ?? (Number(deltaGold) || 0);
+      const fVal = override?.deltaStreakFreezes ?? (Number(deltaFreezes) || 0);
+      const xVal = override?.deltaXp ?? (Number(deltaXp) || 0);
+      const streakVal = !override && setStreakInput.trim() !== '' ? Number(setStreakInput) : null;
+      if (gVal === 0 && fVal === 0 && xVal === 0 && streakVal === null) {
+        showNotice('err', 'Informe algum valor de Gold, Escudo de Gelo, XP ou Ofensiva para aplicar.');
+        return;
+      }
+      const res = await adminFetch<{
+        ok: boolean;
+        detail: AdminUserFullDetail;
+        users: AdminUserSummary[];
+      }>(`/api/admin/users/${encodeURIComponent(selectedUserId)}/economy`, {
+        method: 'POST',
+        body: JSON.stringify({
+          deltaGold: gVal,
+          deltaStreakFreezes: fVal,
+          deltaXp: xVal,
+          setStreak: streakVal,
+          reason: (override?.reason ?? economyReason).trim() || 'Ajuste administrativo',
+          notifyUser: notifyEconomyUser,
+        }),
+      });
+      setSelectedUserDetail(res.detail);
+      setOverview((prev) => (prev ? { ...prev, users: res.users } : prev));
+      setSetStreakInput('');
+      showNotice('ok', 'Gold, escudos e progresso atualizados e sincronizados no Supabase!');
+      void fetchOverview(true);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Erro ao atualizar economia do usuário.');
+    } finally {
+      setSavingEconomy(false);
+    }
+  };
+
+  const handleSendDirectNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedUserId || !directNotifTitle.trim() || !directNotifBody.trim()) return;
+    setSendingDirectNotif(true);
+    try {
+      await adminFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(selectedUserId)}/notify`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: directNotifTitle.trim(),
+          body: directNotifBody.trim(),
+        }),
+      });
+      setDirectNotifTitle('');
+      setDirectNotifBody('');
+      showNotice('ok', 'Notificação enviada (Push + In-App) para o usuário!');
+      void fetchOverview(true);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Erro ao enviar notificação direta.');
+    } finally {
+      setSendingDirectNotif(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#050814] text-slate-100 pb-16">
       {/* Floating corner notification for Admin actions */}
@@ -845,15 +968,55 @@ export const AdminPortalView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="relative mb-3">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={logSearch}
-                  onChange={(e) => setLogSearch(e.target.value)}
-                  placeholder="Filtrar logs por rota (/api/...), erro, e-mail ou mensagem..."
-                  className="w-full rounded-xl bg-slate-950 border border-slate-800 pl-9 pr-3 py-2 text-xs text-white"
-                />
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder="Filtrar logs por rota (/api/...), CLIENT, erro, e-mail ou mensagem..."
+                    className="w-full rounded-xl bg-slate-950 border border-slate-800 pl-9 pr-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const list = overview?.logs || [];
+                    if (list.length === 0) {
+                      showNotice('err', 'Nenhum log visível para copiar.');
+                      return;
+                    }
+                    void copyTextToClipboard(
+                      formatLogsForDiagnostic(list, `Filtro: ${logLevelFilter}`),
+                      `${list.length} logs copiados! Pode colar direto no chat para diagnóstico.`
+                    );
+                  }}
+                  className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copiar Logs ({overview?.logs.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const errs = (overview?.logs || []).filter(
+                      (l) => l.level === 'ERROR' || l.level === 'WARN' || l.statusCode >= 400
+                    );
+                    if (errs.length === 0) {
+                      showNotice('ok', 'Nenhum erro ou alerta encontrado nos logs recentes!');
+                      return;
+                    }
+                    void copyTextToClipboard(
+                      formatLogsForDiagnostic(errs, 'Somente ERROS e ALERTAS'),
+                      `${errs.length} erro(s)/alerta(s) copiados para diagnóstico!`
+                    );
+                  }}
+                  className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  Copiar Só Erros
+                </button>
               </div>
 
               <div className="overflow-y-auto max-h-[540px] space-y-1.5 pr-1 font-mono text-[11px]">
@@ -909,6 +1072,19 @@ export const AdminPortalView: React.FC = () => {
                               </span>
                             )}
                             <span>{new Date(log.createdAt).toLocaleTimeString('pt-BR')}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyTextToClipboard(
+                                  formatLogsForDiagnostic([log], 'Log Individual'),
+                                  'Log copiado!'
+                                )
+                              }
+                              title="Copiar este log"
+                              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-amber-300 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
                           </div>
                         </div>
                         {(log.userId || Object.keys(log.meta || {}).length > 0) && (
@@ -1111,6 +1287,163 @@ export const AdminPortalView: React.FC = () => {
                     </div>
                   </form>
 
+                  {/* Gestão de Gold, Escudos de Gelo, XP & Ofensiva */}
+                  {(() => {
+                    const wallet = normalizeGoldWallet(selectedUserDetail.user.preferences.goldWallet, {
+                      xp: selectedUserDetail.user.xp,
+                      totalCompletedDays: selectedUserDetail.user.totalCompletedDays,
+                      streak: selectedUserDetail.user.streak,
+                      bestStreak: selectedUserDetail.user.bestStreak,
+                    });
+                    return (
+                      <div className="rounded-2xl border border-emerald-500/30 bg-slate-950/90 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+                            <Coins className="w-4 h-4 text-amber-400" />
+                            <span>Gestão de Gold, Escudos de Gelo, XP &amp; Ofensiva</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold">
+                              🪙 {wallet.balance} Gold
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold">
+                              🧊 {wallet.streakFreezeCount ?? 0} Escudo(s)
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-300 font-bold">
+                              🛍️ {wallet.ownedItemIds.length} itens
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Atalhos rápidos */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] text-slate-400 mr-1">Atalhos rápidos:</span>
+                          {[
+                            { label: '+100 Gold', payload: { deltaGold: 100, deltaStreakFreezes: 0, deltaXp: 0, reason: 'Presente +100 Gold do Admin' } },
+                            { label: '+500 Gold', payload: { deltaGold: 500, deltaStreakFreezes: 0, deltaXp: 0, reason: 'Presente +500 Gold do Admin' } },
+                            { label: '+1000 Gold', payload: { deltaGold: 1000, deltaStreakFreezes: 0, deltaXp: 0, reason: 'Presente +1000 Gold do Admin' } },
+                            { label: '+1 Escudo de Gelo', payload: { deltaGold: 0, deltaStreakFreezes: 1, deltaXp: 0, reason: 'Escudo de Gelo concedido pelo Admin' } },
+                          ].map((btn) => (
+                            <button
+                              key={btn.label}
+                              type="button"
+                              disabled={savingEconomy}
+                              onClick={() => void handleApplyEconomy(btn.payload)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {btn.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Ajuste personalizado */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">+/- Gold</label>
+                            <input
+                              type="number"
+                              value={deltaGold}
+                              onChange={(e) => setDeltaGold(e.target.value)}
+                              className="w-full rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">+/- Escudos</label>
+                            <input
+                              type="number"
+                              value={deltaFreezes}
+                              onChange={(e) => setDeltaFreezes(e.target.value)}
+                              className="w-full rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">+/- XP</label>
+                            <input
+                              type="number"
+                              value={deltaXp}
+                              onChange={(e) => setDeltaXp(e.target.value)}
+                              className="w-full rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Definir Ofensiva (dias)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder={`Atual: ${selectedUserDetail.user.streak}`}
+                              value={setStreakInput}
+                              onChange={(e) => setSetStreakInput(e.target.value)}
+                              className="w-full rounded-xl bg-slate-900 border border-slate-800 px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={economyReason}
+                            onChange={(e) => setEconomyReason(e.target.value)}
+                            placeholder="Motivo (gravado nos Logs de Auditoria)"
+                            className="flex-1 min-w-[180px] rounded-xl bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                          />
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={notifyEconomyUser}
+                              onChange={(e) => setNotifyEconomyUser(e.target.checked)}
+                              className="accent-emerald-500"
+                            />
+                            Notificar usuário
+                          </label>
+                          <button
+                            type="button"
+                            disabled={savingEconomy}
+                            onClick={() => void handleApplyEconomy()}
+                            className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+                          >
+                            {savingEconomy ? 'Aplicando...' : 'Aplicar Ajuste'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Notificação Direta para o Usuário */}
+                  <form
+                    onSubmit={handleSendDirectNotification}
+                    className="rounded-2xl border border-sky-500/30 bg-slate-950/90 p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-bold text-sky-300">
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Enviar Notificação Direta para este Usuário (Push + In-App)</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={directNotifTitle}
+                        onChange={(e) => setDirectNotifTitle(e.target.value)}
+                        placeholder="Título da notificação..."
+                        className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        value={directNotifBody}
+                        onChange={(e) => setDirectNotifBody(e.target.value)}
+                        placeholder="Mensagem para o usuário..."
+                        className="sm:col-span-2 rounded-xl bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={sendingDirectNotif || !directNotifTitle.trim() || !directNotifBody.trim()}
+                        className="px-3.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        {sendingDirectNotif ? 'Enviando...' : 'Enviar Notificação'}
+                      </button>
+                    </div>
+                  </form>
+
                   {/* Sub-tabs for User Data Inspection */}
                   <div className="flex flex-wrap gap-1.5">
                     {(
@@ -1287,7 +1620,8 @@ export const AdminPortalView: React.FC = () => {
                                         {al.enabled ? '🟢' : '⚪'} {al.time} — {al.label}
                                       </span>
                                       <span className="text-[10px] text-slate-400">
-                                        {al.category} • Som: {al.sound}
+                                        {al.category} • Som: {al.nativeSoundTitle || al.sound}
+                                        {al.triggersMorningGuide ? ' • 🌅 Guia Matinal' : ''}
                                       </span>
                                     </div>
                                     <p className="text-[10px] text-slate-400">
@@ -1305,7 +1639,7 @@ export const AdminPortalView: React.FC = () => {
                           {/* Horários, Notificações, IA, Aparência & Push */}
                           <div className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
                             <p className="text-[10px] uppercase font-bold text-sky-400">
-                              🔔 Notificações, IA de Cuidado, Horários & Aparência
+                              🔔 Notificações, Mensagens Personalizadas, Horários &amp; Aparência
                             </p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-200">
                               <p><span className="text-slate-400">Horário que acorda:</span> {care.wakeUpStartTime}</p>
@@ -1316,8 +1650,8 @@ export const AdminPortalView: React.FC = () => {
                               </p>
                               <p><span className="text-slate-400">Janela de silêncio:</span> {care.quietHoursStart} até {care.quietHoursEnd}</p>
                               <p>
-                                <span className="text-slate-400">IA de Cuidado:</span>{' '}
-                                {care.aiNudgesEnabled ? `Ativa (${care.aiCheckInFrequency})` : 'Desativada'}
+                                <span className="text-slate-400">Mensagens Personalizadas:</span>{' '}
+                                {care.aiNudgesEnabled ? `Ativas (${care.aiCheckInFrequency})` : 'Desativadas'}
                               </p>
                               <p><span className="text-slate-400">Modo da rotina:</span> {prefs.routineMode}</p>
                               <p><span className="text-slate-400">Som de notificação:</span> {care.notificationSound}</p>
@@ -1446,6 +1780,24 @@ export const AdminPortalView: React.FC = () => {
                                 </div>
                               )}
                             </div>
+                            {j.morningCheckIn?.completedAt && (
+                              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] space-y-1">
+                                <p className="font-bold text-amber-300">
+                                  ☀️ Check-in da Manhã (Guia Matinal): {j.morningCheckIn.dominantFeeling || '—'} • Humor {j.morningCheckIn.moodScore ?? '—'}/10 • Energia {j.morningCheckIn.energyScore ?? '—'}/10
+                                </p>
+                                <p className="text-slate-300">
+                                  Sono: {j.morningCheckIn.sleepQuality || '—'} • Disposição: {j.morningCheckIn.restedAndReady || '—'} • Encerramento Noite: {j.morningCheckIn.eveningCompleted ? '✅ Concluído' : '⏳ Pendente'}
+                                </p>
+                              </div>
+                            )}
+                            {(j.bookTitle || j.readingInsights) && (
+                              <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 p-2.5 text-[11px] space-y-1">
+                                <p className="font-bold text-sky-300">📖 Leitura Ativa: {j.bookTitle || '—'}</p>
+                                {j.readingInsights && (
+                                  <p className="text-slate-200 whitespace-pre-wrap">{j.readingInsights}</p>
+                                )}
+                              </div>
+                            )}
                             {j.privateDiaryText && (
                               <div className="rounded-xl bg-slate-900 p-2.5 border border-slate-800">
                                 <p className="text-[10px] font-bold text-amber-400 mb-1">

@@ -971,14 +971,20 @@ export function mergeGoldWallets(
   ).slice(-60);
   const localFreezeUsed = normLocal.streakFreezeUsedDates?.length ?? 0;
   const remoteFreezeUsed = normRemote.streakFreezeUsedDates?.length ?? 0;
-  const primary =
-    normLocal.ownedItemIds.length > normRemote.ownedItemIds.length ||
-    normLocal.rewardedKeys.length > normRemote.rewardedKeys.length ||
-    normLocal.lifetimeEarned > normRemote.lifetimeEarned ||
-    localFreezeUsed > remoteFreezeUsed ||
-    (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0)
-      ? normLocal
-      : normRemote;
+  let primary: GoldWallet;
+  if (remoteFreezeUsed > localFreezeUsed) {
+    primary = normRemote;
+  } else if (localFreezeUsed > remoteFreezeUsed) {
+    primary = normLocal;
+  } else {
+    primary =
+      normLocal.ownedItemIds.length > normRemote.ownedItemIds.length ||
+      normLocal.rewardedKeys.length > normRemote.rewardedKeys.length ||
+      normLocal.lifetimeEarned > normRemote.lifetimeEarned ||
+      (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0)
+        ? normLocal
+        : normRemote;
+  }
 
   return {
     initialized: true,

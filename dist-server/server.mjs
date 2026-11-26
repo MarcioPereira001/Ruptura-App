@@ -785,6 +785,9 @@ function normalizeCareProfile(raw) {
       label: typeof a.label === "string" ? a.label.trim().slice(0, 80) : "Alarme",
       time: typeof a.time === "string" && VALID_HHMM_RE.test(a.time) ? a.time : "06:00",
       antiSnoozeEnabled: a.antiSnoozeEnabled !== false,
+      nativeSoundUri: typeof a.nativeSoundUri === "string" && a.nativeSoundUri.trim() ? a.nativeSoundUri.trim().slice(0, 500) : void 0,
+      nativeSoundTitle: typeof a.nativeSoundTitle === "string" && a.nativeSoundTitle.trim() ? a.nativeSoundTitle.trim().slice(0, 120) : void 0,
+      triggersMorningGuide: typeof a.triggersMorningGuide === "boolean" ? a.triggersMorningGuide : void 0,
       daysOfWeek: Array.isArray(a.daysOfWeek) ? a.daysOfWeek.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [0, 1, 2, 3, 4, 5, 6]
     })) : DEFAULT_SMART_ALARMS.map((a) => ({ ...a, daysOfWeek: [...a.daysOfWeek] })),
     lastActiveAt: raw.lastActiveAt,
@@ -1884,7 +1887,14 @@ function mergeGoldWallets(localWallet, remoteWallet, userStats) {
   ).slice(-60);
   const localFreezeUsed = normLocal.streakFreezeUsedDates?.length ?? 0;
   const remoteFreezeUsed = normRemote.streakFreezeUsedDates?.length ?? 0;
-  const primary = normLocal.ownedItemIds.length > normRemote.ownedItemIds.length || normLocal.rewardedKeys.length > normRemote.rewardedKeys.length || normLocal.lifetimeEarned > normRemote.lifetimeEarned || localFreezeUsed > remoteFreezeUsed || (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0) ? normLocal : normRemote;
+  let primary;
+  if (remoteFreezeUsed > localFreezeUsed) {
+    primary = normRemote;
+  } else if (localFreezeUsed > remoteFreezeUsed) {
+    primary = normLocal;
+  } else {
+    primary = normLocal.ownedItemIds.length > normRemote.ownedItemIds.length || normLocal.rewardedKeys.length > normRemote.rewardedKeys.length || normLocal.lifetimeEarned > normRemote.lifetimeEarned || (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0) ? normLocal : normRemote;
+  }
   return {
     initialized: true,
     balance: primary.balance,
@@ -2335,7 +2345,8 @@ function initDatabase() {
       frequency_label TEXT NOT NULL DEFAULT 'Di\xE1rio',
       target_date TEXT NOT NULL,
       progress_pct INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active'
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS morning_tasks (
@@ -2580,6 +2591,13 @@ function initDatabase() {
   seedSocialChallengesIfEmpty();
 }
 function ensureSeedGenderAndUuidConsistency() {
+  try {
+    const goalCols = db.prepare("PRAGMA table_info(goals_level10)").all();
+    if (!goalCols.some((c) => c.name === "created_at")) {
+      db.exec("ALTER TABLE goals_level10 ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
+    }
+  } catch {
+  }
   const legacyFictionalUserIds = ["seed-marina", "seed-rafael", "seed-camila"];
   const purgeLegacyFictional = db.transaction(() => {
     for (const botId of legacyFictionalUserIds) {
@@ -2629,7 +2647,9 @@ function ensureSeedGenderAndUuidConsistency() {
     "liked_most",
     "disliked_most",
     "feelings_notes",
-    "private_diary_text"
+    "private_diary_text",
+    "reading_insights",
+    "morning_checkin_json"
   ];
   for (const col of newJournalCols) {
     if (!journalCols.has(col)) {
@@ -3000,6 +3020,15 @@ function getUserWorkspace(userId) {
     energyScore: Number(r.energy_score),
     pagesRead: Number(r.pages_read),
     bookTitle: String(r.book_title),
+    readingInsights: String(r.reading_insights ?? ""),
+    morningCheckIn: (() => {
+      try {
+        const raw = r.morning_checkin_json ? JSON.parse(String(r.morning_checkin_json)) : null;
+        return raw && typeof raw === "object" && Object.keys(raw).length > 0 ? raw : void 0;
+      } catch {
+        return void 0;
+      }
+    })(),
     sharedToFeed: Boolean(r.shared_to_feed),
     updatedAt: String(r.updated_at)
   }));
@@ -3042,6 +3071,15 @@ function getUserHistoryRange(userId, startDate, endDate) {
       energyScore: Number(r.energy_score),
       pagesRead: Number(r.pages_read),
       bookTitle: String(r.book_title),
+      readingInsights: String(r.reading_insights ?? ""),
+      morningCheckIn: (() => {
+        try {
+          const raw = r.morning_checkin_json ? JSON.parse(String(r.morning_checkin_json)) : null;
+          return raw && typeof raw === "object" && Object.keys(raw).length > 0 ? raw : void 0;
+        } catch {
+          return void 0;
+        }
+      })(),
       sharedToFeed: Boolean(r.shared_to_feed),
       updatedAt: String(r.updated_at)
     }))
@@ -3076,9 +3114,9 @@ function mergeUserHistoryRangeIntoSqlite(userId, logs, journals) {
           id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
           daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
           feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-          book_title, shared_to_feed, updated_at
+          book_title, reading_insights, morning_checkin_json, shared_to_feed, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         j.id,
         userId,
@@ -3098,6 +3136,8 @@ function mergeUserHistoryRangeIntoSqlite(userId, logs, journals) {
         j.energyScore,
         j.pagesRead,
         j.bookTitle,
+        j.readingInsights ?? "",
+        j.morningCheckIn ? JSON.stringify(j.morningCheckIn) : "{}",
         j.sharedToFeed ? 1 : 0,
         j.updatedAt
       );
@@ -3594,7 +3634,7 @@ function getPublicProfile(targetUserId, viewerUserId) {
     followingCount: Number(followingRow?.c ?? 0),
     isFollowedByMe: Boolean(isFollowedRow),
     followsMe: Boolean(followsMeRow),
-    sharedStreakWithMe: user.streak + Number(viewerRow?.streak ?? 0),
+    sharedStreakWithMe: Math.min(user.streak, Number(viewerRow?.streak ?? 0)),
     publicBirthday,
     publicCity,
     publicLovedOnes,
@@ -3776,9 +3816,9 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
           id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
           daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
           feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-          book_title, shared_to_feed, updated_at
+          book_title, reading_insights, morning_checkin_json, shared_to_feed, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         j.id,
         hydrated.uid,
@@ -3798,6 +3838,8 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
         j.energyScore,
         j.pagesRead,
         j.bookTitle,
+        j.readingInsights ?? "",
+        j.morningCheckIn ? JSON.stringify(j.morningCheckIn) : "{}",
         j.sharedToFeed ? 1 : 0,
         j.updatedAt
       );
@@ -4158,16 +4200,12 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
     if (Array.isArray(snapshot.pushSubscriptions)) {
       for (const ps of snapshot.pushSubscriptions) {
         if (loadedProfileIds.has(ps.userId)) {
+          const existingPush = db.prepare("SELECT last_sent_date FROM push_subscriptions WHERE id = ? OR endpoint = ? LIMIT 1").get(ps.id, ps.endpoint);
+          const preservedLastSent = ps.lastSentDate ?? existingPush?.last_sent_date ?? null;
+          db.prepare("DELETE FROM push_subscriptions WHERE id = ? OR endpoint = ?").run(ps.id, ps.endpoint);
           db.prepare(`
             INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, timezone_offset_minutes, last_sent_date, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(endpoint) DO UPDATE SET
-              user_id = excluded.user_id,
-              p256dh = excluded.p256dh,
-              auth = excluded.auth,
-              timezone_offset_minutes = excluded.timezone_offset_minutes,
-              last_sent_date = COALESCE(excluded.last_sent_date, push_subscriptions.last_sent_date),
-              updated_at = excluded.updated_at
           `).run(
             ps.id,
             ps.userId,
@@ -4175,7 +4213,7 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
             ps.p256dh,
             ps.auth,
             ps.timezoneOffsetMinutes,
-            ps.lastSentDate,
+            preservedLastSent,
             ps.createdAt,
             ps.updatedAt
           );
@@ -4527,7 +4565,13 @@ function exportUserArchive(userId) {
   };
 }
 function deleteUserAccountLocal(userId) {
-  db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  const tx = db.transaction(() => {
+    db.prepare("DELETE FROM ai_care_log WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM ai_pregenerated_queue WHERE user_id = ?").run(userId);
+    db.prepare("UPDATE system_logs SET user_id = NULL WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  });
+  tx();
 }
 var systemLogInsertCounter = 0;
 function insertSystemLog(params) {
@@ -5582,6 +5626,8 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
         energyScore: Number(j.energy_score ?? 8),
         pagesRead: Number(j.pages_read ?? 0),
         bookTitle: String(j.book_title ?? ""),
+        readingInsights: String(j.reading_insights ?? ""),
+        morningCheckIn: j.morning_checkin && typeof j.morning_checkin === "object" && Object.keys(j.morning_checkin).length > 0 ? j.morning_checkin : void 0,
         sharedToFeed: Boolean(j.shared_to_feed),
         updatedAt: String(j.updated_at ?? (/* @__PURE__ */ new Date()).toISOString())
       })),
@@ -5909,6 +5955,8 @@ async function fetchUserHistoryRangeFromSupabase(uid, startDate, endDate) {
         energyScore: Number(j.energy_score ?? 8),
         pagesRead: Number(j.pages_read ?? 0),
         bookTitle: String(j.book_title ?? ""),
+        readingInsights: String(j.reading_insights ?? ""),
+        morningCheckIn: j.morning_checkin && typeof j.morning_checkin === "object" && Object.keys(j.morning_checkin).length > 0 ? j.morning_checkin : void 0,
         sharedToFeed: Boolean(j.shared_to_feed),
         updatedAt: String(j.updated_at ?? (/* @__PURE__ */ new Date()).toISOString())
       }))
@@ -5987,7 +6035,18 @@ async function executeUpsert(client, table, payload, onConflict) {
     return { ok: true };
   }
   const res = onConflict ? await client.from(table).upsert(payload, { onConflict }) : await client.from(table).upsert(payload);
-  if (res.error && table === "journal_entries") {
+  if (res.error && table === "journal_entries" && (res.error.code === "42703" || /PGRST204|column|schema cache/i.test(res.error.message || ""))) {
+    console.warn(
+      "[SupabaseSync] Fallback journal_entries por coluna ausente no schema:",
+      res.error.message
+    );
+    const {
+      reading_insights: _ri,
+      morning_checkin: _mc,
+      ...withoutMorningCols
+    } = payload;
+    const midFallback = onConflict ? await client.from(table).upsert(withoutMorningCols, { onConflict }) : await client.from(table).upsert(withoutMorningCols);
+    if (!midFallback.error) return { ok: true };
     const {
       dominant_feeling: _df,
       what_i_did: _wd,
@@ -5996,7 +6055,7 @@ async function executeUpsert(client, table, payload, onConflict) {
       feelings_notes: _fn,
       private_diary_text: _pd,
       ...corePayload
-    } = payload;
+    } = withoutMorningCols;
     const fallback = onConflict ? await client.from(table).upsert(corePayload, { onConflict }) : await client.from(table).upsert(corePayload);
     if (!fallback.error) return { ok: true };
     return { ok: false, errorMessage: fallback.error.message };
@@ -7190,19 +7249,19 @@ function resolveVapidConfig() {
   return { publicKey, privateKey, subject };
 }
 var vapidConfig = resolveVapidConfig();
+var vapidReady = false;
 try {
   webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
+  vapidReady = true;
 } catch (err) {
   console.error("[WebPush] Falha ao configurar chaves VAPID:", err);
 }
 var app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
-var CAPACITOR_NATIVE_ORIGINS = /* @__PURE__ */ new Set([
-  "https://localhost",
-  "http://localhost",
-  "capacitor://localhost"
-]);
+var CAPACITOR_NATIVE_ORIGINS = new Set(
+  process.env.NODE_ENV === "production" ? ["https://localhost", "capacitor://localhost"] : ["https://localhost", "http://localhost", "capacitor://localhost"]
+);
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin)) {
@@ -7430,7 +7489,7 @@ async function notifyUserInAppAndPush(params) {
     });
   }
   const subs = getUserPushSubscriptions(params.targetUserId);
-  if (subs.length === 0) return;
+  if (!vapidReady || subs.length === 0) return;
   const pushPayload = JSON.stringify({
     title: params.title,
     body: params.body,
@@ -7456,6 +7515,97 @@ async function notifyUserInAppAndPush(params) {
         void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
       }
     }
+  }
+}
+function buildStreakPartnerMorningMessages(senderName, partnerName, streakDays) {
+  const safeStreak = Math.max(1, Math.round(streakDays || 1));
+  const variant = (safeStreak - 1) % 4;
+  switch (variant) {
+    case 0:
+      return {
+        title: `\u{1F525} ${senderName} j\xE1 venceu o dia!`,
+        body: `Ei, ${partnerName}! J\xE1 venci o meu dia \u2014 bora manter nossa ofensiva firme e cumprir nossos objetivos hoje!`
+      };
+    case 1:
+      return {
+        title: `\u{1F305} Guia Matinal conclu\xEDdo por ${senderName}!`,
+        body: `${partnerName}, acabei de finalizar o meu Guia Matinal! Sua vez de entrar em a\xE7\xE3o para protegermos nossa ofensiva e conquistar o dia!`
+      };
+    case 2:
+      return {
+        title: `\u{1F4AA} Miss\xE3o matinal cumprida (${safeStreak} dias)!`,
+        body: `Bora pra cima, ${partnerName}! J\xE1 garanti a minha parte da nossa ofensiva de hoje \u2014 vamos juntos rumo aos nossos objetivos!`
+      };
+    default:
+      return {
+        title: `\u{1F3C6} Chama da ofensiva acesa por ${senderName}!`,
+        body: `Ei, ${partnerName}, j\xE1 venci minha manh\xE3 por aqui! Agora s\xF3 falta voc\xEA para mantermos nossa sequ\xEAncia invicta hoje!`
+      };
+  }
+}
+function notifyStreakPartnersOnMorningComplete(actorUserId, targetDate) {
+  const actorRow = db.prepare("SELECT full_name, streak FROM users WHERE id = ?").get(actorUserId);
+  if (!actorRow) return;
+  const actorStreak = Math.max(0, Number(actorRow.streak ?? 0));
+  const senderName = String(actorRow.full_name || "Seu parceiro").split(" ")[0];
+  const mutualRows = actorStreak >= 1 ? db.prepare(
+    `SELECT u.id, u.full_name, u.streak
+             FROM user_follows f1
+             INNER JOIN user_follows f2
+               ON f2.follower_id = f1.following_id
+              AND f2.following_id = f1.follower_id
+             INNER JOIN users u ON u.id = f1.following_id
+             WHERE f1.follower_id = ?
+               AND u.id <> ?
+               AND u.streak >= 1
+             ORDER BY u.streak DESC
+             LIMIT 25`
+  ).all(actorUserId, actorUserId) : [];
+  const pactRows = db.prepare(
+    `SELECT DISTINCT u.id, u.full_name, u.streak
+       FROM challenge_participants cp_me
+       INNER JOIN community_challenges c
+         ON c.id = cp_me.challenge_id
+        AND (
+          c.challenge_type = 'morning_pact_1v1'
+          OR (c.challenge_type = 'streak_squad' AND c.group_id IS NOT NULL)
+        )
+        AND (c.target_date = '' OR c.target_date >= ?)
+       INNER JOIN challenge_participants cp_other
+         ON cp_other.challenge_id = cp_me.challenge_id
+        AND cp_other.user_id <> cp_me.user_id
+       INNER JOIN users u ON u.id = cp_other.user_id
+       WHERE cp_me.user_id = ?
+       LIMIT 25`
+  ).all(targetDate, actorUserId);
+  const partnersMap = /* @__PURE__ */ new Map();
+  for (const row of [...mutualRows, ...pactRows]) {
+    if (row.id && row.id !== actorUserId && !partnersMap.has(row.id)) {
+      partnersMap.set(row.id, row);
+    }
+  }
+  if (partnersMap.size === 0) return;
+  for (const partner of partnersMap.values()) {
+    const dedupKey = `partner-streak-morning:${actorUserId}:${targetDate}`;
+    if (hasCareNotificationSentRecently(partner.id, dedupKey, 20 * 60)) continue;
+    const partnerName = String(partner.full_name || "Amigo").split(" ")[0];
+    const sharedDays = Math.max(1, Math.min(actorStreak || 1, Number(partner.streak ?? 0) || actorStreak || 1));
+    const msg = buildStreakPartnerMorningMessages(senderName, partnerName, sharedDays);
+    recordCareLogAndSync({
+      userId: partner.id,
+      triggerType: "partner_streak_nudge",
+      eventKey: dedupKey,
+      title: msg.title,
+      body: msg.body,
+      source: "fallback"
+    });
+    void notifyUserInAppAndPush({
+      targetUserId: partner.id,
+      title: msg.title,
+      body: msg.body,
+      category: "social",
+      tag: `ruptura-streak-partner-${actorUserId}-${targetDate}`
+    });
   }
 }
 function notifyFollowersOfUser(actorUserId, title, body, category = "social") {
@@ -8510,11 +8660,12 @@ app.post("/api/goals", requireAuth, (req, res) => {
   const progressPct = clampInt(b.progressPct, 0, 100, Math.round(currentScore / targetScore * 100));
   const status = progressPct >= 100 ? "achieved" : "active";
   const targetDate = sanitizeIsoDate(b.targetDate);
+  const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(`
     INSERT INTO goals_level10 (
       id, user_id, title, life_area, current_score, target_score, deep_why,
-      identity_commitment, committed_action, frequency_label, target_date, progress_pct, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      identity_commitment, committed_action, frequency_label, target_date, progress_pct, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     userId,
@@ -8528,7 +8679,8 @@ app.post("/api/goals", requireAuth, (req, res) => {
     String(b.frequencyLabel || "Di\xE1rio").slice(0, 60),
     targetDate,
     progressPct,
-    status
+    status,
+    createdAt
   );
   void syncRecordToSupabase("goals_level10", {
     id,
@@ -8819,7 +8971,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   }
   const goldGain = grantUserGold(userId, goldAwards);
   const unlockedStreakItem = null;
-  if (!wasRoutineDone && isRoutineDoneNow) {
+  if (!wasRoutineDone && isRoutineDoneNow && canRewardDate) {
     const routineChallengeKey = `challenge-routine:${targetDate}`;
     if (!hasCareNotificationSentRecently(userId, routineChallengeKey, 24 * 60)) {
       recordCareLogAndSync({
@@ -8832,16 +8984,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
       });
       autoAdvanceUserChallenges(userId, ["streak_squad", "savers_30d", "morning_pact_1v1"], 1);
     }
-    const actorRow = db.prepare("SELECT full_name, streak FROM users WHERE id = ?").get(userId);
-    if (actorRow) {
-      const firstName = actorRow.full_name.split(" ")[0];
-      notifyFollowersOfUser(
-        userId,
-        `\u{1F305} ${firstName} concluiu 100% da manh\xE3!`,
-        `Ofensiva atual de ${actorRow.streak} dia(s)! Bora manter a chama de voc\xEAs acessa hoje?`,
-        "social"
-      );
-    }
+    notifyStreakPartnersOnMorningComplete(userId, targetDate);
   }
   if (taskRow.saver_type === "READING" && !wasCompleted && shouldComplete) {
     const readingChallengeKey = `challenge-reading:${targetDate}:${taskId}`;
@@ -8972,22 +9115,48 @@ app.post("/api/journal", requireAuth, (req, res) => {
   const targetDate = sanitizeIsoDate(b.date);
   const existing = db.prepare("SELECT * FROM journal_entries WHERE user_id = ? AND entry_date = ?").get(userId, targetDate);
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-  const pagesRead = clampInt(b.pagesRead, 0, 500, 0);
-  const moodScore = clampInt(b.moodScore, 1, 10, 8);
-  const energyScore = clampInt(b.energyScore, 1, 10, 8);
-  const sharedToFeed = Boolean(b.sharedToFeed);
-  const gratitude = String(b.gratitude ?? "").slice(0, 3e3);
-  const accomplishments = String(b.accomplishments ?? "").slice(0, 3e3);
-  const improvements = String(b.improvements ?? "").slice(0, 3e3);
-  const commitments = String(b.commitments ?? "").slice(0, 3e3);
-  const dailySynopsis = String(b.dailySynopsis ?? "").slice(0, 3e3);
-  const dominantFeeling = String(b.dominantFeeling ?? "").slice(0, 120);
-  const whatIDid = String(b.whatIDid ?? "").slice(0, 4e3);
-  const likedMost = String(b.likedMost ?? "").slice(0, 3e3);
-  const dislikedMost = String(b.dislikedMost ?? "").slice(0, 3e3);
-  const feelingsNotes = String(b.feelingsNotes ?? "").slice(0, 4e3);
-  const privateDiaryText = String(b.privateDiaryText ?? "").slice(0, 2e4);
-  const bookTitle = String(b.bookTitle ?? "").slice(0, 180);
+  const pagesRead = b.pagesRead !== void 0 ? clampInt(b.pagesRead, 0, 500, 0) : Number(existing?.pages_read ?? 0);
+  const moodScore = b.moodScore !== void 0 ? clampInt(b.moodScore, 1, 10, 8) : Number(existing?.mood_score ?? 8);
+  const energyScore = b.energyScore !== void 0 ? clampInt(b.energyScore, 1, 10, 8) : Number(existing?.energy_score ?? 8);
+  const sharedToFeed = b.sharedToFeed !== void 0 ? Boolean(b.sharedToFeed) : Boolean(existing?.shared_to_feed ?? 0);
+  const gratitude = b.gratitude !== void 0 ? String(b.gratitude).slice(0, 3e3) : String(existing?.gratitude ?? "");
+  const accomplishments = b.accomplishments !== void 0 ? String(b.accomplishments).slice(0, 3e3) : String(existing?.accomplishments ?? "");
+  const improvements = b.improvements !== void 0 ? String(b.improvements).slice(0, 3e3) : String(existing?.improvements ?? "");
+  const commitments = b.commitments !== void 0 ? String(b.commitments).slice(0, 3e3) : String(existing?.commitments ?? "");
+  const dailySynopsis = b.dailySynopsis !== void 0 ? String(b.dailySynopsis).slice(0, 3e3) : String(existing?.daily_synopsis ?? "");
+  const dominantFeeling = b.dominantFeeling !== void 0 ? String(b.dominantFeeling).slice(0, 120) : String(existing?.dominant_feeling ?? "");
+  const whatIDid = b.whatIDid !== void 0 ? String(b.whatIDid).slice(0, 4e3) : String(existing?.what_i_did ?? "");
+  const likedMost = b.likedMost !== void 0 ? String(b.likedMost).slice(0, 3e3) : String(existing?.liked_most ?? "");
+  const dislikedMost = b.dislikedMost !== void 0 ? String(b.dislikedMost).slice(0, 3e3) : String(existing?.disliked_most ?? "");
+  const feelingsNotes = b.feelingsNotes !== void 0 ? String(b.feelingsNotes).slice(0, 4e3) : String(existing?.feelings_notes ?? "");
+  const privateDiaryText = b.privateDiaryText !== void 0 ? String(b.privateDiaryText).slice(0, 2e4) : String(existing?.private_diary_text ?? "");
+  const bookTitle = b.bookTitle !== void 0 ? String(b.bookTitle).slice(0, 180) : String(existing?.book_title ?? "");
+  const readingInsights = b.readingInsights !== void 0 ? String(b.readingInsights).slice(0, 6e3) : String(existing?.reading_insights ?? "");
+  let existingMorning = {};
+  try {
+    if (existing?.morning_checkin_json) {
+      const parsed = JSON.parse(String(existing.morning_checkin_json));
+      if (parsed && typeof parsed === "object") existingMorning = parsed;
+    }
+  } catch {
+    existingMorning = {};
+  }
+  const mergedMorningCheckIn = b.morningCheckIn && typeof b.morningCheckIn === "object" ? {
+    ...existingMorning,
+    ...b.morningCheckIn.dominantFeeling !== void 0 ? { dominantFeeling: String(b.morningCheckIn.dominantFeeling).slice(0, 80) } : {},
+    ...b.morningCheckIn.moodScore !== void 0 ? { moodScore: clampInt(b.morningCheckIn.moodScore, 1, 10, 8) } : {},
+    ...b.morningCheckIn.energyScore !== void 0 ? { energyScore: clampInt(b.morningCheckIn.energyScore, 1, 10, 8) } : {},
+    ...b.morningCheckIn.sleepQuality !== void 0 ? { sleepQuality: String(b.morningCheckIn.sleepQuality).slice(0, 30) } : {},
+    ...b.morningCheckIn.sleepNotes !== void 0 ? { sleepNotes: String(b.morningCheckIn.sleepNotes).slice(0, 1e3) } : {},
+    ...b.morningCheckIn.somethingBetter !== void 0 ? { somethingBetter: String(b.morningCheckIn.somethingBetter).slice(0, 30) } : {},
+    ...b.morningCheckIn.badFeelingCalmed !== void 0 ? { badFeelingCalmed: String(b.morningCheckIn.badFeelingCalmed).slice(0, 30) } : {},
+    ...b.morningCheckIn.thankedForWaking !== void 0 ? { thankedForWaking: Boolean(b.morningCheckIn.thankedForWaking) } : {},
+    ...b.morningCheckIn.restedAndReady !== void 0 ? { restedAndReady: String(b.morningCheckIn.restedAndReady).slice(0, 30) } : {},
+    ...b.morningCheckIn.morningNote !== void 0 ? { morningNote: String(b.morningCheckIn.morningNote).slice(0, 3e3) } : {},
+    ...b.morningCheckIn.completedAt !== void 0 ? { completedAt: String(b.morningCheckIn.completedAt).slice(0, 40) } : {},
+    ...b.morningCheckIn.eveningCompleted !== void 0 ? { eveningCompleted: Boolean(b.morningCheckIn.eveningCompleted) } : {}
+  } : existingMorning;
+  const morningCheckInJson = JSON.stringify(mergedMorningCheckIn);
   const journalId = existing ? String(existing.id) : crypto3.randomUUID();
   if (existing) {
     db.prepare(`
@@ -8996,7 +9165,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
         daily_synopsis = ?, dominant_feeling = ?, what_i_did = ?, liked_most = ?,
         disliked_most = ?, feelings_notes = ?, private_diary_text = ?,
         mood_score = ?, energy_score = ?, pages_read = ?,
-        book_title = ?, shared_to_feed = ?, updated_at = ?
+        book_title = ?, reading_insights = ?, morning_checkin_json = ?, shared_to_feed = ?, updated_at = ?
       WHERE id = ?
     `).run(
       gratitude,
@@ -9014,6 +9183,8 @@ app.post("/api/journal", requireAuth, (req, res) => {
       energyScore,
       pagesRead,
       bookTitle,
+      readingInsights,
+      morningCheckInJson,
       sharedToFeed ? 1 : 0,
       nowIso,
       journalId
@@ -9024,8 +9195,8 @@ app.post("/api/journal", requireAuth, (req, res) => {
         id, user_id, entry_date, gratitude, accomplishments, improvements, commitments,
         daily_synopsis, dominant_feeling, what_i_did, liked_most, disliked_most,
         feelings_notes, private_diary_text, mood_score, energy_score, pages_read,
-        book_title, shared_to_feed, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        book_title, reading_insights, morning_checkin_json, shared_to_feed, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       journalId,
       userId,
@@ -9045,6 +9216,8 @@ app.post("/api/journal", requireAuth, (req, res) => {
       energyScore,
       pagesRead,
       bookTitle,
+      readingInsights,
+      morningCheckInJson,
       sharedToFeed ? 1 : 0,
       nowIso
     );
@@ -9086,7 +9259,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
   ]) : 0;
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const user = mapUserRow(userRow);
-  const cleanSynopsis = String(b.dailySynopsis || "").trim();
+  const cleanSynopsis = dailySynopsis.trim();
   if (sharedToFeed && user.preferences.shareAchievements && cleanSynopsis.length > 0) {
     const postId = deterministicAchievementUuid(userId, `journal:${targetDate}`);
     const alreadyPosted = db.prepare("SELECT 1 FROM community_posts WHERE id = ?").get(postId);
@@ -9133,6 +9306,8 @@ app.post("/api/journal", requireAuth, (req, res) => {
       energy_score: energyScore,
       pages_read: pagesRead,
       book_title: bookTitle,
+      reading_insights: readingInsights,
+      morning_checkin: mergedMorningCheckIn,
       shared_to_feed: sharedToFeed,
       updated_at: nowIso
     },
@@ -9899,8 +10074,8 @@ app.get("/api/community/feed", requireAuth, async (req, res) => {
 });
 app.get("/api/push/vapid-public-key", (_req, res) => {
   res.json({
-    publicKey: vapidConfig.publicKey,
-    enabled: Boolean(vapidConfig.publicKey && vapidConfig.privateKey)
+    publicKey: vapidReady ? vapidConfig.publicKey : "",
+    enabled: vapidReady
   });
 });
 app.post("/api/push/subscribe", requireAuth, (req, res) => {
@@ -10731,23 +10906,34 @@ app.get("/api/account/export", requireAuth, (req, res) => {
   res.json(archive);
 });
 app.delete("/api/account", requireAuth, async (req, res) => {
-  const userId = req.userId;
-  if (userId === "seed-demo") {
-    res.status(403).json({ error: "A conta de demonstra\xE7\xE3o n\xE3o pode ser exclu\xEDda." });
-    return;
+  try {
+    const userId = req.userId;
+    if (userId === "seed-demo") {
+      res.status(403).json({ error: "A conta de demonstra\xE7\xE3o n\xE3o pode ser exclu\xEDda." });
+      return;
+    }
+    if (isSupabaseConfigured() && isValidUuid(userId)) {
+      const deletedRemote = await deleteAuthUserFromSupabase(userId);
+      if (!deletedRemote) {
+        res.status(502).json({
+          error: "N\xE3o foi poss\xEDvel concluir a exclus\xE3o na nuvem agora. Tente novamente em instantes."
+        });
+        return;
+      }
+    }
+    deleteUserAccountLocal(userId);
+    res.clearCookie("ruptura_token", {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production"
+    });
+    broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("[LGPD][DELETE /api/account] Falha inesperada:", err);
+    res.status(500).json({ error: "Erro interno ao excluir conta." });
   }
-  deleteUserAccountLocal(userId);
-  if (isSupabaseConfigured() && isValidUuid(userId)) {
-    await deleteAuthUserFromSupabase(userId);
-  }
-  res.clearCookie("ruptura_token", {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production"
-  });
-  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
-  res.json({ ok: true });
 });
 app.get("/api/feedback", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -10923,10 +11109,48 @@ app.get("/api/admin/overview", requireAdmin, async (req, res) => {
   const search = typeof req.query.search === "string" ? req.query.search : "";
   res.json({
     metrics: computeMetricsSummary(),
-    logs: getSystemLogs({ limit: 200, level, search }),
+    logs: getSystemLogs({ limit: 300, level, search }),
     users: getAdminUsersSummaryList(),
     feedbacks: getAllFeedbacksForAdmin()
   });
+});
+var rateLimitClientError = createRateLimiter({ windowMs: 6e4, maxRequests: 20 });
+app.post("/api/client-error", (req, res) => {
+  const ipKey = req.ip || "unknown";
+  if (!rateLimitClientError.check(`client-err:${ipKey}`).allowed) {
+    res.status(429).json({ ok: false });
+    return;
+  }
+  const b = req.body || {};
+  const msg = String(b.message || "Erro de cliente sem mensagem").trim().slice(0, 300);
+  const stack = String(b.stack || "").trim().slice(0, 1200);
+  const source = String(b.source || "window.error").trim().slice(0, 60);
+  const platform = String(b.platform || "web").trim().slice(0, 40);
+  const clientUrl = String(b.url || "").trim().slice(0, 200);
+  let reportedUserId = null;
+  try {
+    const token = extractTokenFromRequest(req);
+    if (token) {
+      const payload = verifySessionToken(token);
+      if (payload?.userId) reportedUserId = payload.userId;
+    }
+  } catch {
+  }
+  logSystemEvent({
+    level: "ERROR",
+    method: "CLIENT",
+    path: `CLIENT:${platform}`,
+    statusCode: 500,
+    userId: reportedUserId,
+    message: `[${source}] ${msg}`,
+    meta: {
+      platform,
+      url: clientUrl,
+      stack: stack || void 0
+    },
+    persistRemote: true
+  });
+  res.json({ ok: true });
 });
 app.get("/api/admin/users/:id/full", requireAdmin, async (req, res) => {
   const targetUserId = String(req.params.id || "").trim();
@@ -11017,6 +11241,137 @@ app.patch("/api/admin/users/:id/credentials", requireAdmin, async (req, res) => 
     detail,
     users: getAdminUsersSummaryList()
   });
+});
+app.post("/api/admin/users/:id/economy", requireAdmin, async (req, res) => {
+  try {
+    const targetUserId = String(req.params.id || "").trim();
+    const b = req.body || {};
+    const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(targetUserId);
+    if (!userRow) {
+      res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+      return;
+    }
+    const deltaGold = Number.isFinite(Number(b.deltaGold)) ? Math.max(-1e5, Math.min(1e5, Math.round(Number(b.deltaGold)))) : 0;
+    const deltaFreezes = Number.isFinite(Number(b.deltaStreakFreezes)) ? Math.max(-50, Math.min(50, Math.round(Number(b.deltaStreakFreezes)))) : 0;
+    const deltaXp = Number.isFinite(Number(b.deltaXp)) ? Math.max(-1e5, Math.min(1e5, Math.round(Number(b.deltaXp)))) : 0;
+    const hasSetStreak = b.setStreak !== void 0 && b.setStreak !== null && String(b.setStreak) !== "";
+    const nextStreak = hasSetStreak ? Math.max(0, Math.min(3650, Math.round(Number(b.setStreak)))) : Number(userRow.streak ?? 0);
+    const nextBestStreak = Math.max(Number(userRow.best_streak ?? 0), nextStreak);
+    const nextXp = Math.max(0, Number(userRow.xp ?? 0) + deltaXp);
+    const reason = String(b.reason || "Ajuste administrativo").trim().slice(0, 180);
+    const parsedPrefs = JSON.parse(String(userRow.preferences_json || "{}"));
+    const currentWallet = normalizeGoldWallet(parsedPrefs.goldWallet, {
+      xp: Number(userRow.xp ?? 0),
+      totalCompletedDays: Number(userRow.total_completed_days ?? 0),
+      streak: Number(userRow.streak ?? 0),
+      bestStreak: Number(userRow.best_streak ?? 0)
+    });
+    const nextBalance = Math.max(0, currentWallet.balance + deltaGold);
+    const nextLifetime = deltaGold > 0 ? currentWallet.lifetimeEarned + deltaGold : currentWallet.lifetimeEarned;
+    const nextFreezes = Math.max(0, (currentWallet.streakFreezeCount ?? 0) + deltaFreezes);
+    const nextPrefs = {
+      ...parsedPrefs,
+      goldWallet: {
+        ...currentWallet,
+        initialized: true,
+        balance: nextBalance,
+        lifetimeEarned: nextLifetime,
+        streakFreezeCount: nextFreezes
+      }
+    };
+    db.prepare(
+      "UPDATE users SET xp = ?, streak = ?, best_streak = ?, preferences_json = ? WHERE id = ?"
+    ).run(nextXp, nextStreak, nextBestStreak, JSON.stringify(nextPrefs), targetUserId);
+    markLocalUserWrite(targetUserId);
+    if (isSupabaseConfigured() && isValidUuid(targetUserId)) {
+      await syncRecordToSupabase("profiles", {
+        id: targetUserId,
+        username: String(userRow.username),
+        email: String(userRow.email),
+        full_name: String(userRow.full_name),
+        xp: nextXp,
+        gold: nextBalance,
+        streak: nextStreak,
+        best_streak: nextBestStreak,
+        preferences: nextPrefs,
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    }
+    logSystemEvent({
+      level: "ADMIN",
+      method: "POST",
+      path: `/api/admin/users/${targetUserId}/economy`,
+      statusCode: 200,
+      userId: targetUserId,
+      message: `Ajuste ADM para @${String(userRow.username)}: Gold ${deltaGold >= 0 ? `+${deltaGold}` : deltaGold} (saldo ${nextBalance}), Escudos ${deltaFreezes >= 0 ? `+${deltaFreezes}` : deltaFreezes} (total ${nextFreezes}), XP ${deltaXp >= 0 ? `+${deltaXp}` : deltaXp}, Ofensiva ${nextStreak}d. Motivo: ${reason}`,
+      meta: { deltaGold, nextBalance, deltaFreezes, nextFreezes, deltaXp, nextXp, nextStreak, reason },
+      persistRemote: true
+    });
+    broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
+    broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+    if (b.notifyUser !== false && (deltaGold > 0 || deltaFreezes > 0 || deltaXp > 0)) {
+      const parts = [];
+      if (deltaGold > 0) parts.push(`+${deltaGold} Gold \u{1FA99}`);
+      if (deltaFreezes > 0) parts.push(`+${deltaFreezes} Escudo(s) de Gelo \u{1F9CA}`);
+      if (deltaXp > 0) parts.push(`+${deltaXp} XP \u26A1`);
+      void notifyUserInAppAndPush({
+        targetUserId,
+        title: "\u{1F381} Presente / B\xF4nus do Administrador!",
+        body: `Voc\xEA recebeu ${parts.join(", ")}! ${reason ? `(${reason})` : ""}`.trim(),
+        category: "social"
+      });
+    }
+    const detail = getAdminUserFullDetail(targetUserId);
+    res.json({
+      ok: true,
+      detail,
+      users: getAdminUsersSummaryList()
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Erro ao atualizar economia do usu\xE1rio.";
+    logSystemEvent({
+      level: "ERROR",
+      method: "POST",
+      path: `/api/admin/users/${String(req.params.id || "")}/economy`,
+      statusCode: 500,
+      message: msg,
+      persistRemote: true
+    });
+    res.status(500).json({ error: msg });
+  }
+});
+app.post("/api/admin/users/:id/notify", requireAdmin, async (req, res) => {
+  const targetUserId = String(req.params.id || "").trim();
+  const b = req.body || {};
+  const title = String(b.title || "").trim().slice(0, 120);
+  const body = String(b.body || "").trim().slice(0, 300);
+  if (!title || !body) {
+    res.status(400).json({ error: "Informe t\xEDtulo e mensagem para enviar a notifica\xE7\xE3o." });
+    return;
+  }
+  const userRow = db.prepare("SELECT id, username FROM users WHERE id = ?").get(targetUserId);
+  if (!userRow) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  await notifyUserInAppAndPush({
+    targetUserId,
+    title,
+    body,
+    category: "social",
+    tag: `ruptura-admin-direct-${Date.now()}`
+  });
+  logSystemEvent({
+    level: "ADMIN",
+    method: "POST",
+    path: `/api/admin/users/${targetUserId}/notify`,
+    statusCode: 200,
+    userId: targetUserId,
+    message: `Notifica\xE7\xE3o direta enviada pelo Admin para @${userRow.username}: "${title}"`,
+    meta: { title, body },
+    persistRemote: true
+  });
+  res.json({ ok: true });
 });
 app.patch("/api/admin/feedbacks/:id", requireAdmin, (req, res) => {
   const feedbackId = String(req.params.id || "").trim();
@@ -11662,7 +12017,7 @@ async function startServer() {
         pendingRealtimeSyncTimer = null;
         const waiters = pendingRealtimeResolvers;
         pendingRealtimeResolvers = [];
-        void syncCommunityFromSupabase(false).finally(() => {
+        void syncCommunityFromSupabase(true).finally(() => {
           for (const done of waiters) done();
         });
       }, 1200);
@@ -11796,9 +12151,33 @@ async function startServer() {
   });
 }
 process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
   console.error("[Process] Unhandled Rejection:", reason);
+  try {
+    logSystemEvent({
+      level: "ERROR",
+      method: "PROCESS",
+      path: "unhandledRejection",
+      statusCode: 500,
+      message: msg.slice(0, 300),
+      persistRemote: true
+    });
+  } catch {
+  }
 });
 process.on("uncaughtException", (err) => {
   console.error("[Process] Uncaught Exception:", err);
+  try {
+    logSystemEvent({
+      level: "ERROR",
+      method: "PROCESS",
+      path: "uncaughtException",
+      statusCode: 500,
+      message: (err?.message || String(err)).slice(0, 300),
+      meta: { stack: err?.stack?.slice(0, 800) },
+      persistRemote: true
+    });
+  } catch {
+  }
 });
 void startServer();

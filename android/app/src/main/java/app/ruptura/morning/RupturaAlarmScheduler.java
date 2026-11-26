@@ -198,7 +198,7 @@ public final class RupturaAlarmScheduler {
                 int calDay = jsDay + 1; // Calendar.SUNDAY=1..Calendar.SATURDAY=7
 
                 long triggerAtMillis = computeNextTriggerMillis(calDay, hour, minute);
-                int reqCode = Math.abs((id + ":" + jsDay).hashCode() % 1900000000) + 1000;
+                int reqCode = (((id + ":" + jsDay).hashCode() & 0x0FFFFFFF) % 100000) + 1000;
 
                 Intent intent = new Intent(context, RupturaAlarmReceiver.class);
                 intent.putExtra(EXTRA_ALARM_ID, id);
