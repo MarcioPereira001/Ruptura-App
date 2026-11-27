@@ -441,7 +441,8 @@ select
   avatar_config,
   share_achievements,
   created_at,
-  updated_at
+  updated_at,
+  gold
 from public.profiles;
 
 alter view public.public_profiles set (security_invoker = true);
@@ -451,7 +452,7 @@ grant select on public.public_profiles to authenticated;
 revoke all on public.profiles from anon;
 revoke select, insert, update, delete, references, trigger, truncate on public.profiles from authenticated;
 grant select (
-  id, username, full_name, bio, xp, streak, best_streak,
+  id, username, full_name, bio, xp, gold, streak, best_streak,
   total_completed_days, total_pages_read, total_journal_entries,
   avatar_config, share_achievements, created_at, updated_at
 ) on public.profiles to authenticated;
