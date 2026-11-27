@@ -5,7 +5,9 @@ import {
   computeRetryDelayMs,
   createRateLimiter,
   hasNonUuidKeys,
+  isAllowedPushEndpoint,
   isValidUuid,
+  safeJsonParse,
 } from './serverUtils';
 
 test('isValidUuid accepts RFC 4122 UUIDs and rejects legacy seed IDs', () => {
@@ -136,4 +138,39 @@ test('verifyAdminCredentials and signAdminToken/verifyAdminToken enforce fail-cl
     if (prevPass === undefined) delete process.env.ADMIN_PASSWORD;
     else process.env.ADMIN_PASSWORD = prevPass;
   }
+});
+
+test('safeJsonParse returns fallback on malformed or empty JSON', () => {
+  assert.deepEqual(safeJsonParse('{"a":1}', { a: 0 }), { a: 1 });
+  assert.deepEqual(safeJsonParse('{corrupted', { a: 0 }), { a: 0 });
+  assert.deepEqual(safeJsonParse('', { a: 0 }), { a: 0 });
+  assert.deepEqual(safeJsonParse(null, { a: 0 }), { a: 0 });
+});
+
+test('isAllowedPushEndpoint enforces official Web Push allowlist and blocks SSRF targets', () => {
+  assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com/fcm/send/abc123'), true);
+  assert.equal(isAllowedPushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/xyz'), true);
+  assert.equal(isAllowedPushEndpoint('https://web.push.apple.com/QAbc123'), true);
+  assert.equal(isAllowedPushEndpoint('https://wns2-bl2p.notify.windows.com/w/?token=123'), true);
+
+  assert.equal(isAllowedPushEndpoint('http://fcm.googleapis.com/fcm/send/abc'), false);
+  assert.equal(isAllowedPushEndpoint('https://localhost/internal'), false);
+  assert.equal(isAllowedPushEndpoint('https://127.0.0.1/admin'), false);
+  assert.equal(isAllowedPushEndpoint('https://169.254.169.254/latest/meta-data/'), false);
+  assert.equal(isAllowedPushEndpoint('https://[::1]/secret'), false);
+  assert.equal(isAllowedPushEndpoint('https://[fc00::1]/secret'), false);
+  assert.equal(isAllowedPushEndpoint('https://127.0.0.1.nip.io/hook'), false);
+  assert.equal(isAllowedPushEndpoint('https://attacker.com/exfil'), false);
+  assert.equal(isAllowedPushEndpoint('https://user:pass@fcm.googleapis.com/fcm/send/abc'), false);
+});
+
+test('signSessionToken supports tokenVersion and revokeSessionToken immediately invalidates token', async () => {
+  const { revokeSessionToken, signSessionToken, verifySessionToken } = await import('./auth');
+  const token = signSessionToken('550e8400-e29b-41d4-a716-446655440000', 'tester', 3);
+  const parsed = verifySessionToken(token);
+  assert.ok(parsed);
+  assert.equal(parsed?.v, 3);
+
+  revokeSessionToken(token);
+  assert.equal(verifySessionToken(token), null);
 });

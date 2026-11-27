@@ -66,6 +66,8 @@ export function AntiSabotageAlarmOverlay({
       if (snoozeDispatchedRef.current) return;
       snoozeDispatchedRef.current = true;
       stopActiveAlarmSound();
+      void stopNativeAlarmSound();
+      void stopNativePreviewSound();
       if (onScheduleRealSnooze) {
         onScheduleRealSnooze(reason, SNOOZE_INTERVAL_MINUTES);
       }
@@ -241,6 +243,8 @@ export function AntiSabotageAlarmOverlay({
     try {
       snoozeDispatchedRef.current = true;
       stopActiveAlarmSound();
+      void stopNativeAlarmSound();
+      void stopNativePreviewSound();
       await onConfirmDone();
     } catch (err) {
       snoozeDispatchedRef.current = false;

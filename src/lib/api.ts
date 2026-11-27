@@ -240,11 +240,15 @@ export function setStoredAdminToken(token: string | null): void {
 export async function changeOwnPassword(
   currentPassword: string,
   newPassword: string
-): Promise<{ ok: boolean }> {
-  return apiFetch<{ ok: boolean }>('/api/auth/password', {
+): Promise<{ ok: boolean; token?: string }> {
+  const res = await apiFetch<{ ok: boolean; token?: string }>('/api/auth/password', {
     method: 'PATCH',
     body: JSON.stringify({ currentPassword, newPassword }),
   });
+  if (res.token) {
+    setStoredToken(res.token);
+  }
+  return res;
 }
 
 export async function searchVisionBoardLibrary(

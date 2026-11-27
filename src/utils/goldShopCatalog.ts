@@ -858,34 +858,34 @@ export function computeGoalGoldReward(
 ): { gold: number; months: number } {
   const text = `${goal.title || ''} ${goal.frequencyLabel || ''}`.toLowerCase();
 
-  // 1) Detect explicit month/year mention in goal title or frequency label
-  const yearMatch = /(\d+)\s*ano/.exec(text);
+  // 1) Detect explicit duration horizon in goal title or frequency label (evita falsos positivos como "15 anos de idade")
+  const yearMatch = /(?:^|\b(?:em|por|durante|para|pr[oó]ximos?|daqui\s+a|meta\s+de|desafio(?:\s+de)?|jornada(?:\s+de)?)\s+)(\d+)\s*anos?\b/.exec(text);
   if (yearMatch) {
     const years = Math.max(1, Math.min(3, Number(yearMatch[1]) || 1));
     const months = years * 12;
     return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
   }
-  const monthMatch = /(\d+)\s*m[eê]s/.exec(text);
+  const monthMatch = /(?:^|\b(?:em|por|durante|para|pr[oó]ximos?|daqui\s+a|meta\s+de|desafio(?:\s+de)?|jornada(?:\s+de)?)\s+)(\d+)\s*m[eê]s(?:es)?\b/.exec(text);
   if (monthMatch) {
     const months = Math.max(1, Math.min(24, Number(monthMatch[1]) || 1));
     return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
   }
-  const dayMatch = /(\d+)\s*dias/.exec(text);
+  const dayMatch = /(?:^|\b(?:em|por|durante|para|pr[oó]ximos?|daqui\s+a|meta\s+de|jornada(?:\s+de)?|desafio(?:\s+de)?)\s+)(\d+)\s*dias?\b/.exec(text);
   if (dayMatch) {
     const days = Number(dayMatch[1]) || 30;
     const months = Math.max(1, Math.min(24, Math.round(days / 30)));
     return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
   }
 
-  // 2) Calculate from targetDate horizon if valid
+  // 2) Calculate from future targetDate horizon if valid (datas no passado não geram bônus retroativo)
   if (goal.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(goal.targetDate)) {
     const refMs =
       referenceIsoDate && /^\d{4}-\d{2}-\d{2}$/.test(referenceIsoDate)
         ? Date.parse(`${referenceIsoDate}T12:00:00Z`)
         : Date.now();
     const targetMs = Date.parse(`${goal.targetDate}T12:00:00Z`);
-    if (Number.isFinite(targetMs) && Number.isFinite(refMs)) {
-      const diffDays = Math.abs(targetMs - refMs) / (1000 * 60 * 60 * 24);
+    if (Number.isFinite(targetMs) && Number.isFinite(refMs) && targetMs > refMs) {
+      const diffDays = (targetMs - refMs) / (1000 * 60 * 60 * 24);
       const months = Math.max(1, Math.min(24, Math.round(diffDays / 30) || 1));
       return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
     }
@@ -894,7 +894,7 @@ export function computeGoalGoldReward(
   return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
 }
 
-const PERMANENT_REWARD_KEY_PREFIXES = ['medal:', 'goal:', 'share:', 'calendar_claim:'];
+const PERMANENT_REWARD_KEY_PREFIXES = ['medal:', 'goal:', 'share:', 'calendar_claim:', 'streak_item:'];
 
 function compactRewardedKeys(keys: string[]): string[] {
   const unique = Array.from(new Set(keys.filter((k): k is string => typeof k === 'string')));
@@ -972,28 +972,52 @@ export function mergeGoldWallets(
   const localFreezeUsed = normLocal.streakFreezeUsedDates?.length ?? 0;
   const remoteFreezeUsed = normRemote.streakFreezeUsedDates?.length ?? 0;
   let primary: GoldWallet;
+  let secondary: GoldWallet;
   if (remoteFreezeUsed > localFreezeUsed) {
     primary = normRemote;
+    secondary = normLocal;
   } else if (localFreezeUsed > remoteFreezeUsed) {
     primary = normLocal;
+    secondary = normRemote;
+  } else if (normRemote.ownedItemIds.length !== normLocal.ownedItemIds.length) {
+    // Prioriza a carteira que registrou compras mais recentes para evitar duplicação de Gold
+    primary = normRemote.ownedItemIds.length > normLocal.ownedItemIds.length ? normRemote : normLocal;
+    secondary = primary === normRemote ? normLocal : normRemote;
   } else {
     primary =
-      normLocal.ownedItemIds.length > normRemote.ownedItemIds.length ||
-      normLocal.rewardedKeys.length > normRemote.rewardedKeys.length ||
       normLocal.lifetimeEarned > normRemote.lifetimeEarned ||
-      (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0)
+      normLocal.rewardedKeys.length > normRemote.rewardedKeys.length
         ? normLocal
         : normRemote;
+    secondary = primary === normLocal ? normRemote : normLocal;
   }
+
+  // Reconciliação conservadora: desconta custo de itens comprados apenas em `secondary`
+  // limitado ao gasto real registrado em `secondary` (lifetimeEarned - balance), evitando itens grátis em conflito multi-dispositivo.
+  const primaryOwnedSet = new Set(primary.ownedItemIds);
+  const mergedKeysSet = new Set(mergedKeys);
+  let extraItemCatalogCost = 0;
+  for (const itemId of secondary.ownedItemIds) {
+    if (!primaryOwnedSet.has(itemId) && !mergedKeysSet.has(`streak_item:${itemId}`)) {
+      const catalogItem = GOLD_SHOP_ITEMS.find((i) => i.id === itemId);
+      if (catalogItem && catalogItem.priceGold > 0) {
+        extraItemCatalogCost += catalogItem.priceGold;
+      }
+    }
+  }
+  const secondaryActualSpent = Math.max(0, secondary.lifetimeEarned - secondary.balance);
+  const extraPurchaseCost = Math.min(extraItemCatalogCost, secondaryActualSpent);
+  const extraEarned = Math.max(0, secondary.lifetimeEarned - primary.lifetimeEarned);
+  const reconciledBalance = Math.max(0, primary.balance + extraEarned - extraPurchaseCost);
 
   return {
     initialized: true,
-    balance: primary.balance,
+    balance: reconciledBalance,
     lifetimeEarned: Math.max(normLocal.lifetimeEarned, normRemote.lifetimeEarned),
     ownedItemIds: mergedOwned,
     rewardedKeys: mergedKeys,
     equippedCelebration: primary.equippedCelebration,
-    streakFreezeCount: primary.streakFreezeCount ?? 0,
+    streakFreezeCount: Math.min(primary.streakFreezeCount ?? 0, secondary.streakFreezeCount ?? primary.streakFreezeCount ?? 0),
     streakFreezeUsedDates: mergedFreezeDates,
   };
 }

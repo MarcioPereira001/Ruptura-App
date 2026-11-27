@@ -11,6 +11,7 @@ import {
   extractTokenFromRequest,
   hashPassword,
   isAdminConfigured,
+  revokeSessionToken,
   signAdminToken,
   signSessionToken,
   verifyAdminCredentials,
@@ -20,6 +21,7 @@ import {
 } from './src/server/auth';
 import {
   buildSocialConnectionItem,
+  bumpUserTokenVersion,
   canAccessAccountabilityGroup,
   createUserFeedback,
   createUserStarterData,
@@ -40,6 +42,7 @@ import {
   getCommunityChallenges,
   getCommunityFeed,
   getGroupBoard,
+  getGroupVisibilityAndMembers,
   getLastCareNotificationIso,
   getLeaderboard,
   getOrCreateAppSetting,
@@ -51,6 +54,7 @@ import {
   getUserHistoryRange,
   getUserPushSubscriptions,
   getUserRecentJournalsForAi,
+  getUserTokenVersion,
   getUserWorkspace,
   getViewerFollowSnapshot,
   grantAlarmAntiSabotageXp,
@@ -90,7 +94,9 @@ import {
   buildDailyLogSupabasePayload,
   computeLocalTimeAtOffset,
   createRateLimiter,
+  isAllowedPushEndpoint,
   isValidUuid,
+  safeJsonParse,
 } from './src/server/serverUtils';
 import {
   deactivateOtherReleasesInSupabase,
@@ -207,6 +213,39 @@ try {
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+
+function asyncHandler<Req extends Request = Request>(
+  fn: (req: Req, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    try {
+      Promise.resolve(fn(req as Req, res, next)).catch(next);
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+// Express 4 não encaminha automaticamente rejeições de handlers async para next(err).
+// Envolve todos os handlers registrados em app.get/post/patch/put/delete com asyncHandler.
+for (const method of ['get', 'post', 'patch', 'put', 'delete'] as const) {
+  const original = app[method].bind(app) as (...args: unknown[]) => unknown;
+  (app as unknown as Record<string, unknown>)[method] = (
+    pathArg: unknown,
+    ...handlers: unknown[]
+  ) => {
+    if (method === 'get' && handlers.length === 0) {
+      return original(pathArg);
+    }
+    const wrapped = handlers.map((h) =>
+      typeof h === 'function' && h.length < 4
+        ? asyncHandler(h as (req: Request, res: Response, next: NextFunction) => Promise<void> | void)
+        : h
+    );
+    return original(pathArg, ...wrapped);
+  };
+}
+
 const CAPACITOR_NATIVE_ORIGINS = new Set(
   process.env.NODE_ENV === 'production'
     ? ['https://localhost', 'capacitor://localhost']
@@ -215,11 +254,12 @@ const CAPACITOR_NATIVE_ORIGINS = new Set(
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin)) {
+  const isAdminPath = req.path.startsWith('/api/admin');
+  if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin) && !isAdminPath) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-admin-token');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.setHeader('Vary', 'Origin');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -232,6 +272,22 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https:",
+        "media-src 'self' data: blob: https:",
+        "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
+        "connect-src 'self' https: wss:",
+        "worker-src 'self' blob:",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+      ].join('; ')
+    );
   }
   next();
 });
@@ -485,7 +541,11 @@ function broadcastWs(payload: Record<string, unknown>): void {
   for (const client of wss.clients) {
     const hb = client as HeartbeatWebSocket;
     if (hb.readyState === WebSocket.OPEN && (isPublicEvent || Boolean(hb.userId))) {
-      hb.send(serialized);
+      try {
+        hb.send(serialized);
+      } catch {
+        // Ignore individual broken socket
+      }
     }
   }
 }
@@ -496,9 +556,42 @@ function broadcastToUser(userId: string, payload: Record<string, unknown>): void
   for (const client of wss.clients) {
     const hb = client as HeartbeatWebSocket;
     if (hb.readyState === WebSocket.OPEN && hb.userId === userId) {
-      hb.send(serialized);
+      try {
+        hb.send(serialized);
+      } catch {
+        // Ignore individual broken socket
+      }
     }
   }
+}
+
+function broadcastToUsers(userIds: Iterable<string>, payload: Record<string, unknown>): void {
+  const targetSet = new Set(userIds);
+  if (targetSet.size === 0) return;
+  const serialized = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    const hb = client as HeartbeatWebSocket;
+    if (hb.readyState === WebSocket.OPEN && hb.userId && targetSet.has(hb.userId)) {
+      try {
+        hb.send(serialized);
+      } catch {
+        // Ignore individual broken socket
+      }
+    }
+  }
+}
+
+function broadcastGroupUpdate(groupId?: string | null): void {
+  if (!groupId) {
+    broadcastWs({ type: 'group:updated' });
+    return;
+  }
+  const info = getGroupVisibilityAndMembers(groupId);
+  if (info && info.visibility === 'private') {
+    broadcastToUsers(info.memberIds, { type: 'group:updated', groupId });
+    return;
+  }
+  broadcastWs({ type: 'group:updated', groupId });
 }
 
 async function notifyUserInAppAndPush(params: {
@@ -708,6 +801,28 @@ function notifyFollowersOfUser(
   }
 }
 
+const MAX_WS_CONNECTIONS_PER_IP = 20;
+const wsConnectionsByIp = new Map<string, number>();
+let presenceBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePresenceBroadcast(): void {
+  if (presenceBroadcastTimer) return;
+  presenceBroadcastTimer = setTimeout(() => {
+    presenceBroadcastTimer = null;
+    broadcastWs({ type: 'presence:count', onlineCount: wss.clients.size });
+  }, 500);
+  presenceBroadcastTimer.unref?.();
+}
+
+function authenticateWsToken(token: string | null): string | null {
+  const payload = verifySessionToken(token);
+  if (!payload?.userId) return null;
+  const currentVersion = getUserTokenVersion(payload.userId);
+  const tokenVer = typeof payload.v === 'number' ? payload.v : 0;
+  if (tokenVer < currentVersion) return null;
+  return payload.userId;
+}
+
 wss.on('connection', (socket: HeartbeatWebSocket, req) => {
   if (process.env.NODE_ENV === 'production' && req.headers.origin) {
     const allowedOrigins = new Set<string>(CAPACITOR_NATIVE_ORIGINS);
@@ -730,24 +845,61 @@ wss.on('connection', (socket: HeartbeatWebSocket, req) => {
       return;
     }
   }
+
+  const forwardedFor = req.headers['x-forwarded-for'];
+  const clientIp =
+    (typeof forwardedFor === 'string' ? forwardedFor.split(',')[0]?.trim() : '') ||
+    req.socket.remoteAddress ||
+    'unknown';
+  const currentIpCount = wsConnectionsByIp.get(clientIp) ?? 0;
+  if (currentIpCount >= MAX_WS_CONNECTIONS_PER_IP) {
+    socket.close(1008, 'Too many connections');
+    return;
+  }
+  wsConnectionsByIp.set(clientIp, currentIpCount + 1);
+
   socket.isAlive = true;
   try {
-    const url = new URL(req.url || '/ws', 'http://localhost');
-    const queryToken = url.searchParams.get('token');
-    const token = queryToken || extractTokenFromRequest(req as unknown as Request);
-    const payload = verifySessionToken(token);
-    if (payload?.userId) {
-      socket.userId = payload.userId;
+    // Autentica via cookie HttpOnly no handshake (não aceita mais ?token= em query string)
+    const token = extractTokenFromRequest(req as unknown as Request);
+    const authedUserId = authenticateWsToken(token);
+    if (authedUserId) {
+      socket.userId = authedUserId;
     }
   } catch {
     // Allow anonymous presence connection while omitting private workspace sync
   }
+
+  // Suporta autenticação pós-open via primeiro frame { type: 'auth', token } (usado pelo Capacitor nativo)
+  socket.on('message', (rawData) => {
+    if (socket.userId) return;
+    try {
+      const text = typeof rawData === 'string' ? rawData : rawData.toString('utf8');
+      if (text.length > 2048) return;
+      const msg = JSON.parse(text) as { type?: string; token?: string };
+      if (msg?.type === 'auth' && typeof msg.token === 'string') {
+        const authedUserId = authenticateWsToken(msg.token.trim());
+        if (authedUserId) {
+          socket.userId = authedUserId;
+        }
+      }
+    } catch {
+      // Ignore invalid auth frame
+    }
+  });
+
   socket.on('pong', () => {
     socket.isAlive = true;
   });
-  broadcastWs({ type: 'presence:count', onlineCount: wss.clients.size });
+  schedulePresenceBroadcast();
   socket.on('close', () => {
-    broadcastWs({ type: 'presence:count', onlineCount: wss.clients.size });
+    const remaining = (wsConnectionsByIp.get(clientIp) ?? 1) - 1;
+    if (remaining <= 0) {
+      wsConnectionsByIp.delete(clientIp);
+    } else {
+      wsConnectionsByIp.set(clientIp, remaining);
+    }
+    schedulePresenceBroadcast();
   });
 });
 
@@ -826,6 +978,12 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
 
     if (!userExists) {
       res.status(401).json({ error: 'Usuário não encontrado.' });
+      return;
+    }
+    const currentTokenVersion = getUserTokenVersion(payload.userId);
+    const payloadVersion = typeof payload.v === 'number' ? payload.v : 0;
+    if (payloadVersion < currentTokenVersion) {
+      res.status(401).json({ error: 'Sessão encerrada após alteração de segurança. Entre novamente.' });
       return;
     }
     req.userId = payload.userId;
@@ -1153,7 +1311,7 @@ function autoAdvanceUserChallenges(
   challengeTypes: string[],
   delta: number
 ): void {
-  if (delta <= 0 || challengeTypes.length === 0) return;
+  if (delta === 0 || !Number.isFinite(delta) || challengeTypes.length === 0) return;
   const nowIso = new Date().toISOString();
   const placeholders = challengeTypes.map(() => '?').join(', ');
   const rows = db
@@ -1349,6 +1507,13 @@ app.get('/api/auth/session', async (req, res) => {
       await syncCommunityFromSupabase();
     }
 
+    const currentTokenVersion = getUserTokenVersion(payload.userId);
+    const payloadVersion = typeof payload.v === 'number' ? payload.v : 0;
+    if (payloadVersion < currentTokenVersion) {
+      res.json({ authenticated: false });
+      return;
+    }
+
     refreshUserStreakIfStale(payload.userId);
     const workspace = buildFullWorkspace(payload.userId);
     if (!workspace) {
@@ -1430,7 +1595,12 @@ app.post('/api/auth/register', rateLimitAuth, async (req, res) => {
       preferences: initialPreferences,
     });
     if (isSupabaseConfigured() && !sbResult.uid && sbResult.error) {
-      res.status(409).json({ error: 'Não foi possível criar usuário no Supabase: ' + sbResult.error });
+      const isConflict = /already|exists|uso|registered/i.test(sbResult.error);
+      res.status(isConflict ? 409 : 400).json({
+        error: isConflict
+          ? 'E-mail ou nome de usuário já está em uso.'
+          : 'Não foi possível concluir o cadastro no momento. Verifique os dados informados.',
+      });
       return;
     }
 
@@ -1438,20 +1608,27 @@ app.post('/api/auth/register', rateLimitAuth, async (req, res) => {
     const passHash = hashPassword(password);
     const nowIso = new Date().toISOString();
 
-    db.prepare(`
-      INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)
-    `).run(
-      userId,
-      cleanUsername,
-      cleanEmail,
-      passHash,
-      cleanName,
-      defaultBio,
-      JSON.stringify(DEFAULT_AVATAR),
-      JSON.stringify(initialPreferences),
-      nowIso
-    );
+    try {
+      db.prepare(`
+        INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+      `).run(
+        userId,
+        cleanUsername,
+        cleanEmail,
+        passHash,
+        cleanName,
+        defaultBio,
+        JSON.stringify(DEFAULT_AVATAR),
+        JSON.stringify(initialPreferences),
+        nowIso
+      );
+    } catch (insertErr) {
+      if (sbResult.uid) {
+        await deleteAuthUserFromSupabase(sbResult.uid).catch(() => {});
+      }
+      throw insertErr;
+    }
 
     const starter = createUserStarterData(userId);
     void syncStarterDataToSupabase({
@@ -1461,7 +1638,7 @@ app.post('/api/auth/register', rateLimitAuth, async (req, res) => {
       affirmation: starter.affirmation,
     });
 
-    const token = signSessionToken(userId, cleanUsername);
+    const token = signSessionToken(userId, cleanUsername, 0);
     setAuthCookie(res, token);
 
     const workspace = buildFullWorkspace(userId);
@@ -1490,21 +1667,17 @@ app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
       .prepare('SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?')
       .get(rawId, rawId) as Record<string, unknown> | undefined;
 
-    const localPasswordValid = Boolean(row && verifyPassword(password, String(row.password_hash)));
-
-    if (!localPasswordValid && isSupabaseConfigured()) {
+    if (isSupabaseConfigured() && (!row || isValidUuid(String(row.id)))) {
+      // Quando Supabase Auth está ativo, ele é sempre a Fonte da Verdade da senha (evita bypass via hash antigo em SQLite)
       const hydrated = await hydrateUserFromSupabaseLogin(rawId, password);
-      if (hydrated) {
-        upsertHydratedUserFromSupabase(hydrated, password);
-        row = db.prepare('SELECT * FROM users WHERE id = ?').get(hydrated.uid) as
-          | Record<string, unknown>
-          | undefined;
+      if (!hydrated) {
+        res.status(401).json({ error: 'Credenciais inválidas. Confira usuário e senha.' });
+        return;
       }
-    } else if (localPasswordValid && row && isSupabaseConfigured() && isValidUuid(String(row.id))) {
-      const hydrated = await hydrateUserFromSupabaseById(String(row.id));
-      if (hydrated) {
-        upsertHydratedUserFromSupabase(hydrated, password);
-      }
+      upsertHydratedUserFromSupabase(hydrated, password);
+      row = db.prepare('SELECT * FROM users WHERE id = ?').get(hydrated.uid) as
+        | Record<string, unknown>
+        | undefined;
     }
 
     if (!row || !verifyPassword(password, String(row.password_hash))) {
@@ -1516,7 +1689,8 @@ app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
 
     const userId = String(row.id);
     const username = String(row.username);
-    const token = signSessionToken(userId, username);
+    const tokenVersion = getUserTokenVersion(userId);
+    const token = signSessionToken(userId, username, tokenVersion);
     setAuthCookie(res, token);
     refreshUserStreakIfStale(userId);
     const workspace = buildFullWorkspace(userId);
@@ -1527,7 +1701,11 @@ app.post('/api/auth/login', rateLimitAuth, async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', (_req, res) => {
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractTokenFromRequest(req);
+  if (token) {
+    revokeSessionToken(token);
+  }
   res.clearCookie('ruptura_token', {
     path: '/',
     httpOnly: true,
@@ -1605,18 +1783,30 @@ app.patch('/api/auth/password', requireAuth, async (req: AuthedRequest, res) => 
   const nextHash = hashPassword(next);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userId);
 
+  const { nextVersion, updatedPreferences } = bumpUserTokenVersion(userId);
+  if (updatedPreferences) {
+    void syncRecordToSupabase('profiles', {
+      id: userId,
+      preferences: updatedPreferences,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  const freshToken = signSessionToken(userId, row.username, nextVersion);
+  setAuthCookie(res, freshToken);
+
   logSystemEvent({
     level: 'AUTH',
     method: 'PATCH',
     path: '/api/auth/password',
     statusCode: 200,
     userId,
-    message: 'Senha alterada pelo próprio usuário.',
-    meta: { changedBy: 'self' },
+    message: 'Senha alterada pelo próprio usuário (sessões anteriores revogadas).',
+    meta: { changedBy: 'self', tokenVersion: nextVersion },
     persistRemote: true,
   });
 
-  res.json({ ok: true });
+  res.json({ ok: true, token: freshToken });
 });
 
 // Full authenticated workspace snapshot
@@ -2693,8 +2883,9 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
   }
 
   const prevJournalPages = existing ? Number(existing.pages_read ?? 0) : 0;
-  if (pagesRead > prevJournalPages) {
-    autoAdvanceUserChallenges(userId, ['reading_sprint'], pagesRead - prevJournalPages);
+  const pagesDelta = pagesRead - prevJournalPages;
+  if (pagesDelta !== 0) {
+    autoAdvanceUserChallenges(userId, ['reading_sprint'], pagesDelta);
   }
 
   markLocalUserWrite(userId);
@@ -2973,7 +3164,7 @@ app.post('/api/community/groups/:id/join', requireAuth, (req: AuthedRequest, res
 
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
-  broadcastWs({ type: 'group:updated', groupId });
+  broadcastGroupUpdate(groupId);
   res.json({ groups, newlyUnlockedMedals: newMedals, medals: getUserWorkspace(userId)?.medals ?? [] });
 });
 
@@ -3023,7 +3214,7 @@ app.post('/api/community/groups/join-by-code', requireAuth, (req: AuthedRequest,
 
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
-  broadcastWs({ type: 'group:updated', groupId: result.groupId });
+  broadcastGroupUpdate(result.groupId);
   res.json({
     status: result.status,
     groupId: result.groupId,
@@ -3106,7 +3297,7 @@ app.post('/api/community/groups/:id/messages', requireAuth, (req: AuthedRequest,
     created_at: createdAt,
   });
 
-  broadcastWs({ type: 'group:updated', groupId });
+  broadcastGroupUpdate(groupId);
   const board = getGroupBoard(groupId, userId);
   res.status(201).json({ message, board });
 });
@@ -3168,7 +3359,7 @@ app.post('/api/community/groups', requireAuth, (req: AuthedRequest, res) => {
 
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
-  broadcastWs({ type: 'group:updated', groupId });
+  broadcastGroupUpdate(groupId);
   res.status(201).json({
     groupId,
     visibility,
@@ -3449,7 +3640,7 @@ app.post('/api/community/challenges', requireAuth, (req: AuthedRequest, res) => 
   );
 
   const challenges = getCommunityChallenges(userId);
-  broadcastWs({ type: 'group:updated', groupId: groupId ?? undefined });
+  broadcastGroupUpdate(groupId ?? undefined);
   res.status(201).json({ challenges });
 });
 
@@ -3710,28 +3901,10 @@ app.post('/api/push/subscribe', requireAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  let parsedEndpoint: URL;
-  try {
-    parsedEndpoint = new URL(endpoint);
-  } catch {
-    res.status(400).json({ error: 'URL do endpoint Web Push inválida.' });
-    return;
-  }
-  const hostLower = parsedEndpoint.hostname.toLowerCase();
-  const isBlockedHost =
-    hostLower === 'localhost' ||
-    hostLower === '::1' ||
-    hostLower === '[::1]' ||
-    hostLower.endsWith('.local') ||
-    hostLower.endsWith('.internal') ||
-    /^127\./.test(hostLower) ||
-    /^10\./.test(hostLower) ||
-    /^192\.168\./.test(hostLower) ||
-    /^169\.254\./.test(hostLower) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostLower) ||
-    /^0\./.test(hostLower);
-  if (parsedEndpoint.protocol !== 'https:' || isBlockedHost) {
-    res.status(400).json({ error: 'Endpoint Web Push deve usar HTTPS público válido.' });
+  if (!isAllowedPushEndpoint(endpoint)) {
+    res.status(400).json({
+      error: 'Endpoint Web Push inválido ou fora dos provedores oficiais suportados.',
+    });
     return;
   }
 
@@ -3786,6 +3959,12 @@ app.post('/api/push/test', requireAuth, async (req: AuthedRequest, res) => {
   const limit = pushTestLimiter.check(`push-test:${userId}`);
   if (!limit.allowed) {
     res.status(429).json({ error: 'Aguarde alguns minutos antes de testar o Push novamente.' });
+    return;
+  }
+  if (!vapidReady) {
+    res.status(503).json({
+      error: 'Web Push indisponível neste servidor (chaves VAPID não configuradas).',
+    });
     return;
   }
   const subs = getUserPushSubscriptions(userId);
@@ -4019,35 +4198,38 @@ app.get('/api/care/daily-welcome', requireAuth, async (req: AuthedRequest, res) 
     }
 
     const generated = await generateDailyWelcomeMessage(ctx);
-    const titlePacked = [
-      generated.themeEmoji,
-      generated.themeLabel,
-      generated.preferenceId,
-      generated.selectionReason,
-    ].join('||');
-    savePregeneratedAiMessage({
-      cacheKey,
-      userId,
-      triggerType: 'daily_welcome',
-      title: titlePacked,
-      body: generated.message,
-      source: generated.source,
-    });
-    if (isValidUuid(userId)) {
-      await syncRecordToSupabase(
-        'ai_pregenerated_queue',
-        {
-          cache_key: cacheKey,
-          user_id: userId,
-          trigger_type: 'daily_welcome',
-          title: titlePacked,
-          body: generated.message,
-          angry_phrase: null,
-          source: generated.source,
-          created_at: new Date().toISOString(),
-        },
-        'cache_key'
-      ).catch(() => {});
+    // Só persiste no cache de 24h quando veio do Gemini (evita travar o dia inteiro em fallback por erro transitório)
+    if (generated.source === 'gemini') {
+      const titlePacked = [
+        generated.themeEmoji,
+        generated.themeLabel,
+        generated.preferenceId,
+        generated.selectionReason,
+      ].join('||');
+      savePregeneratedAiMessage({
+        cacheKey,
+        userId,
+        triggerType: 'daily_welcome',
+        title: titlePacked,
+        body: generated.message,
+        source: generated.source,
+      });
+      if (isValidUuid(userId)) {
+        await syncRecordToSupabase(
+          'ai_pregenerated_queue',
+          {
+            cache_key: cacheKey,
+            user_id: userId,
+            trigger_type: 'daily_welcome',
+            title: titlePacked,
+            body: generated.message,
+            angry_phrase: null,
+            source: generated.source,
+            created_at: new Date().toISOString(),
+          },
+          'cache_key'
+        ).catch(() => {});
+      }
     }
     return generated;
   };
@@ -5147,11 +5329,18 @@ app.patch('/api/admin/users/:id/credentials', requireAdmin, async (req, res) => 
     targetUserId
   );
 
+  let updatedPreferences: Record<string, unknown> | null = null;
+  if (hasNewPassword) {
+    const bumped = bumpUserTokenVersion(targetUserId);
+    updatedPreferences = bumped.updatedPreferences;
+  }
+
   void syncRecordToSupabase('profiles', {
     id: targetUserId,
     username: String(userRow.username),
     email: nextEmail,
     full_name: nextName,
+    ...(updatedPreferences ? { preferences: updatedPreferences } : {}),
     updated_at: new Date().toISOString(),
   });
 
@@ -5203,15 +5392,20 @@ app.post('/api/admin/users/:id/economy', requireAdmin, async (req, res) => {
     const deltaXp = Number.isFinite(Number(b.deltaXp))
       ? Math.max(-100000, Math.min(100000, Math.round(Number(b.deltaXp))))
       : 0;
-    const hasSetStreak = b.setStreak !== undefined && b.setStreak !== null && String(b.setStreak) !== '';
+    const hasSetStreak = b.setStreak !== undefined && b.setStreak !== null && String(b.setStreak).trim() !== '';
+    const parsedSetStreak = Number(b.setStreak);
+    if (hasSetStreak && (!Number.isFinite(parsedSetStreak) || parsedSetStreak < 0)) {
+      res.status(400).json({ error: 'Valor de ofensiva (setStreak) inválido.' });
+      return;
+    }
     const nextStreak = hasSetStreak
-      ? Math.max(0, Math.min(3650, Math.round(Number(b.setStreak))))
+      ? Math.max(0, Math.min(3650, Math.round(parsedSetStreak)))
       : Number(userRow.streak ?? 0);
     const nextBestStreak = Math.max(Number(userRow.best_streak ?? 0), nextStreak);
     const nextXp = Math.max(0, Number(userRow.xp ?? 0) + deltaXp);
     const reason = String(b.reason || 'Ajuste administrativo').trim().slice(0, 180);
 
-    const parsedPrefs = JSON.parse(String(userRow.preferences_json || '{}')) as Record<string, unknown>;
+    const parsedPrefs = safeJsonParse<Record<string, unknown>>(userRow.preferences_json, {});
     const currentWallet = normalizeGoldWallet(parsedPrefs.goldWallet as Record<string, unknown> | undefined, {
       xp: Number(userRow.xp ?? 0),
       totalCompletedDays: Number(userRow.total_completed_days ?? 0),
@@ -5657,6 +5851,27 @@ function startPushReminderScheduler(): void {
     // ignore initial prune errors
   }
 
+  const hydratedForSchedulerSet = new Set<string>();
+  async function ensureUserHydratedForScheduler(userId: string): Promise<void> {
+    if (!isSupabaseConfigured() || !isValidUuid(userId) || hydratedForSchedulerSet.has(userId)) {
+      return;
+    }
+    hydratedForSchedulerSet.add(userId);
+    const counts = db
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM morning_tasks WHERE user_id = ?) AS tasks_count,
+          (SELECT COUNT(*) FROM daily_logs WHERE user_id = ?) AS logs_count`
+      )
+      .get(userId, userId) as { tasks_count?: number; logs_count?: number } | undefined;
+    if ((counts?.tasks_count ?? 0) === 0 && (counts?.logs_count ?? 0) === 0) {
+      const hydrated = await hydrateUserFromSupabaseById(userId);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated);
+      }
+    }
+  }
+
   async function hasCareSentLocalOrRemote(
     userId: string,
     eventKey: string,
@@ -5684,6 +5899,7 @@ function startPushReminderScheduler(): void {
       for (const [targetUserId, userSubs] of subsByUser.entries()) {
         try {
           if (userSubs.length === 0) continue;
+          await ensureUserHydratedForScheduler(targetUserId);
           const primarySub = userSubs[0];
           const { hhmm, isoDate } = computeLocalTimeAtOffset(now, primarySub.timezoneOffsetMinutes);
 
@@ -5787,19 +6003,21 @@ function startPushReminderScheduler(): void {
               'endpoint'
             );
 
-            try {
-              await webpush.sendNotification(
-                {
-                  endpoint: sub.endpoint,
-                  keys: { p256dh: sub.p256dh, auth: sub.auth },
-                },
-                pushJson
-              );
-            } catch (err: unknown) {
-              const statusCode = (err as { statusCode?: number })?.statusCode;
-              if (statusCode === 404 || statusCode === 410) {
-                deletePushSubscriptionByEndpoint(sub.endpoint);
-                void deleteRecordFromSupabase('push_subscriptions', { endpoint: sub.endpoint });
+            if (vapidReady) {
+              try {
+                await webpush.sendNotification(
+                  {
+                    endpoint: sub.endpoint,
+                    keys: { p256dh: sub.p256dh, auth: sub.auth },
+                  },
+                  pushJson
+                );
+              } catch (err: unknown) {
+                const statusCode = (err as { statusCode?: number })?.statusCode;
+                if (statusCode === 404 || statusCode === 410) {
+                  deletePushSubscriptionByEndpoint(sub.endpoint);
+                  void deleteRecordFromSupabase('push_subscriptions', { endpoint: sub.endpoint });
+                }
               }
             }
           }
@@ -5831,6 +6049,7 @@ function startPushReminderScheduler(): void {
       const tz = userSubs[0]?.timezoneOffsetMinutes ?? 180;
       const careProfile = normalizeCareProfile(u.preferences.careProfile);
       const { hhmm, isoDate } = computeLocalTimeAtOffset(now, tz);
+      const prevMinute = computeLocalTimeAtOffset(new Date(now.getTime() - 60_000), tz);
       const localDayOfWeek = new Date(now.getTime() - tz * 60_000).getUTCDay();
 
       // 2A) Configured Phone-Style Smart Alarms + Pre-Alarm Daily Message (5 min before wake alarm)
@@ -5849,12 +6068,13 @@ function startPushReminderScheduler(): void {
               const preHH = String(Math.floor(preTotalMins / 60)).padStart(2, '0');
               const preMM = String(preTotalMins % 60).padStart(2, '0');
               const preHHMM = `${preHH}:${preMM}`;
-              if (hhmm === preHHMM) {
+              if (hhmm === preHHMM || prevMinute.hhmm === preHHMM) {
                 const targetAlarmIsoDate = wrapsMidnight
                   ? computeLocalTimeAtOffset(new Date(now.getTime() + 86_400_000), tz).isoDate
                   : isoDate;
                 const preKey = `pre-alarm-msg:${targetAlarmIsoDate}`;
                 if (!(await hasCareSentLocalOrRemote(u.userId, preKey, 18 * 60))) {
+                  await ensureUserHydratedForScheduler(u.userId);
                   const preCtx = buildUserAiCareContext(u.userId, tz, alarm.id);
                   if (preCtx) {
                     preCtx.localIsoDate = targetAlarmIsoDate;
@@ -5886,12 +6106,16 @@ function startPushReminderScheduler(): void {
           }
         }
 
-        if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
-        if (alarm.time !== hhmm) continue;
+        const matchedCurrentMinute = alarm.daysOfWeek.includes(localDayOfWeek) && alarm.time === hhmm;
+        const matchedPrevMinute =
+          alarm.daysOfWeek.includes(prevMinute.dayOfWeek) && alarm.time === prevMinute.hhmm;
+        if (!matchedCurrentMinute && !matchedPrevMinute) continue;
 
-        const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
-        if (await hasCareSentLocalOrRemote(u.userId, alarmEventKey, 2)) continue;
+        const effectiveIsoDate = matchedCurrentMinute ? isoDate : prevMinute.isoDate;
+        const alarmEventKey = `alarm:${alarm.id}:${effectiveIsoDate}:${alarm.time}`;
+        if (await hasCareSentLocalOrRemote(u.userId, alarmEventKey, 5)) continue;
 
+        await ensureUserHydratedForScheduler(u.userId);
         const ctx = buildUserAiCareContext(u.userId, tz, alarm.id);
         if (!ctx) continue;
 
@@ -6120,69 +6344,73 @@ async function startServer(): Promise<void> {
 
     subscribeToSupabaseCommunityRealtime((change) => {
       void (async () => {
-        if (privateTables.has(change.table)) {
-          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
-          if (isValidUuid(targetUserId)) {
-            const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
-            if (Date.now() - lastWrite < 3000) {
-              return; // Ignora echo da própria escrita local recente (evita sobrescrita em cliques rápidos)
+        try {
+          if (privateTables.has(change.table)) {
+            const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
+            if (isValidUuid(targetUserId)) {
+              const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
+              if (Date.now() - lastWrite < 3000) {
+                return; // Ignora echo da própria escrita local recente (evita sobrescrita em cliques rápidos)
+              }
+              const hydrated = await hydrateUserFromSupabaseById(targetUserId);
+              if (hydrated) {
+                upsertHydratedUserFromSupabase(hydrated);
+              }
+              broadcastToUser(targetUserId, { type: 'workspace:sync', table: change.table });
             }
-            const hydrated = await hydrateUserFromSupabaseById(targetUserId);
-            if (hydrated) {
-              upsertHydratedUserFromSupabase(hydrated);
-            }
-            broadcastToUser(targetUserId, { type: 'workspace:sync', table: change.table });
+            return;
           }
-          return;
-        }
 
-        await scheduleDebouncedCommunitySync();
+          await scheduleDebouncedCommunitySync();
 
-        if (change.table === 'community_posts') {
-          if (change.eventType === 'INSERT' && change.newRow?.id) {
-            const postId = String(change.newRow.id);
-            const authorId = String(change.newRow.user_id || '');
-            const post = getCommunityFeed(authorId).find((p) => p.id === postId);
-            if (post) {
-              broadcastWs({ type: 'feed:new', post });
-              return;
+          if (change.table === 'community_posts') {
+            if (change.eventType === 'INSERT' && change.newRow?.id) {
+              const postId = String(change.newRow.id);
+              const authorId = String(change.newRow.user_id || '');
+              const post = getCommunityFeed(authorId).find((p) => p.id === postId);
+              if (post) {
+                broadcastWs({ type: 'feed:new', post });
+                return;
+              }
             }
-          }
-          broadcastWs({ type: 'group:updated' });
-        } else if (change.table === 'post_likes') {
-          const postId = String(change.newRow?.post_id || change.oldRow?.post_id || '');
-          if (postId) {
-            const countRow = db
-              .prepare('SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?')
-              .get(postId) as { c: number };
-            broadcastWs({ type: 'feed:liked', postId, likesCount: Number(countRow.c ?? 0) });
+            broadcastWs({ type: 'group:updated' });
+          } else if (change.table === 'post_likes') {
+            const postId = String(change.newRow?.post_id || change.oldRow?.post_id || '');
+            if (postId) {
+              const countRow = db
+                .prepare('SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?')
+                .get(postId) as { c: number };
+              broadcastWs({ type: 'feed:liked', postId, likesCount: Number(countRow.c ?? 0) });
+            } else {
+              broadcastWs({ type: 'group:updated' });
+            }
+          } else if (change.table === 'profiles') {
+            const targetUserId = String(change.newRow?.id || change.oldRow?.id || '');
+            if (isValidUuid(targetUserId)) {
+              const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
+              if (Date.now() - lastWrite >= 3000) {
+                broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'profiles' });
+              }
+            }
+            broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+          } else if (change.table === 'user_feedbacks') {
+            const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
+            if (isValidUuid(targetUserId)) {
+              broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'user_feedbacks' });
+            }
+          } else if (change.table === 'app_releases') {
+            const activeRelease = getActiveValidatedRelease();
+            if (activeRelease) {
+              broadcastWs({ type: 'app:update-available', release: activeRelease });
+            }
+          } else if (change.table === 'group_messages') {
+            const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || '');
+            broadcastGroupUpdate(groupId || undefined);
           } else {
             broadcastWs({ type: 'group:updated' });
           }
-        } else if (change.table === 'profiles') {
-          const targetUserId = String(change.newRow?.id || change.oldRow?.id || '');
-          if (isValidUuid(targetUserId)) {
-            const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
-            if (Date.now() - lastWrite >= 3000) {
-              broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'profiles' });
-            }
-          }
-          broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
-        } else if (change.table === 'user_feedbacks') {
-          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
-          if (isValidUuid(targetUserId)) {
-            broadcastToUser(targetUserId, { type: 'workspace:sync', table: 'user_feedbacks' });
-          }
-        } else if (change.table === 'app_releases') {
-          const activeRelease = getActiveValidatedRelease();
-          if (activeRelease) {
-            broadcastWs({ type: 'app:update-available', release: activeRelease });
-          }
-        } else if (change.table === 'group_messages') {
-          const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || '');
-          broadcastWs({ type: 'group:updated', groupId: groupId || undefined });
-        } else {
-          broadcastWs({ type: 'group:updated' });
+        } catch (err) {
+          console.error('[SupabaseRealtime] Erro ao processar evento realtime:', err);
         }
       })();
     });

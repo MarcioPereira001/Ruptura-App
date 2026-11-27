@@ -1,10 +1,71 @@
-import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
-import {initPWAInstallListener} from './lib/pwaInstallStore';
-import {getNativePlatformName, isNativePlatformApp} from './lib/nativeAlarmBridge';
-import {resolveApiUrl} from './lib/api';
+import { initPWAInstallListener } from './lib/pwaInstallStore';
+import { getNativePlatformName, isNativePlatformApp } from './lib/nativeAlarmBridge';
+import { getStoredToken, resolveApiUrl } from './lib/api';
+
+class RootErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Erro inesperado de renderização.' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[RootErrorBoundary]', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            background: '#0b101b',
+            color: '#f8fafc',
+            textAlign: 'center',
+            fontFamily: 'system-ui, sans-serif',
+          }}
+        >
+          <div style={{ maxWidth: 380 }}>
+            <h1 style={{ fontSize: 20, fontWeight: 800, marginBottom: 10 }}>
+              Ops! Algo saiu do esperado
+            </h1>
+            <p style={{ fontSize: 13, opacity: 0.8, marginBottom: 18 }}>
+              {this.state.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{
+                border: 0,
+                borderRadius: 14,
+                background: '#f59e0b',
+                color: '#0b101b',
+                fontWeight: 800,
+                padding: '12px 20px',
+                cursor: 'pointer',
+              }}
+            >
+              Recarregar Ruptura
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 initPWAInstallListener();
 
@@ -18,11 +79,17 @@ if (typeof window !== 'undefined') {
     const now = Date.now();
     const prev = recentErrors.get(key) ?? 0;
     if (now - prev < 30_000) return;
+    if (recentErrors.size > 100) {
+      recentErrors.clear();
+    }
     recentErrors.set(key, now);
     try {
+      const token = getStoredToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
       void fetch(resolveApiUrl('/api/client-error'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         credentials: 'include',
         body: JSON.stringify({
           source,
@@ -72,7 +139,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   );
 }
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+// Não registra Service Worker PWA dentro de WebViews nativos Capacitor (evita cache velho no APK e erros no iOS)
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !isNativePlatformApp()) {
   const isAdminPath =
     window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/');
 
@@ -111,5 +179,9 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
-  createRoot(rootEl).render(<App />);
+  createRoot(rootEl).render(
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
+  );
 }

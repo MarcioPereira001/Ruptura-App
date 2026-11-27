@@ -12,6 +12,7 @@ import {
 import { getActivePushSubscription, isWebPushSupported, subscribeToWebPush } from '../lib/pushClient';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isAudioContextRunning, playNotificationSound, unlockAudioContext } from '../utils/soundEngine';
+import { isNativePlatformApp } from '../lib/nativeAlarmBridge';
 import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
 
 export const ALARM_PERMS_ACK_KEY = 'ruptura_alarm_perms_configured_v1';
@@ -162,7 +163,8 @@ export function AlarmPermissionsModal({
           {/* Permissões Nativas do Sistema (Android APK/AAB e iOS) */}
           <NativeAlarmPermissionsCard compact onRequestWebPush={handleRequestPush} />
 
-          {/* 1. Push & Notificações */}
+          {/* 1. Push & Notificações (Web/PWA — no app nativo já é gerenciado pelo NativeAlarmPermissionsCard) */}
+          {!isNativePlatformApp() && (
           <div
             className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
@@ -203,6 +205,7 @@ export function AlarmPermissionsModal({
               </span>
             )}
           </div>
+          )}
 
           {/* 2. Áudio Desbloqueado */}
           <div
@@ -232,7 +235,8 @@ export function AlarmPermissionsModal({
             </button>
           </div>
 
-          {/* 3. Instalar PWA na Tela de Início */}
+          {/* 3. Instalar PWA na Tela de Início (oculto quando já rodando no app nativo Android/iOS) */}
+          {!isNativePlatformApp() && (
           <div
             className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
@@ -261,6 +265,7 @@ export function AlarmPermissionsModal({
               </button>
             )}
           </div>
+          )}
 
           {/* 4. Permissões nas Configurações do Aparelho (Sobreposição, Bateria, Alarme Padrão) */}
           <div

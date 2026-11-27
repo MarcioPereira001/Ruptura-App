@@ -195,8 +195,9 @@ export const AdminPortalView: React.FC = () => {
     [showNotice]
   );
 
-  // Check HttpOnly cookie session ONCE on mount (sem depender de localStorage)
+  // Check HttpOnly cookie session ONCE on mount — somente em Desktop (não baixa dados sensíveis no mobile bloqueado)
   useEffect(() => {
+    if (!isDesktop) return;
     adminFetch<{ authenticated: boolean; email?: string }>('/api/admin/session')
       .then((res) => {
         if (!res.authenticated) {
@@ -215,7 +216,7 @@ export const AdminPortalView: React.FC = () => {
         setStoredAdminToken(null);
         setAdminToken(null);
       });
-  }, [fetchOverview]);
+  }, [fetchOverview, isDesktop]);
 
   // Debounced refresh when log filter or search changes (skip initial mount duplicate)
   useEffect(() => {
@@ -298,6 +299,14 @@ export const AdminPortalView: React.FC = () => {
     setSelectedUserDetail(null);
     setUserDetailError(null);
     setLoadingUserDetail(true);
+    // Reseta campos de mutação para evitar envio acidental de dados do usuário anterior ao novo usuário
+    setDeltaGold('');
+    setDeltaFreezes('');
+    setDeltaXp('');
+    setSetStreakInput('');
+    setEconomyReason('');
+    setDirectNotifTitle('');
+    setDirectNotifBody('');
     try {
       const res = await adminFetch<{ detail: AdminUserFullDetail }>(
         `/api/admin/users/${encodeURIComponent(userId)}/full`
@@ -334,8 +343,8 @@ export const AdminPortalView: React.FC = () => {
       if (editEmail.trim() && editEmail.trim().toLowerCase() !== selectedUserDetail.user.email.toLowerCase()) {
         payload.email = editEmail.trim();
       }
-      if (editPassword.trim()) {
-        payload.password = editPassword.trim();
+      if (editPassword.length > 0) {
+        payload.password = editPassword;
       }
       if (!payload.email && !payload.password && !payload.fullName) {
         showNotice('err', 'Informe um novo e-mail, nome ou uma nova senha para alterar.');
@@ -368,6 +377,11 @@ export const AdminPortalView: React.FC = () => {
 
   const handleValidateDeploy = async (e: React.FormEvent) => {
     e.preventDefault();
+    const versionPreview = releaseVersion.trim() || 'automática';
+    const confirmed = window.confirm(
+      `Confirmar liberação do Deploy (${versionPreview})? Isso notificará todos os usuários e ativará a tela de atualização obrigatória.`
+    );
+    if (!confirmed) return;
     setValidatingRelease(true);
     try {
       const res = await adminFetch<{
@@ -602,16 +616,22 @@ export const AdminPortalView: React.FC = () => {
       const gVal = override?.deltaGold ?? (Number(deltaGold) || 0);
       const fVal = override?.deltaStreakFreezes ?? (Number(deltaFreezes) || 0);
       const xVal = override?.deltaXp ?? (Number(deltaXp) || 0);
-      const streakVal = !override && setStreakInput.trim() !== '' ? Number(setStreakInput) : null;
+      const streakRaw = !override && setStreakInput.trim() !== '' ? Number(setStreakInput) : null;
+      if (streakRaw !== null && (!Number.isFinite(streakRaw) || streakRaw < 0)) {
+        showNotice('err', 'Informe um número válido (>= 0) para a Ofensiva.');
+        return;
+      }
+      const streakVal = streakRaw;
       if (gVal === 0 && fVal === 0 && xVal === 0 && streakVal === null) {
         showNotice('err', 'Informe algum valor de Gold, Escudo de Gelo, XP ou Ofensiva para aplicar.');
         return;
       }
+      const targetIdForReq = selectedUserId;
       const res = await adminFetch<{
         ok: boolean;
         detail: AdminUserFullDetail;
         users: AdminUserSummary[];
-      }>(`/api/admin/users/${encodeURIComponent(selectedUserId)}/economy`, {
+      }>(`/api/admin/users/${encodeURIComponent(targetIdForReq)}/economy`, {
         method: 'POST',
         body: JSON.stringify({
           deltaGold: gVal,
@@ -622,7 +642,9 @@ export const AdminPortalView: React.FC = () => {
           notifyUser: notifyEconomyUser,
         }),
       });
-      setSelectedUserDetail(res.detail);
+      if (selectedUserId === targetIdForReq) {
+        setSelectedUserDetail(res.detail);
+      }
       setOverview((prev) => (prev ? { ...prev, users: res.users } : prev));
       setSetStreakInput('');
       showNotice('ok', 'Gold, escudos e progresso atualizados e sincronizados no Supabase!');

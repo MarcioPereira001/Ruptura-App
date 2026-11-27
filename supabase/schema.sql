@@ -444,7 +444,9 @@ select
   updated_at
 from public.profiles;
 
-grant select on public.public_profiles to anon, authenticated;
+alter view public.public_profiles set (security_invoker = true);
+revoke all on public.public_profiles from anon;
+grant select on public.public_profiles to authenticated;
 
 revoke all on public.profiles from anon;
 revoke select, insert, update, delete, references, trigger, truncate on public.profiles from authenticated;
@@ -604,10 +606,8 @@ create policy "Medals: readable" on public.user_medals
   for select to authenticated
   using (true);
 
+-- Segurança: medalhas são concedidas exclusivamente pelo backend (service_role)
 drop policy if exists "Medals: self insert" on public.user_medals;
-create policy "Medals: self insert" on public.user_medals
-  for insert to authenticated
-  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Feed: readable" on public.community_posts;
 create policy "Feed: readable" on public.community_posts
@@ -781,11 +781,8 @@ create policy "Challenge participants: insert own" on public.challenge_participa
     )
   );
 
+-- Segurança: contribuição em desafios é validada e atualizada exclusivamente pelo backend (service_role)
 drop policy if exists "Challenge participants: update own" on public.challenge_participants;
-create policy "Challenge participants: update own" on public.challenge_participants
-  for update to authenticated
-  using ((select auth.uid()) = user_id)
-  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Challenge participants: delete own" on public.challenge_participants;
 create policy "Challenge participants: delete own" on public.challenge_participants
@@ -1159,6 +1156,7 @@ set
 where coalesce((preferences->'goldWallet'->>'initialized')::boolean, false) = false;
 
 -- Trigger automático para manter a coluna public.profiles.gold sempre sincronizada com preferences->goldWallet->balance
+-- Hardening: impede que clientes 'authenticated' via PostgREST direto alterem goldWallet, gold ou _sessionVersion
 create or replace function public.sync_profile_gold_from_preferences()
 returns trigger
 language plpgsql
@@ -1168,6 +1166,28 @@ as $$
 declare
   v_balance integer;
 begin
+  if current_user = 'authenticated' then
+    if tg_op = 'UPDATE' then
+      new.gold := old.gold;
+      if old.preferences is not null and old.preferences ? 'goldWallet' then
+        new.preferences := jsonb_set(coalesce(new.preferences, '{}'::jsonb), '{goldWallet}', old.preferences->'goldWallet', true);
+      elsif new.preferences is not null then
+        new.preferences := new.preferences - 'goldWallet';
+      end if;
+      if old.preferences is not null and old.preferences ? '_sessionVersion' then
+        new.preferences := jsonb_set(coalesce(new.preferences, '{}'::jsonb), '{_sessionVersion}', old.preferences->'_sessionVersion', true);
+      elsif new.preferences is not null then
+        new.preferences := new.preferences - '_sessionVersion';
+      end if;
+    else
+      new.gold := 0;
+      if new.preferences is not null then
+        new.preferences := (new.preferences - 'goldWallet') - '_sessionVersion';
+      end if;
+    end if;
+    return new;
+  end if;
+
   if new.preferences is not null and jsonb_typeof(new.preferences->'goldWallet'->'balance') = 'number' then
     v_balance := greatest(0, floor((new.preferences->'goldWallet'->>'balance')::numeric)::integer);
     new.gold := v_balance;
@@ -1216,6 +1236,13 @@ create index if not exists idx_profiles_preferences_gin
 -- Índice composto em ai_care_log para checagem rápida de deduplicação (pre_alarm_morning, alarmes, etc.)
 create index if not exists idx_ai_care_log_user_trigger_created
   on public.ai_care_log (user_id, trigger_type, created_at desc);
+
+-- Índices compostos de escala (centenas/milhares de usuários no scheduler e workspace)
+create index if not exists idx_daily_logs_user_completed_date
+  on public.daily_logs (user_id, routine_completed, log_date desc);
+
+create index if not exists idx_tasks_user_active_sort
+  on public.morning_tasks (user_id, active, sort_order);
 
 
 

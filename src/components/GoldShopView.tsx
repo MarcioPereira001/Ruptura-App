@@ -367,6 +367,24 @@ export function GoldShopView({
   }
 
   async function handleBuy(item: GoldShopItem): Promise<boolean> {
+    if (busyItemId) return false;
+    if (item.category === 'consumables') {
+      const currentQty = wallet.streakFreezeCount ?? 0;
+      const maxStack = item.maxStack ?? 3;
+      if (currentQty >= maxStack) {
+        setFeedback({
+          type: 'err',
+          text: `Você já atingiu o estoque máximo (${maxStack}/${maxStack}) de "${item.name}".`,
+        });
+        return false;
+      }
+    } else if (ownedSet.has(item.id)) {
+      setFeedback({
+        type: 'ok',
+        text: `Você já possui "${item.name}" no seu inventário.`,
+      });
+      return false;
+    }
     if (wallet.balance < item.priceGold) {
       setFeedback({
         type: 'err',
@@ -385,7 +403,10 @@ export function GoldShopView({
       }
       setFeedback({
         type: 'ok',
-        text: `"${item.name}" adquirido e equipado com sucesso no seu Avatar!`,
+        text:
+          item.category === 'consumables'
+            ? `"${item.name}" adicionado ao seu inventário com sucesso!`
+            : `"${item.name}" adquirido e equipado com sucesso no seu Avatar!`,
       });
       return true;
     } catch (err) {
@@ -864,7 +885,7 @@ export function GoldShopView({
                           </div>
                           <button
                             type="button"
-                            disabled={isBusy || (wallet.streakFreezeCount ?? 0) >= (item.maxStack ?? 3)}
+                            disabled={Boolean(busyItemId) || (wallet.streakFreezeCount ?? 0) >= (item.maxStack ?? 3)}
                             onClick={() => void handleBuy(item)}
                             className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition disabled:opacity-55 ${
                               canAfford && (wallet.streakFreezeCount ?? 0) < (item.maxStack ?? 3)
@@ -928,7 +949,7 @@ export function GoldShopView({
                           ) : (
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={Boolean(busyItemId)}
                               onClick={() => void handleBuy(item)}
                               className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
                                 canAfford

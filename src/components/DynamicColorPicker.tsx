@@ -87,19 +87,20 @@ export function DynamicColorPicker({
   presets,
   compact = false,
 }: DynamicColorPickerProps) {
-  const initialRgb = hexToRgb(value);
+  const safeValue = typeof value === 'string' && value.trim() ? value.trim().toUpperCase() : '#F59E0B';
+  const initialRgb = hexToRgb(safeValue);
   const initialHsv = rgbToHsv(initialRgb.r, initialRgb.g, initialRgb.b);
 
   const [hsv, setHsv] = useState(initialHsv);
-  const [hexDraft, setHexDraft] = useState(value.toUpperCase());
+  const [hexDraft, setHexDraft] = useState(safeValue);
   const [showRgbBars, setShowRgbBars] = useState(false);
 
   const svBoxRef = useRef<HTMLDivElement | null>(null);
   const hueBarRef = useRef<HTMLDivElement | null>(null);
-  const lastEmittedHexRef = useRef<string>(value.toUpperCase());
+  const lastEmittedHexRef = useRef<string>(safeValue);
 
   useEffect(() => {
-    const norm = value.toUpperCase();
+    const norm = typeof value === 'string' && value.trim() ? value.trim().toUpperCase() : '#F59E0B';
     if (norm === lastEmittedHexRef.current) return;
     lastEmittedHexRef.current = norm;
     setHexDraft(norm);

@@ -1227,7 +1227,7 @@ export function CommunityHubView({
       {/* SECTION 3: DESAFIOS & METAS COLETIVAS ENTRE USUÁRIOS */}
       {section === 'challenges' && (
         <div className="space-y-6">
-          {/* Pacto Matinal 1v1 (Parceiro de Manhã) + Missões Relâmpago Semanais */}
+          {/* Pacto Matinal 1v1 (Parceiro de Manhã) + Metas de Ritmo da Semana */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="surface-card relative overflow-hidden rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-500/12 via-transparent to-rose-500/10 p-5">
               <div className="flex items-start justify-between gap-3">
@@ -1239,7 +1239,7 @@ export function CommunityHubView({
                     Convidar Parceiro de Manhã
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed opacity-80">
-                    Feche um pacto em dupla de 7 dias: quando os dois acordarem sem soneca no mesmo dia, ambos ganham bônus extra de <strong>+45 Gold</strong>!
+                    Crie um desafio de 7 dias em dupla e acompanhem juntos cada manhã concluída no Protocolo de Ativação.
                   </p>
                 </div>
               </div>
@@ -1247,27 +1247,35 @@ export function CommunityHubView({
                 type="button"
                 disabled={savingChallenge}
                 onClick={async () => {
+                  if (savingChallenge) return;
                   setSavingChallenge(true);
                   try {
                     const targetDate = new Date();
                     targetDate.setDate(targetDate.getDate() + 7);
                     const firstName = currentUser.fullName.split(' ')[0] || 'Amigo';
+                    const pactTitle = `Pacto Matinal 1v1 · ${firstName} & Parceiro`;
                     await onCreateChallenge?.({
-                      title: `Pacto Matinal 1v1 · ${firstName} & Parceiro`,
+                      title: pactTitle,
                       challengeType: 'morning_pact_1v1',
                       lifeArea: 'MENTALIDADE',
                       targetValue: 7,
                       metricLabel: 'manhãs sem soneca',
                       targetDate: getLocalIsoDate(targetDate),
                       description:
-                        'Pacto 1v1 de 7 dias: se ambos vencerem o despertador sem soneca no mesmo dia, cada um ganha bônus de +45 Gold!',
+                        'Pacto 1v1 de 7 dias para vencer o despertador sem soneca e concluir o Protocolo de Ativação todos os dias.',
                     });
-                    const inviteText = `🌅 ${firstName} te desafiou para um Pacto Matinal 1v1 no Ruptura! Se nós dois acordarmos sem soneca no mesmo dia, ganhamos +45 Gold. Entre agora: ${window.location.origin}`;
+                    const appOrigin =
+                      typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin) && !window.location.origin.includes('localhost')
+                        ? window.location.origin
+                        : 'https://ruptura-app.onrender.com';
+                    const inviteText = `🌅 ${firstName} te convidou para o desafio "${pactTitle}" no Ruptura! Entre na aba Comunidade → Desafios para participar: ${appOrigin}`;
                     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                      await navigator.share({ title: 'Pacto Matinal 1v1', text: inviteText }).catch(() => {});
+                      await navigator.share({ title: pactTitle, text: inviteText }).catch(() => {});
                     } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
                       await navigator.clipboard.writeText(inviteText).catch(() => {});
                     }
+                  } catch {
+                    // Erro já tratado pelo handler pai ou mantido sem unhandledRejection
                   } finally {
                     setSavingChallenge(false);
                   }
@@ -1275,33 +1283,36 @@ export function CommunityHubView({
                 className="accent-glow-btn mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold transition active:scale-[0.98] disabled:opacity-60"
               >
                 <Users className="h-4 w-4" />
-                <span>{savingChallenge ? 'Criando pacto...' : 'Convidar Parceiro de Manhã (1v1)'}</span>
+                <span>{savingChallenge ? 'Criando pacto...' : 'Criar Desafio 1v1 e Convidar'}</span>
               </button>
             </div>
 
             <div className="surface-card rounded-3xl border p-5" style={{ borderColor: 'var(--border-strong)' }}>
               <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-sky-300 uppercase">
-                ⚡ Missões Relâmpago Semanais
+                ⚡ Ritmo da Semana
               </span>
+              <p className="mt-1.5 text-[11px] opacity-70">
+                Acompanhe seus marcos de consistência (Gold creditado automaticamente ao concluir tarefas, rotina completa e calendário de ofensiva).
+              </p>
               <div className="mt-3 space-y-2.5">
                 {[
                   {
-                    label: '3 manhãs seguidas sem soneca',
+                    label: '3 dias de ofensiva ativa',
                     progress: Math.min(3, currentUser.streak),
                     target: 3,
-                    reward: '+35 Gold',
+                    statusLabel: currentUser.streak >= 3 ? 'Concluído ✓' : 'Em andamento',
                   },
                   {
-                    label: '5 dias de ofensiva na semana',
+                    label: '5 dias de ofensiva consistente',
                     progress: Math.min(5, currentUser.streak),
                     target: 5,
-                    reward: '+60 Gold',
+                    statusLabel: currentUser.streak >= 5 ? 'Concluído ✓' : 'Em andamento',
                   },
                   {
                     label: 'Participar de 1 desafio ou pacto',
                     progress: Math.min(1, challenges.filter((c) => c.joinedByMe).length),
                     target: 1,
-                    reward: '+25 Gold',
+                    statusLabel: challenges.some((c) => c.joinedByMe) ? 'Ativo ✓' : 'Pendente',
                   },
                 ].map((m) => {
                   const pct = Math.min(100, Math.round((m.progress / m.target) * 100));
@@ -1310,7 +1321,7 @@ export function CommunityHubView({
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold">{m.label}</span>
                         <span className="font-mono-tabular text-[11px] font-bold text-amber-400">
-                          {m.progress}/{m.target} · {m.reward}
+                          {m.progress}/{m.target} · {m.statusLabel}
                         </span>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">

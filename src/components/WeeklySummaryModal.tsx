@@ -200,10 +200,16 @@ export function WeeklySummaryModal({
             setShareNote('Card compartilhado com sucesso!');
             return;
           }
+          const safeShareUrl =
+            typeof window !== 'undefined' &&
+            /^https?:\/\//i.test(window.location.origin) &&
+            !window.location.origin.includes('localhost')
+              ? window.location.origin
+              : 'https://ruptura-app.onrender.com';
           await navigator.share({
             title: 'Meu Resumo da Semana',
             text: shareText,
-            url: window.location.origin,
+            url: safeShareUrl,
           });
           setShareNote('Resumo compartilhado com sucesso!');
           return;
@@ -226,6 +232,8 @@ export function WeeklySummaryModal({
         document.body.removeChild(a);
         window.setTimeout(() => URL.revokeObjectURL(url), 1500);
         setShareNote('Imagem PNG baixada! Pronta para postar no Instagram ou WhatsApp.');
+      } else {
+        setShareNote('Não foi possível gerar a imagem PNG neste dispositivo. Tente novamente.');
       }
     } catch {
       setShareNote('Não foi possível gerar o card agora. Tente novamente.');

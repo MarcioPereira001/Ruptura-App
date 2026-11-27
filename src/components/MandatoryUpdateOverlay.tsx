@@ -45,8 +45,18 @@ export function MandatoryUpdateOverlay({
     const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
     try {
-      // 0) Valida conectividade real com o servidor antes de limpar caches/SW
-      const probeRes = await fetch(resolveApiUrl('/api/release/active'), { cache: 'no-store' });
+      // 0) Valida conectividade real com o servidor (com timeout de 10s) antes de limpar caches/SW
+      const probeCtrl = new AbortController();
+      const probeTimer = window.setTimeout(() => probeCtrl.abort(), 10_000);
+      let probeRes: Response;
+      try {
+        probeRes = await fetch(resolveApiUrl('/api/release/active'), {
+          cache: 'no-store',
+          signal: probeCtrl.signal,
+        });
+      } finally {
+        window.clearTimeout(probeTimer);
+      }
       if (!probeRes.ok) {
         throw new Error('Servidor indisponível no momento. Verifique sua conexão e tente novamente.');
       }

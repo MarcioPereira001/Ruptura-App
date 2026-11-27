@@ -137,7 +137,8 @@ export function NativeAlarmPermissionsCard({
     },
   ];
 
-  const visibleItems = items.filter((it) => (!it.androidOnly ? true : !isIos));
+  // Itens androidOnly (overlay, fullScreenIntent, battery) só são válidos no App Nativo Android
+  const visibleItems = items.filter((it) => (!it.androidOnly ? true : isAndroid));
   const grantedCount = visibleItems.filter((it) => it.granted).length;
 
   return (

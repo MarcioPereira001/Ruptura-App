@@ -579,8 +579,11 @@ export function CareAndAlarmsPanel({
       daysOfWeek: newAlarmDays.length > 0 ? newAlarmDays : [0, 1, 2, 3, 4, 5, 6],
       enabled: true,
       sound: newAlarmSound,
-      nativeSoundUri: newAlarmNativeUri || undefined,
-      nativeSoundTitle: newAlarmNativeTitle || undefined,
+      nativeSoundUri: newAlarmNativeUri || care.nativeAlarmSoundUri || undefined,
+      nativeSoundTitle:
+        newAlarmNativeTitle ||
+        (newAlarmNativeUri ? undefined : care.nativeAlarmSoundTitle) ||
+        undefined,
       triggersMorningGuide:
         newAlarmCat === 'medication'
           ? false

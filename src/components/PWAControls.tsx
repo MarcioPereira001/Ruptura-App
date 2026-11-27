@@ -264,10 +264,6 @@ export function PWAInstallButton({
   }
 
   async function handleClick() {
-    if (platform === 'android') {
-      window.location.href = ANDROID_APK_DOWNLOAD_PATH;
-      return;
-    }
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
@@ -346,10 +342,6 @@ export function PWAFloatingInstallPrompt({
   }
 
   async function handleAction() {
-    if (isAndroid) {
-      window.location.href = ANDROID_APK_DOWNLOAD_PATH;
-      return;
-    }
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;

@@ -214,12 +214,8 @@ export async function openNativePermissionScreen(target: NativePermissionTarget)
         return false;
       }
     }
-    try {
-      const res = await RupturaAlarmNative.openAppSettings();
-      return Boolean(res?.opened);
-    } catch {
-      return false;
-    }
+    // No iOS não existe plugin RupturaAlarmNative; retornar false limpo evita exceção no bridge
+    return false;
   }
 
   return false;
@@ -232,7 +228,8 @@ function hashAlarmNotificationId(alarmId: string, dayOfWeek: number): number {
     hash ^= input.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return Math.abs(hash % 2000000000) + 1000;
+  // Faixa [100_000, 1_900_000] livre de colisões com IDs reservados (72xxx, 8899001, 9900001, 74xxx)
+  return (Math.abs(hash) % 1_800_000) + 100_000;
 }
 
 export async function syncAlarmsWithNativeDevice(
@@ -284,13 +281,18 @@ export async function syncAlarmsWithNativeDevice(
         });
       }
 
-      const toSchedule: Array<{
+      // iOS UNUserNotificationCenter possui teto rígido de 64 notificações locais pendentes.
+      // Reservamos 16 slots para pós-despertar (8), diário (4), soneca (1) e update (1),
+      // limitando alarmes regulares a 48 slots e priorizando sempre os disparos principais sobre os pré-avisos de 12h.
+      const IOS_MAX_ALARM_SLOTS = 48;
+      const primarySchedules: Array<{
         id: number;
         title: string;
         body: string;
         schedule: { on: { weekday: number; hour: number; minute: number }; allowWhileIdle: boolean };
         extra: { alarmId: string; angryPhrase: string };
       }> = [];
+      const pre12hSchedules: typeof primarySchedules = [];
 
       for (const alarm of cleanAlarms) {
         if (!alarm.enabled) continue;
@@ -302,7 +304,7 @@ export async function syncAlarmsWithNativeDevice(
         for (const d of alarm.daysOfWeek) {
           // Capacitor LocalNotifications weekday: 1 = Domingo .. 7 = Sábado
           const capWeekday = ((d % 7) + 7) % 7 + 1;
-          toSchedule.push({
+          primarySchedules.push({
             id: hashAlarmNotificationId(alarm.id, d),
             title: `⏰ ${alarm.label}`,
             body: alarm.angryPhrase,
@@ -316,14 +318,14 @@ export async function syncAlarmsWithNativeDevice(
             },
           });
 
-          // Notificação minimalista 12 horas antes no iOS
+          // Notificação minimalista 12 horas antes no iOS (agendada apenas se houver folga no limite de 48 slots)
           const preTotalMinutes = hour * 60 + minute - 12 * 60;
           const prevDayShift = preTotalMinutes < 0 ? -1 : 0;
           const normMins = ((preTotalMinutes % 1440) + 1440) % 1440;
           const preHour = Math.floor(normMins / 60);
           const preMinute = normMins % 60;
           const preCapWeekday = (((d + prevDayShift) % 7) + 7) % 7 + 1;
-          toSchedule.push({
+          pre12hSchedules.push({
             id: hashAlarmNotificationId(`${alarm.id}:pre12h`, d),
             title: `⏰ Despertador às ${alarm.time}`,
             body: `${alarm.label} · programado para amanhã`,
@@ -338,6 +340,10 @@ export async function syncAlarmsWithNativeDevice(
           });
         }
       }
+
+      const trimmedPrimary = primarySchedules.slice(0, IOS_MAX_ALARM_SLOTS);
+      const remainingSlots = Math.max(0, IOS_MAX_ALARM_SLOTS - trimmedPrimary.length);
+      const toSchedule = [...trimmedPrimary, ...pre12hSchedules.slice(0, remainingSlots)];
 
       if (toSchedule.length > 0) {
         await LocalNotifications.schedule({ notifications: toSchedule });
@@ -381,7 +387,7 @@ export async function consumePendingNativeOpenRunner(): Promise<boolean> {
 }
 
 export async function scheduleNativeSnooze(
-  alarm: Pick<SmartAlarm, 'id' | 'label' | 'angryPhrase'> & { sound?: string },
+  alarm: Pick<SmartAlarm, 'id' | 'label' | 'angryPhrase'> & { sound?: string; nativeSoundUri?: string },
   delayMinutes = 3
 ): Promise<boolean> {
   const platform = getNativePlatformName();
@@ -392,7 +398,7 @@ export async function scheduleNativeSnooze(
         alarmId: alarm.id,
         label: alarm.label || 'Alarme Ruptura',
         angryPhrase: alarm.angryPhrase || 'Levanta agora e vença a sabotagem!',
-        sound: alarm.sound || 'alvorada_epica',
+        sound: alarm.nativeSoundUri || alarm.sound || 'despertar_suave',
         delayMinutes: safeDelay,
       });
       return Boolean(res?.scheduled);

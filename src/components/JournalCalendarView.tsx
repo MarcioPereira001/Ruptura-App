@@ -138,8 +138,8 @@ export function JournalCalendarView({
   const [feelingsNotes, setFeelingsNotes] = useState('');
   const [privateDiaryText, setPrivateDiaryText] = useState('');
   const [dailySynopsis, setDailySynopsis] = useState('');
-  const [pagesRead, setPagesRead] = useState(10);
-  const [bookTitle, setBookTitle] = useState('Leitura de Alta Performance & Foco');
+  const [pagesRead, setPagesRead] = useState(0);
+  const [bookTitle, setBookTitle] = useState('');
   const [readingInsights, setReadingInsights] = useState('');
   const [sharedToFeed, setSharedToFeed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -198,10 +198,10 @@ export function JournalCalendarView({
       setLikedMost(typeof draft.likedMost === 'string' ? draft.likedMost : existing?.likedMost || '');
       setDislikedMost(typeof draft.dislikedMost === 'string' ? draft.dislikedMost : existing?.dislikedMost || '');
       setFeelingsNotes(typeof draft.feelingsNotes === 'string' ? draft.feelingsNotes : existing?.feelingsNotes || '');
-      setPrivateDiaryText(typeof draft.privateDiaryText === 'string' ? draft.privateDiaryText : existing?.privateDiaryText || '');
+      setPrivateDiaryText(existing?.privateDiaryText || '');
       setDailySynopsis(typeof draft.dailySynopsis === 'string' ? draft.dailySynopsis : existing?.dailySynopsis || '');
-      setPagesRead(typeof draft.pagesRead === 'number' ? draft.pagesRead : existing?.pagesRead ?? 10);
-      setBookTitle(typeof draft.bookTitle === 'string' ? draft.bookTitle : existing?.bookTitle || 'Leitura de Alta Performance & Foco');
+      setPagesRead(typeof draft.pagesRead === 'number' ? draft.pagesRead : existing?.pagesRead ?? 0);
+      setBookTitle(typeof draft.bookTitle === 'string' ? draft.bookTitle : existing?.bookTitle || '');
       setReadingInsights(typeof draft.readingInsights === 'string' ? draft.readingInsights : existing?.readingInsights || '');
       setSharedToFeed(typeof draft.sharedToFeed === 'boolean' ? draft.sharedToFeed : existing?.sharedToFeed ?? false);
     } else if (existing) {
@@ -219,7 +219,7 @@ export function JournalCalendarView({
       setPrivateDiaryText(existing.privateDiaryText || '');
       setDailySynopsis(existing.dailySynopsis);
       setPagesRead(existing.pagesRead);
-      setBookTitle(existing.bookTitle || 'Leitura de Alta Performance & Foco');
+      setBookTitle(existing.bookTitle || '');
       setReadingInsights(existing.readingInsights || '');
       setSharedToFeed(existing.sharedToFeed);
     } else {
@@ -236,8 +236,8 @@ export function JournalCalendarView({
       setFeelingsNotes('');
       setPrivateDiaryText('');
       setDailySynopsis('');
-      setPagesRead(10);
-      setBookTitle('Leitura de Alta Performance & Foco');
+      setPagesRead(0);
+      setBookTitle('');
       setReadingInsights('');
       setSharedToFeed(false);
     }
@@ -286,7 +286,7 @@ export function JournalCalendarView({
             likedMost,
             dislikedMost,
             feelingsNotes,
-            privateDiaryText,
+            // Segurança: privateDiaryText nunca é salvo em texto plano no localStorage
             dailySynopsis,
             pagesRead,
             bookTitle,
@@ -394,6 +394,10 @@ export function JournalCalendarView({
     setSavedMsg(null);
     setSaveError(null);
     try {
+      if (selectedDate > todayIso) {
+        setSaveError('Não é possível registrar diário para datas futuras.');
+        return;
+      }
       const hasEveningContent = Boolean(
         whatIDid.trim() ||
           likedMost.trim() ||
@@ -402,8 +406,11 @@ export function JournalCalendarView({
           privateDiaryText.trim() ||
           dailySynopsis.trim() ||
           accomplishments.trim() ||
-          new Date().getHours() >= 18
+          (selectedDate === todayIso && new Date().getHours() >= 18)
       );
+      const safePagesRead = Number.isFinite(pagesRead)
+        ? Math.min(500, Math.max(0, Math.round(pagesRead)))
+        : 0;
       await onSaveJournal({
         date: selectedDate,
         gratitude: gratitude.slice(0, 2000),
@@ -419,7 +426,7 @@ export function JournalCalendarView({
         privateDiaryText: privateDiaryText.slice(0, 10000),
         moodScore: Math.min(10, Math.max(1, Math.round(moodScore))),
         energyScore: Math.min(10, Math.max(1, Math.round(energyScore))),
-        pagesRead: Math.max(0, Math.round(pagesRead)),
+        pagesRead: safePagesRead,
         bookTitle: bookTitle.slice(0, 160),
         readingInsights: readingInsights.slice(0, 6000),
         morningCheckIn: {
@@ -990,9 +997,10 @@ export function JournalCalendarView({
                   <button
                     key={cell.iso}
                     type="button"
-                    onClick={() => setSelectedDate(cell.iso!)}
+                    disabled={isFuture}
+                    onClick={() => !isFuture && setSelectedDate(cell.iso!)}
                     aria-label={`Selecionar dia ${cell.iso}`}
-                    className={`relative flex h-11 flex-col items-center justify-center rounded-xl border text-xs transition sm:h-10 ${bgStyle} ${
+                    className={`relative flex h-11 flex-col items-center justify-center rounded-xl border text-xs transition disabled:cursor-not-allowed sm:h-10 ${bgStyle} ${
                       isSelected
                         ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-canvas)]'
                         : ''

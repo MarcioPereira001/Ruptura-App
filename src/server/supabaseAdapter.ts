@@ -438,6 +438,7 @@ export async function fetchFullUserWorkspaceFromSupabase(
         targetDate: String(g.target_date ?? ''),
         progressPct: Number(g.progress_pct ?? 0),
         status: (g.status as GoalLevel10['status']) ?? 'active',
+        createdAt: g.created_at ? String(g.created_at) : undefined,
       })),
       tasks: (tasks || []).map((t) => ({
         id: String(t.id),
@@ -674,31 +675,53 @@ export async function fetchCommunitySnapshotFromSupabase(): Promise<CommunitySup
       ].filter(Boolean))
     );
 
-    const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
-      postIds.length > 0
-        ? admin.from('post_likes').select('post_id, user_id, created_at').in('post_id', postIds)
-        : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
-      profileIds.length > 0
-        ? admin
-            .from('user_medals')
-            .select('user_id, medal_code, unlocked_at')
-            .in('user_id', profileIds)
-        : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    async function fetchInChunks<T extends Record<string, unknown>>(
+      ids: string[],
+      chunkSize: number,
+      fetcher: (chunk: string[]) => Promise<{ data: T[] | null }>
+    ): Promise<T[]> {
+      if (ids.length === 0) return [];
+      const results: T[] = [];
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const { data } = await fetcher(chunk);
+        if (data && data.length > 0) {
+          results.push(...data);
+        }
+      }
+      return results;
+    }
+
+    const [likeRows, medalRows] = await Promise.all([
+      fetchInChunks<Record<string, unknown>>(postIds, 100, async (chunk) => {
+        const res = await admin.from('post_likes').select('post_id, user_id, created_at').in('post_id', chunk);
+        return { data: (res.data as Record<string, unknown>[] | null) ?? null };
+      }),
+      fetchInChunks<Record<string, unknown>>(profileIds, 100, async (chunk) => {
+        const res = await admin
+          .from('user_medals')
+          .select('user_id, medal_code, unlocked_at')
+          .in('user_id', chunk);
+        return { data: (res.data as Record<string, unknown>[] | null) ?? null };
+      }),
     ]);
 
-    // Ensure post authors, group members, or push subscribers missing from top-60 XP profiles are also fetched
+    // Ensure post authors, group members, or push subscribers missing from top XP profiles are also fetched
     const loadedProfileSet = new Set((profileRows || []).map((p) => String(p.id)));
     const missingProfileIds = profileIds.filter((id) => !loadedProfileSet.has(id) && isValidUuid(id));
-    let extraProfiles: Array<Record<string, unknown>> = [];
-    if (missingProfileIds.length > 0) {
-      const { data: extraRows } = await admin
-        .from('profiles')
-        .select(
-          'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
-        )
-        .in('id', missingProfileIds);
-      extraProfiles = extraRows || [];
-    }
+    const extraProfiles = await fetchInChunks<Record<string, unknown>>(
+      missingProfileIds,
+      100,
+      async (chunk) => {
+        const res = await admin
+          .from('profiles')
+          .select(
+            'id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at'
+          )
+          .in('id', chunk);
+        return { data: (res.data as Record<string, unknown>[] | null) ?? null };
+      }
+    );
 
     const allProfiles = [...(profileRows || []), ...extraProfiles];
 

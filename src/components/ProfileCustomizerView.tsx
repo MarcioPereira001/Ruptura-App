@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
 import {
   AlarmClock,
   ArrowDown,
@@ -270,6 +271,20 @@ export function ProfileCustomizerView({
     setPwdMsg(null);
     if (!currentPassword || !newPassword) {
       setPwdMsg({ type: 'err', text: 'Preencha sua senha atual e a nova senha.' });
+      return;
+    }
+    const policy = evaluatePasswordPolicy(newPassword, {
+      email: user.email,
+      username: user.username,
+      fullName: user.fullName,
+    });
+    if (!policy.isValid) {
+      setPwdMsg({
+        type: 'err',
+        text:
+          policy.firstError ||
+          'A nova senha deve ter 8+ caracteres com maiúscula, minúscula, número e símbolo.',
+      });
       return;
     }
     if (newPassword !== confirmNewPassword) {

@@ -72,13 +72,20 @@ export function DailyStreakIntroOverlay({
       }, 1900);
     }
 
+    const handleCloseTopModal = (ev: Event) => {
+      ev.preventDefault();
+      onStart();
+    };
+    window.addEventListener('ruptura:close-top-modal', handleCloseTopModal);
+
     return () => {
+      window.removeEventListener('ruptura:close-top-modal', handleCloseTopModal);
       document.body.style.overflow = prevOverflow;
       stopNotificationSound();
       if (fadeTimer !== null) window.clearTimeout(fadeTimer);
       if (poseTimer !== null) window.clearInterval(poseTimer);
     };
-  }, [open, lostStreak]);
+  }, [open, lostStreak, onStart]);
 
   function handleReplaySound() {
     void unlockAudioContext().then((running) => {
@@ -104,6 +111,7 @@ export function DailyStreakIntroOverlay({
       aria-modal="true"
       aria-label="Abertura diária de ofensiva"
       onClick={() => {
+        void unlockAudioContext();
         if (!soundPlayedRef.current && (!lostStreak || lightFaded)) {
           handleReplaySound();
         }

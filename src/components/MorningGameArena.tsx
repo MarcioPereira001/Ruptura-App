@@ -3062,6 +3062,7 @@ export function MorningGameArena({
                             const canClaim = isCompleted && !isClaimed;
                             const isTodayTarget = !allTasksDone && nextTargetCycleDay === spec.cycleDay;
                             const isBusy = claimingDay === spec.cycleDay;
+                            const anyClaimBusy = claimingDay !== null;
                             const rarity = RARITY_META[spec.rarity];
 
                             const previewAvatar = shopItem
@@ -3228,9 +3229,9 @@ export function MorningGameArena({
                                     {canClaim ? (
                                       <button
                                         type="button"
-                                        disabled={isBusy || !onClaimCalendarReward}
+                                        disabled={anyClaimBusy || !onClaimCalendarReward}
                                         onClick={async () => {
-                                          if (!onClaimCalendarReward || isBusy) return;
+                                          if (!onClaimCalendarReward || anyClaimBusy) return;
                                           setClaimError(null);
                                           setClaimingDay(spec.cycleDay);
                                           try {

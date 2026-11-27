@@ -123,9 +123,11 @@ let installedInSession = false;
 let initialized = false;
 const listeners = new Set<() => void>();
 
+import { isNativePlatformApp } from './nativeAlarmBridge';
+
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
-  if (installedInSession) return true;
+  if (installedInSession || isNativePlatformApp()) return true;
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: window-controls-overlay)').matches ||

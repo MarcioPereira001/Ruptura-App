@@ -43,7 +43,7 @@ import {
 } from '../utils/miracleRules';
 import { mergeGoldWallets, normalizeGoldWallet } from '../utils/goldShopCatalog';
 import { hashPassword } from './auth';
-import { isValidUuid } from './serverUtils';
+import { isValidUuid, safeJsonParse } from './serverUtils';
 import type {
   CommunitySupabaseSnapshot,
   HydratedSupabaseUser,
@@ -94,6 +94,7 @@ export function initDatabase(): void {
       total_journal_entries INTEGER NOT NULL DEFAULT 0,
       avatar_json TEXT NOT NULL,
       preferences_json TEXT NOT NULL,
+      token_version INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -358,6 +359,16 @@ export function initDatabase(): void {
 }
 
 function ensureSeedGenderAndUuidConsistency(): void {
+  // Garante coluna token_version em users (revogação de sessões em troca/reset de senha)
+  try {
+    const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+    if (!userCols.some((c) => c.name === 'token_version')) {
+      db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+    }
+  } catch {
+    // ignore pragma/alter errors on fresh DB
+  }
+
   // Garante coluna created_at em goals_level10 em bancos SQLite pré-existentes (trava anti-farm)
   try {
     const goalCols = db.prepare('PRAGMA table_info(goals_level10)').all() as Array<{ name: string }>;
@@ -1818,9 +1829,13 @@ export function upsertHydratedUserFromSupabase(
       }
     }
     for (const g of hydrated.goals) {
+      const existingGoal = db
+        .prepare('SELECT created_at FROM goals_level10 WHERE id = ?')
+        .get(g.id) as { created_at?: string } | undefined;
+      const preservedCreatedAt = g.createdAt || existingGoal?.created_at || '';
       db.prepare(`
-        INSERT OR REPLACE INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         g.id,
         hydrated.uid,
@@ -1834,7 +1849,8 @@ export function upsertHydratedUserFromSupabase(
         g.frequencyLabel,
         g.targetDate,
         g.progressPct,
-        g.status
+        g.status,
+        preservedCreatedAt
       );
     }
 
@@ -2115,6 +2131,9 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       loadedProfileIds.add(p.id);
     }
 
+    const loadedGroupIds = new Set<string>(
+      (db.prepare('SELECT id FROM accountability_groups').all() as Array<{ id: string }>).map((r) => r.id)
+    );
     for (const g of snapshot.groups) {
       const validCreator = g.creatorId && loadedProfileIds.has(g.creatorId) ? g.creatorId : null;
       db.prepare(`
@@ -2138,6 +2157,7 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
         g.visibility ?? 'open',
         g.inviteCode ?? null
       );
+      loadedGroupIds.add(g.id);
     }
 
     // Reconcile group memberships for Supabase UUID users
@@ -2153,7 +2173,7 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
       }
     }
     for (const m of snapshot.memberships) {
-      if (loadedProfileIds.has(m.userId)) {
+      if (loadedProfileIds.has(m.userId) && loadedGroupIds.has(m.groupId)) {
         db.prepare(
           'INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)'
         ).run(m.groupId, m.userId, m.joinedAt);
@@ -2183,9 +2203,13 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
     }
 
     // Reconcile community_challenges & challenge_participants
+    const loadedChallengeIds = new Set<string>(
+      (db.prepare('SELECT id FROM community_challenges').all() as Array<{ id: string }>).map((r) => r.id)
+    );
     if (Array.isArray(snapshot.challenges)) {
       for (const ch of snapshot.challenges) {
         const validCreator = ch.creatorId && loadedProfileIds.has(ch.creatorId) ? ch.creatorId : null;
+        const validGroupId = ch.groupId && loadedGroupIds.has(ch.groupId) ? ch.groupId : null;
         db.prepare(`
           INSERT INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2202,7 +2226,7 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
         `).run(
           ch.id,
           validCreator,
-          ch.groupId ?? null,
+          validGroupId,
           ch.title,
           ch.description,
           ch.challengeType,
@@ -2212,12 +2236,13 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
           ch.targetDate,
           ch.createdAt
         );
+        loadedChallengeIds.add(ch.id);
       }
     }
 
     if (Array.isArray(snapshot.groupMessages)) {
       for (const gm of snapshot.groupMessages) {
-        if (loadedProfileIds.has(gm.userId)) {
+        if (loadedProfileIds.has(gm.userId) && loadedGroupIds.has(gm.groupId)) {
           db.prepare(`
             INSERT OR REPLACE INTO group_messages (id, group_id, user_id, message_type, content, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -2239,7 +2264,7 @@ export function mergeCommunitySnapshotIntoSqlite(snapshot: CommunitySupabaseSnap
         }
       }
       for (const cp of snapshot.challengeParticipants) {
-        if (loadedProfileIds.has(cp.userId)) {
+        if (loadedProfileIds.has(cp.userId) && loadedChallengeIds.has(cp.challengeId)) {
           db.prepare(`
             INSERT OR REPLACE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
             VALUES (?, ?, ?, ?, ?)
@@ -3235,5 +3260,56 @@ export function getAdminUserFullDetail(userId: string): AdminUserFullDetail | nu
     })),
   };
 }
+
+export function getUserTokenVersion(userId: string): number {
+  const row = db
+    .prepare('SELECT token_version, preferences_json FROM users WHERE id = ?')
+    .get(userId) as { token_version?: number; preferences_json?: string } | undefined;
+  if (!row) return 0;
+  const colVersion = Number(row.token_version ?? 0);
+  const prefs = safeJsonParse<Record<string, unknown>>(row.preferences_json, {});
+  const prefVersion = Number(prefs._sessionVersion ?? 0);
+  return Math.max(
+    Number.isFinite(colVersion) ? Math.floor(colVersion) : 0,
+    Number.isFinite(prefVersion) ? Math.floor(prefVersion) : 0
+  );
+}
+
+export function bumpUserTokenVersion(userId: string): { nextVersion: number; updatedPreferences: Record<string, unknown> | null } {
+  const row = db
+    .prepare('SELECT token_version, preferences_json FROM users WHERE id = ?')
+    .get(userId) as { token_version?: number; preferences_json?: string } | undefined;
+  if (!row) return { nextVersion: 1, updatedPreferences: null };
+  const current = getUserTokenVersion(userId);
+  const nextVersion = current + 1;
+  const prefs = safeJsonParse<Record<string, unknown>>(row.preferences_json, {});
+  const updatedPreferences = { ...prefs, _sessionVersion: nextVersion };
+  db.prepare('UPDATE users SET token_version = ?, preferences_json = ? WHERE id = ?').run(
+    nextVersion,
+    JSON.stringify(updatedPreferences),
+    userId
+  );
+  return { nextVersion, updatedPreferences };
+}
+
+export function getGroupVisibilityAndMembers(
+  groupId: string
+): { visibility: 'open' | 'private'; memberIds: string[] } | null {
+  if (!groupId) return null;
+  const grp = db
+    .prepare('SELECT visibility, creator_id FROM accountability_groups WHERE id = ?')
+    .get(groupId) as { visibility?: string; creator_id?: string | null } | undefined;
+  if (!grp) return null;
+  const visibility: 'open' | 'private' = grp.visibility === 'private' ? 'private' : 'open';
+  const members = db
+    .prepare('SELECT user_id FROM group_members WHERE group_id = ?')
+    .all(groupId) as Array<{ user_id: string }>;
+  const memberSet = new Set(members.map((m) => String(m.user_id)));
+  if (grp.creator_id) {
+    memberSet.add(String(grp.creator_id));
+  }
+  return { visibility, memberIds: Array.from(memberSet) };
+}
+
 
 

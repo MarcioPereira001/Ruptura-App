@@ -38,12 +38,50 @@ function verifyPassword(password, storedHash) {
   if (derived.length !== keyBuf.length) return false;
   return crypto.timingSafeEqual(derived, keyBuf);
 }
-function signSessionToken(userId, username) {
+var MAX_REVOKED_TOKENS = 1e4;
+var revokedTokenExpiries = /* @__PURE__ */ new Map();
+function hashTokenForRevocation(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+function pruneRevokedTokens(now) {
+  if (revokedTokenExpiries.size <= MAX_REVOKED_TOKENS) return;
+  for (const [k, exp] of revokedTokenExpiries.entries()) {
+    if (exp <= now) {
+      revokedTokenExpiries.delete(k);
+    }
+  }
+  if (revokedTokenExpiries.size > MAX_REVOKED_TOKENS) {
+    const oldest = revokedTokenExpiries.keys().next().value;
+    if (oldest !== void 0) {
+      revokedTokenExpiries.delete(oldest);
+    }
+  }
+}
+function revokeSessionToken(token) {
+  if (!token || typeof token !== "string") return;
+  const parsed = verifySessionToken(token);
+  const exp = parsed?.exp ?? Date.now() + 1e3 * 60 * 60 * 24 * 30;
+  const now = Date.now();
+  pruneRevokedTokens(now);
+  revokedTokenExpiries.set(hashTokenForRevocation(token), exp);
+}
+function isSessionTokenRevoked(token) {
+  const hash = hashTokenForRevocation(token);
+  const exp = revokedTokenExpiries.get(hash);
+  if (exp === void 0) return false;
+  if (exp <= Date.now()) {
+    revokedTokenExpiries.delete(hash);
+    return false;
+  }
+  return true;
+}
+function signSessionToken(userId, username, tokenVersion = 0) {
   const payload = {
     userId,
     username,
-    exp: Date.now() + 1e3 * 60 * 60 * 24 * 30
+    exp: Date.now() + 1e3 * 60 * 60 * 24 * 30,
     // 30 days
+    v: Number.isFinite(tokenVersion) && tokenVersion >= 0 ? Math.floor(tokenVersion) : 0
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = crypto.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
@@ -58,6 +96,9 @@ function verifySessionToken(token) {
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expected);
   if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  if (isSessionTokenRevoked(token)) {
     return null;
   }
   try {
@@ -1803,18 +1844,18 @@ function getStreakCalendarCycleState(params) {
 }
 function computeGoalGoldReward(goal, referenceIsoDate) {
   const text = `${goal.title || ""} ${goal.frequencyLabel || ""}`.toLowerCase();
-  const yearMatch = /(\d+)\s*ano/.exec(text);
+  const yearMatch = /(?:^|\b(?:em|por|durante|para|pr[oó]ximos?|daqui\s+a|meta\s+de|desafio(?:\s+de)?|jornada(?:\s+de)?)\s+)(\d+)\s*anos?\b/.exec(text);
   if (yearMatch) {
     const years = Math.max(1, Math.min(3, Number(yearMatch[1]) || 1));
     const months = years * 12;
     return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
   }
-  const monthMatch = /(\d+)\s*m[eê]s/.exec(text);
+  const monthMatch = /(?:^|\b(?:em|por|durante|para|pr[oó]ximos?|daqui\s+a|meta\s+de|desafio(?:\s+de)?|jornada(?:\s+de)?)\s+)(\d+)\s*m[eê]s(?:es)?\b/.exec(text);
   if (monthMatch) {
     const months = Math.max(1, Math.min(24, Number(monthMatch[1]) || 1));
     return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
   }
-  const dayMatch = /(\d+)\s*dias/.exec(text);
+  const dayMatch = /(?:^|\b(?:em|por|durante|para|pr[oó]ximos?|daqui\s+a|meta\s+de|jornada(?:\s+de)?|desafio(?:\s+de)?)\s+)(\d+)\s*dias?\b/.exec(text);
   if (dayMatch) {
     const days = Number(dayMatch[1]) || 30;
     const months = Math.max(1, Math.min(24, Math.round(days / 30)));
@@ -1823,15 +1864,15 @@ function computeGoalGoldReward(goal, referenceIsoDate) {
   if (goal.targetDate && /^\d{4}-\d{2}-\d{2}$/.test(goal.targetDate)) {
     const refMs = referenceIsoDate && /^\d{4}-\d{2}-\d{2}$/.test(referenceIsoDate) ? Date.parse(`${referenceIsoDate}T12:00:00Z`) : Date.now();
     const targetMs = Date.parse(`${goal.targetDate}T12:00:00Z`);
-    if (Number.isFinite(targetMs) && Number.isFinite(refMs)) {
-      const diffDays = Math.abs(targetMs - refMs) / (1e3 * 60 * 60 * 24);
+    if (Number.isFinite(targetMs) && Number.isFinite(refMs) && targetMs > refMs) {
+      const diffDays = (targetMs - refMs) / (1e3 * 60 * 60 * 24);
       const months = Math.max(1, Math.min(24, Math.round(diffDays / 30) || 1));
       return { gold: months * GOLD_REWARDS.GOAL_BASE_PER_MONTH, months };
     }
   }
   return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
 }
-var PERMANENT_REWARD_KEY_PREFIXES = ["medal:", "goal:", "share:", "calendar_claim:"];
+var PERMANENT_REWARD_KEY_PREFIXES = ["medal:", "goal:", "share:", "calendar_claim:", "streak_item:"];
 function compactRewardedKeys(keys) {
   const unique = Array.from(new Set(keys.filter((k) => typeof k === "string")));
   const permanent = unique.filter(
@@ -1888,21 +1929,43 @@ function mergeGoldWallets(localWallet, remoteWallet, userStats) {
   const localFreezeUsed = normLocal.streakFreezeUsedDates?.length ?? 0;
   const remoteFreezeUsed = normRemote.streakFreezeUsedDates?.length ?? 0;
   let primary;
+  let secondary;
   if (remoteFreezeUsed > localFreezeUsed) {
     primary = normRemote;
+    secondary = normLocal;
   } else if (localFreezeUsed > remoteFreezeUsed) {
     primary = normLocal;
+    secondary = normRemote;
+  } else if (normRemote.ownedItemIds.length !== normLocal.ownedItemIds.length) {
+    primary = normRemote.ownedItemIds.length > normLocal.ownedItemIds.length ? normRemote : normLocal;
+    secondary = primary === normRemote ? normLocal : normRemote;
   } else {
-    primary = normLocal.ownedItemIds.length > normRemote.ownedItemIds.length || normLocal.rewardedKeys.length > normRemote.rewardedKeys.length || normLocal.lifetimeEarned > normRemote.lifetimeEarned || (normLocal.streakFreezeCount ?? 0) > (normRemote.streakFreezeCount ?? 0) ? normLocal : normRemote;
+    primary = normLocal.lifetimeEarned > normRemote.lifetimeEarned || normLocal.rewardedKeys.length > normRemote.rewardedKeys.length ? normLocal : normRemote;
+    secondary = primary === normLocal ? normRemote : normLocal;
   }
+  const primaryOwnedSet = new Set(primary.ownedItemIds);
+  const mergedKeysSet = new Set(mergedKeys);
+  let extraItemCatalogCost = 0;
+  for (const itemId of secondary.ownedItemIds) {
+    if (!primaryOwnedSet.has(itemId) && !mergedKeysSet.has(`streak_item:${itemId}`)) {
+      const catalogItem = GOLD_SHOP_ITEMS.find((i) => i.id === itemId);
+      if (catalogItem && catalogItem.priceGold > 0) {
+        extraItemCatalogCost += catalogItem.priceGold;
+      }
+    }
+  }
+  const secondaryActualSpent = Math.max(0, secondary.lifetimeEarned - secondary.balance);
+  const extraPurchaseCost = Math.min(extraItemCatalogCost, secondaryActualSpent);
+  const extraEarned = Math.max(0, secondary.lifetimeEarned - primary.lifetimeEarned);
+  const reconciledBalance = Math.max(0, primary.balance + extraEarned - extraPurchaseCost);
   return {
     initialized: true,
-    balance: primary.balance,
+    balance: reconciledBalance,
     lifetimeEarned: Math.max(normLocal.lifetimeEarned, normRemote.lifetimeEarned),
     ownedItemIds: mergedOwned,
     rewardedKeys: mergedKeys,
     equippedCelebration: primary.equippedCelebration,
-    streakFreezeCount: primary.streakFreezeCount ?? 0,
+    streakFreezeCount: Math.min(primary.streakFreezeCount ?? 0, secondary.streakFreezeCount ?? primary.streakFreezeCount ?? 0),
     streakFreezeUsedDates: mergedFreezeDates
   };
 }
@@ -2011,6 +2074,54 @@ function unlockStreakMilestoneItemOnce(wallet, rewardKey, itemId, fallbackGold =
 var UUID_V1_TO_V5_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUuid(value) {
   return typeof value === "string" && UUID_V1_TO_V5_REGEX.test(value.trim());
+}
+function safeJsonParse(raw, fallback) {
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed === null || parsed === void 0 ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+var ALLOWED_PUSH_HOST_EXACT = /* @__PURE__ */ new Set([
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+  "updates.push.services.mozilla.com",
+  "push.services.mozilla.com",
+  "web.push.apple.com"
+]);
+var ALLOWED_PUSH_HOST_SUFFIXES = [
+  ".push.apple.com",
+  ".notify.windows.com",
+  ".push.samsungosp.com",
+  ".push.services.mozilla.com"
+];
+function isAllowedPushEndpoint(rawEndpoint) {
+  if (!rawEndpoint || typeof rawEndpoint !== "string" || rawEndpoint.length > 2048) {
+    return false;
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawEndpoint.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === "localhost" || host.includes(":") || // blocks IPv6 literals ([::1], [fc00::], [::ffff:127.0.0.1])
+  /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || // blocks raw IPv4 literals
+  host.endsWith(".local") || host.endsWith(".internal")) {
+    return false;
+  }
+  if (ALLOWED_PUSH_HOST_EXACT.has(host)) {
+    return true;
+  }
+  return ALLOWED_PUSH_HOST_SUFFIXES.some(
+    (suffix) => host.endsWith(suffix) && host.length > suffix.length
+  );
 }
 function computeRetryDelayMs(attempt, baseMs = 2e3, maxMs = 3e4) {
   const safeAttempt = Math.max(0, Math.floor(attempt));
@@ -2329,6 +2440,7 @@ function initDatabase() {
       total_journal_entries INTEGER NOT NULL DEFAULT 0,
       avatar_json TEXT NOT NULL,
       preferences_json TEXT NOT NULL,
+      token_version INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -2591,6 +2703,13 @@ function initDatabase() {
   seedSocialChallengesIfEmpty();
 }
 function ensureSeedGenderAndUuidConsistency() {
+  try {
+    const userCols = db.prepare("PRAGMA table_info(users)").all();
+    if (!userCols.some((c) => c.name === "token_version")) {
+      db.exec("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
+    }
+  } catch {
+  }
   try {
     const goalCols = db.prepare("PRAGMA table_info(goals_level10)").all();
     if (!goalCols.some((c) => c.name === "created_at")) {
@@ -3713,9 +3832,11 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
       }
     }
     for (const g of hydrated.goals) {
+      const existingGoal = db.prepare("SELECT created_at FROM goals_level10 WHERE id = ?").get(g.id);
+      const preservedCreatedAt = g.createdAt || existingGoal?.created_at || "";
       db.prepare(`
-        INSERT OR REPLACE INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO goals_level10 (id, user_id, title, life_area, current_score, target_score, deep_why, identity_commitment, committed_action, frequency_label, target_date, progress_pct, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         g.id,
         hydrated.uid,
@@ -3729,7 +3850,8 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
         g.frequencyLabel,
         g.targetDate,
         g.progressPct,
-        g.status
+        g.status,
+        preservedCreatedAt
       );
     }
     const taskIds = new Set(hydrated.tasks.map((t) => t.id));
@@ -3981,6 +4103,9 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
       upsertCommunityProfileRow(p);
       loadedProfileIds.add(p.id);
     }
+    const loadedGroupIds = new Set(
+      db.prepare("SELECT id FROM accountability_groups").all().map((r) => r.id)
+    );
     for (const g of snapshot.groups) {
       const validCreator = g.creatorId && loadedProfileIds.has(g.creatorId) ? g.creatorId : null;
       db.prepare(`
@@ -4004,6 +4129,7 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         g.visibility ?? "open",
         g.inviteCode ?? null
       );
+      loadedGroupIds.add(g.id);
     }
     const existingMembers = db.prepare("SELECT group_id, user_id FROM group_members").all();
     for (const em of existingMembers) {
@@ -4015,7 +4141,7 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
       }
     }
     for (const m of snapshot.memberships) {
-      if (loadedProfileIds.has(m.userId)) {
+      if (loadedProfileIds.has(m.userId) && loadedGroupIds.has(m.groupId)) {
         db.prepare(
           "INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)"
         ).run(m.groupId, m.userId, m.joinedAt);
@@ -4039,9 +4165,13 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         }
       }
     }
+    const loadedChallengeIds = new Set(
+      db.prepare("SELECT id FROM community_challenges").all().map((r) => r.id)
+    );
     if (Array.isArray(snapshot.challenges)) {
       for (const ch of snapshot.challenges) {
         const validCreator = ch.creatorId && loadedProfileIds.has(ch.creatorId) ? ch.creatorId : null;
+        const validGroupId = ch.groupId && loadedGroupIds.has(ch.groupId) ? ch.groupId : null;
         db.prepare(`
           INSERT INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -4058,7 +4188,7 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         `).run(
           ch.id,
           validCreator,
-          ch.groupId ?? null,
+          validGroupId,
           ch.title,
           ch.description,
           ch.challengeType,
@@ -4068,11 +4198,12 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
           ch.targetDate,
           ch.createdAt
         );
+        loadedChallengeIds.add(ch.id);
       }
     }
     if (Array.isArray(snapshot.groupMessages)) {
       for (const gm of snapshot.groupMessages) {
-        if (loadedProfileIds.has(gm.userId)) {
+        if (loadedProfileIds.has(gm.userId) && loadedGroupIds.has(gm.groupId)) {
           db.prepare(`
             INSERT OR REPLACE INTO group_messages (id, group_id, user_id, message_type, content, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -4091,7 +4222,7 @@ function mergeCommunitySnapshotIntoSqlite(snapshot) {
         }
       }
       for (const cp of snapshot.challengeParticipants) {
-        if (loadedProfileIds.has(cp.userId)) {
+        if (loadedProfileIds.has(cp.userId) && loadedChallengeIds.has(cp.challengeId)) {
           db.prepare(`
             INSERT OR REPLACE INTO challenge_participants (challenge_id, user_id, contribution_value, joined_at, updated_at)
             VALUES (?, ?, ?, ?, ?)
@@ -4862,6 +4993,43 @@ function getAdminUserFullDetail(userId) {
     }))
   };
 }
+function getUserTokenVersion(userId) {
+  const row = db.prepare("SELECT token_version, preferences_json FROM users WHERE id = ?").get(userId);
+  if (!row) return 0;
+  const colVersion = Number(row.token_version ?? 0);
+  const prefs = safeJsonParse(row.preferences_json, {});
+  const prefVersion = Number(prefs._sessionVersion ?? 0);
+  return Math.max(
+    Number.isFinite(colVersion) ? Math.floor(colVersion) : 0,
+    Number.isFinite(prefVersion) ? Math.floor(prefVersion) : 0
+  );
+}
+function bumpUserTokenVersion(userId) {
+  const row = db.prepare("SELECT token_version, preferences_json FROM users WHERE id = ?").get(userId);
+  if (!row) return { nextVersion: 1, updatedPreferences: null };
+  const current = getUserTokenVersion(userId);
+  const nextVersion = current + 1;
+  const prefs = safeJsonParse(row.preferences_json, {});
+  const updatedPreferences = { ...prefs, _sessionVersion: nextVersion };
+  db.prepare("UPDATE users SET token_version = ?, preferences_json = ? WHERE id = ?").run(
+    nextVersion,
+    JSON.stringify(updatedPreferences),
+    userId
+  );
+  return { nextVersion, updatedPreferences };
+}
+function getGroupVisibilityAndMembers(groupId) {
+  if (!groupId) return null;
+  const grp = db.prepare("SELECT visibility, creator_id FROM accountability_groups WHERE id = ?").get(groupId);
+  if (!grp) return null;
+  const visibility = grp.visibility === "private" ? "private" : "open";
+  const members = db.prepare("SELECT user_id FROM group_members WHERE group_id = ?").all(groupId);
+  const memberSet = new Set(members.map((m) => String(m.user_id)));
+  if (grp.creator_id) {
+    memberSet.add(String(grp.creator_id));
+  }
+  return { visibility, memberIds: Array.from(memberSet) };
+}
 
 // src/server/aiCareEngine.ts
 import { GoogleGenAI } from "@google/genai";
@@ -5564,7 +5732,8 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
         frequencyLabel: String(g.frequency_label ?? "Di\xE1rio"),
         targetDate: String(g.target_date ?? ""),
         progressPct: Number(g.progress_pct ?? 0),
-        status: g.status ?? "active"
+        status: g.status ?? "active",
+        createdAt: g.created_at ? String(g.created_at) : void 0
       })),
       tasks: (tasks || []).map((t) => ({
         id: String(t.id),
@@ -5744,19 +5913,40 @@ async function fetchCommunitySnapshotFromSupabase() {
         ...(feedbackRows || []).map((fb) => String(fb.user_id))
       ].filter(Boolean))
     );
-    const [{ data: likeRows }, { data: medalRows }] = await Promise.all([
-      postIds.length > 0 ? admin.from("post_likes").select("post_id, user_id, created_at").in("post_id", postIds) : Promise.resolve({ data: [] }),
-      profileIds.length > 0 ? admin.from("user_medals").select("user_id, medal_code, unlocked_at").in("user_id", profileIds) : Promise.resolve({ data: [] })
+    async function fetchInChunks(ids, chunkSize, fetcher) {
+      if (ids.length === 0) return [];
+      const results = [];
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const { data } = await fetcher(chunk);
+        if (data && data.length > 0) {
+          results.push(...data);
+        }
+      }
+      return results;
+    }
+    const [likeRows, medalRows] = await Promise.all([
+      fetchInChunks(postIds, 100, async (chunk) => {
+        const res = await admin.from("post_likes").select("post_id, user_id, created_at").in("post_id", chunk);
+        return { data: res.data ?? null };
+      }),
+      fetchInChunks(profileIds, 100, async (chunk) => {
+        const res = await admin.from("user_medals").select("user_id, medal_code, unlocked_at").in("user_id", chunk);
+        return { data: res.data ?? null };
+      })
     ]);
     const loadedProfileSet = new Set((profileRows || []).map((p) => String(p.id)));
     const missingProfileIds = profileIds.filter((id) => !loadedProfileSet.has(id) && isValidUuid(id));
-    let extraProfiles = [];
-    if (missingProfileIds.length > 0) {
-      const { data: extraRows } = await admin.from("profiles").select(
-        "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
-      ).in("id", missingProfileIds);
-      extraProfiles = extraRows || [];
-    }
+    const extraProfiles = await fetchInChunks(
+      missingProfileIds,
+      100,
+      async (chunk) => {
+        const res = await admin.from("profiles").select(
+          "id, username, email, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_config, preferences, created_at"
+        ).in("id", chunk);
+        return { data: res.data ?? null };
+      }
+    );
     const allProfiles = [...profileRows || [], ...extraProfiles];
     return {
       profiles: allProfiles.map((p) => ({
@@ -7259,16 +7449,38 @@ try {
 var app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
+function asyncHandler(fn) {
+  return (req, res, next) => {
+    try {
+      Promise.resolve(fn(req, res, next)).catch(next);
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+for (const method of ["get", "post", "patch", "put", "delete"]) {
+  const original = app[method].bind(app);
+  app[method] = (pathArg, ...handlers) => {
+    if (method === "get" && handlers.length === 0) {
+      return original(pathArg);
+    }
+    const wrapped = handlers.map(
+      (h) => typeof h === "function" && h.length < 4 ? asyncHandler(h) : h
+    );
+    return original(pathArg, ...wrapped);
+  };
+}
 var CAPACITOR_NATIVE_ORIGINS = new Set(
   process.env.NODE_ENV === "production" ? ["https://localhost", "capacitor://localhost"] : ["https://localhost", "http://localhost", "capacitor://localhost"]
 );
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin)) {
+  const isAdminPath = req.path.startsWith("/api/admin");
+  if (origin && CAPACITOR_NATIVE_ORIGINS.has(origin) && !isAdminPath) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-admin-token");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     res.setHeader("Vary", "Origin");
     if (req.method === "OPTIONS") {
       res.status(204).end();
@@ -7281,6 +7493,22 @@ app.use((req, res, next) => {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   if (process.env.NODE_ENV === "production") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    res.setHeader(
+      "Content-Security-Policy",
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        "img-src 'self' data: blob: https:",
+        "media-src 'self' data: blob: https:",
+        "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
+        "connect-src 'self' https: wss:",
+        "worker-src 'self' blob:",
+        "frame-ancestors 'none'",
+        "base-uri 'self'"
+      ].join("; ")
+    );
   }
   next();
 });
@@ -7451,7 +7679,10 @@ function broadcastWs(payload) {
   for (const client of wss.clients) {
     const hb = client;
     if (hb.readyState === WebSocket.OPEN && (isPublicEvent || Boolean(hb.userId))) {
-      hb.send(serialized);
+      try {
+        hb.send(serialized);
+      } catch {
+      }
     }
   }
 }
@@ -7461,9 +7692,38 @@ function broadcastToUser(userId, payload) {
   for (const client of wss.clients) {
     const hb = client;
     if (hb.readyState === WebSocket.OPEN && hb.userId === userId) {
-      hb.send(serialized);
+      try {
+        hb.send(serialized);
+      } catch {
+      }
     }
   }
+}
+function broadcastToUsers(userIds, payload) {
+  const targetSet = new Set(userIds);
+  if (targetSet.size === 0) return;
+  const serialized = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    const hb = client;
+    if (hb.readyState === WebSocket.OPEN && hb.userId && targetSet.has(hb.userId)) {
+      try {
+        hb.send(serialized);
+      } catch {
+      }
+    }
+  }
+}
+function broadcastGroupUpdate(groupId) {
+  if (!groupId) {
+    broadcastWs({ type: "group:updated" });
+    return;
+  }
+  const info = getGroupVisibilityAndMembers(groupId);
+  if (info && info.visibility === "private") {
+    broadcastToUsers(info.memberIds, { type: "group:updated", groupId });
+    return;
+  }
+  broadcastWs({ type: "group:updated", groupId });
 }
 async function notifyUserInAppAndPush(params) {
   if (!params.targetUserId) return;
@@ -7621,6 +7881,25 @@ function notifyFollowersOfUser(actorUserId, title, body, category = "social") {
     }
   }
 }
+var MAX_WS_CONNECTIONS_PER_IP = 20;
+var wsConnectionsByIp = /* @__PURE__ */ new Map();
+var presenceBroadcastTimer = null;
+function schedulePresenceBroadcast() {
+  if (presenceBroadcastTimer) return;
+  presenceBroadcastTimer = setTimeout(() => {
+    presenceBroadcastTimer = null;
+    broadcastWs({ type: "presence:count", onlineCount: wss.clients.size });
+  }, 500);
+  presenceBroadcastTimer.unref?.();
+}
+function authenticateWsToken(token) {
+  const payload = verifySessionToken(token);
+  if (!payload?.userId) return null;
+  const currentVersion = getUserTokenVersion(payload.userId);
+  const tokenVer = typeof payload.v === "number" ? payload.v : 0;
+  if (tokenVer < currentVersion) return null;
+  return payload.userId;
+}
 wss.on("connection", (socket, req) => {
   if (process.env.NODE_ENV === "production" && req.headers.origin) {
     const allowedOrigins = new Set(CAPACITOR_NATIVE_ORIGINS);
@@ -7642,23 +7921,50 @@ wss.on("connection", (socket, req) => {
       return;
     }
   }
+  const forwardedFor = req.headers["x-forwarded-for"];
+  const clientIp = (typeof forwardedFor === "string" ? forwardedFor.split(",")[0]?.trim() : "") || req.socket.remoteAddress || "unknown";
+  const currentIpCount = wsConnectionsByIp.get(clientIp) ?? 0;
+  if (currentIpCount >= MAX_WS_CONNECTIONS_PER_IP) {
+    socket.close(1008, "Too many connections");
+    return;
+  }
+  wsConnectionsByIp.set(clientIp, currentIpCount + 1);
   socket.isAlive = true;
   try {
-    const url = new URL(req.url || "/ws", "http://localhost");
-    const queryToken = url.searchParams.get("token");
-    const token = queryToken || extractTokenFromRequest(req);
-    const payload = verifySessionToken(token);
-    if (payload?.userId) {
-      socket.userId = payload.userId;
+    const token = extractTokenFromRequest(req);
+    const authedUserId = authenticateWsToken(token);
+    if (authedUserId) {
+      socket.userId = authedUserId;
     }
   } catch {
   }
+  socket.on("message", (rawData) => {
+    if (socket.userId) return;
+    try {
+      const text = typeof rawData === "string" ? rawData : rawData.toString("utf8");
+      if (text.length > 2048) return;
+      const msg = JSON.parse(text);
+      if (msg?.type === "auth" && typeof msg.token === "string") {
+        const authedUserId = authenticateWsToken(msg.token.trim());
+        if (authedUserId) {
+          socket.userId = authedUserId;
+        }
+      }
+    } catch {
+    }
+  });
   socket.on("pong", () => {
     socket.isAlive = true;
   });
-  broadcastWs({ type: "presence:count", onlineCount: wss.clients.size });
+  schedulePresenceBroadcast();
   socket.on("close", () => {
-    broadcastWs({ type: "presence:count", onlineCount: wss.clients.size });
+    const remaining = (wsConnectionsByIp.get(clientIp) ?? 1) - 1;
+    if (remaining <= 0) {
+      wsConnectionsByIp.delete(clientIp);
+    } else {
+      wsConnectionsByIp.set(clientIp, remaining);
+    }
+    schedulePresenceBroadcast();
   });
 });
 var wsHeartbeatInterval = setInterval(() => {
@@ -7727,6 +8033,12 @@ async function requireAuth(req, res, next) {
     }
     if (!userExists) {
       res.status(401).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+      return;
+    }
+    const currentTokenVersion = getUserTokenVersion(payload.userId);
+    const payloadVersion = typeof payload.v === "number" ? payload.v : 0;
+    if (payloadVersion < currentTokenVersion) {
+      res.status(401).json({ error: "Sess\xE3o encerrada ap\xF3s altera\xE7\xE3o de seguran\xE7a. Entre novamente." });
       return;
     }
     req.userId = payload.userId;
@@ -7968,7 +8280,7 @@ function awardMedalsAndNotify(userId, allowAutoShare) {
   return newMedals;
 }
 function autoAdvanceUserChallenges(userId, challengeTypes, delta) {
-  if (delta <= 0 || challengeTypes.length === 0) return;
+  if (delta === 0 || !Number.isFinite(delta) || challengeTypes.length === 0) return;
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const placeholders = challengeTypes.map(() => "?").join(", ");
   const rows = db.prepare(`
@@ -8133,6 +8445,12 @@ app.get("/api/auth/session", async (req, res) => {
       }
       await syncCommunityFromSupabase();
     }
+    const currentTokenVersion = getUserTokenVersion(payload.userId);
+    const payloadVersion = typeof payload.v === "number" ? payload.v : 0;
+    if (payloadVersion < currentTokenVersion) {
+      res.json({ authenticated: false });
+      return;
+    }
     refreshUserStreakIfStale(payload.userId);
     const workspace = buildFullWorkspace(payload.userId);
     if (!workspace) {
@@ -8197,26 +8515,37 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       preferences: initialPreferences
     });
     if (isSupabaseConfigured() && !sbResult.uid && sbResult.error) {
-      res.status(409).json({ error: "N\xE3o foi poss\xEDvel criar usu\xE1rio no Supabase: " + sbResult.error });
+      const isConflict = /already|exists|uso|registered/i.test(sbResult.error);
+      res.status(isConflict ? 409 : 400).json({
+        error: isConflict ? "E-mail ou nome de usu\xE1rio j\xE1 est\xE1 em uso." : "N\xE3o foi poss\xEDvel concluir o cadastro no momento. Verifique os dados informados."
+      });
       return;
     }
     const userId = sbResult.uid || crypto3.randomUUID();
     const passHash = hashPassword(password);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    db.prepare(`
-      INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)
-    `).run(
-      userId,
-      cleanUsername,
-      cleanEmail,
-      passHash,
-      cleanName,
-      defaultBio,
-      JSON.stringify(DEFAULT_AVATAR),
-      JSON.stringify(initialPreferences),
-      nowIso
-    );
+    try {
+      db.prepare(`
+        INSERT INTO users (id, username, email, password_hash, full_name, bio, xp, streak, best_streak, total_completed_days, total_pages_read, total_journal_entries, avatar_json, preferences_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+      `).run(
+        userId,
+        cleanUsername,
+        cleanEmail,
+        passHash,
+        cleanName,
+        defaultBio,
+        JSON.stringify(DEFAULT_AVATAR),
+        JSON.stringify(initialPreferences),
+        nowIso
+      );
+    } catch (insertErr) {
+      if (sbResult.uid) {
+        await deleteAuthUserFromSupabase(sbResult.uid).catch(() => {
+        });
+      }
+      throw insertErr;
+    }
     const starter = createUserStarterData(userId);
     void syncStarterDataToSupabase({
       userId,
@@ -8224,7 +8553,7 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       tasks: starter.tasks,
       affirmation: starter.affirmation
     });
-    const token = signSessionToken(userId, cleanUsername);
+    const token = signSessionToken(userId, cleanUsername, 0);
     setAuthCookie(res, token);
     const workspace = buildFullWorkspace(userId);
     res.status(201).json({ token, workspace });
@@ -8242,18 +8571,14 @@ app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
       return;
     }
     let row = db.prepare("SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?").get(rawId, rawId);
-    const localPasswordValid = Boolean(row && verifyPassword(password, String(row.password_hash)));
-    if (!localPasswordValid && isSupabaseConfigured()) {
+    if (isSupabaseConfigured() && (!row || isValidUuid(String(row.id)))) {
       const hydrated = await hydrateUserFromSupabaseLogin(rawId, password);
-      if (hydrated) {
-        upsertHydratedUserFromSupabase(hydrated, password);
-        row = db.prepare("SELECT * FROM users WHERE id = ?").get(hydrated.uid);
+      if (!hydrated) {
+        res.status(401).json({ error: "Credenciais inv\xE1lidas. Confira usu\xE1rio e senha." });
+        return;
       }
-    } else if (localPasswordValid && row && isSupabaseConfigured() && isValidUuid(String(row.id))) {
-      const hydrated = await hydrateUserFromSupabaseById(String(row.id));
-      if (hydrated) {
-        upsertHydratedUserFromSupabase(hydrated, password);
-      }
+      upsertHydratedUserFromSupabase(hydrated, password);
+      row = db.prepare("SELECT * FROM users WHERE id = ?").get(hydrated.uid);
     }
     if (!row || !verifyPassword(password, String(row.password_hash))) {
       res.status(401).json({ error: "Credenciais inv\xE1lidas. Confira usu\xE1rio e senha." });
@@ -8262,7 +8587,8 @@ app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
     await syncCommunityFromSupabase();
     const userId = String(row.id);
     const username = String(row.username);
-    const token = signSessionToken(userId, username);
+    const tokenVersion = getUserTokenVersion(userId);
+    const token = signSessionToken(userId, username, tokenVersion);
     setAuthCookie(res, token);
     refreshUserStreakIfStale(userId);
     const workspace = buildFullWorkspace(userId);
@@ -8272,7 +8598,11 @@ app.post("/api/auth/login", rateLimitAuth, async (req, res) => {
     res.status(500).json({ error: "Erro interno ao entrar." });
   }
 });
-app.post("/api/auth/logout", (_req, res) => {
+app.post("/api/auth/logout", (req, res) => {
+  const token = extractTokenFromRequest(req);
+  if (token) {
+    revokeSessionToken(token);
+  }
   res.clearCookie("ruptura_token", {
     path: "/",
     httpOnly: true,
@@ -8335,17 +8665,27 @@ app.patch("/api/auth/password", requireAuth, async (req, res) => {
   }
   const nextHash = hashPassword(next);
   db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(nextHash, userId);
+  const { nextVersion, updatedPreferences } = bumpUserTokenVersion(userId);
+  if (updatedPreferences) {
+    void syncRecordToSupabase("profiles", {
+      id: userId,
+      preferences: updatedPreferences,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  const freshToken = signSessionToken(userId, row.username, nextVersion);
+  setAuthCookie(res, freshToken);
   logSystemEvent({
     level: "AUTH",
     method: "PATCH",
     path: "/api/auth/password",
     statusCode: 200,
     userId,
-    message: "Senha alterada pelo pr\xF3prio usu\xE1rio.",
-    meta: { changedBy: "self" },
+    message: "Senha alterada pelo pr\xF3prio usu\xE1rio (sess\xF5es anteriores revogadas).",
+    meta: { changedBy: "self", tokenVersion: nextVersion },
     persistRemote: true
   });
-  res.json({ ok: true });
+  res.json({ ok: true, token: freshToken });
 });
 app.get("/api/workspace", requireAuth, async (req, res) => {
   const userId = req.userId;
@@ -9249,8 +9589,9 @@ app.post("/api/journal", requireAuth, (req, res) => {
     );
   }
   const prevJournalPages = existing ? Number(existing.pages_read ?? 0) : 0;
-  if (pagesRead > prevJournalPages) {
-    autoAdvanceUserChallenges(userId, ["reading_sprint"], pagesRead - prevJournalPages);
+  const pagesDelta = pagesRead - prevJournalPages;
+  if (pagesDelta !== 0) {
+    autoAdvanceUserChallenges(userId, ["reading_sprint"], pagesDelta);
   }
   markLocalUserWrite(userId);
   recomputeUserConsistencyStats(userId, targetDate);
@@ -9496,7 +9837,7 @@ app.post("/api/community/groups/:id/join", requireAuth, (req, res) => {
   }
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
-  broadcastWs({ type: "group:updated", groupId });
+  broadcastGroupUpdate(groupId);
   res.json({ groups, newlyUnlockedMedals: newMedals, medals: getUserWorkspace(userId)?.medals ?? [] });
 });
 app.post("/api/community/groups/join-by-code", requireAuth, (req, res) => {
@@ -9539,7 +9880,7 @@ app.post("/api/community/groups/join-by-code", requireAuth, (req, res) => {
   }
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
-  broadcastWs({ type: "group:updated", groupId: result.groupId });
+  broadcastGroupUpdate(result.groupId);
   res.json({
     status: result.status,
     groupId: result.groupId,
@@ -9609,7 +9950,7 @@ app.post("/api/community/groups/:id/messages", requireAuth, (req, res) => {
     content,
     created_at: createdAt
   });
-  broadcastWs({ type: "group:updated", groupId });
+  broadcastGroupUpdate(groupId);
   const board = getGroupBoard(groupId, userId);
   res.status(201).json({ message, board });
 });
@@ -9655,7 +9996,7 @@ app.post("/api/community/groups", requireAuth, (req, res) => {
   );
   const newMedals = awardMedalsAndNotify(userId, false);
   const groups = getAccountabilityGroups(userId);
-  broadcastWs({ type: "group:updated", groupId });
+  broadcastGroupUpdate(groupId);
   res.status(201).json({
     groupId,
     visibility,
@@ -9874,7 +10215,7 @@ app.post("/api/community/challenges", requireAuth, (req, res) => {
     "challenge_id,user_id"
   );
   const challenges = getCommunityChallenges(userId);
-  broadcastWs({ type: "group:updated", groupId: groupId ?? void 0 });
+  broadcastGroupUpdate(groupId ?? void 0);
   res.status(201).json({ challenges });
 });
 app.post("/api/community/challenges/:id/join", requireAuth, (req, res) => {
@@ -10090,17 +10431,10 @@ app.post("/api/push/subscribe", requireAuth, (req, res) => {
     res.status(400).json({ error: "Inscri\xE7\xE3o Web Push inv\xE1lida ou incompleta." });
     return;
   }
-  let parsedEndpoint;
-  try {
-    parsedEndpoint = new URL(endpoint);
-  } catch {
-    res.status(400).json({ error: "URL do endpoint Web Push inv\xE1lida." });
-    return;
-  }
-  const hostLower = parsedEndpoint.hostname.toLowerCase();
-  const isBlockedHost = hostLower === "localhost" || hostLower === "::1" || hostLower === "[::1]" || hostLower.endsWith(".local") || hostLower.endsWith(".internal") || /^127\./.test(hostLower) || /^10\./.test(hostLower) || /^192\.168\./.test(hostLower) || /^169\.254\./.test(hostLower) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostLower) || /^0\./.test(hostLower);
-  if (parsedEndpoint.protocol !== "https:" || isBlockedHost) {
-    res.status(400).json({ error: "Endpoint Web Push deve usar HTTPS p\xFAblico v\xE1lido." });
+  if (!isAllowedPushEndpoint(endpoint)) {
+    res.status(400).json({
+      error: "Endpoint Web Push inv\xE1lido ou fora dos provedores oficiais suportados."
+    });
     return;
   }
   const saved = upsertPushSubscription({
@@ -10146,6 +10480,12 @@ app.post("/api/push/test", requireAuth, async (req, res) => {
   const limit = pushTestLimiter.check(`push-test:${userId}`);
   if (!limit.allowed) {
     res.status(429).json({ error: "Aguarde alguns minutos antes de testar o Push novamente." });
+    return;
+  }
+  if (!vapidReady) {
+    res.status(503).json({
+      error: "Web Push indispon\xEDvel neste servidor (chaves VAPID n\xE3o configuradas)."
+    });
     return;
   }
   const subs = getUserPushSubscriptions(userId);
@@ -10324,36 +10664,38 @@ app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
       };
     }
     const generated = await generateDailyWelcomeMessage(ctx);
-    const titlePacked = [
-      generated.themeEmoji,
-      generated.themeLabel,
-      generated.preferenceId,
-      generated.selectionReason
-    ].join("||");
-    savePregeneratedAiMessage({
-      cacheKey,
-      userId,
-      triggerType: "daily_welcome",
-      title: titlePacked,
-      body: generated.message,
-      source: generated.source
-    });
-    if (isValidUuid(userId)) {
-      await syncRecordToSupabase(
-        "ai_pregenerated_queue",
-        {
-          cache_key: cacheKey,
-          user_id: userId,
-          trigger_type: "daily_welcome",
-          title: titlePacked,
-          body: generated.message,
-          angry_phrase: null,
-          source: generated.source,
-          created_at: (/* @__PURE__ */ new Date()).toISOString()
-        },
-        "cache_key"
-      ).catch(() => {
+    if (generated.source === "gemini") {
+      const titlePacked = [
+        generated.themeEmoji,
+        generated.themeLabel,
+        generated.preferenceId,
+        generated.selectionReason
+      ].join("||");
+      savePregeneratedAiMessage({
+        cacheKey,
+        userId,
+        triggerType: "daily_welcome",
+        title: titlePacked,
+        body: generated.message,
+        source: generated.source
       });
+      if (isValidUuid(userId)) {
+        await syncRecordToSupabase(
+          "ai_pregenerated_queue",
+          {
+            cache_key: cacheKey,
+            user_id: userId,
+            trigger_type: "daily_welcome",
+            title: titlePacked,
+            body: generated.message,
+            angry_phrase: null,
+            source: generated.source,
+            created_at: (/* @__PURE__ */ new Date()).toISOString()
+          },
+          "cache_key"
+        ).catch(() => {
+        });
+      }
     }
     return generated;
   };
@@ -11219,11 +11561,17 @@ app.patch("/api/admin/users/:id/credentials", requireAdmin, async (req, res) => 
     nextPassHash,
     targetUserId
   );
+  let updatedPreferences = null;
+  if (hasNewPassword) {
+    const bumped = bumpUserTokenVersion(targetUserId);
+    updatedPreferences = bumped.updatedPreferences;
+  }
   void syncRecordToSupabase("profiles", {
     id: targetUserId,
     username: String(userRow.username),
     email: nextEmail,
     full_name: nextName,
+    ...updatedPreferences ? { preferences: updatedPreferences } : {},
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   });
   logSystemEvent({
@@ -11254,12 +11602,17 @@ app.post("/api/admin/users/:id/economy", requireAdmin, async (req, res) => {
     const deltaGold = Number.isFinite(Number(b.deltaGold)) ? Math.max(-1e5, Math.min(1e5, Math.round(Number(b.deltaGold)))) : 0;
     const deltaFreezes = Number.isFinite(Number(b.deltaStreakFreezes)) ? Math.max(-50, Math.min(50, Math.round(Number(b.deltaStreakFreezes)))) : 0;
     const deltaXp = Number.isFinite(Number(b.deltaXp)) ? Math.max(-1e5, Math.min(1e5, Math.round(Number(b.deltaXp)))) : 0;
-    const hasSetStreak = b.setStreak !== void 0 && b.setStreak !== null && String(b.setStreak) !== "";
-    const nextStreak = hasSetStreak ? Math.max(0, Math.min(3650, Math.round(Number(b.setStreak)))) : Number(userRow.streak ?? 0);
+    const hasSetStreak = b.setStreak !== void 0 && b.setStreak !== null && String(b.setStreak).trim() !== "";
+    const parsedSetStreak = Number(b.setStreak);
+    if (hasSetStreak && (!Number.isFinite(parsedSetStreak) || parsedSetStreak < 0)) {
+      res.status(400).json({ error: "Valor de ofensiva (setStreak) inv\xE1lido." });
+      return;
+    }
+    const nextStreak = hasSetStreak ? Math.max(0, Math.min(3650, Math.round(parsedSetStreak))) : Number(userRow.streak ?? 0);
     const nextBestStreak = Math.max(Number(userRow.best_streak ?? 0), nextStreak);
     const nextXp = Math.max(0, Number(userRow.xp ?? 0) + deltaXp);
     const reason = String(b.reason || "Ajuste administrativo").trim().slice(0, 180);
-    const parsedPrefs = JSON.parse(String(userRow.preferences_json || "{}"));
+    const parsedPrefs = safeJsonParse(userRow.preferences_json, {});
     const currentWallet = normalizeGoldWallet(parsedPrefs.goldWallet, {
       xp: Number(userRow.xp ?? 0),
       totalCompletedDays: Number(userRow.total_completed_days ?? 0),
@@ -11635,6 +11988,24 @@ function startPushReminderScheduler() {
     pruneOldPregeneratedAiMessages(2);
   } catch {
   }
+  const hydratedForSchedulerSet = /* @__PURE__ */ new Set();
+  async function ensureUserHydratedForScheduler(userId) {
+    if (!isSupabaseConfigured() || !isValidUuid(userId) || hydratedForSchedulerSet.has(userId)) {
+      return;
+    }
+    hydratedForSchedulerSet.add(userId);
+    const counts = db.prepare(
+      `SELECT
+          (SELECT COUNT(*) FROM morning_tasks WHERE user_id = ?) AS tasks_count,
+          (SELECT COUNT(*) FROM daily_logs WHERE user_id = ?) AS logs_count`
+    ).get(userId, userId);
+    if ((counts?.tasks_count ?? 0) === 0 && (counts?.logs_count ?? 0) === 0) {
+      const hydrated = await hydrateUserFromSupabaseById(userId);
+      if (hydrated) {
+        upsertHydratedUserFromSupabase(hydrated);
+      }
+    }
+  }
   async function hasCareSentLocalOrRemote(userId, eventKey, withinMinutes) {
     if (hasCareNotificationSentRecently(userId, eventKey, withinMinutes)) return true;
     if (!isSupabaseConfigured()) return false;
@@ -11655,6 +12026,7 @@ function startPushReminderScheduler() {
       for (const [targetUserId, userSubs] of subsByUser.entries()) {
         try {
           if (userSubs.length === 0) continue;
+          await ensureUserHydratedForScheduler(targetUserId);
           const primarySub = userSubs[0];
           const { hhmm, isoDate } = computeLocalTimeAtOffset(now, primarySub.timezoneOffsetMinutes);
           const logRow = db.prepare(
@@ -11740,19 +12112,21 @@ function startPushReminderScheduler() {
               },
               "endpoint"
             );
-            try {
-              await webpush.sendNotification(
-                {
-                  endpoint: sub.endpoint,
-                  keys: { p256dh: sub.p256dh, auth: sub.auth }
-                },
-                pushJson
-              );
-            } catch (err) {
-              const statusCode = err?.statusCode;
-              if (statusCode === 404 || statusCode === 410) {
-                deletePushSubscriptionByEndpoint(sub.endpoint);
-                void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+            if (vapidReady) {
+              try {
+                await webpush.sendNotification(
+                  {
+                    endpoint: sub.endpoint,
+                    keys: { p256dh: sub.p256dh, auth: sub.auth }
+                  },
+                  pushJson
+                );
+              } catch (err) {
+                const statusCode = err?.statusCode;
+                if (statusCode === 404 || statusCode === 410) {
+                  deletePushSubscriptionByEndpoint(sub.endpoint);
+                  void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+                }
               }
             }
           }
@@ -11780,6 +12154,7 @@ function startPushReminderScheduler() {
           const tz = userSubs[0]?.timezoneOffsetMinutes ?? 180;
           const careProfile = normalizeCareProfile(u2.preferences.careProfile);
           const { hhmm, isoDate } = computeLocalTimeAtOffset(now, tz);
+          const prevMinute = computeLocalTimeAtOffset(new Date(now.getTime() - 6e4), tz);
           const localDayOfWeek = new Date(now.getTime() - tz * 6e4).getUTCDay();
           for (const alarm of careProfile.alarms) {
             if (!alarm.enabled) continue;
@@ -11794,10 +12169,11 @@ function startPushReminderScheduler() {
                   const preHH = String(Math.floor(preTotalMins / 60)).padStart(2, "0");
                   const preMM = String(preTotalMins % 60).padStart(2, "0");
                   const preHHMM = `${preHH}:${preMM}`;
-                  if (hhmm === preHHMM) {
+                  if (hhmm === preHHMM || prevMinute.hhmm === preHHMM) {
                     const targetAlarmIsoDate = wrapsMidnight ? computeLocalTimeAtOffset(new Date(now.getTime() + 864e5), tz).isoDate : isoDate;
                     const preKey = `pre-alarm-msg:${targetAlarmIsoDate}`;
                     if (!await hasCareSentLocalOrRemote(u2.userId, preKey, 18 * 60)) {
+                      await ensureUserHydratedForScheduler(u2.userId);
                       const preCtx = buildUserAiCareContext(u2.userId, tz, alarm.id);
                       if (preCtx) {
                         preCtx.localIsoDate = targetAlarmIsoDate;
@@ -11828,10 +12204,13 @@ function startPushReminderScheduler() {
                 }
               }
             }
-            if (!alarm.daysOfWeek.includes(localDayOfWeek)) continue;
-            if (alarm.time !== hhmm) continue;
-            const alarmEventKey = `alarm:${alarm.id}:${isoDate}:${hhmm}`;
-            if (await hasCareSentLocalOrRemote(u2.userId, alarmEventKey, 2)) continue;
+            const matchedCurrentMinute = alarm.daysOfWeek.includes(localDayOfWeek) && alarm.time === hhmm;
+            const matchedPrevMinute = alarm.daysOfWeek.includes(prevMinute.dayOfWeek) && alarm.time === prevMinute.hhmm;
+            if (!matchedCurrentMinute && !matchedPrevMinute) continue;
+            const effectiveIsoDate = matchedCurrentMinute ? isoDate : prevMinute.isoDate;
+            const alarmEventKey = `alarm:${alarm.id}:${effectiveIsoDate}:${alarm.time}`;
+            if (await hasCareSentLocalOrRemote(u2.userId, alarmEventKey, 5)) continue;
+            await ensureUserHydratedForScheduler(u2.userId);
             const ctx2 = buildUserAiCareContext(u2.userId, tz, alarm.id);
             if (!ctx2) continue;
             const aiAlarm = careProfile.aiNudgesEnabled ? await resolvePreGeneratedOrFallback(
@@ -12025,65 +12404,69 @@ async function startServer() {
     });
     subscribeToSupabaseCommunityRealtime((change) => {
       void (async () => {
-        if (privateTables.has(change.table)) {
-          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
-          if (isValidUuid(targetUserId)) {
-            const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
-            if (Date.now() - lastWrite < 3e3) {
-              return;
+        try {
+          if (privateTables.has(change.table)) {
+            const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
+            if (isValidUuid(targetUserId)) {
+              const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
+              if (Date.now() - lastWrite < 3e3) {
+                return;
+              }
+              const hydrated = await hydrateUserFromSupabaseById(targetUserId);
+              if (hydrated) {
+                upsertHydratedUserFromSupabase(hydrated);
+              }
+              broadcastToUser(targetUserId, { type: "workspace:sync", table: change.table });
             }
-            const hydrated = await hydrateUserFromSupabaseById(targetUserId);
-            if (hydrated) {
-              upsertHydratedUserFromSupabase(hydrated);
-            }
-            broadcastToUser(targetUserId, { type: "workspace:sync", table: change.table });
+            return;
           }
-          return;
-        }
-        await scheduleDebouncedCommunitySync();
-        if (change.table === "community_posts") {
-          if (change.eventType === "INSERT" && change.newRow?.id) {
-            const postId = String(change.newRow.id);
-            const authorId = String(change.newRow.user_id || "");
-            const post = getCommunityFeed(authorId).find((p) => p.id === postId);
-            if (post) {
-              broadcastWs({ type: "feed:new", post });
-              return;
+          await scheduleDebouncedCommunitySync();
+          if (change.table === "community_posts") {
+            if (change.eventType === "INSERT" && change.newRow?.id) {
+              const postId = String(change.newRow.id);
+              const authorId = String(change.newRow.user_id || "");
+              const post = getCommunityFeed(authorId).find((p) => p.id === postId);
+              if (post) {
+                broadcastWs({ type: "feed:new", post });
+                return;
+              }
             }
-          }
-          broadcastWs({ type: "group:updated" });
-        } else if (change.table === "post_likes") {
-          const postId = String(change.newRow?.post_id || change.oldRow?.post_id || "");
-          if (postId) {
-            const countRow = db.prepare("SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?").get(postId);
-            broadcastWs({ type: "feed:liked", postId, likesCount: Number(countRow.c ?? 0) });
+            broadcastWs({ type: "group:updated" });
+          } else if (change.table === "post_likes") {
+            const postId = String(change.newRow?.post_id || change.oldRow?.post_id || "");
+            if (postId) {
+              const countRow = db.prepare("SELECT COUNT(*) as c FROM post_likes WHERE post_id = ?").get(postId);
+              broadcastWs({ type: "feed:liked", postId, likesCount: Number(countRow.c ?? 0) });
+            } else {
+              broadcastWs({ type: "group:updated" });
+            }
+          } else if (change.table === "profiles") {
+            const targetUserId = String(change.newRow?.id || change.oldRow?.id || "");
+            if (isValidUuid(targetUserId)) {
+              const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
+              if (Date.now() - lastWrite >= 3e3) {
+                broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
+              }
+            }
+            broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+          } else if (change.table === "user_feedbacks") {
+            const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
+            if (isValidUuid(targetUserId)) {
+              broadcastToUser(targetUserId, { type: "workspace:sync", table: "user_feedbacks" });
+            }
+          } else if (change.table === "app_releases") {
+            const activeRelease = getActiveValidatedRelease();
+            if (activeRelease) {
+              broadcastWs({ type: "app:update-available", release: activeRelease });
+            }
+          } else if (change.table === "group_messages") {
+            const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || "");
+            broadcastGroupUpdate(groupId || void 0);
           } else {
             broadcastWs({ type: "group:updated" });
           }
-        } else if (change.table === "profiles") {
-          const targetUserId = String(change.newRow?.id || change.oldRow?.id || "");
-          if (isValidUuid(targetUserId)) {
-            const lastWrite = recentLocalWriteByUser.get(targetUserId) ?? 0;
-            if (Date.now() - lastWrite >= 3e3) {
-              broadcastToUser(targetUserId, { type: "workspace:sync", table: "profiles" });
-            }
-          }
-          broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
-        } else if (change.table === "user_feedbacks") {
-          const targetUserId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
-          if (isValidUuid(targetUserId)) {
-            broadcastToUser(targetUserId, { type: "workspace:sync", table: "user_feedbacks" });
-          }
-        } else if (change.table === "app_releases") {
-          const activeRelease = getActiveValidatedRelease();
-          if (activeRelease) {
-            broadcastWs({ type: "app:update-available", release: activeRelease });
-          }
-        } else if (change.table === "group_messages") {
-          const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || "");
-          broadcastWs({ type: "group:updated", groupId: groupId || void 0 });
-        } else {
-          broadcastWs({ type: "group:updated" });
+        } catch (err) {
+          console.error("[SupabaseRealtime] Erro ao processar evento realtime:", err);
         }
       })();
     });

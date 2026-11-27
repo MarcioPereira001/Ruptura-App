@@ -38,13 +38,57 @@ export interface TokenPayload {
   userId: string;
   username: string;
   exp: number;
+  v?: number;
 }
 
-export function signSessionToken(userId: string, username: string): string {
+const MAX_REVOKED_TOKENS = 10_000;
+const revokedTokenExpiries = new Map<string, number>();
+
+function hashTokenForRevocation(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function pruneRevokedTokens(now: number): void {
+  if (revokedTokenExpiries.size <= MAX_REVOKED_TOKENS) return;
+  for (const [k, exp] of revokedTokenExpiries.entries()) {
+    if (exp <= now) {
+      revokedTokenExpiries.delete(k);
+    }
+  }
+  if (revokedTokenExpiries.size > MAX_REVOKED_TOKENS) {
+    const oldest = revokedTokenExpiries.keys().next().value;
+    if (oldest !== undefined) {
+      revokedTokenExpiries.delete(oldest);
+    }
+  }
+}
+
+export function revokeSessionToken(token: string | undefined | null): void {
+  if (!token || typeof token !== 'string') return;
+  const parsed = verifySessionToken(token);
+  const exp = parsed?.exp ?? Date.now() + 1000 * 60 * 60 * 24 * 30;
+  const now = Date.now();
+  pruneRevokedTokens(now);
+  revokedTokenExpiries.set(hashTokenForRevocation(token), exp);
+}
+
+export function isSessionTokenRevoked(token: string): boolean {
+  const hash = hashTokenForRevocation(token);
+  const exp = revokedTokenExpiries.get(hash);
+  if (exp === undefined) return false;
+  if (exp <= Date.now()) {
+    revokedTokenExpiries.delete(hash);
+    return false;
+  }
+  return true;
+}
+
+export function signSessionToken(userId: string, username: string, tokenVersion = 0): string {
   const payload: TokenPayload = {
     userId,
     username,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 30, // 30 days
+    v: Number.isFinite(tokenVersion) && tokenVersion >= 0 ? Math.floor(tokenVersion) : 0,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', AUTH_SECRET).update(encoded).digest('base64url');
@@ -60,6 +104,9 @@ export function verifySessionToken(token: string | undefined | null): TokenPaylo
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expected);
   if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  if (isSessionTokenRevoked(token)) {
     return null;
   }
   try {

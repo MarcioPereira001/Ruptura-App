@@ -214,7 +214,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   type="button"
                   onClick={() => {
                     setMode('login');
+                    setPassword('');
                     setConfirmPassword('');
+                    setShowPassword(false);
+                    setShowConfirmPassword(false);
                     setError(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1.5 ${
@@ -227,7 +230,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   type="button"
                   onClick={() => {
                     setMode('register');
+                    setPassword('');
                     setConfirmPassword('');
+                    setShowPassword(false);
+                    setShowConfirmPassword(false);
                     setError(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1.5 ${
@@ -260,6 +266,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                         id="auth-fullname"
                         type="text"
                         required
+                        autoComplete="name"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="Ex.: Mariana Silva"
@@ -275,6 +282,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                         id="auth-username"
                         type="text"
                         required
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        autoComplete="username"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder="ex.: mariana.ruptura"
@@ -291,6 +302,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                       id="auth-email"
                       type="email"
                       required
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="voce@exemplo.com"
@@ -308,6 +323,10 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     id="auth-identifier"
                     type="text"
                     required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="alex@ruptura.app ou alex.despertar"

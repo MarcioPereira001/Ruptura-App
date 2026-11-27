@@ -542,6 +542,7 @@ export interface GoalLevel10 {
   targetDate: string;
   progressPct: number;
   status: 'active' | 'achieved';
+  createdAt?: string;
 }
 
 export interface AffirmationItem {

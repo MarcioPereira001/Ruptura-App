@@ -607,6 +607,15 @@ test('goldShopCatalog computes task/streak/goal Gold rewards and deduplicates wa
   assert.equal(r3m.months, 3);
   assert.equal(r3m.gold, 240);
 
+  // Anti-farm: falsos positivos de texto ("Festa de 15 anos") e datas no passado não geram bônus multiplicado
+  const rFalsePos = computeGoalGoldReward({ title: 'Festa de 15 anos da minha irmã' });
+  assert.equal(rFalsePos.months, 1);
+  assert.equal(rFalsePos.gold, 80);
+
+  const rPastDate = computeGoalGoldReward({ targetDate: '2024-01-01' }, '2026-01-01');
+  assert.equal(rPastDate.months, 1);
+  assert.equal(rPastDate.gold, 80);
+
   const wallet0 = normalizeGoldWallet(undefined, { xp: 100, totalCompletedDays: 2 });
   assert.equal(wallet0.balance, 2 * 80 + 20);
 
@@ -661,6 +670,28 @@ test('goldShopCatalog computes task/streak/goal Gold rewards and deduplicates wa
   assert.equal(merged.balance, 820);
   assert.deepEqual(merged.ownedItemIds.sort(), ['shop-pet-dog-golden', 'shop-vehicle-skateboard']);
   assert.equal(merged.rewardedKeys.length, 2);
+
+  // Anti-duplicação multi-dispositivo: compra real no remoto + ganho de tarefa no local desconta o item e soma +8
+  const mergedNoExploit = mergeGoldWallets(
+    {
+      initialized: true,
+      balance: 2008,
+      lifetimeEarned: 2008,
+      ownedItemIds: [],
+      rewardedKeys: ['task:2026-01-01:t1'],
+      equippedCelebration: 'classic',
+    },
+    {
+      initialized: true,
+      balance: 1480,
+      lifetimeEarned: 2000,
+      ownedItemIds: ['shop-vehicle-skateboard'],
+      rewardedKeys: [],
+      equippedCelebration: 'classic',
+    }
+  );
+  assert.equal(mergedNoExploit.balance, 1488);
+  assert.deepEqual(mergedNoExploit.ownedItemIds, ['shop-vehicle-skateboard']);
 
   // 14-Day Progressive Streak Calendar (Week 1 & Week 2)
   assert.equal(getStreakCalendarRewardForDay(1).goldAmount, 80);

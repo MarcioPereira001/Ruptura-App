@@ -74,21 +74,39 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
       detachSocket(socket);
 
       let wsUrl: string;
-      if (isNativePlatformApp()) {
+      const isNative = isNativePlatformApp();
+      if (isNative) {
         const httpUrl = resolveApiUrl('/ws');
-        const token = getStoredToken();
-        const baseWs = httpUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-        wsUrl = token ? `${baseWs}?token=${encodeURIComponent(token)}` : baseWs;
+        wsUrl = httpUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
       } else {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         // Autenticação via cookie HttpOnly no handshake same-origin (evita vazar token na URL/logs)
         wsUrl = `${protocol}//${window.location.host}/ws`;
       }
-      const currentSocket = new WebSocket(wsUrl);
+      let currentSocket: WebSocket;
+      try {
+        currentSocket = new WebSocket(wsUrl);
+      } catch {
+        const delayMs = Math.min(30_000, 2000 * Math.pow(2, reconnectAttempts));
+        reconnectAttempts = Math.min(reconnectAttempts + 1, 5);
+        if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+        reconnectTimer = window.setTimeout(connect, delayMs);
+        return;
+      }
       socket = currentSocket;
 
       currentSocket.onopen = () => {
         reconnectAttempts = 0;
+        if (isNative) {
+          const token = getStoredToken();
+          if (token) {
+            try {
+              currentSocket.send(JSON.stringify({ type: 'auth', token }));
+            } catch {
+              // ignore send error on immediate close
+            }
+          }
+        }
       };
 
       currentSocket.onmessage = (event) => {

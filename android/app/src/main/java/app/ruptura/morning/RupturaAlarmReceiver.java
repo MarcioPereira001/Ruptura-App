@@ -194,6 +194,22 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
             Uri targetUri = null;
             if (soundPreset != null && (soundPreset.startsWith("content://") || soundPreset.startsWith("file://") || soundPreset.startsWith("android.resource://"))) {
                 targetUri = Uri.parse(soundPreset);
+            } else if (soundPreset != null && !soundPreset.isEmpty()) {
+                // Mapeia presets do app para os 4 sons reais embound em res/raw/
+                String rawName = null;
+                if (soundPreset.contains("sirene") || soundPreset.contains("urgente") || soundPreset.contains("alerta") || soundPreset.contains("militar")) {
+                    rawName = "alarm_siren";
+                } else if (soundPreset.contains("pulso") || soundPreset.contains("energia") || soundPreset.contains("batida") || soundPreset.contains("foco")) {
+                    rawName = "alarm_pulse";
+                } else if (soundPreset.contains("zen") || soundPreset.contains("brisa") || soundPreset.contains("suave") || soundPreset.contains("harpa") || soundPreset.contains("flauta")) {
+                    rawName = "alarm_zen";
+                } else {
+                    rawName = "alarm_aurora";
+                }
+                int resId = context.getResources().getIdentifier(rawName, "raw", context.getPackageName());
+                if (resId != 0) {
+                    targetUri = Uri.parse("android.resource://" + context.getPackageName() + "/" + resId);
+                }
             }
             if (targetUri == null) {
                 targetUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);

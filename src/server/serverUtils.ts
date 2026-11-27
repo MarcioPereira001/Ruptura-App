@@ -5,6 +5,63 @@ export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_V1_TO_V5_REGEX.test(value.trim());
 }
 
+export function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as T;
+    return parsed === null || parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+const ALLOWED_PUSH_HOST_EXACT = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'web.push.apple.com',
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  '.push.apple.com',
+  '.notify.windows.com',
+  '.push.samsungosp.com',
+  '.push.services.mozilla.com',
+];
+
+export function isAllowedPushEndpoint(rawEndpoint: string): boolean {
+  if (!rawEndpoint || typeof rawEndpoint !== 'string' || rawEndpoint.length > 2048) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawEndpoint.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.includes(':') || // blocks IPv6 literals ([::1], [fc00::], [::ffff:127.0.0.1])
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || // blocks raw IPv4 literals
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return false;
+  }
+  if (ALLOWED_PUSH_HOST_EXACT.has(host)) {
+    return true;
+  }
+  return ALLOWED_PUSH_HOST_SUFFIXES.some(
+    (suffix) => host.endsWith(suffix) && host.length > suffix.length
+  );
+}
+
 export function computeRetryDelayMs(
   attempt: number,
   baseMs = 2000,

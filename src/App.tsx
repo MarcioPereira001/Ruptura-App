@@ -465,7 +465,14 @@ export default function App() {
         }
       }
 
+      // Em builds nativos Capacitor rodando bundle local (capacitor:// ou localhost), CLIENT_BUILD_ID é fixo no APK/IPA
+      // e não muda com deploy do servidor — não deve causar loop infinito de atualização obrigatória.
+      const isLocalNativeBundle =
+        isNativePlatformApp() &&
+        typeof window !== 'undefined' &&
+        (window.location.protocol === 'capacitor:' || window.location.hostname === 'localhost');
       const buildMismatch =
+        !isLocalNativeBundle &&
         Boolean(CLIENT_BUILD_ID) &&
         Boolean(opts?.serverBuildId) &&
         CLIENT_BUILD_ID !== opts?.serverBuildId;
@@ -824,7 +831,7 @@ export default function App() {
         }
         launchedFromAlarmRef.current = true;
         const care = normalizeCareProfile(careProfileRef.current);
-        const found = care.alarms.find((a) => a.id === nativeAlarmId) || care.alarms[0];
+        const found = care.alarms.find((a) => a.id === nativeAlarmId);
         if (found) {
           setActiveAlarmModal({
             alarm: found,
@@ -861,7 +868,7 @@ export default function App() {
       }
       launchedFromAlarmRef.current = true;
       const care = normalizeCareProfile(careProfileRef.current);
-      const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+      const found = care.alarms.find((a) => a.id === alarmId);
       if (found) {
         setActiveAlarmModal({
           alarm: found,
@@ -876,9 +883,13 @@ export default function App() {
 
     const removeNativeNotifListener = addNativeAlarmNotificationListener(
       ({ alarmId, angryPhrase }) => {
+        if (snoozeTimerRef.current !== null) {
+          window.clearTimeout(snoozeTimerRef.current);
+          snoozeTimerRef.current = null;
+        }
         launchedFromAlarmRef.current = true;
         const care = normalizeCareProfile(careProfileRef.current);
-        const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+        const found = care.alarms.find((a) => a.id === alarmId);
         if (found) {
           setActiveAlarmModal({
             alarm: found,
@@ -909,7 +920,7 @@ export default function App() {
     } else if (urlAlarmId) {
       launchedFromAlarmRef.current = true;
       const care = normalizeCareProfile(careProfileRef.current);
-      const found = care.alarms.find((a) => a.id === urlAlarmId) || care.alarms[0];
+      const found = care.alarms.find((a) => a.id === urlAlarmId);
       if (found) {
         setActiveAlarmModal({
           alarm: found,
@@ -931,7 +942,7 @@ export default function App() {
       };
       if (data?.type === 'RUPTURA_TRIGGER_ALARM' && data.alarmId) {
         const care = normalizeCareProfile(careProfileRef.current);
-        const found = care.alarms.find((a) => a.id === data.alarmId) || care.alarms[0];
+        const found = care.alarms.find((a) => a.id === data.alarmId);
         if (found) {
           setActiveAlarmModal({
             alarm: found,
@@ -944,10 +955,9 @@ export default function App() {
     navigator.serviceWorker?.addEventListener('message', onSwMessage);
 
     // Client-side local alarm clock monitor (every 20s)
-    // No Android nativo o AlarmManager + RupturaAlarmReceiver já disparam o alarme com áudio único.
-    // Evita áudio duplo e re-disparo no mesmo minuto após desativar o despertador.
+    // No Android/iOS nativo o agendador nativo já dispara o alarme — evita disparo duplo em foreground.
     const checkLocalAlarms = () => {
-      if (getNativePlatformName() === 'android') return;
+      if (isNativePlatformApp()) return;
       const care = normalizeCareProfile(careProfileRef.current);
       const now = new Date();
       const iso = getLocalIsoDate(now);
@@ -1460,6 +1470,8 @@ export default function App() {
     setJournalTargetDate(undefined);
     dailyIntroCheckedRef.current = null;
     launchedFromAlarmRef.current = false;
+    // Cancela alarmes e lembretes nativos no dispositivo ao encerrar sessão (evita vazamento entre contas)
+    void syncAlarmsWithNativeDevice([], '');
     void syncNativeEveningJournalReminders(true, '', true);
     setActiveTab('today');
   }, [clearUiTimers, persistOfflineWorkspace]);

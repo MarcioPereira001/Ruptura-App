@@ -526,8 +526,8 @@ export function MorningRunnerModal({
     }
   }
 
-  async function saveReadingNotes() {
-    if (!onSaveJournal) return;
+  async function saveReadingNotes(): Promise<boolean> {
+    if (!onSaveJournal) return true;
     setSavingReading(true);
     setReadingSavedMsg(null);
     try {
@@ -537,15 +537,17 @@ export function MorningRunnerModal({
         readingInsights: readingInsightsText.trim().slice(0, 6000),
       });
       setReadingSavedMsg('Livro e insights salvos e sincronizados com seu Diário!');
+      return true;
     } catch (err) {
       setStepError(err instanceof Error ? err.message : 'Erro ao salvar anotações de leitura.');
+      return false;
     } finally {
       setSavingReading(false);
     }
   }
 
-  async function saveMorningJournalCheckIn() {
-    if (!onSaveJournal) return;
+  async function saveMorningJournalCheckIn(): Promise<boolean> {
+    if (!onSaveJournal) return true;
     setSavingMorningJournal(true);
     setMorningJournalSavedMsg(null);
     try {
@@ -573,8 +575,10 @@ export function MorningRunnerModal({
         morningCheckIn: checkIn,
       });
       setMorningJournalSavedMsg('Check-in da manhã salvo no seu Diário! À noite você poderá comparar como começou e como finalizou.');
+      return true;
     } catch (err) {
       setStepError(err instanceof Error ? err.message : 'Erro ao salvar diário da manhã.');
+      return false;
     } finally {
       setSavingMorningJournal(false);
     }
@@ -629,11 +633,17 @@ export function MorningRunnerModal({
     setSaving(true);
     setStepError(null);
     try {
-      // Salva automaticamente anotações da Leitura Ativa ou Diário da Manhã antes de concluir a etapa
+      // Salva automaticamente anotações da Leitura Ativa ou Diário da Manhã antes de concluir a etapa.
+      // Se o salvamento falhar, interrompe antes de avançar/fechar para nunca perder o texto digitado.
       if (currentTask.saverType === 'READING' && (readingBookTitle.trim() || readingInsightsText.trim())) {
-        await saveReadingNotes();
-      } else if (currentTask.saverType === 'SCRIBING') {
-        await saveMorningJournalCheckIn();
+        const saved = await saveReadingNotes();
+        if (!saved) return;
+      } else if (
+        currentTask.saverType === 'SCRIBING' &&
+        (morningGratitudeText.trim() || sleepNotes.trim() || morningJournalSavedMsg)
+      ) {
+        const saved = await saveMorningJournalCheckIn();
+        if (!saved) return;
       }
       const focusedMins = Math.max(1, Math.round((totalSeconds - secondsLeft) / 60) || 1);
       if (!isCompleted) {

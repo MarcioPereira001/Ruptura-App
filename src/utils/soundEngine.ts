@@ -681,20 +681,33 @@ export function playNotificationSound(
     return;
   }
 
+  // No WebKit/iOS, ctx.resume() fora de gesto do usuário pode ficar pendente indefinidamente.
+  // Usamos janela curta de 300ms e timestamp de pedido para nunca travar futuras chamadas
+  // nem disparar som atrasado fora de contexto em cliques posteriores.
   pendingNotificationPreset = preset;
   pendingNotificationOnEnded = onEnded;
-  if (notificationResumePending) return;
+  const requestedAt = Date.now();
+  if (notificationResumePending) {
+    // Se já havia uma tentativa presa há >350ms, libera para tentar de novo dentro de gesto real
+    return;
+  }
   notificationResumePending = true;
+  const resumeGuardTimer = globalThis.setTimeout(() => {
+    notificationResumePending = false;
+  }, 350);
 
   playSilentUnlockSample(ctx);
   void ctx
     .resume()
     .then(() => {
+      globalThis.clearTimeout(resumeGuardTimer);
+      notificationResumePending = false;
+      const elapsed = Date.now() - requestedAt;
       const nextPreset = pendingNotificationPreset;
       const nextOnEnded = pendingNotificationOnEnded;
       pendingNotificationPreset = null;
       pendingNotificationOnEnded = undefined;
-      if (nextPreset && ctx.state === 'running') {
+      if (nextPreset && ctx.state === 'running' && elapsed < 1200) {
         scheduleNotificationPattern(ctx, nextPreset);
         if (nextOnEnded) {
           notifAutoStopTimer = globalThis.setTimeout(() => {
@@ -707,13 +720,12 @@ export function playNotificationSound(
       }
     })
     .catch(() => {
+      globalThis.clearTimeout(resumeGuardTimer);
+      notificationResumePending = false;
       const nextOnEnded = pendingNotificationOnEnded;
       pendingNotificationPreset = null;
       pendingNotificationOnEnded = undefined;
       nextOnEnded?.();
-    })
-    .finally(() => {
-      notificationResumePending = false;
     });
 }
 
@@ -1099,16 +1111,21 @@ function playSingleAlarmCycle(preset: AlarmSoundPreset, runId: number): number {
 
   if (!alarmResumePending) {
     alarmResumePending = true;
+    const alarmResumeGuard = globalThis.setTimeout(() => {
+      alarmResumePending = false;
+    }, 350);
     playSilentUnlockSample(ctx);
     void ctx
       .resume()
       .then(() => {
+        globalThis.clearTimeout(alarmResumeGuard);
+        alarmResumePending = false;
         if (!activeAlarmStopping && alarmRunId === runId && ctx.state === 'running') {
           scheduleAlarmPattern(ctx, preset);
         }
       })
-      .catch(() => {})
-      .finally(() => {
+      .catch(() => {
+        globalThis.clearTimeout(alarmResumeGuard);
         alarmResumePending = false;
       });
   }

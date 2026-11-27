@@ -148,6 +148,7 @@ body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   overflow-x: clip;
+  min-height: 100vh;
   min-height: 100dvh;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: none;
@@ -156,6 +157,7 @@ body {
 }
 
 #root {
+  min-height: 100vh;
   min-height: 100dvh;
   overflow-x: clip;
 }
