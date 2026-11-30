@@ -195,7 +195,7 @@ export function DailyWelcomeMessageOverlay({
               initial={{ opacity: 0, scale: 0.96, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-              className="font-display max-w-xl px-2 text-xl font-bold leading-relaxed tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] sm:text-2xl md:text-3xl"
+              className="font-display max-w-xl px-2 text-lg leading-relaxed font-bold tracking-tight whitespace-pre-line text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] sm:text-xl md:text-2xl"
             >
               <span className="text-amber-300">“</span>
               {cleanQuote}

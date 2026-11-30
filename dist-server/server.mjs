@@ -8746,6 +8746,23 @@ function markLocalUserWrite(userId) {
     }
   }
 }
+function savePregeneratedAndSync(params) {
+  savePregeneratedAiMessage(params);
+  void syncRecordToSupabase(
+    "ai_pregenerated_queue",
+    {
+      cache_key: params.cacheKey,
+      user_id: params.userId,
+      trigger_type: params.triggerType,
+      title: params.title,
+      body: params.body,
+      angry_phrase: params.angryPhrase ?? "",
+      source: params.source,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    },
+    "cache_key"
+  );
+}
 function broadcastWs(payload) {
   const serialized = JSON.stringify(payload);
   const isPublicEvent = PUBLIC_WS_EVENT_TYPES.has(String(payload.type || ""));
@@ -12549,11 +12566,24 @@ var INSIGHT_CYCLE_MS = 72 * 60 * 6e4;
 app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
   const userId = req.userId;
   const todayIso = getLocalIsoDate();
-  const cacheKey = `cycle3d:${userId}`;
+  const cacheKey = `weekly_insight_3d:${userId}`;
   const cached = weeklyInsightsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     res.json(cached.payload);
     return;
+  }
+  try {
+    const persisted = await getOrFetchCachedAiMessage(cacheKey);
+    if (persisted?.body) {
+      const parsed = safeJsonParse(persisted.body, null);
+      const nextRefreshMs = typeof parsed?.nextRefreshAt === "string" ? Date.parse(parsed.nextRefreshAt) : 0;
+      if (parsed && Number.isFinite(nextRefreshMs) && nextRefreshMs > Date.now()) {
+        weeklyInsightsCache.set(cacheKey, { expiresAt: nextRefreshMs, payload: parsed });
+        res.json(parsed);
+        return;
+      }
+    }
+  } catch {
   }
   if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
     res.status(429).json({ error: "Aguarde alguns segundos antes de carregar seus insights." });
@@ -12590,6 +12620,14 @@ app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
     const oldestKey = weeklyInsightsCache.keys().next().value;
     if (oldestKey) weeklyInsightsCache.delete(oldestKey);
   }
+  savePregeneratedAndSync({
+    cacheKey,
+    userId,
+    triggerType: "weekly_insight_3d",
+    title: aiResult.summaryHeadline,
+    body: JSON.stringify(payload),
+    source: aiResult.source
+  });
   res.json(payload);
 });
 app.post("/api/ai/generate-affirmation", requireAuth, async (req, res) => {
@@ -13772,7 +13810,7 @@ function startPushReminderScheduler() {
   };
   try {
     pruneOldCareNotificationLogs(30);
-    pruneOldPregeneratedAiMessages(2);
+    pruneOldPregeneratedAiMessages(4);
   } catch {
   }
   const hydratedForSchedulerSet = /* @__PURE__ */ new Set();
@@ -14146,7 +14184,7 @@ function startPushReminderScheduler() {
   const pruneTimer = setInterval(() => {
     try {
       pruneOldCareNotificationLogs(30);
-      pruneOldPregeneratedAiMessages(2);
+      pruneOldPregeneratedAiMessages(4);
       void pruneOperationalLogsInSupabase(30);
     } catch {
     }

@@ -5251,12 +5251,30 @@ const INSIGHT_CYCLE_MS = 72 * 60 * 60_000; // Ciclo fixo de 3 em 3 dias (72 hora
 app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const todayIso = getLocalIsoDate();
-  const cacheKey = `cycle3d:${userId}`;
+  const cacheKey = `weekly_insight_3d:${userId}`;
 
+  // 1. L1 cache em RAM
   const cached = weeklyInsightsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     res.json(cached.payload);
     return;
+  }
+
+  // 2. L2 persistido em SQLite + Supabase (sobrevive a restarts e escala para milhares de usuários)
+  try {
+    const persisted = await getOrFetchCachedAiMessage(cacheKey);
+    if (persisted?.body) {
+      const parsed = safeJsonParse<Record<string, unknown> | null>(persisted.body, null);
+      const nextRefreshMs =
+        typeof parsed?.nextRefreshAt === 'string' ? Date.parse(parsed.nextRefreshAt) : 0;
+      if (parsed && Number.isFinite(nextRefreshMs) && nextRefreshMs > Date.now()) {
+        weeklyInsightsCache.set(cacheKey, { expiresAt: nextRefreshMs, payload: parsed });
+        res.json(parsed);
+        return;
+      }
+    }
+  } catch {
+    // segue para geração normal caso cache persistido esteja inválido
   }
 
   if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
@@ -5299,6 +5317,15 @@ app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) 
     const oldestKey = weeklyInsightsCache.keys().next().value;
     if (oldestKey) weeklyInsightsCache.delete(oldestKey);
   }
+
+  savePregeneratedAndSync({
+    cacheKey,
+    userId,
+    triggerType: 'weekly_insight_3d',
+    title: aiResult.summaryHeadline,
+    body: JSON.stringify(payload),
+    source: aiResult.source,
+  });
 
   res.json(payload);
 });
@@ -6792,7 +6819,7 @@ function startPushReminderScheduler(): void {
 
   try {
     pruneOldCareNotificationLogs(30);
-    pruneOldPregeneratedAiMessages(2);
+    pruneOldPregeneratedAiMessages(4);
   } catch {
     // ignore initial prune errors
   }
@@ -7239,7 +7266,7 @@ function startPushReminderScheduler(): void {
   const pruneTimer = setInterval(() => {
     try {
       pruneOldCareNotificationLogs(30);
-      pruneOldPregeneratedAiMessages(2);
+      pruneOldPregeneratedAiMessages(4);
       void pruneOperationalLogsInSupabase(30);
     } catch {
       // ignore

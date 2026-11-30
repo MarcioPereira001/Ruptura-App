@@ -333,7 +333,9 @@ export function MorningRunnerModal({
   const totalSeconds = currentTask
     ? mode === 'six_min'
       ? currentTask.sixMinDurationSeconds
-      : currentTask.durationMinutes * 60
+      : (currentTask.saverType === 'SILENCE'
+          ? Math.max(5, Number(currentTask.durationMinutes || 5))
+          : Math.max(1, Number(currentTask.durationMinutes || 5))) * 60
     : 60;
   const elapsedPct = Math.min(100, Math.round(((totalSeconds - secondsLeft) / Math.max(1, totalSeconds)) * 100));
 
