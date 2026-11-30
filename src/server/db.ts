@@ -687,7 +687,10 @@ export function mapUserRow(row: Record<string, unknown>): UserProfile {
   const streak = Number(row.streak ?? 0);
   const bestStreak = Number(row.best_streak ?? 0);
   const totalCompletedDays = Number(row.total_completed_days ?? 0);
-  const rawPrefs = { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || '{}')) } as UserPreferences;
+  const rawPrefs = {
+    ...DEFAULT_PREFERENCES,
+    ...safeJsonParse<Partial<UserPreferences>>(row.preferences_json, {}),
+  } as UserPreferences;
   const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
     xp,
     totalCompletedDays,
@@ -711,7 +714,7 @@ export function mapUserRow(row: Record<string, unknown>): UserProfile {
     totalCompletedDays,
     totalPagesRead: Number(row.total_pages_read ?? 0),
     totalJournalEntries: Number(row.total_journal_entries ?? 0),
-    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || '{}')) },
+    avatar: { ...DEFAULT_AVATAR, ...safeJsonParse<Partial<AvatarConfig>>(row.avatar_json, {}) },
     preferences,
     createdAt: String(row.created_at),
   };
@@ -2967,40 +2970,38 @@ export function getSystemLogs(params?: {
   const level = (params?.level || '').trim().toUpperCase();
   const search = (params?.search || '').trim().toLowerCase();
 
-  const rows = db
-    .prepare('SELECT * FROM system_logs ORDER BY created_at DESC LIMIT ?')
-    .all(safeLimit * 2) as Array<Record<string, unknown>>;
+  const conditions: string[] = [];
+  const sqlArgs: Array<string | number> = [];
+  if (level && level !== 'ALL' && level !== 'TODOS') {
+    conditions.push('level = ?');
+    sqlArgs.push(level);
+  }
+  if (search) {
+    const likePattern = `%${search}%`;
+    conditions.push(
+      '(LOWER(level) LIKE ? OR LOWER(method) LIKE ? OR LOWER(path) LIKE ? OR LOWER(message) LIKE ? OR LOWER(COALESCE(user_id, \'\')) LIKE ?)'
+    );
+    sqlArgs.push(likePattern, likePattern, likePattern, likePattern, likePattern);
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  sqlArgs.push(safeLimit);
 
-  return rows
-    .map((r) => {
-      let meta: Record<string, unknown> = {};
-      try {
-        meta = JSON.parse(String(r.meta_json || '{}')) as Record<string, unknown>;
-      } catch {
-        meta = {};
-      }
-      return {
-        id: String(r.id),
-        level: (String(r.level) as SystemLogLevel) || 'INFO',
-        method: String(r.method || ''),
-        path: String(r.path || ''),
-        statusCode: Number(r.status_code ?? 200),
-        latencyMs: Number(r.latency_ms ?? 0),
-        userId: r.user_id ? String(r.user_id) : null,
-        message: String(r.message || ''),
-        meta,
-        createdAt: String(r.created_at),
-      };
-    })
-    .filter((entry) => {
-      if (level && level !== 'ALL' && level !== 'TODOS' && entry.level !== level) return false;
-      if (search) {
-        const hay = `${entry.level} ${entry.method} ${entry.path} ${entry.message} ${entry.userId || ''}`.toLowerCase();
-        if (!hay.includes(search)) return false;
-      }
-      return true;
-    })
-    .slice(0, safeLimit);
+  const rows = db
+    .prepare(`SELECT * FROM system_logs ${whereClause} ORDER BY created_at DESC LIMIT ?`)
+    .all(...sqlArgs) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    level: (String(r.level) as SystemLogLevel) || 'INFO',
+    method: String(r.method || ''),
+    path: String(r.path || ''),
+    statusCode: Number(r.status_code ?? 200),
+    latencyMs: Number(r.latency_ms ?? 0),
+    userId: r.user_id ? String(r.user_id) : null,
+    message: String(r.message || ''),
+    meta: safeJsonParse<Record<string, unknown>>(r.meta_json, {}),
+    createdAt: String(r.created_at),
+  }));
 }
 
 export function createUserFeedback(params: {

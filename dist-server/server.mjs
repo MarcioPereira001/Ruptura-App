@@ -2986,7 +2986,10 @@ function mapUserRow(row) {
   const streak = Number(row.streak ?? 0);
   const bestStreak = Number(row.best_streak ?? 0);
   const totalCompletedDays = Number(row.total_completed_days ?? 0);
-  const rawPrefs = { ...DEFAULT_PREFERENCES, ...JSON.parse(String(row.preferences_json || "{}")) };
+  const rawPrefs = {
+    ...DEFAULT_PREFERENCES,
+    ...safeJsonParse(row.preferences_json, {})
+  };
   const goldWallet = normalizeGoldWallet(rawPrefs.goldWallet, {
     xp,
     totalCompletedDays,
@@ -3010,7 +3013,7 @@ function mapUserRow(row) {
     totalCompletedDays,
     totalPagesRead: Number(row.total_pages_read ?? 0),
     totalJournalEntries: Number(row.total_journal_entries ?? 0),
-    avatar: { ...DEFAULT_AVATAR, ...JSON.parse(String(row.avatar_json || "{}")) },
+    avatar: { ...DEFAULT_AVATAR, ...safeJsonParse(row.avatar_json, {}) },
     preferences,
     createdAt: String(row.created_at)
   };
@@ -4759,34 +4762,34 @@ function getSystemLogs(params) {
   const safeLimit = Math.min(400, Math.max(10, Number(params?.limit ?? 150)));
   const level = (params?.level || "").trim().toUpperCase();
   const search = (params?.search || "").trim().toLowerCase();
-  const rows = db.prepare("SELECT * FROM system_logs ORDER BY created_at DESC LIMIT ?").all(safeLimit * 2);
-  return rows.map((r) => {
-    let meta = {};
-    try {
-      meta = JSON.parse(String(r.meta_json || "{}"));
-    } catch {
-      meta = {};
-    }
-    return {
-      id: String(r.id),
-      level: String(r.level) || "INFO",
-      method: String(r.method || ""),
-      path: String(r.path || ""),
-      statusCode: Number(r.status_code ?? 200),
-      latencyMs: Number(r.latency_ms ?? 0),
-      userId: r.user_id ? String(r.user_id) : null,
-      message: String(r.message || ""),
-      meta,
-      createdAt: String(r.created_at)
-    };
-  }).filter((entry) => {
-    if (level && level !== "ALL" && level !== "TODOS" && entry.level !== level) return false;
-    if (search) {
-      const hay = `${entry.level} ${entry.method} ${entry.path} ${entry.message} ${entry.userId || ""}`.toLowerCase();
-      if (!hay.includes(search)) return false;
-    }
-    return true;
-  }).slice(0, safeLimit);
+  const conditions = [];
+  const sqlArgs = [];
+  if (level && level !== "ALL" && level !== "TODOS") {
+    conditions.push("level = ?");
+    sqlArgs.push(level);
+  }
+  if (search) {
+    const likePattern = `%${search}%`;
+    conditions.push(
+      "(LOWER(level) LIKE ? OR LOWER(method) LIKE ? OR LOWER(path) LIKE ? OR LOWER(message) LIKE ? OR LOWER(COALESCE(user_id, '')) LIKE ?)"
+    );
+    sqlArgs.push(likePattern, likePattern, likePattern, likePattern, likePattern);
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  sqlArgs.push(safeLimit);
+  const rows = db.prepare(`SELECT * FROM system_logs ${whereClause} ORDER BY created_at DESC LIMIT ?`).all(...sqlArgs);
+  return rows.map((r) => ({
+    id: String(r.id),
+    level: String(r.level) || "INFO",
+    method: String(r.method || ""),
+    path: String(r.path || ""),
+    statusCode: Number(r.status_code ?? 200),
+    latencyMs: Number(r.latency_ms ?? 0),
+    userId: r.user_id ? String(r.user_id) : null,
+    message: String(r.message || ""),
+    meta: safeJsonParse(r.meta_json, {}),
+    createdAt: String(r.created_at)
+  }));
 }
 function createUserFeedback(params) {
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(params.userId);
@@ -7759,23 +7762,26 @@ async function notifyUserInAppAndPush(params) {
     angryPhrase: params.angryPhrase || null,
     soundPreset: params.soundPreset || "brisa_suave"
   });
-  for (const sub of subs) {
-    try {
-      await webpush.sendNotification(
-        {
-          endpoint: sub.endpoint,
-          keys: { p256dh: sub.p256dh, auth: sub.auth }
-        },
-        pushPayload
-      );
-    } catch (err) {
-      const statusCode = err?.statusCode;
-      if (statusCode === 404 || statusCode === 410) {
-        deletePushSubscriptionByEndpoint(sub.endpoint);
-        void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+  await Promise.allSettled(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth }
+          },
+          pushPayload,
+          { timeout: 8e3 }
+        );
+      } catch (err) {
+        const statusCode = err?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          deletePushSubscriptionByEndpoint(sub.endpoint);
+          void deleteRecordFromSupabase("push_subscriptions", { endpoint: sub.endpoint });
+        }
       }
-    }
-  }
+    })
+  );
 }
 function buildStreakPartnerMorningMessages(senderName, partnerName, streakDays) {
   const safeStreak = Math.max(1, Math.round(streakDays || 1));
@@ -7869,17 +7875,27 @@ function notifyStreakPartnersOnMorningComplete(actorUserId, targetDate) {
   }
 }
 function notifyFollowersOfUser(actorUserId, title, body, category = "social") {
-  const followerRows = db.prepare("SELECT follower_id FROM user_follows WHERE following_id = ?").all(actorUserId);
-  for (const r of followerRows) {
-    if (r.follower_id && r.follower_id !== actorUserId) {
-      void notifyUserInAppAndPush({
-        targetUserId: r.follower_id,
-        title,
-        body,
-        category
-      });
+  const followerRows = db.prepare(
+    "SELECT follower_id FROM user_follows WHERE following_id = ? ORDER BY created_at DESC LIMIT 200"
+  ).all(actorUserId);
+  const targets = followerRows.map((r) => r.follower_id).filter((id) => Boolean(id && id !== actorUserId));
+  if (targets.length === 0) return;
+  void (async () => {
+    const BATCH_SIZE = 15;
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const batch = targets.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        batch.map(
+          (targetUserId) => notifyUserInAppAndPush({
+            targetUserId,
+            title,
+            body,
+            category
+          })
+        )
+      );
     }
-  }
+  })();
 }
 var MAX_WS_CONNECTIONS_PER_IP = 20;
 var wsConnectionsByIp = /* @__PURE__ */ new Map();
@@ -8811,8 +8827,14 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
   broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
   res.json({ user: updatedUser });
 });
+var taskWriteLimiter = createRateLimiter({ maxRequests: 60, windowMs: 6e4 });
 app.post("/api/tasks", requireAuth, (req, res) => {
   const userId = req.userId;
+  const rl = taskWriteLimiter.check(`task-create:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({ error: "Muitas opera\xE7\xF5es em sequ\xEAncia. Aguarde alguns segundos." });
+    return;
+  }
   const body = req.body;
   const title = String(body.title || "").trim();
   if (!title) {
@@ -8821,8 +8843,20 @@ app.post("/api/tasks", requireAuth, (req, res) => {
   }
   const maxSort = db.prepare("SELECT COALESCE(MAX(sort_order), 0) as m FROM morning_tasks WHERE user_id = ?").get(userId);
   const id = crypto3.randomUUID();
-  const daysOfWeek = Array.isArray(body.daysOfWeek) ? body.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
-  const subtasks = Array.isArray(body.subtasks) ? body.subtasks : [];
+  const rawDaysOfWeek = Array.isArray(body.daysOfWeek) ? Array.from(
+    new Set(
+      body.daysOfWeek.map((d) => Math.round(Number(d))).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )
+  ) : [0, 1, 2, 3, 4, 5, 6];
+  const daysOfWeek = rawDaysOfWeek.length > 0 ? rawDaysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+  const subtasks = Array.isArray(body.subtasks) ? body.subtasks.slice(0, 25).map((s, idx) => {
+    const obj = s && typeof s === "object" ? s : {};
+    return {
+      id: String(obj.id || `st-${idx + 1}`).slice(0, 64),
+      label: String(obj.label || "").trim().slice(0, 160),
+      done: Boolean(obj.done)
+    };
+  }).filter((s) => s.label.length > 0) : [];
   const saverType = ALLOWED_SAVER_TYPES.has(String(body.saverType)) ? String(body.saverType) : "CUSTOM";
   const fiee = ALLOWED_FIEE.has(String(body.fiee)) ? String(body.fiee) : "INTELECTUAL";
   const lifeArea = ALLOWED_LIFE_AREAS.has(String(body.lifeArea)) ? String(body.lifeArea) : "MENTALIDADE";
@@ -10356,16 +10390,34 @@ app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
   const challenges = getCommunityChallenges(userId);
   const challengeInfo = challenges.find((c) => c.id === challengeId);
   if (challengeInfo) {
-    const firstName = updatedUser.fullName.split(" ")[0];
-    for (const partUser of challengeInfo.participants) {
-      if (partUser.userId !== userId) {
-        void notifyUserInAppAndPush({
-          targetUserId: partUser.userId,
-          title: `\u26A1 ${firstName} avan\xE7ou na meta coletiva!`,
-          body: `+${delta} ${challengeInfo.metricLabel} em "${challengeInfo.title}" (${challengeInfo.progressPct}% conclu\xEDdo).`,
-          category: "goal"
-        });
-      }
+    const pushThrottleKey = `challenge-push:${challengeId}:${userId}`;
+    const recentlyPushed = hasCareNotificationSentRecently(userId, pushThrottleKey, 15);
+    if (!recentlyPushed) {
+      recordCareLogAndSync({
+        userId,
+        triggerType: "challenge_push_throttle",
+        eventKey: pushThrottleKey,
+        title: challengeInfo.title,
+        body: `+${delta}`,
+        source: "user"
+      });
+      const firstName = updatedUser.fullName.split(" ")[0];
+      const pushTargets = challengeInfo.participants.filter((p) => p.userId !== userId).slice(0, 50);
+      void (async () => {
+        const BATCH_SIZE = 15;
+        for (let i = 0; i < pushTargets.length; i += BATCH_SIZE) {
+          await Promise.allSettled(
+            pushTargets.slice(i, i + BATCH_SIZE).map(
+              (partUser) => notifyUserInAppAndPush({
+                targetUserId: partUser.userId,
+                title: `\u26A1 ${firstName} avan\xE7ou na meta coletiva!`,
+                body: `+${delta} ${challengeInfo.metricLabel} em "${challengeInfo.title}" (${challengeInfo.progressPct}% conclu\xEDdo).`,
+                category: "goal"
+              })
+            )
+          );
+        }
+      })();
     }
   }
   broadcastWs({ type: "group:updated" });
@@ -12119,7 +12171,8 @@ function startPushReminderScheduler() {
                     endpoint: sub.endpoint,
                     keys: { p256dh: sub.p256dh, auth: sub.auth }
                   },
-                  pushJson
+                  pushJson,
+                  { timeout: 8e3 }
                 );
               } catch (err) {
                 const statusCode = err?.statusCode;

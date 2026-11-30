@@ -641,23 +641,26 @@ async function notifyUserInAppAndPush(params: {
     soundPreset: params.soundPreset || 'brisa_suave',
   });
 
-  for (const sub of subs) {
-    try {
-      await webpush.sendNotification(
-        {
-          endpoint: sub.endpoint,
-          keys: { p256dh: sub.p256dh, auth: sub.auth },
-        },
-        pushPayload
-      );
-    } catch (err: unknown) {
-      const statusCode = (err as { statusCode?: number })?.statusCode;
-      if (statusCode === 404 || statusCode === 410) {
-        deletePushSubscriptionByEndpoint(sub.endpoint);
-        void deleteRecordFromSupabase('push_subscriptions', { endpoint: sub.endpoint });
+  await Promise.allSettled(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          pushPayload,
+          { timeout: 8000 }
+        );
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          deletePushSubscriptionByEndpoint(sub.endpoint);
+          void deleteRecordFromSupabase('push_subscriptions', { endpoint: sub.endpoint });
+        }
       }
-    }
-  }
+    })
+  );
 }
 
 function buildStreakPartnerMorningMessages(
@@ -786,19 +789,33 @@ function notifyFollowersOfUser(
   body: string,
   category: 'social' | 'goal' | 'medal' = 'social'
 ): void {
+  // Limita fan-out a 200 seguidores mais recentes em lotes de 15 para manter estabilidade sob milhares de usuários
   const followerRows = db
-    .prepare('SELECT follower_id FROM user_follows WHERE following_id = ?')
+    .prepare(
+      'SELECT follower_id FROM user_follows WHERE following_id = ? ORDER BY created_at DESC LIMIT 200'
+    )
     .all(actorUserId) as Array<{ follower_id: string }>;
-  for (const r of followerRows) {
-    if (r.follower_id && r.follower_id !== actorUserId) {
-      void notifyUserInAppAndPush({
-        targetUserId: r.follower_id,
-        title,
-        body,
-        category,
-      });
+  const targets = followerRows
+    .map((r) => r.follower_id)
+    .filter((id): id is string => Boolean(id && id !== actorUserId));
+  if (targets.length === 0) return;
+
+  void (async () => {
+    const BATCH_SIZE = 15;
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const batch = targets.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        batch.map((targetUserId) =>
+          notifyUserInAppAndPush({
+            targetUserId,
+            title,
+            body,
+            category,
+          })
+        )
+      );
     }
-  }
+  })();
 }
 
 const MAX_WS_CONNECTIONS_PER_IP = 20;
@@ -1955,8 +1972,14 @@ app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
 });
 
 // Morning Tasks CRUD
+const taskWriteLimiter = createRateLimiter({ maxRequests: 60, windowMs: 60_000 });
 app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
   const userId = req.userId as string;
+  const rl = taskWriteLimiter.check(`task-create:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({ error: 'Muitas operações em sequência. Aguarde alguns segundos.' });
+    return;
+  }
   const body = req.body as Record<string, unknown>;
   const title = String(body.title || '').trim();
   if (!title) {
@@ -1969,8 +1992,26 @@ app.post('/api/tasks', requireAuth, (req: AuthedRequest, res) => {
     .get(userId) as { m: number };
 
   const id = crypto.randomUUID();
-  const daysOfWeek = Array.isArray(body.daysOfWeek) ? body.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
-  const subtasks = Array.isArray(body.subtasks) ? body.subtasks : [];
+  const rawDaysOfWeek = Array.isArray(body.daysOfWeek)
+    ? Array.from(
+        new Set(
+          body.daysOfWeek
+            .map((d) => Math.round(Number(d)))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      )
+    : [0, 1, 2, 3, 4, 5, 6];
+  const daysOfWeek = rawDaysOfWeek.length > 0 ? rawDaysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+  const subtasks = Array.isArray(body.subtasks)
+    ? body.subtasks.slice(0, 25).map((s, idx) => {
+        const obj = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+        return {
+          id: String(obj.id || `st-${idx + 1}`).slice(0, 64),
+          label: String(obj.label || '').trim().slice(0, 160),
+          done: Boolean(obj.done),
+        };
+      }).filter((s) => s.label.length > 0)
+    : [];
   const saverType = ALLOWED_SAVER_TYPES.has(String(body.saverType)) ? String(body.saverType) : 'CUSTOM';
   const fiee = ALLOWED_FIEE.has(String(body.fiee)) ? String(body.fiee) : 'INTELECTUAL';
   const lifeArea = ALLOWED_LIFE_AREAS.has(String(body.lifeArea)) ? String(body.lifeArea) : 'MENTALIDADE';
@@ -3807,16 +3848,36 @@ app.post('/api/community/challenges/:id/progress', requireAuth, (req: AuthedRequ
   const challenges = getCommunityChallenges(userId);
   const challengeInfo = challenges.find((c) => c.id === challengeId);
   if (challengeInfo) {
-    const firstName = updatedUser.fullName.split(' ')[0];
-    for (const partUser of challengeInfo.participants) {
-      if (partUser.userId !== userId) {
-        void notifyUserInAppAndPush({
-          targetUserId: partUser.userId,
-          title: `⚡ ${firstName} avançou na meta coletiva!`,
-          body: `+${delta} ${challengeInfo.metricLabel} em "${challengeInfo.title}" (${challengeInfo.progressPct}% concluído).`,
-          category: 'goal',
-        });
-      }
+    const pushThrottleKey = `challenge-push:${challengeId}:${userId}`;
+    const recentlyPushed = hasCareNotificationSentRecently(userId, pushThrottleKey, 15);
+    if (!recentlyPushed) {
+      recordCareLogAndSync({
+        userId,
+        triggerType: 'challenge_push_throttle',
+        eventKey: pushThrottleKey,
+        title: challengeInfo.title,
+        body: `+${delta}`,
+        source: 'user',
+      });
+      const firstName = updatedUser.fullName.split(' ')[0];
+      const pushTargets = challengeInfo.participants
+        .filter((p) => p.userId !== userId)
+        .slice(0, 50);
+      void (async () => {
+        const BATCH_SIZE = 15;
+        for (let i = 0; i < pushTargets.length; i += BATCH_SIZE) {
+          await Promise.allSettled(
+            pushTargets.slice(i, i + BATCH_SIZE).map((partUser) =>
+              notifyUserInAppAndPush({
+                targetUserId: partUser.userId,
+                title: `⚡ ${firstName} avançou na meta coletiva!`,
+                body: `+${delta} ${challengeInfo.metricLabel} em "${challengeInfo.title}" (${challengeInfo.progressPct}% concluído).`,
+                category: 'goal',
+              })
+            )
+          );
+        }
+      })();
     }
   }
   broadcastWs({ type: 'group:updated' });
@@ -6010,7 +6071,8 @@ function startPushReminderScheduler(): void {
                     endpoint: sub.endpoint,
                     keys: { p256dh: sub.p256dh, auth: sub.auth },
                   },
-                  pushJson
+                  pushJson,
+                  { timeout: 8000 }
                 );
               } catch (err: unknown) {
                 const statusCode = (err as { statusCode?: number })?.statusCode;
