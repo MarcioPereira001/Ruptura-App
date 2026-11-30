@@ -214,6 +214,7 @@ export function MorningGameArena({
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
   const [arenaOptionsOpen, setArenaOptionsOpen] = useState(false);
+  const [dailyQuestsModalOpen, setDailyQuestsModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [eveningClockTick, setEveningClockTick] = useState(() => Math.floor(Date.now() / 60_000));
 
@@ -256,6 +257,11 @@ export function MorningGameArena({
         setShareModalOpen(false);
         return;
       }
+      if (dailyQuestsModalOpen) {
+        ev.preventDefault();
+        setDailyQuestsModalOpen(false);
+        return;
+      }
       if (stageConfirmOpen) {
         ev.preventDefault();
         setStageConfirmOpen(false);
@@ -283,7 +289,7 @@ export function MorningGameArena({
     };
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-  }, [shareModalOpen, stageConfirmOpen, streakCalendarOpen, activePanel, arenaOptionsOpen, filterOpen]);
+  }, [shareModalOpen, dailyQuestsModalOpen, stageConfirmOpen, streakCalendarOpen, activePanel, arenaOptionsOpen, filterOpen]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -502,6 +508,7 @@ export function MorningGameArena({
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         if (shareModalOpen) setShareModalOpen(false);
+        else if (dailyQuestsModalOpen) setDailyQuestsModalOpen(false);
         else if (stageConfirmOpen) setStageConfirmOpen(false);
         else if (streakCalendarOpen) setStreakCalendarOpen(false);
         else if (arenaOptionsOpen) setArenaOptionsOpen(false);
@@ -520,15 +527,20 @@ export function MorningGameArena({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onDocPointerDown);
     };
-  }, [activePanel, arenaOptionsOpen, filterOpen, shareModalOpen, stageConfirmOpen, streakCalendarOpen]);
+  }, [activePanel, arenaOptionsOpen, dailyQuestsModalOpen, filterOpen, shareModalOpen, stageConfirmOpen, streakCalendarOpen]);
 
   useEffect(() => {
     const hasModalOpen = Boolean(
-      activePanel || arenaOptionsOpen || shareModalOpen || stageConfirmOpen || streakCalendarOpen
+      activePanel ||
+        arenaOptionsOpen ||
+        dailyQuestsModalOpen ||
+        shareModalOpen ||
+        stageConfirmOpen ||
+        streakCalendarOpen
     );
     if (!hasModalOpen) return;
     return acquireBodyScrollLock();
-  }, [activePanel, arenaOptionsOpen, shareModalOpen, stageConfirmOpen, streakCalendarOpen]);
+  }, [activePanel, arenaOptionsOpen, dailyQuestsModalOpen, shareModalOpen, stageConfirmOpen, streakCalendarOpen]);
 
   // Mouse drag-to-pan without visible scrollbars (touch uses native kinetic swipe)
   useEffect(() => {
@@ -570,6 +582,19 @@ export function MorningGameArena({
     () => computeAscendingTimelinePoints(nodes.length, stageWidth, stageHeight),
     [nodes.length, stageHeight, stageWidth]
   );
+
+  // Câmera inteligente da Escalada do Dia:
+  // Degrau 0 -> posição inicial exata; sobe 2 degraus (0 -> 1 -> 2) normalmente;
+  // a partir do 3º degrau (index >= 2), os degraus se movem sob os pés mantendo o Avatar centralizado na mesma altura!
+  const dayCameraShiftY = useMemo(() => {
+    if (horizon !== 'day' || avatarNodeIndex < 2) return 0;
+    const anchorPt = points[2];
+    const currentPt = points[avatarNodeIndex];
+    if (!anchorPt || !currentPt) return 0;
+    return Math.round(anchorPt.y - currentPt.y);
+  }, [horizon, avatarNodeIndex, points]);
+
+  const stagePadRight = horizon === 'day' ? Math.round(containerWidth * 0.48) : 0;
 
   const prevHorizonRef = useRef<HorizonMode>(horizon);
   const prevAvatarIdxRef = useRef<number>(avatarNodeIndex);
@@ -954,7 +979,12 @@ export function MorningGameArena({
     const el = scrollRef.current;
     const pt = points[avatarNodeIndex];
     if (!el || !pt) return;
-    const targetLeft = Math.max(0, pt.x - el.clientWidth / 2);
+    // Na escalada do dia: degraus 0 e 1 mantêm o enquadramento inicial exato;
+    // a partir do 3º degrau (index >= 2), os degraus deslizam mantendo o Avatar centralizado no meio até o topo!
+    const targetLeft =
+      horizon === 'day' && avatarNodeIndex < 2
+        ? 0
+        : Math.max(0, pt.x - el.clientWidth / 2);
     el.scrollTo({
       left: targetLeft,
       behavior: instant || prefersReducedMotion ? 'auto' : 'smooth',
@@ -1703,16 +1733,49 @@ export function MorningGameArena({
               </button>
             )}
 
-              {/* Botão Discreto de Menu: Opções da Arena (abaixo do Quadro Visual) */}
+              {/* Botão Discreto Laranja: Opções da Arena (abaixo do Quadro Visual) */}
               <button
                 type="button"
                 onClick={() => setArenaOptionsOpen(true)}
                 aria-label="Abrir Opções da Arena"
                 title="Opções da Arena (Diário, Protocolo, Metas e Mais)"
-                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-black/35 text-white/85 backdrop-blur-md transition hover:scale-105 hover:border-white/30 hover:bg-black/50 hover:text-white active:scale-95"
+                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-xl border border-amber-300/80 text-slate-950 shadow-[0_8px_22px_rgba(245,158,11,0.45)] transition hover:scale-105 active:scale-95"
+                style={{
+                  background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 55%, #f97316 100%)',
+                }}
               >
-                <Menu className="h-4 w-4" />
+                <Menu className="h-4 w-4 stroke-[2.5]" />
               </button>
+
+              {/* Botão Flutuante: Missões / Tarefas Diárias (logo abaixo do Menu da Arena) */}
+              {(() => {
+                const readyCount =
+                  dailyQuestsState.quests.filter((q) => q.completed && !q.claimed).length +
+                  (dailyQuestsState.chestUnlocked && !dailyQuestsState.chestClaimed ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setDailyQuestsModalOpen(true);
+                    }}
+                    aria-label="Abrir Missões Diárias e Baú do Dia"
+                    title={`Missões do Dia (${dailyQuestsState.claimedCount}/${dailyQuestsState.totalCount})`}
+                    className="relative pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/55 bg-slate-950/75 text-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.4)] backdrop-blur-md transition hover:scale-105 hover:border-amber-300 hover:bg-slate-900 active:scale-95"
+                  >
+                    <Gift className={`h-4 w-4 ${readyCount > 0 ? 'animate-bounce' : ''}`} />
+                    {readyCount > 0 ? (
+                      <span className="font-mono-tabular absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-black text-slate-950 shadow">
+                        {readyCount}
+                      </span>
+                    ) : (
+                      <span className="font-mono-tabular absolute -right-1 -bottom-1 rounded-full bg-amber-500/90 px-1 text-[8px] font-black text-slate-950">
+                        {dailyQuestsState.claimedCount}/{dailyQuestsState.totalCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
@@ -1735,15 +1798,23 @@ export function MorningGameArena({
               e.stopPropagation();
             }
           }}
-          className={`no-scrollbar relative overflow-x-auto select-none ${
+          className={`no-scrollbar relative overflow-x-auto overflow-y-hidden select-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
           style={{ touchAction: playState.mode === 'grabbed' ? 'none' : 'pan-x pan-y' }}
         >
+          <div style={{ width: `${stageWidth + stagePadRight}px`, height: `${stageHeight}px` }}>
           <div
             ref={stageRef}
-            className="relative mx-auto select-none"
-            style={{ width: `${stageWidth}px`, height: `${stageHeight}px` }}
+            className="relative select-none"
+            style={{
+              width: `${stageWidth}px`,
+              height: `${stageHeight}px`,
+              transform: dayCameraShiftY !== 0 ? `translateY(${dayCameraShiftY}px)` : undefined,
+              transition: prefersReducedMotion
+                ? undefined
+                : 'transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
           >
             <svg
               width={stageWidth}
@@ -2163,6 +2234,7 @@ export function MorningGameArena({
                 );
               })()}
           </div>
+          </div>
         </div>
         </div>
 
@@ -2264,26 +2336,57 @@ export function MorningGameArena({
         </div>
       </section>
 
-      {/* ⚡ Missões Diárias Reais + Baú Diário (Estilo Duolingo — 100% validado no servidor + Supabase) */}
-      <section
-        className="surface-card mt-3 rounded-3xl border p-4 sm:p-5"
-        style={{ borderColor: 'var(--border-strong)' }}
-        aria-label="Missões Diárias e Baú do Dia"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-base">
-              ⚡
-            </span>
-            <div>
-              <h3 className="font-display text-sm font-extrabold sm:text-base">
-                Missões do Dia
-              </h3>
-              <p className="text-[11px] opacity-70">
-                Complete as 3 metas diárias para destravar o Baú de +{dailyQuestsState.chestRewardGold} Gold &amp; +{dailyQuestsState.chestRewardXp} XP
-              </p>
-            </div>
-          </div>
+      {/* ⚡ Modal Flutuante: Missões Diárias Reais + Baú Diário (aberto pelo botão flutuante abaixo do Menu da Arena) */}
+      <AnimatePresence>
+        {dailyQuestsModalOpen && (
+          <motion.div
+            key="daily-quests-modal-backdrop"
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDailyQuestsModalOpen(false);
+            }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Missões Diárias e Baú do Dia"
+          >
+            <motion.section
+              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              className="surface-card mobile-sheet-pad max-h-[86dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border p-4 shadow-2xl sm:rounded-3xl sm:p-6"
+              style={{ borderColor: 'var(--border-strong)' }}
+              aria-label="Missões Diárias e Baú do Dia"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-base">
+                    ⚡
+                  </span>
+                  <div>
+                    <h3 className="font-display text-sm font-extrabold sm:text-base">
+                      Missões do Dia
+                    </h3>
+                    <p className="text-[11px] opacity-70">
+                      Complete as 3 metas diárias para destravar o Baú de +{dailyQuestsState.chestRewardGold} Gold &amp; +{dailyQuestsState.chestRewardXp} XP
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDailyQuestsModalOpen(false)}
+                  aria-label="Fechar Missões Diárias"
+                  className="rounded-xl border p-2 opacity-75 transition hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
 
           <div className="flex items-center gap-2">
             <span className="font-mono-tabular rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-extrabold text-amber-300">
@@ -2423,7 +2526,10 @@ export function MorningGameArena({
             );
           })}
         </div>
-      </section>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Fase 3: Companheiro Vivo (Avatar/Pet Reativo + Evolução 3 Estágios + Modo Resgate Express IA) */}
       <div className="mt-3">

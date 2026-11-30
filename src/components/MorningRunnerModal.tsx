@@ -717,28 +717,67 @@ export function MorningRunnerModal({
     (completedStepsCount / Math.max(1, activeTasks.length)) * 100
   );
 
+  // Cenário temático próprio 100% opaco por etapa SAVERS (imersão total sem vazar a página inicial)
+  const stageBackdropBySaver: Record<SaverType, { topGlow: string; bottomGlow: string }> = {
+    SILENCE: {
+      topGlow: 'rgba(99, 102, 241, 0.28)',
+      bottomGlow: 'rgba(56, 189, 248, 0.14)',
+    },
+    AFFIRMATIONS: {
+      topGlow: 'rgba(245, 158, 11, 0.28)',
+      bottomGlow: 'rgba(249, 115, 22, 0.14)',
+    },
+    VISUALIZATION: {
+      topGlow: 'rgba(168, 85, 247, 0.28)',
+      bottomGlow: 'rgba(236, 72, 153, 0.14)',
+    },
+    EXERCISE: {
+      topGlow: 'rgba(16, 185, 129, 0.28)',
+      bottomGlow: 'rgba(34, 197, 94, 0.14)',
+    },
+    READING: {
+      topGlow: 'rgba(59, 130, 246, 0.28)',
+      bottomGlow: 'rgba(14, 165, 233, 0.14)',
+    },
+    SCRIBING: {
+      topGlow: 'rgba(234, 179, 8, 0.26)',
+      bottomGlow: 'rgba(245, 158, 11, 0.14)',
+    },
+    CUSTOM: {
+      topGlow: 'color-mix(in srgb, var(--accent) 28%, transparent)',
+      bottomGlow: 'color-mix(in srgb, var(--accent) 12%, transparent)',
+    },
+  };
+  const stageGlow = stageBackdropBySaver[currentTask.saverType] ?? stageBackdropBySaver.CUSTOM;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Modo Guiado do Protocolo de Ativação"
-      className="fixed inset-0 z-50 overflow-y-auto"
+      className="fixed inset-0 z-[120] flex h-dvh w-screen flex-col overflow-hidden"
       style={{
-        background:
-          'radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--accent) 22%, var(--bg-base)) 0%, var(--bg-base) 52%, var(--bg-base) 100%)',
+        backgroundColor: 'var(--bg-canvas, #0b0e16)',
+        backgroundImage: `radial-gradient(ellipse 85% 45% at 50% 0%, ${stageGlow.topGlow} 0%, transparent 70%), radial-gradient(ellipse 75% 40% at 50% 100%, ${stageGlow.bottomGlow} 0%, transparent 72%)`,
       }}
     >
-      <div className="mobile-sheet-pad relative mx-auto min-h-dvh w-full max-w-3xl px-4 pt-4 pb-10 sm:px-6 sm:pt-6">
-        {/* Game HUD Topo: Barra de Progresso Segmentada por Etapa + Fechar */}
-        <div className="flex items-center justify-between gap-3">
+      {/* TOP GAME HUD FIXO (Seguro contra safe-area + Barra de Progresso Segmentada) */}
+      <header
+        className="relative z-20 shrink-0 border-b px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 backdrop-blur-xl sm:px-6"
+        style={{
+          borderColor: 'var(--border-subtle)',
+          backgroundColor: 'color-mix(in srgb, var(--bg-canvas, #0b0e16) 82%, transparent)',
+        }}
+      >
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-              <span className="font-mono-tabular tracking-wider text-accent uppercase">
+              <span className="font-mono-tabular truncate tracking-wider text-accent uppercase">
                 Etapa {safeStepIndex + 1}/{activeTasks.length} ·{' '}
                 {mode === 'six_min' ? 'Express 6 min' : 'Ritual Completo'}
               </span>
-              <span className="font-mono-tabular opacity-80">
-                {completedStepsCount}/{activeTasks.length} concluídas ({overallProgressPct}%)
+              <span className="font-mono-tabular shrink-0 opacity-80">
+                {completedStepsCount}/{activeTasks.length} ({overallProgressPct}%)
               </span>
             </div>
             {/* Barra de Progresso por Etapa */}
@@ -753,9 +792,10 @@ export function MorningRunnerModal({
                     onClick={() => {
                       setStepIndex(idx);
                       setExerciseSubStage('stretch');
+                      setExercisePhaseOriginSec(0);
                     }}
                     title={`${SAVER_LABELS[t.saverType].letter} — ${t.title}`}
-                    className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/12 transition hover:bg-white/20"
+                    className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/12 transition hover:bg-white/25"
                   >
                     <div
                       className="h-full rounded-full transition-all duration-500"
@@ -773,14 +813,17 @@ export function MorningRunnerModal({
             type="button"
             onClick={onClose}
             aria-label="Fechar modo guiado"
-            className="shrink-0 rounded-xl border border-white/15 bg-black/25 p-2 opacity-80 backdrop-blur-md transition hover:opacity-100"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/5 opacity-85 transition hover:bg-white/10 hover:opacity-100 active:scale-95"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
+      </header>
 
-        {/* Palco do Avatar no Topo: Animações em Looping por Etapa + Balão de Vitória + Quadro dos Sonhos */}
-        <div className="mt-3">
+      {/* CORPO IMERSIVO ROLÁVEL CENTRALIZADO */}
+      <div className="relative z-10 flex-1 overflow-y-auto px-4 pt-3 pb-6 sm:px-6 sm:pt-5">
+        <div className="mx-auto w-full max-w-3xl space-y-4">
+          {/* Palco do Avatar no Topo: Animações em Looping por Etapa + Balão de Vitória + Quadro dos Sonhos */}
           <MorningAvatarStage
             avatar={userAvatar}
             saverType={currentTask.saverType}
@@ -792,17 +835,16 @@ export function MorningRunnerModal({
             visionItems={visionBoard?.items ?? []}
             firstName={userFirstName}
           />
-        </div>
 
-        {/* Título da Etapa Atual */}
-        <div className="mt-2 text-center sm:text-left">
-          {stepError && (
-            <p className="mb-1 text-xs font-semibold text-rose-400">{stepError}</p>
-          )}
-          <h2 className="font-display text-2xl font-extrabold sm:text-3xl">
-            {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
-          </h2>
-        </div>
+          {/* Título da Etapa Atual */}
+          <div className="text-center sm:text-left">
+            {stepError && (
+              <p className="mb-1 text-xs font-semibold text-rose-400">{stepError}</p>
+            )}
+            <h2 className="font-display text-xl font-extrabold sm:text-2xl">
+              {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
+            </h2>
+          </div>
 
         {/* Timer + Controls */}
         <div
@@ -2110,15 +2152,28 @@ export function MorningRunnerModal({
             </div>
           )}
         </div>
+        </div>
+      </div>
 
-        {/* Footer Navigation (Thumb-friendly stacked CTA on mobile) */}
-        <div className="mt-6 flex flex-col-reverse gap-2.5 border-t pt-4 sm:mt-7 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:pt-5" style={{ borderColor: 'var(--border-subtle)' }}>
+      {/* BOTTOM ACTION BAR FIXA NO RODAPÉ (Sempre ao alcance do polegar no mobile + safe-area) */}
+      <footer
+        className="relative z-20 shrink-0 border-t px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-6"
+        style={{
+          borderColor: 'var(--border-subtle)',
+          backgroundColor: 'color-mix(in srgb, var(--bg-canvas, #0b0e16) 88%, transparent)',
+        }}
+      >
+        <div className="mx-auto flex w-full max-w-3xl flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <button
               type="button"
               disabled={safeStepIndex === 0}
-              onClick={() => setStepIndex(Math.max(0, safeStepIndex - 1))}
-              className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-40 sm:min-h-0"
+              onClick={() => {
+                setStepIndex(Math.max(0, safeStepIndex - 1));
+                setExerciseSubStage('stretch');
+                setExercisePhaseOriginSec(0);
+              }}
+              className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-40"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <ChevronLeft className="h-4 w-4" /> Anterior
@@ -2126,8 +2181,12 @@ export function MorningRunnerModal({
             <button
               type="button"
               disabled={safeStepIndex >= activeTasks.length - 1}
-              onClick={() => setStepIndex(Math.min(activeTasks.length - 1, safeStepIndex + 1))}
-              className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-40 sm:min-h-0"
+              onClick={() => {
+                setStepIndex(Math.min(activeTasks.length - 1, safeStepIndex + 1));
+                setExerciseSubStage('stretch');
+                setExercisePhaseOriginSec(0);
+              }}
+              className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-40"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               Pular <ChevronRight className="h-4 w-4" />
@@ -2138,7 +2197,7 @@ export function MorningRunnerModal({
             type="button"
             disabled={saving}
             onClick={handleFinishCurrentStep}
-            className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition sm:min-h-0 sm:w-auto"
+            className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-6 py-2.5 text-sm font-extrabold shadow-xl transition active:scale-[0.98] sm:w-auto"
           >
             <Check className="h-4 w-4" />
             {isCompleted
@@ -2147,10 +2206,10 @@ export function MorningRunnerModal({
                 : 'Concluir Guia'
               : safeStepIndex < activeTasks.length - 1
                 ? 'Concluir Etapa e Avançar'
-                : 'Concluir Rotina Matinal'}
+                : 'Concluir Rotina Matinal 🏆'}
           </button>
         </div>
-      </div>
+      </footer>
     </div>
   );
 }
