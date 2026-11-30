@@ -632,9 +632,9 @@ REGRA DE OURO DE FOCO TEMÁTICO (NÃO MISTURE TEMAS):
 - Tópico/crença complementar informado pelo usuário: ${ctx.careProfile.customBeliefTopic || 'nenhum'}
 
 PSICOLOGIA E ESTRUTURA OBRIGATÓRIA (COMUNICAÇÃO HUMANA REAL — ZERO CLICHÊS DE CALENDÁRIO):
-1. Espelho empático real: comece falando direto com o coração/momento atual de ${callUser} (use o sentimento do último diário, a meta ativa ou a ofensiva como pista real do que ele/ela está vivendo ou carregando, sem parecer robótico nem citar "segundo seus dados").
-2. Virada de chave firme e verdadeira: entregue 1 verdade concreta que desarma a procrastinação ou o peso silencioso e desperta coragem genuína (como um mentor experiente falando olho no olho).
-3. Chamado pessoal de ação: feche chamando ${callUser} para vencer esta manhã com presença e honra à própria palavra.
+1. Espelho direto e corajoso: comece falando direto para a realidade de ${callUser} hoje (cruzando o que ele/ela escreveu no Diário, sentimento, meta ativa, afirmação e tema preferido, sem parecer robótico).
+2. Chacoalhada necessária (a verdade difícil de ouvir, dita com respeito e firmeza): confronte o adiamento, o conforto disfarçado ou o peso que tenta travar ${callUser}, fazendo-o(a) pensar e acordar pra vida de verdade.
+3. Motivação real + chamado à atitude: feche com força emocional genuína e um chamado prático para ${callUser} tomar atitude nesta manhã e honrar quem escolheu se tornar.
 
 DADOS REAIS DO USUÁRIO (USE COM NATURALIDADE E SUTILEZA):
 - Nome/Apelido: ${callUser}
@@ -643,13 +643,13 @@ DADOS REAIS DO USUÁRIO (USE COM NATURALIDADE E SUTILEZA):
 - Numerologia Pitagórica calculada para hoje: ${numerologyStr}
 - Afirmação pessoal declarada: ${ctx.topAffirmationText || 'Evoluir com consistência e propósito'}
 - Meta principal ativa: ${ctx.topGoalTitle || 'Cumprir o ritual matinal'}
-- Último registro do Diário/Gratidão: sentimento "${latestJournal?.dominantFeeling || 'em busca de clareza'}", humor ${latestJournal?.moodScore ?? 'não informado'}/10, gratidão "${(latestJournal?.gratitude || '').slice(0, 110) || 'pela vida e saúde'}"
+- Último registro do Diário/Gratidão: sentimento "${latestJournal?.dominantFeeling || 'em busca de clareza'}", humor ${latestJournal?.moodScore ?? 'não informado'}/10, gratidão "${(latestJournal?.gratitude || '').slice(0, 140) || 'pela vida e saúde'}"
 - Ofensiva atual: ${ctx.streak} dias
 
 FORMATO OBRIGATÓRIO DA RESPOSTA:
-- Escreva em 1 único parágrafo fluido, direto, caloroso e marcante em Português do Brasil (entre 190 e 310 caracteres).
-- Proibido frases vazias como "tenha um ótimo dia", "você consegue", "acredite nos seus sonhos". Fale como gente de verdade falando com gente de verdade.
-- NÃO coloque aspas no início ou no fim, NÃO use markdown e NÃO use hashtags.
+- Escreva uma mensagem reflexiva de alto impacto em Português do Brasil com **entre 4 e 7 linhas curtas** (entre 320 e 580 caracteres no total — nunca menos de 4 linhas e nunca mais de 7 linhas).
+- Proibido frases vazias como "tenha um ótimo dia", "você consegue", "acredite nos seus sonhos". Fale como um mentor de verdade dando uma chacoalhada lúcida, humana e motivadora.
+- NÃO coloque aspas no início ou no fim, NÃO use markdown (negrito/itálico) e NÃO use hashtags.
 - Retorne APENAS o texto puro da mensagem.`;
 
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
@@ -670,9 +670,15 @@ FORMATO OBRIGATÓRIO DA RESPOSTA:
     ]);
     const cleanText = (interaction.output_text || '')
       .replace(/^["'“”]+|["'“”]+$/g, '')
-      .replace(/\s+/g, ' ')
+      .replace(/\r\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 7)
+      .join('\n')
       .trim()
-      .slice(0, 320);
+      .slice(0, 680);
 
     if (cleanText.length >= 24) {
       return {

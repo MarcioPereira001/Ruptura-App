@@ -5247,20 +5247,20 @@ const weeklyInsightsCache = new Map<
 >();
 const aiCoachRateLimiter = createRateLimiter({ maxRequests: 12, windowMs: 60_000 });
 
+const INSIGHT_CYCLE_MS = 72 * 60 * 60_000; // Ciclo fixo de 3 em 3 dias (72 horas)
 app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   const todayIso = getLocalIsoDate();
-  const forceRefresh = req.query.refresh === '1';
-  const cacheKey = `${userId}:${todayIso}`;
+  const cacheKey = `cycle3d:${userId}`;
 
   const cached = weeklyInsightsCache.get(cacheKey);
-  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > Date.now()) {
     res.json(cached.payload);
     return;
   }
 
   if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
-    res.status(429).json({ error: 'Aguarde alguns segundos antes de reanalisar a semana.' });
+    res.status(429).json({ error: 'Aguarde alguns segundos antes de carregar seus insights.' });
     return;
   }
 
@@ -5281,14 +5281,18 @@ app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) 
     metrics,
   });
 
+  const nowMs = Date.now();
+  const nextRefreshAt = new Date(nowMs + INSIGHT_CYCLE_MS).toISOString();
   const payload = {
     date: todayIso,
+    generatedAt: new Date(nowMs).toISOString(),
+    nextRefreshAt,
     metrics,
     ...aiResult,
   };
 
   weeklyInsightsCache.set(cacheKey, {
-    expiresAt: Date.now() + 6 * 60 * 60_000, // 6h cache por usuário/dia
+    expiresAt: nowMs + INSIGHT_CYCLE_MS,
     payload,
   });
   if (weeklyInsightsCache.size > 500) {

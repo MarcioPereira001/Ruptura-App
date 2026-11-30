@@ -6,8 +6,10 @@ import {
   BarChart3,
   BellRing,
   BookOpen,
+  Brain,
   Calendar,
   Check,
+  Clock,
   Crosshair,
   Feather,
   Flag,
@@ -61,6 +63,7 @@ import {
   normalizeGoldWallet,
 } from '../utils/goldShopCatalog';
 import { showNativeNotification, subscribeToWebPush } from '../lib/pushClient';
+import { fetchWeeklyAiInsights, type WeeklyAiCoachResponse } from '../lib/api';
 import { shouldShowEveningAvatarCall } from '../utils/eveningJournalReminder';
 import { evaluateDailyQuests, type DailyQuestId } from '../utils/dailyQuests';
 import { triggerHaptic } from '../utils/haptics';
@@ -216,6 +219,22 @@ export function MorningGameArena({
   const [arenaOptionsOpen, setArenaOptionsOpen] = useState(false);
   const [dailyQuestsModalOpen, setDailyQuestsModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [homeAiInsights, setHomeAiInsights] = useState<WeeklyAiCoachResponse | null>(null);
+  const [insightClockTick, setInsightClockTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchWeeklyAiInsights(today)
+      .then((res) => {
+        if (!cancelled) setHomeAiInsights(res);
+      })
+      .catch(() => {});
+    const clockId = window.setInterval(() => setInsightClockTick(Date.now()), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(clockId);
+    };
+  }, [today, user.id]);
   const [eveningClockTick, setEveningClockTick] = useState(() => Math.floor(Date.now() / 60_000));
 
   useEffect(() => {
@@ -2526,28 +2545,88 @@ export function MorningGameArena({
             );
           })}
         </div>
+              {/* Companheiro Vivo ("Foco da Tarde" / "Manhã Viva" / Modo Resgate IA) integrado ao menu flutuante de Tarefas do Dia */}
+              <div className="mt-4">
+                <CompanionDockCard
+                  user={user}
+                  tasks={tasks}
+                  todayLog={todayLog}
+                  journals={journals}
+                  onActivateExpressRescue={async () => {
+                    setDailyQuestsModalOpen(false);
+                    try {
+                      await onChangeRoutineMode('six_min');
+                    } finally {
+                      onStartRunner();
+                    }
+                  }}
+                  onOpenWeeklyCoach={onOpenWeeklySummary}
+                />
+              </div>
             </motion.section>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Fase 3: Companheiro Vivo (Avatar/Pet Reativo + Evolução 3 Estágios + Modo Resgate Express IA) */}
-      <div className="mt-3">
-        <CompanionDockCard
-          user={user}
-          tasks={tasks}
-          todayLog={todayLog}
-          journals={journals}
-          onActivateExpressRescue={async () => {
-            try {
-              await onChangeRoutineMode('six_min');
-            } finally {
-              onStartRunner();
-            }
+      {/* Insights IA (Ciclo automático de 3 em 3 dias — sem botão de gerar novo; cronômetro em dias ou horas quando <= 6h) */}
+      {homeAiInsights && (
+        <section
+          className="surface-card mt-3 rounded-3xl border p-4 sm:p-5"
+          style={{
+            borderColor: 'rgba(129, 140, 248, 0.35)',
+            background:
+              'linear-gradient(135deg, rgba(99, 102, 241, 0.10), color-mix(in srgb, var(--bg-surface) 92%, transparent))',
           }}
-          onOpenWeeklyCoach={onOpenWeeklySummary}
-        />
-      </div>
+          aria-label="Insights IA da sua jornada"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
+                <Brain className="h-4 w-4" />
+              </span>
+              <span className="text-[11px] font-extrabold tracking-wider text-indigo-300 uppercase">
+                Insights IA · Sua Evolução
+              </span>
+            </div>
+            {homeAiInsights.nextRefreshAt && (
+              <span className="font-mono-tabular inline-flex items-center gap-1 rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                <Clock className="h-3 w-3" />
+                {(() => {
+                  const remMs = Math.max(
+                    0,
+                    new Date(homeAiInsights.nextRefreshAt).getTime() - insightClockTick
+                  );
+                  const remHours = remMs / 3_600_000;
+                  if (remHours <= 6) {
+                    const h = Math.floor(remHours);
+                    const m = Math.max(0, Math.floor((remMs % 3_600_000) / 60_000));
+                    return `Novo insight em ${h}h ${String(m).padStart(2, '0')}m`;
+                  }
+                  const days = Math.ceil(remHours / 24);
+                  return `Novo insight em ${days} ${days === 1 ? 'dia' : 'dias'}`;
+                })()}
+              </span>
+            )}
+          </div>
+
+          <p className="font-display mt-2 text-sm font-extrabold">
+            {homeAiInsights.summaryHeadline}
+          </p>
+
+          <ul className="mt-2 space-y-1.5 text-xs leading-relaxed opacity-85">
+            {homeAiInsights.insights.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+            <strong>Foco prático para amanhã:</strong> {homeAiInsights.tomorrowMicroAction}
+          </div>
+        </section>
+      )}
 
       {/* Fase 2: Mini-card compacto da Ofensiva em Dupla Ativa (só aparece se houver Pacto 1v1 ativo) */}
       {morningPacts.some((p) => p.status === 'active') &&

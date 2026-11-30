@@ -186,15 +186,15 @@ export function MorningAvatarStage({
   if (!avatar) return null;
 
   return (
-    <div className="relative mx-auto flex w-full max-w-2xl flex-col items-center justify-center gap-3 px-2 py-2 sm:flex-row sm:items-center sm:gap-5">
-      {/* Avatar Animado de Corpo Inteiro */}
+    <div className="relative mx-auto flex w-full max-w-2xl flex-row items-center justify-center gap-3 px-1 py-0.5 sm:gap-4">
+      {/* Avatar Animado de Corpo Inteiro (compacto para encaixar toda a etapa na tela sem rolar) */}
       <div className="relative flex shrink-0 flex-col items-center">
         <div
-          className="pointer-events-none absolute inset-0 -m-3 rounded-full blur-2xl transition-opacity duration-500"
+          className="pointer-events-none absolute inset-0 -m-2 rounded-full blur-xl transition-opacity duration-500"
           style={{
             background: celebratingStep
               ? 'radial-gradient(circle, rgba(250, 204, 21, 0.42), transparent 70%)'
-              : 'radial-gradient(circle, color-mix(in srgb, var(--accent) 32%, transparent), transparent 72%)',
+              : 'radial-gradient(circle, color-mix(in srgb, var(--accent) 30%, transparent), transparent 72%)',
           }}
         />
         <motion.div
@@ -202,9 +202,9 @@ export function MorningAvatarStage({
           initial={{ scale: 0.96, y: 2 }}
           animate={
             activePose === 'exercise_jacks'
-              ? { scale: 1, y: [0, -8, 0] }
+              ? { scale: 1, y: [0, -7, 0] }
               : celebratingStep
-                ? { scale: [1, 1.08, 1], y: [0, -6, 0] }
+                ? { scale: [1, 1.08, 1], y: [0, -5, 0] }
                 : { scale: 1, y: 0 }
           }
           transition={
@@ -216,28 +216,28 @@ export function MorningAvatarStage({
         >
           <Avatar2D3D
             config={avatar}
-            size="md"
+            size="sm"
             pose={activePose}
             motionMode={activePose === 'exercise_jacks' ? 'none' : 'auto'}
             divineGlow={celebratingStep}
-            className="drop-shadow-2xl"
+            className="drop-shadow-xl"
           />
         </motion.div>
-        <span className="relative z-10 -mt-1 rounded-full border border-white/15 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-white/90 backdrop-blur-md">
+        <span className="relative z-10 -mt-1 max-w-[116px] truncate rounded-full border border-white/15 bg-black/50 px-2 py-0.5 text-[9px] font-bold tracking-wide text-white/90 backdrop-blur-md">
           {poseStatusLabel}
         </span>
       </div>
 
       {/* Balão de Conversa + Figurinhas do Quadro dos Sonhos em Visualização */}
-      <div className="relative flex min-w-0 flex-1 flex-col items-center gap-2.5 sm:items-start">
+      <div className="relative flex min-w-0 flex-1 flex-col items-start gap-2">
         <AnimatePresence mode="wait">
           <motion.div
             key={speechText}
-            initial={{ opacity: 0, y: 6, scale: 0.97 }}
+            initial={{ opacity: 0, y: 5, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.97 }}
-            transition={{ duration: 0.22 }}
-            className="relative w-full rounded-2xl border px-4 py-3 text-center shadow-lg backdrop-blur-md sm:text-left"
+            exit={{ opacity: 0, y: -3, scale: 0.98 }}
+            transition={{ duration: 0.2 }}
+            className="relative w-full rounded-2xl border px-3.5 py-2.5 text-left shadow-lg backdrop-blur-md"
             style={{
               borderColor: celebratingStep ? 'rgba(250, 204, 21, 0.65)' : 'var(--border-strong)',
               backgroundColor: celebratingStep
@@ -245,13 +245,13 @@ export function MorningAvatarStage({
                 : 'color-mix(in srgb, var(--bg-surface) 84%, transparent)',
             }}
           >
-            <div className="flex items-center justify-center gap-1.5 text-[10px] font-extrabold tracking-wider uppercase sm:justify-start">
+            <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wider uppercase">
               <Sparkles className={`h-3 w-3 ${celebratingStep ? 'text-amber-300' : 'text-accent'}`} />
               <span className={celebratingStep ? 'text-amber-300' : 'text-accent'}>
                 {celebratingStep ? 'Vitória na Etapa!' : 'Seu Companheiro'}
               </span>
             </div>
-            <p className="mt-1 text-xs leading-relaxed font-semibold sm:text-sm">
+            <p className="mt-0.5 text-xs leading-snug font-semibold sm:text-[13px]">
               &ldquo;{speechText}&rdquo;
             </p>
           </motion.div>

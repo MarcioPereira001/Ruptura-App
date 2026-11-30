@@ -426,6 +426,8 @@ export async function endMorningPact(
 
 export interface WeeklyAiCoachResponse {
   date: string;
+  generatedAt?: string;
+  nextRefreshAt?: string;
   summaryHeadline: string;
   insights: string[];
   tomorrowMicroAction: string;

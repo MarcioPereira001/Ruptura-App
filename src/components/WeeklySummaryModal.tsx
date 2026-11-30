@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Award, Brain, Clock, Flame, RefreshCw, Share2, Shield, Sparkles, Trophy, X } from 'lucide-react';
+import { Award, Brain, Clock, Flame, Share2, Shield, Sparkles, Trophy, X } from 'lucide-react';
 import type { DailyLog, MorningTask, UserProfile } from '../types/miracle';
 import { computeLevelFromXp, getLocalIsoDate } from '../utils/miracleRules';
 import { normalizeGoldWallet } from '../utils/goldShopCatalog';
@@ -369,25 +369,23 @@ export function WeeklySummaryModal({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-indigo-300 uppercase">
                     <Brain className="h-4 w-4" />
-                    <span>Coach IA · Correlações da Semana</span>
+                    <span>Coach IA · Ciclo de 3 Dias</span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={loadingAi}
-                    onClick={() => {
-                      if (loadingAi) return;
-                      setLoadingAi(true);
-                      void fetchWeeklyAiInsights(getLocalIsoDate(), true)
-                        .then((res) => setAiCoach(res))
-                        .catch(() => {})
-                        .finally(() => setLoadingAi(false));
-                    }}
-                    className="rounded-lg border border-white/10 p-1 text-indigo-200 transition hover:bg-white/10 disabled:opacity-50"
-                    title="Reanalisar semana com IA"
-                    aria-label="Atualizar insights IA"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${loadingAi ? 'animate-spin' : ''}`} />
-                  </button>
+                  {aiCoach?.nextRefreshAt && (
+                    <span className="font-mono-tabular rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
+                      {(() => {
+                        const remMs = Math.max(0, new Date(aiCoach.nextRefreshAt).getTime() - Date.now());
+                        const remHours = remMs / 3_600_000;
+                        if (remHours <= 6) {
+                          const h = Math.floor(remHours);
+                          const m = Math.max(0, Math.floor((remMs % 3_600_000) / 60_000));
+                          return `Novo em ${h}h ${String(m).padStart(2, '0')}m`;
+                        }
+                        const d = Math.ceil(remHours / 24);
+                        return `Novo em ${d} ${d === 1 ? 'dia' : 'dias'}`;
+                      })()}
+                    </span>
+                  )}
                 </div>
 
                 {loadingAi && !aiCoach ? (

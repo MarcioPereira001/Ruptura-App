@@ -3414,6 +3414,9 @@ export default function App() {
         onUpdateAffirmation={handleUpdateAffirmation}
         onOpenVisionBoard={openVisionBoardManual}
         onOpenJournal={() => openJournalForDate(todayIso)}
+        onChangeMode={(mode) =>
+          handleSaveProfile({ preferences: { ...user.preferences, routineMode: mode } })
+        }
       />
 
       {/* 3D Dream Vision Board Modal (Manual or Step 2 after Streak Intro when configured) */}

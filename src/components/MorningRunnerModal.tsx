@@ -81,6 +81,7 @@ interface MorningRunnerModalProps {
   onUpdateAffirmation?: (id: string, payload: Partial<AffirmationItem>) => Promise<void>;
   onOpenVisionBoard?: (editMode?: boolean) => void;
   onOpenJournal: () => void;
+  onChangeMode?: (mode: 'full' | 'six_min') => Promise<void> | void;
 }
 
 export function MorningRunnerModal({
@@ -102,6 +103,7 @@ export function MorningRunnerModal({
   onUpdateAffirmation,
   onOpenVisionBoard,
   onOpenJournal,
+  onChangeMode,
 }: MorningRunnerModalProps) {
   const activeTasks = useMemo(
     () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -223,8 +225,12 @@ export function MorningRunnerModal({
 
   useEffect(() => {
     if (!open || !currentTask) return;
+    const fullMins =
+      currentTask.saverType === 'SILENCE'
+        ? Math.max(5, Number(currentTask.durationMinutes || 5))
+        : Math.max(1, Number(currentTask.durationMinutes || 5));
     const initialSeconds =
-      mode === 'six_min' ? currentTask.sixMinDurationSeconds : currentTask.durationMinutes * 60;
+      mode === 'six_min' ? currentTask.sixMinDurationSeconds : fullMins * 60;
     setSecondsLeft(initialSeconds);
     endAtRef.current = null;
     setRunning(false);
@@ -772,10 +778,28 @@ export function MorningRunnerModal({
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-              <span className="font-mono-tabular truncate tracking-wider text-accent uppercase">
-                Etapa {safeStepIndex + 1}/{activeTasks.length} ·{' '}
-                {mode === 'six_min' ? 'Express 6 min' : 'Ritual Completo'}
-              </span>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="font-mono-tabular truncate tracking-wider text-accent uppercase">
+                  Etapa {safeStepIndex + 1}/{activeTasks.length}
+                </span>
+                {onChangeMode ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      void onChangeMode(mode === 'six_min' ? 'full' : 'six_min');
+                    }}
+                    title="Alternar entre Ritual Completo (5 min meditação) e Express 6 min (1 min)"
+                    className="rounded-full border border-accent-glow bg-accent-soft px-2 py-0.5 text-[10px] font-extrabold text-accent transition hover:opacity-90"
+                  >
+                    {mode === 'six_min' ? '⚡ Express 6m · Trocar p/ Completo' : 'Ritual Completo'}
+                  </button>
+                ) : (
+                  <span className="font-mono-tabular truncate text-[10px] opacity-75">
+                    {mode === 'six_min' ? 'Express 6 min' : 'Ritual Completo'}
+                  </span>
+                )}
+              </div>
               <span className="font-mono-tabular shrink-0 opacity-80">
                 {completedStepsCount}/{activeTasks.length} ({overallProgressPct}%)
               </span>
@@ -820,9 +844,9 @@ export function MorningRunnerModal({
         </div>
       </header>
 
-      {/* CORPO IMERSIVO ROLÁVEL CENTRALIZADO */}
-      <div className="relative z-10 flex-1 overflow-y-auto px-4 pt-3 pb-6 sm:px-6 sm:pt-5">
-        <div className="mx-auto w-full max-w-3xl space-y-4">
+      {/* CORPO IMERSIVO COMPACTO CENTRALIZADO (Cabe na tela sem precisar ficar rolando) */}
+      <div className="relative z-10 flex-1 overflow-y-auto px-3.5 pt-2 pb-4 sm:px-6 sm:pt-3">
+        <div className="mx-auto w-full max-w-3xl space-y-2.5">
           {/* Palco do Avatar no Topo: Animações em Looping por Etapa + Balão de Vitória + Quadro dos Sonhos */}
           <MorningAvatarStage
             avatar={userAvatar}
@@ -836,80 +860,75 @@ export function MorningRunnerModal({
             firstName={userFirstName}
           />
 
-          {/* Título da Etapa Atual */}
-          <div className="text-center sm:text-left">
-            {stepError && (
-              <p className="mb-1 text-xs font-semibold text-rose-400">{stepError}</p>
-            )}
-            <h2 className="font-display text-xl font-extrabold sm:text-2xl">
-              {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
-            </h2>
-          </div>
-
-        {/* Timer + Controls */}
-        <div
-          className="surface-card mt-5 flex flex-col items-center justify-between gap-4 rounded-2xl border p-4 sm:flex-row sm:p-5"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <div className="text-center sm:text-left">
-            <span className="text-[11px] font-medium tracking-wider uppercase opacity-65">
-              Cronômetro da etapa
-            </span>
-            <div className="font-mono-tabular mt-0.5 text-4xl font-semibold tracking-tight sm:text-5xl">
-              {mins}:{secs}
+          {/* Título + Cronômetro integrados em barra compacta */}
+          <div
+            className="surface-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 sm:px-4"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="font-mono-tabular text-2xl font-extrabold tracking-tight text-accent sm:text-3xl">
+                {mins}:{secs}
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display truncate text-sm font-extrabold sm:text-base">
+                  {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
+                </h2>
+                {stepError && (
+                  <p className="text-[11px] font-semibold text-rose-400">{stepError}</p>
+                )}
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleTogglePlayPause}
-              className={`flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-                !running && !hasStartedStep
-                  ? 'accent-glow-btn shadow-md'
-                  : 'border hover:bg-white/5'
-              }`}
-              style={
-                !running && !hasStartedStep
-                  ? undefined
-                  : { borderColor: 'var(--border-strong)' }
-              }
-            >
-              {running ? (
-                <Pause className="h-4 w-4 text-accent" />
-              ) : (
-                <Play className={`h-4 w-4 ${!hasStartedStep ? '' : 'text-accent'}`} />
-              )}
-              {running ? 'Pausar' : hasStartedStep ? 'Retomar' : 'Play · Iniciar'}
-            </button>
-            <button
-              type="button"
-              onClick={handleResetTimer}
-              aria-label="Reiniciar cronômetro"
-              title="Reiniciar cronômetro"
-              className="flex min-h-[42px] items-center justify-center rounded-xl border px-3 py-2 transition hover:bg-white/5"
-              style={{ borderColor: 'var(--border-strong)' }}
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-            {sessionCombo >= 2 && (
-              <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-black text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.28)]">
-                🔥 COMBO x{Math.min(2, 1 + (sessionCombo - 1) * 0.25).toFixed(2).replace(/\.00$/, '')}
-              </span>
-            )}
-            {onUpdateTask && (
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
-                onClick={openInlineTaskEditor}
-                title="Pausar e configurar esta etapa (salva no Supabase)"
-                className="flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                onClick={handleTogglePlayPause}
+                className={`flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
+                  !running && !hasStartedStep
+                    ? 'accent-glow-btn shadow-md'
+                    : 'border hover:bg-white/5'
+                }`}
+                style={
+                  !running && !hasStartedStep
+                    ? undefined
+                    : { borderColor: 'var(--border-strong)' }
+                }
+              >
+                {running ? (
+                  <Pause className="h-3.5 w-3.5 text-accent" />
+                ) : (
+                  <Play className={`h-3.5 w-3.5 ${!hasStartedStep ? '' : 'text-accent'}`} />
+                )}
+                {running ? 'Pausar' : hasStartedStep ? 'Retomar' : 'Play'}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetTimer}
+                aria-label="Reiniciar cronômetro"
+                title="Reiniciar cronômetro"
+                className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border transition hover:bg-white/5"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
-                <span className="hidden sm:inline">Configurar</span>
+                <RotateCcw className="h-3.5 w-3.5" />
               </button>
-            )}
+              {sessionCombo >= 2 && (
+                <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10px] font-black text-amber-300">
+                  🔥 x{Math.min(2, 1 + (sessionCombo - 1) * 0.25).toFixed(2).replace(/\.00$/, '')}
+                </span>
+              )}
+              {onUpdateTask && (
+                <button
+                  type="button"
+                  onClick={openInlineTaskEditor}
+                  title="Pausar e configurar esta etapa (salva no Supabase)"
+                  className="flex h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+                  <span className="hidden sm:inline">Ajustar</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
 
         {/* Inline Task Configuration Drawer (Auto-pauses timer, saves to Supabase, resumes) */}
         {editingTaskOpen && (
@@ -1012,16 +1031,12 @@ export function MorningRunnerModal({
           </div>
         )}
 
-        {/* Dynamic Interactive Pillar Guidance (ABOVE Subtasks) */}
-        <div className="mt-5 space-y-4">
-          {currentTask.description && (
-            <p className="text-sm leading-relaxed opacity-85">{currentTask.description}</p>
-          )}
-
-          {/* 1. SILENCE -> MEDITAÇÃO MATINAL (Avatar em Meditação antes do Play -> 3 Ciclos 3-3-3 -> Vídeo YouTube automático) */}
+        {/* Dynamic Interactive Pillar Guidance (Compacto e encaixado sem rolagem) */}
+        <div className="space-y-3">
+          {/* 1. SILENCE -> MEDITAÇÃO MATINAL (Direto na Prévia da Respiração 3-3-3 -> Vídeo YouTube automático) */}
           {currentTask.saverType === 'SILENCE' && (
             <div
-              className="surface-card relative overflow-hidden rounded-3xl border p-5 sm:p-6"
+              className="surface-card relative overflow-hidden rounded-3xl border p-4 sm:p-5"
               style={{ borderColor: 'var(--border-strong)' }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1035,7 +1050,7 @@ export function MorningRunnerModal({
                     </p>
                     <p className="text-[11px] opacity-70">
                       {!hasStartedStep
-                        ? 'Posicione-se antes de dar Play'
+                        ? `Respiração 3·3·3 (${effectiveIntroCycles} ${effectiveIntroCycles === 1 ? 'ciclo' : 'ciclos'}) → Vídeo Guiado`
                         : meditationVideoActive
                           ? 'Respiração concluída · Vídeo em reprodução'
                           : `Ciclo ${breathCycleNumber} de ${effectiveIntroCycles} · Ritmo 3 · 3 · 3s`}
@@ -1044,7 +1059,7 @@ export function MorningRunnerModal({
                 </div>
                 <span className="rounded-full border border-accent-glow bg-accent-soft px-3 py-1 font-mono-tabular text-[11px] font-semibold text-accent">
                   {!hasStartedStep
-                    ? 'Aguardando Play'
+                    ? 'Pronto para iniciar'
                     : meditationVideoActive
                       ? running
                         ? 'Vídeo Ativo'
@@ -1055,71 +1070,9 @@ export function MorningRunnerModal({
                 </span>
               </div>
 
-              {!hasStartedStep ? (
-                /* Tela de Preparação: Avatar em posição de meditação pedindo para se posicionar antes do Play */
-                <div className="mt-5 flex flex-col items-center text-center">
-                  <div className="relative flex flex-col items-center justify-center py-2">
-                    <div
-                      className="pointer-events-none absolute h-36 w-36 rounded-full blur-2xl"
-                      style={{
-                        background:
-                          'radial-gradient(circle, color-mix(in srgb, var(--accent) 40%, transparent), transparent 72%)',
-                      }}
-                    />
-                    <div className="relative z-10 flex flex-col items-center">
-                      {userAvatar && (
-                        <div className="relative -mb-4">
-                          <Avatar2D3D
-                            config={userAvatar}
-                            size="lg"
-                            pose="idle"
-                            className="drop-shadow-xl"
-                          />
-                        </div>
-                      )}
-                      {/* Base ilustrada de postura de lótus + almofada zen */}
-                      <svg
-                        viewBox="0 0 180 68"
-                        className="h-16 w-44 drop-shadow-md"
-                        aria-label="Avatar em posição de meditação"
-                      >
-                        <ellipse cx="90" cy="56" rx="74" ry="10" fill="var(--accent)" opacity="0.2" />
-                        <ellipse cx="90" cy="52" rx="56" ry="9" fill="#312e81" opacity="0.65" />
-                        {/* Pernas cruzadas em posição de lótus */}
-                        <path
-                          d="M42 46 C50 28, 72 28, 90 42 C108 28, 130 28, 138 46 C126 56, 106 54, 90 50 C74 54, 54 56, 42 46 Z"
-                          fill="#1e293b"
-                          stroke="var(--accent)"
-                          strokeWidth="2"
-                        />
-                        {/* Mãos em mudra sobre os joelhos */}
-                        <circle cx="46" cy="40" r="6" fill="#fbbf24" opacity="0.92" />
-                        <circle cx="134" cy="40" r="6" fill="#fbbf24" opacity="0.92" />
-                        <circle cx="46" cy="40" r="10" fill="none" stroke="var(--accent)" strokeWidth="1" opacity="0.45" />
-                        <circle cx="134" cy="40" r="10" fill="none" stroke="var(--accent)" strokeWidth="1" opacity="0.45" />
-                      </svg>
-                    </div>
-                  </div>
-
-                  <h3 className="font-display mt-2 text-lg font-bold sm:text-xl">
-                    Posicione-se em Meditação antes de dar Play
-                  </h3>
-                  <p className="mt-1.5 max-w-md text-xs leading-relaxed opacity-80 sm:text-sm">
-                    Sente-se confortavelmente fora da cama, mantenha a coluna alinhada e relaxe os ombros. Ao apertar <strong>Play</strong>, faremos <strong>{effectiveIntroCycles} {effectiveIntroCycles === 1 ? 'ciclo' : 'ciclos'} de respiração (3s inspire · 3s pausa · 3s expire)</strong> e em seguida o vídeo da Meditação Matinal começará sozinho.
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={handleTogglePlayPause}
-                    className="accent-glow-btn mt-4 inline-flex items-center justify-center gap-2.5 rounded-2xl px-7 py-3.5 text-sm font-extrabold shadow-xl transition active:scale-[0.98]"
-                  >
-                    <Play className="h-5 w-5 fill-current" />
-                    <span>Play · Iniciar Meditação Matinal</span>
-                  </button>
-                </div>
-              ) : meditationVideoActive ? (
-                /* Após os 3 ciclos de respiração: vídeo pequeno do YouTube inicia automaticamente */
-                <div className="mt-4 flex flex-col items-center space-y-3 text-center">
+              {meditationVideoActive ? (
+                /* Após os ciclos de respiração: vídeo do YouTube inicia automaticamente */
+                <div className="mt-3 flex flex-col items-center space-y-2 text-center">
                   <div
                     className="mx-auto aspect-video w-full max-w-sm overflow-hidden rounded-2xl border bg-black shadow-2xl"
                     style={{ borderColor: 'var(--border-strong)' }}
@@ -1134,12 +1087,12 @@ export function MorningRunnerModal({
                     />
                   </div>
                   <p className="text-xs leading-relaxed opacity-80">
-                    Feche os olhos ou acompanhe com serenidade enquanto o cronômetro da sua Meditação Matinal segue rodando.
+                    Feche os olhos ou acompanhe com serenidade enquanto o cronômetro segue rodando.
                   </p>
                 </div>
               ) : (
-                /* 3 Ciclos de Respiração Guiada (3s Inspire, 3s Pausa, 3s Expire) antes do vídeo */
-                <div className="mt-5 space-y-4">
+                /* Prévia direta da Respiração Guiada (3s Inspire, 3s Pausa, 3s Expire) antes do vídeo */
+                <div className="mt-3 space-y-3">
                   <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:gap-7">
                     <div className="relative flex h-36 w-36 shrink-0 items-center justify-center">
                       {/* Ambient radial aura */}

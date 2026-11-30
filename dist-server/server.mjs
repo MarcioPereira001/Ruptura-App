@@ -6537,9 +6537,9 @@ REGRA DE OURO DE FOCO TEM\xC1TICO (N\xC3O MISTURE TEMAS):
 - T\xF3pico/cren\xE7a complementar informado pelo usu\xE1rio: ${ctx.careProfile.customBeliefTopic || "nenhum"}
 
 PSICOLOGIA E ESTRUTURA OBRIGAT\xD3RIA (COMUNICA\xC7\xC3O HUMANA REAL \u2014 ZERO CLICH\xCAS DE CALEND\xC1RIO):
-1. Espelho emp\xE1tico real: comece falando direto com o cora\xE7\xE3o/momento atual de ${callUser} (use o sentimento do \xFAltimo di\xE1rio, a meta ativa ou a ofensiva como pista real do que ele/ela est\xE1 vivendo ou carregando, sem parecer rob\xF3tico nem citar "segundo seus dados").
-2. Virada de chave firme e verdadeira: entregue 1 verdade concreta que desarma a procrastina\xE7\xE3o ou o peso silencioso e desperta coragem genu\xEDna (como um mentor experiente falando olho no olho).
-3. Chamado pessoal de a\xE7\xE3o: feche chamando ${callUser} para vencer esta manh\xE3 com presen\xE7a e honra \xE0 pr\xF3pria palavra.
+1. Espelho direto e corajoso: comece falando direto para a realidade de ${callUser} hoje (cruzando o que ele/ela escreveu no Di\xE1rio, sentimento, meta ativa, afirma\xE7\xE3o e tema preferido, sem parecer rob\xF3tico).
+2. Chacoalhada necess\xE1ria (a verdade dif\xEDcil de ouvir, dita com respeito e firmeza): confronte o adiamento, o conforto disfar\xE7ado ou o peso que tenta travar ${callUser}, fazendo-o(a) pensar e acordar pra vida de verdade.
+3. Motiva\xE7\xE3o real + chamado \xE0 atitude: feche com for\xE7a emocional genu\xEDna e um chamado pr\xE1tico para ${callUser} tomar atitude nesta manh\xE3 e honrar quem escolheu se tornar.
 
 DADOS REAIS DO USU\xC1RIO (USE COM NATURALIDADE E SUTILEZA):
 - Nome/Apelido: ${callUser}
@@ -6548,13 +6548,13 @@ DADOS REAIS DO USU\xC1RIO (USE COM NATURALIDADE E SUTILEZA):
 - Numerologia Pitag\xF3rica calculada para hoje: ${numerologyStr}
 - Afirma\xE7\xE3o pessoal declarada: ${ctx.topAffirmationText || "Evoluir com consist\xEAncia e prop\xF3sito"}
 - Meta principal ativa: ${ctx.topGoalTitle || "Cumprir o ritual matinal"}
-- \xDAltimo registro do Di\xE1rio/Gratid\xE3o: sentimento "${latestJournal?.dominantFeeling || "em busca de clareza"}", humor ${latestJournal?.moodScore ?? "n\xE3o informado"}/10, gratid\xE3o "${(latestJournal?.gratitude || "").slice(0, 110) || "pela vida e sa\xFAde"}"
+- \xDAltimo registro do Di\xE1rio/Gratid\xE3o: sentimento "${latestJournal?.dominantFeeling || "em busca de clareza"}", humor ${latestJournal?.moodScore ?? "n\xE3o informado"}/10, gratid\xE3o "${(latestJournal?.gratitude || "").slice(0, 140) || "pela vida e sa\xFAde"}"
 - Ofensiva atual: ${ctx.streak} dias
 
 FORMATO OBRIGAT\xD3RIO DA RESPOSTA:
-- Escreva em 1 \xFAnico par\xE1grafo fluido, direto, caloroso e marcante em Portugu\xEAs do Brasil (entre 190 e 310 caracteres).
-- Proibido frases vazias como "tenha um \xF3timo dia", "voc\xEA consegue", "acredite nos seus sonhos". Fale como gente de verdade falando com gente de verdade.
-- N\xC3O coloque aspas no in\xEDcio ou no fim, N\xC3O use markdown e N\xC3O use hashtags.
+- Escreva uma mensagem reflexiva de alto impacto em Portugu\xEAs do Brasil com **entre 4 e 7 linhas curtas** (entre 320 e 580 caracteres no total \u2014 nunca menos de 4 linhas e nunca mais de 7 linhas).
+- Proibido frases vazias como "tenha um \xF3timo dia", "voc\xEA consegue", "acredite nos seus sonhos". Fale como um mentor de verdade dando uma chacoalhada l\xFAcida, humana e motivadora.
+- N\xC3O coloque aspas no in\xEDcio ou no fim, N\xC3O use markdown (negrito/it\xE1lico) e N\xC3O use hashtags.
 - Retorne APENAS o texto puro da mensagem.`;
   let timeoutHandle = null;
   try {
@@ -6572,7 +6572,7 @@ FORMATO OBRIGAT\xD3RIO DA RESPOSTA:
       }),
       timeoutPromise
     ]);
-    const cleanText = (interaction.output_text || "").replace(/^["'“”]+|["'“”]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 320);
+    const cleanText = (interaction.output_text || "").replace(/^["'“”]+|["'“”]+$/g, "").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").split("\n").map((line) => line.replace(/[ \t]+/g, " ").trim()).filter(Boolean).slice(0, 7).join("\n").trim().slice(0, 680);
     if (cleanText.length >= 24) {
       return {
         ...localBuilt,
@@ -12545,18 +12545,18 @@ app.delete("/api/pacts/:id", requireAuth, (req, res) => {
 });
 var weeklyInsightsCache = /* @__PURE__ */ new Map();
 var aiCoachRateLimiter = createRateLimiter({ maxRequests: 12, windowMs: 6e4 });
+var INSIGHT_CYCLE_MS = 72 * 60 * 6e4;
 app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
   const userId = req.userId;
   const todayIso = getLocalIsoDate();
-  const forceRefresh = req.query.refresh === "1";
-  const cacheKey = `${userId}:${todayIso}`;
+  const cacheKey = `cycle3d:${userId}`;
   const cached = weeklyInsightsCache.get(cacheKey);
-  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > Date.now()) {
     res.json(cached.payload);
     return;
   }
   if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
-    res.status(429).json({ error: "Aguarde alguns segundos antes de reanalisar a semana." });
+    res.status(429).json({ error: "Aguarde alguns segundos antes de carregar seus insights." });
     return;
   }
   const ws = getUserWorkspace(userId);
@@ -12573,14 +12573,17 @@ app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
     topGoalTitle: topGoal?.title,
     metrics
   });
+  const nowMs = Date.now();
+  const nextRefreshAt = new Date(nowMs + INSIGHT_CYCLE_MS).toISOString();
   const payload = {
     date: todayIso,
+    generatedAt: new Date(nowMs).toISOString(),
+    nextRefreshAt,
     metrics,
     ...aiResult
   };
   weeklyInsightsCache.set(cacheKey, {
-    expiresAt: Date.now() + 6 * 60 * 6e4,
-    // 6h cache por usuário/dia
+    expiresAt: nowMs + INSIGHT_CYCLE_MS,
     payload
   });
   if (weeklyInsightsCache.size > 500) {
