@@ -227,7 +227,9 @@ export interface SupabaseRealtimeChange {
     | 'goals_level10'
     | 'affirmations'
     | 'user_feedbacks'
-    | 'app_releases';
+    | 'app_releases'
+    | 'weekly_league_members'
+    | 'morning_pacts';
   eventType: 'INSERT' | 'UPDATE' | 'DELETE';
   newRow: Record<string, unknown> | null;
   oldRow: Record<string, unknown> | null;
@@ -1119,8 +1121,8 @@ export async function syncRecordToSupabase(
       : ['id', 'user_id', 'post_id', 'follower_id', 'following_id', 'challenge_id'];
   const optionalUuidKeys =
     table === 'system_logs'
-      ? ['user_id', 'group_id', 'goal_id', 'creator_id']
-      : ['group_id', 'goal_id', 'creator_id'];
+      ? ['user_id', 'group_id', 'goal_id', 'creator_id', 'partner_id', 'last_nudge_by']
+      : ['group_id', 'goal_id', 'creator_id', 'partner_id', 'last_nudge_by'];
 
   if (hasNonUuidKeys(payload, requiredUuidKeys, optionalUuidKeys)) {
     return;
@@ -1416,6 +1418,8 @@ export function subscribeToSupabaseCommunityRealtime(
     'affirmations',
     'user_feedbacks',
     'app_releases',
+    'weekly_league_members',
+    'morning_pacts',
   ];
 
   let activeChannel: RealtimeChannel | null = null;
@@ -1691,5 +1695,135 @@ export async function hasCareNotificationInSupabase(
     return data.length > 0;
   } catch {
     return false;
+  }
+}
+
+export async function uploadVisionBoardImageToSupabase(
+  userId: string,
+  dataUrl: string
+): Promise<{ url: string; storagePath: string } | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId)) return null;
+
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+
+  const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
+    return null;
+  }
+
+  const storagePath = `${userId}/${crypto.randomUUID()}.${ext}`;
+  try {
+    const { error: uploadErr } = await admin.storage
+      .from('vision-board')
+      .upload(storagePath, buffer, {
+        contentType: mime,
+        upsert: false,
+      });
+
+    if (uploadErr) {
+      console.warn('[Supabase Storage] vision-board upload skipped:', uploadErr.message);
+      return null;
+    }
+
+    // Signed URL válida por 1 ano (31536000s) para acesso privado autenticado
+    const { data: signed, error: signErr } = await admin.storage
+      .from('vision-board')
+      .createSignedUrl(storagePath, 31_536_000);
+
+    if (signErr || !signed?.signedUrl) {
+      console.warn('[Supabase Storage] vision-board sign skipped:', signErr?.message);
+      return null;
+    }
+
+    return { url: signed.signedUrl, storagePath };
+  } catch (err) {
+    console.warn('[Supabase Storage] vision-board exception:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+export async function fetchLeaguesAndPactsFromSupabase(): Promise<{
+  leagues: Array<{
+    id: string;
+    week_key: string;
+    tier: string;
+    bucket_index: number;
+    user_id: string;
+    weekly_xp: number;
+    promoted: boolean;
+    relegated: boolean;
+    reward_claimed: boolean;
+    joined_at: string;
+    updated_at: string;
+  }>;
+  pacts: Array<{
+    id: string;
+    invite_code: string;
+    creator_id: string;
+    partner_id: string | null;
+    status: string;
+    duo_streak: number;
+    best_duo_streak: number;
+    last_both_completed_date: string | null;
+    last_nudge_by: string | null;
+    last_nudge_date: string | null;
+    milestone_7_claimed: boolean;
+    created_at: string;
+    updated_at: string;
+  }>;
+} | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const [{ data: leagueRows, error: lErr }, { data: pactRows, error: pErr }] = await Promise.all([
+      admin
+        .from('weekly_league_members')
+        .select('id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(1000),
+      admin
+        .from('morning_pacts')
+        .select('id, invite_code, creator_id, partner_id, status, duo_streak, best_duo_streak, last_both_completed_date, last_nudge_by, last_nudge_date, milestone_7_claimed, created_at, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(500),
+    ]);
+
+    if (lErr && pErr) return null;
+    return {
+      leagues: (leagueRows || []).map((r) => ({
+        id: String(r.id),
+        week_key: String(r.week_key),
+        tier: String(r.tier || 'bronze'),
+        bucket_index: Number(r.bucket_index ?? 0),
+        user_id: String(r.user_id),
+        weekly_xp: Number(r.weekly_xp ?? 0),
+        promoted: Boolean(r.promoted),
+        relegated: Boolean(r.relegated),
+        reward_claimed: Boolean(r.reward_claimed),
+        joined_at: String(r.joined_at || new Date().toISOString()),
+        updated_at: String(r.updated_at || new Date().toISOString()),
+      })),
+      pacts: (pactRows || []).map((p) => ({
+        id: String(p.id),
+        invite_code: String(p.invite_code),
+        creator_id: String(p.creator_id),
+        partner_id: p.partner_id ? String(p.partner_id) : null,
+        status: String(p.status || 'pending'),
+        duo_streak: Number(p.duo_streak ?? 0),
+        best_duo_streak: Number(p.best_duo_streak ?? 0),
+        last_both_completed_date: p.last_both_completed_date ? String(p.last_both_completed_date) : null,
+        last_nudge_by: p.last_nudge_by ? String(p.last_nudge_by) : null,
+        last_nudge_date: p.last_nudge_date ? String(p.last_nudge_date) : null,
+        milestone_7_claimed: Boolean(p.milestone_7_claimed),
+        created_at: String(p.created_at || new Date().toISOString()),
+        updated_at: String(p.updated_at || new Date().toISOString()),
+      })),
+    };
+  } catch {
+    return null;
   }
 }

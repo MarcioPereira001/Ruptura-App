@@ -20,15 +20,19 @@ import {
   verifySessionToken,
 } from './src/server/auth';
 import {
+  addWeeklyLeagueXp,
+  advanceMorningPactsOnRoutineComplete,
   buildSocialConnectionItem,
   bumpUserTokenVersion,
   canAccessAccountabilityGroup,
+  createMorningPact,
   createUserFeedback,
   createUserStarterData,
   db,
   deletePushSubscription,
   deletePushSubscriptionByEndpoint,
   deleteUserAccountLocal,
+  endMorningPact,
   exportUserArchive,
   findUsersByEmails,
   generateGroupInviteCode,
@@ -45,6 +49,8 @@ import {
   getGroupVisibilityAndMembers,
   getLastCareNotificationIso,
   getLeaderboard,
+  getMorningPactById,
+  getMorningPactsForUser,
   getOrCreateAppSetting,
   getPregeneratedAiMessage,
   getPublicProfile,
@@ -57,21 +63,27 @@ import {
   getUserTokenVersion,
   getUserWorkspace,
   getViewerFollowSnapshot,
+  getWeeklyLeagueBoardForUser,
   grantAlarmAntiSabotageXp,
   hasCareNotificationSentRecently,
   initDatabase,
   insertGroupMessage,
   insertSystemLog,
   joinAccountabilityGroupByCode,
+  joinMorningPactByCode,
   mapUserRow,
+  markPactMilestone7Claimed,
+  markPreviousLeagueRewardClaimed,
   markPushSubscriptionSentDate,
   mergeCommunitySnapshotIntoSqlite,
+  mergeLeaguesAndPactsIntoSqlite,
   mergePagedCommunityPostsIntoSqlite,
   mergePublicProfileSnapshotIntoSqlite,
   mergeUserHistoryRangeIntoSqlite,
   pruneOldCareNotificationLogs,
   pruneOldPregeneratedAiMessages,
   recordCareNotificationLog,
+  recordPactNudge,
   savePregeneratedAiMessage,
   setActiveValidatedRelease,
   syncUserMedals,
@@ -82,9 +94,11 @@ import {
 } from './src/server/db';
 import {
   detectContextualEvents,
+  generateAiAffirmationFromGoal,
   generateAiCareNotification,
   generateDailyVisionPhrase,
   generateDailyWelcomeMessage,
+  generateWeeklyAiCoachInsights,
   isGeminiCareConfigured,
   isWithinQuietHours,
   type AiCareUserContext,
@@ -103,6 +117,7 @@ import {
   deleteAuthUserFromSupabase,
   deleteRecordFromSupabase,
   fetchCommunitySnapshotFromSupabase,
+  fetchLeaguesAndPactsFromSupabase,
   fetchMoreCommunityPostsFromSupabase,
   fetchProfilesByEmailsFromSupabase,
   fetchPublicProfileSnapshotFromSupabase,
@@ -119,6 +134,7 @@ import {
   hasCareNotificationInSupabase,
   syncStarterDataToSupabase,
   updateAuthUserCredentialsInSupabase,
+  uploadVisionBoardImageToSupabase,
   verifySupabaseUserPassword,
 } from './src/server/supabaseAdapter';
 import type { FeedbackCategory, FeedbackStatus, SystemLogLevel } from './src/types/miracle';
@@ -142,6 +158,9 @@ import {
   type VisionLibraryImage,
 } from './src/utils/visionBoardCatalog';
 import { normalizeAvatarConfig } from './src/utils/avatarCatalog';
+import { evaluateDailyQuests, type DailyQuestId } from './src/utils/dailyQuests';
+import { PACT_MILESTONE_7_GOLD, PACT_MILESTONE_7_XP } from './src/utils/socialCompetition';
+import { computeWeeklyCorrelationMetrics } from './src/utils/companionEngine';
 import {
   GOLD_REWARDS,
   GOLD_SHOP_ITEMS,
@@ -955,6 +974,10 @@ async function syncCommunityFromSupabase(force = false): Promise<void> {
       if (snapshot) {
         mergeCommunitySnapshotIntoSqlite(snapshot);
         lastCommunitySyncAt = Date.now();
+      }
+      const socialComp = await fetchLeaguesAndPactsFromSupabase();
+      if (socialComp) {
+        mergeLeaguesAndPactsIntoSqlite(socialComp);
       }
     } finally {
       inflightCommunitySync = null;
@@ -2578,6 +2601,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
 
   if (xpDelta !== 0) {
     db.prepare('UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?').run(xpDelta, userId);
+    creditWeeklyLeagueXp(userId, xpDelta);
   }
   recomputeUserConsistencyStats(userId, targetDate);
 
@@ -2607,6 +2631,7 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
       autoAdvanceUserChallenges(userId, ['streak_squad', 'savers_30d', 'morning_pact_1v1'], 1);
     }
     notifyStreakPartnersOnMorningComplete(userId, targetDate);
+    advanceAndSyncMorningPacts(userId, targetDate);
   }
   if (taskRow.saver_type === 'READING' && !wasCompleted && shouldComplete) {
     const readingChallengeKey = `challenge-reading:${targetDate}:${taskId}`;
@@ -2698,6 +2723,7 @@ app.post('/api/daily-logs/wake-step', requireAuth, (req: AuthedRequest, res) => 
   if (!had) {
     if (canRewardWakeDate) {
       db.prepare('UPDATE users SET xp = xp + 10 WHERE id = ?').run(userId);
+      creditWeeklyLeagueXp(userId, 10);
       goldGain = grantUserGold(userId, [
         { key: `wake:${targetDate}:${step}`, amount: GOLD_REWARDS.WAKE_STEP_COMPLETED },
       ]);
@@ -2718,6 +2744,7 @@ app.post('/api/daily-logs/wake-step', requireAuth, (req: AuthedRequest, res) => 
     }
   } else if (canRewardWakeDate) {
     db.prepare('UPDATE users SET xp = MAX(0, xp - 10) WHERE id = ?').run(userId);
+    creditWeeklyLeagueXp(userId, -10);
   }
 
   const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
@@ -4583,6 +4610,860 @@ app.post('/api/shop/purchase', requireAuth, async (req: AuthedRequest, res) => {
     item: shopItem,
   });
 });
+
+// ============================================================================
+// DAILY QUESTS (3 MISSÕES DIÁRIAS REAIS + BAÚ DIÁRIO) — 100% SERVER-SIDE
+// ============================================================================
+const ALLOWED_DAILY_QUEST_IDS = new Set<DailyQuestId>([
+  'morning_steps',
+  'mind_checkin',
+  'full_protocol',
+]);
+
+app.post('/api/quests/daily/claim', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const body = (req.body || {}) as { questId?: string; date?: string };
+  const questId = String(body.questId || '').trim() as DailyQuestId;
+  const targetDate =
+    typeof body.date === 'string' && ISO_DATE_RE.test(body.date.trim())
+      ? body.date.trim()
+      : getLocalIsoDate();
+
+  if (!ALLOWED_DAILY_QUEST_IDS.has(questId)) {
+    res.status(400).json({ error: 'Missão diária inválida.' });
+    return;
+  }
+  if (!isWithinRewardDateWindow(targetDate)) {
+    res.status(400).json({ error: 'Só é possível resgatar missões do dia atual.' });
+    return;
+  }
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak,
+  });
+
+  const todayLog = ws.logs.find((l) => l.date === targetDate) ?? null;
+  const todayJournal = ws.journals.find((j) => j.date === targetDate) ?? null;
+  const snapshot = evaluateDailyQuests({
+    dateIso: targetDate,
+    tasks: ws.tasks,
+    todayLog,
+    todayJournal,
+    rewardedKeys: wallet.rewardedKeys,
+  });
+
+  const quest = snapshot.quests.find((q) => q.id === questId);
+  if (!quest) {
+    res.status(404).json({ error: 'Missão não encontrada.' });
+    return;
+  }
+  if (!quest.completed) {
+    res.status(400).json({ error: 'Conclua esta missão antes de resgatar a recompensa.' });
+    return;
+  }
+  if (quest.claimed) {
+    res.status(409).json({ error: 'Recompensa desta missão já foi resgatada hoje.' });
+    return;
+  }
+
+  const goldRes = awardGoldOnce(wallet, quest.rewardKey, quest.rewardGold);
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet,
+  };
+  const nextXp = ws.user.xp + quest.rewardXp;
+
+  markLocalUserWrite(userId);
+  db.prepare('UPDATE users SET xp = ?, preferences_json = ? WHERE id = ?').run(
+    nextXp,
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  creditWeeklyLeagueXp(userId, quest.rewardXp);
+
+  await syncRecordToSupabase('profiles', {
+    id: userId,
+    xp: nextXp,
+    preferences: nextPrefs,
+    updated_at: new Date().toISOString(),
+  });
+
+  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+  const afterSnapshot = evaluateDailyQuests({
+    dateIso: targetDate,
+    tasks: ws.tasks,
+    todayLog,
+    todayJournal,
+    rewardedKeys: goldRes.wallet.rewardedKeys,
+  });
+
+  broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
+
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain: quest.rewardXp,
+    questId,
+    chestUnlocked: afterSnapshot.chestUnlocked,
+  });
+});
+
+app.post('/api/quests/daily/claim-chest', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const body = (req.body || {}) as { date?: string };
+  const targetDate =
+    typeof body.date === 'string' && ISO_DATE_RE.test(body.date.trim())
+      ? body.date.trim()
+      : getLocalIsoDate();
+
+  if (!isWithinRewardDateWindow(targetDate)) {
+    res.status(400).json({ error: 'Só é possível abrir o Baú Diário do dia atual.' });
+    return;
+  }
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak,
+  });
+
+  const todayLog = ws.logs.find((l) => l.date === targetDate) ?? null;
+  const todayJournal = ws.journals.find((j) => j.date === targetDate) ?? null;
+  const snapshot = evaluateDailyQuests({
+    dateIso: targetDate,
+    tasks: ws.tasks,
+    todayLog,
+    todayJournal,
+    rewardedKeys: wallet.rewardedKeys,
+  });
+
+  if (!snapshot.chestUnlocked) {
+    res.status(400).json({
+      error: `Resgate todas as 3 missões de hoje (${snapshot.claimedCount}/3) para destravar o Baú Diário.`,
+    });
+    return;
+  }
+  if (snapshot.chestClaimed) {
+    res.status(409).json({ error: 'O Baú Diário de hoje já foi aberto.' });
+    return;
+  }
+
+  const goldRes = awardGoldOnce(wallet, snapshot.chestRewardKey, snapshot.chestRewardGold);
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet,
+  };
+  const nextXp = ws.user.xp + snapshot.chestRewardXp;
+
+  markLocalUserWrite(userId);
+  db.prepare('UPDATE users SET xp = ?, preferences_json = ? WHERE id = ?').run(
+    nextXp,
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  creditWeeklyLeagueXp(userId, snapshot.chestRewardXp);
+
+  await syncRecordToSupabase('profiles', {
+    id: userId,
+    xp: nextXp,
+    preferences: nextPrefs,
+    updated_at: new Date().toISOString(),
+  });
+
+  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+
+  broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
+
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain: snapshot.chestRewardXp,
+  });
+});
+
+// ============================================================================
+// FASE 2: LIGAS SEMANAIS (8 DIVISÕES) & OFENSIVA EM DUPLA (MORNING PACTS 1v1)
+// ============================================================================
+function syncLeagueRowToSupabase(row: {
+  id: string;
+  week_key: string;
+  tier: string;
+  bucket_index: number;
+  user_id: string;
+  weekly_xp: number;
+  promoted: number;
+  relegated: number;
+  reward_claimed: number;
+  joined_at: string;
+  updated_at: string;
+}): void {
+  void syncRecordToSupabase(
+    'weekly_league_members',
+    {
+      id: row.id,
+      week_key: row.week_key,
+      tier: row.tier,
+      bucket_index: row.bucket_index,
+      user_id: row.user_id,
+      weekly_xp: row.weekly_xp,
+      promoted: Boolean(row.promoted),
+      relegated: Boolean(row.relegated),
+      reward_claimed: Boolean(row.reward_claimed),
+      joined_at: row.joined_at,
+      updated_at: row.updated_at,
+    },
+    'week_key,user_id'
+  );
+}
+
+function creditWeeklyLeagueXp(userId: string, xpDelta: number): void {
+  try {
+    const updated = addWeeklyLeagueXp(userId, xpDelta);
+    if (updated) {
+      syncLeagueRowToSupabase(updated);
+    }
+  } catch (err) {
+    console.warn('[Leagues] Failed to credit weekly XP:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+function syncPactRowToSupabase(row: {
+  id: string;
+  invite_code: string;
+  creator_id: string;
+  partner_id: string | null;
+  status: string;
+  duo_streak: number;
+  best_duo_streak: number;
+  last_both_completed_date: string | null;
+  last_nudge_by: string | null;
+  last_nudge_date: string | null;
+  milestone_7_claimed: number;
+  created_at: string;
+  updated_at: string;
+}): void {
+  void syncRecordToSupabase(
+    'morning_pacts',
+    {
+      id: row.id,
+      invite_code: row.invite_code,
+      creator_id: row.creator_id,
+      partner_id: row.partner_id,
+      status: row.status,
+      duo_streak: row.duo_streak,
+      best_duo_streak: row.best_duo_streak,
+      last_both_completed_date: row.last_both_completed_date,
+      last_nudge_by: row.last_nudge_by,
+      last_nudge_date: row.last_nudge_date,
+      milestone_7_claimed: Boolean(row.milestone_7_claimed),
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    },
+    'id'
+  );
+}
+
+function advanceAndSyncMorningPacts(userId: string, todayIso: string): void {
+  try {
+    const advanced = advanceMorningPactsOnRoutineComplete(userId, todayIso);
+    for (const pact of advanced) {
+      syncPactRowToSupabase(pact);
+      const partnerId = pact.creator_id === userId ? pact.partner_id : pact.creator_id;
+      if (partnerId) {
+        broadcastToUser(partnerId, {
+          type: 'pact:updated',
+          pactId: pact.id,
+          duoStreak: pact.duo_streak,
+        });
+        void notifyUserInAppAndPush({
+          targetUserId: partnerId,
+          title: `🔥 ${pact.duo_streak} dias juntos no Pacto!`,
+          body:
+            pact.duo_streak === 7
+              ? 'Vocês bateram 7 dias seguidos juntos! Resgatem +100 Gold no Pacto Matinal!'
+              : 'Vocês dois concluíram a rotina hoje e acenderam a chama da dupla!',
+          category: 'social',
+          tag: `pact-streak-${pact.id}-${todayIso}`,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[Pacts] Failed to advance duo streak:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+app.get('/api/leagues/current', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  await syncCommunityFromSupabase(false);
+  const board = getWeeklyLeagueBoardForUser(userId);
+  res.json(board);
+});
+
+app.post('/api/leagues/claim-reward', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const board = getWeeklyLeagueBoardForUser(userId);
+  const prev = board.previousReward;
+
+  if (!prev || prev.rewardGold <= 0) {
+    res.status(400).json({ error: 'Nenhuma recompensa de liga pendente para resgatar.' });
+    return;
+  }
+  if (prev.claimed) {
+    res.status(409).json({ error: 'Recompensa da liga anterior já foi resgatada.' });
+    return;
+  }
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const rewardKey = `league_reward:${prev.weekKey}`;
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak,
+  });
+  const goldRes = awardGoldOnce(wallet, rewardKey, prev.rewardGold);
+
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet,
+  };
+
+  markLocalUserWrite(userId);
+  db.prepare('UPDATE users SET preferences_json = ? WHERE id = ?').run(JSON.stringify(nextPrefs), userId);
+  const updatedLeagueRow = markPreviousLeagueRewardClaimed(userId, prev.weekKey);
+  if (updatedLeagueRow) {
+    syncLeagueRowToSupabase(updatedLeagueRow);
+  }
+
+  await syncRecordToSupabase('profiles', {
+    id: userId,
+    preferences: nextPrefs,
+    updated_at: new Date().toISOString(),
+  });
+
+  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+
+  broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
+
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    board: getWeeklyLeagueBoardForUser(userId),
+  });
+});
+
+app.get('/api/pacts', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  await syncCommunityFromSupabase(false);
+  const todayIso = sanitizeIsoDate(typeof req.query.date === 'string' ? req.query.date : undefined);
+  const pacts = getMorningPactsForUser(userId, todayIso);
+  res.json({ pacts });
+});
+
+app.post('/api/pacts/create', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const todayIso = sanitizeIsoDate((req.body as { date?: string } | undefined)?.date);
+
+  const existing = getMorningPactsForUser(userId, todayIso);
+  if (existing.length >= 5) {
+    res.status(400).json({ error: 'Você atingiu o limite de 5 Pactos Matinais simultâneos.' });
+    return;
+  }
+
+  const created = createMorningPact(userId);
+  syncPactRowToSupabase(created);
+
+  res.status(201).json({
+    pactId: created.id,
+    inviteCode: created.invite_code,
+    pacts: getMorningPactsForUser(userId, todayIso),
+  });
+});
+
+app.post('/api/pacts/join', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const body = (req.body || {}) as { inviteCode?: string; date?: string };
+  const code = String(body.inviteCode ?? '').trim();
+  const todayIso = sanitizeIsoDate(body.date);
+
+  if (!code || code.length < 4 || code.length > 24) {
+    res.status(400).json({ error: 'Código de convite do Pacto inválido.' });
+    return;
+  }
+
+  const existingPacts = getMorningPactsForUser(userId, todayIso);
+  if (existingPacts.length >= 5) {
+    res.status(400).json({ error: 'Você atingiu o limite de 5 Pactos Matinais simultâneos.' });
+    return;
+  }
+
+  const result = joinMorningPactByCode(userId, code);
+  if (result.status === 'not_found') {
+    res.status(404).json({ error: 'Pacto não encontrado. Verifique o código de convite.' });
+    return;
+  }
+  if (result.status === 'self_invite') {
+    res.status(400).json({ error: 'Compartilhe esse código com um amigo — você já é o criador deste Pacto.' });
+    return;
+  }
+  if (result.status === 'full') {
+    res.status(409).json({ error: 'Este Pacto 1v1 já tem uma dupla completa.' });
+    return;
+  }
+
+  if (result.pact && result.status === 'joined') {
+    syncPactRowToSupabase(result.pact);
+    const joinerRow = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as
+      | { name?: string }
+      | undefined;
+    const joinerName = joinerRow?.name || 'Seu parceiro';
+
+    broadcastToUser(result.pact.creator_id, {
+      type: 'pact:updated',
+      pactId: result.pact.id,
+      status: 'active',
+    });
+    void notifyUserInAppAndPush({
+      targetUserId: result.pact.creator_id,
+      title: '🤝 Pacto Matinal 1v1 Ativado!',
+      body: `${joinerName} aceitou seu convite! Completem a rotina hoje para acender a ofensiva em dupla.`,
+      category: 'social',
+      tag: `pact-joined-${result.pact.id}`,
+    });
+  }
+
+  res.status(200).json({
+    status: result.status,
+    pactId: result.pact?.id ?? null,
+    pacts: getMorningPactsForUser(userId, todayIso),
+  });
+});
+
+app.post('/api/pacts/:id/nudge', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const pactId = String(req.params.id || '').trim();
+  // Usa data real do servidor (impede bypass de date injection e ping-pong no mesmo dia)
+  const todayIso = getLocalIsoDate();
+
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.status !== 'active' || (pact.creator_id !== userId && pact.partner_id !== userId)) {
+    res.status(404).json({ error: 'Pacto ativo não encontrado.' });
+    return;
+  }
+
+  const partnerId = pact.creator_id === userId ? pact.partner_id : pact.creator_id;
+  if (!partnerId) {
+    res.status(400).json({ error: 'Aguardando seu parceiro aceitar o convite.' });
+    return;
+  }
+
+  const nudgeEventKey = `pact-nudge:${pactId}:${todayIso}`;
+  if (
+    (pact.last_nudge_date === todayIso && pact.last_nudge_by === userId) ||
+    hasCareNotificationSentRecently(userId, nudgeEventKey, 20 * 60)
+  ) {
+    res.status(429).json({ error: 'Você já mandou energia hoje! Aguarde o próximo dia.' });
+    return;
+  }
+
+  recordCareLogAndSync({
+    userId,
+    triggerType: 'pact_nudge',
+    eventKey: nudgeEventKey,
+    title: 'Energia enviada ao parceiro',
+    body: `Nudge enviado no pacto ${pactId}`,
+    source: 'fallback',
+  });
+
+  const updated = recordPactNudge(pactId, userId, todayIso);
+  if (updated) {
+    syncPactRowToSupabase(updated);
+  }
+
+  const senderRow = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as
+    | { name?: string }
+    | undefined;
+  const senderName = senderRow?.name || 'Sua dupla';
+  const streakLabel =
+    pact.duo_streak > 0
+      ? `para manter nossa ofensiva de ${pact.duo_streak} ${pact.duo_streak === 1 ? 'dia' : 'dias'} juntos!`
+      : 'para acendermos nossa ofensiva em dupla hoje!';
+
+  broadcastToUser(partnerId, {
+    type: 'pact:nudge',
+    pactId,
+    fromName: senderName,
+    duoStreak: pact.duo_streak,
+    message: `⚡ ${senderName} te mandou energia! Bora fechar a rotina ${streakLabel}`,
+  });
+
+  await notifyUserInAppAndPush({
+    targetUserId: partnerId,
+    title: `⚡ ${senderName} te mandou energia!`,
+    body: `Bora concluir a rotina hoje ${streakLabel} Até o Modo Express 6 min já salva!`,
+    category: 'social',
+    tag: `pact-nudge-${pactId}-${todayIso}`,
+  });
+
+  res.status(200).json({
+    ok: true,
+    pacts: getMorningPactsForUser(userId, todayIso),
+  });
+});
+
+app.post('/api/pacts/:id/claim-milestone', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const pactId = String(req.params.id || '').trim();
+  const todayIso = sanitizeIsoDate((req.body as { date?: string } | undefined)?.date);
+
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.status !== 'active' || (pact.creator_id !== userId && pact.partner_id !== userId)) {
+    res.status(404).json({ error: 'Pacto ativo não encontrado.' });
+    return;
+  }
+
+  if (Number(pact.duo_streak ?? 0) < 7) {
+    res.status(400).json({ error: 'Completem 7 dias consecutivos juntos para desbloquear +100 Gold.' });
+    return;
+  }
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const rewardKey = `pact_milestone_7:${pactId}`;
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak,
+  });
+  const goldRes = awardGoldOnce(wallet, rewardKey, PACT_MILESTONE_7_GOLD);
+  if (goldRes.awarded <= 0) {
+    res.status(409).json({ error: 'Recompensa de 7 dias deste Pacto já foi resgatada.' });
+    return;
+  }
+
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet,
+  };
+  const nextXp = ws.user.xp + PACT_MILESTONE_7_XP;
+
+  markLocalUserWrite(userId);
+  db.prepare('UPDATE users SET xp = ?, preferences_json = ? WHERE id = ?').run(
+    nextXp,
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  creditWeeklyLeagueXp(userId, PACT_MILESTONE_7_XP);
+
+  const updatedPact = markPactMilestone7Claimed(pactId);
+  if (updatedPact) {
+    syncPactRowToSupabase(updatedPact);
+  }
+
+  await syncRecordToSupabase('profiles', {
+    id: userId,
+    xp: nextXp,
+    preferences: nextPrefs,
+    updated_at: new Date().toISOString(),
+  });
+
+  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+
+  broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
+
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain: PACT_MILESTONE_7_XP,
+    pacts: getMorningPactsForUser(userId, todayIso),
+  });
+});
+
+app.delete('/api/pacts/:id', requireAuth, (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const pactId = String(req.params.id || '').trim();
+  const todayIso = sanitizeIsoDate(typeof req.query.date === 'string' ? req.query.date : undefined);
+
+  const ended = endMorningPact(pactId, userId);
+  if (!ended) {
+    res.status(404).json({ error: 'Pacto não encontrado.' });
+    return;
+  }
+  syncPactRowToSupabase(ended);
+  const partnerId = ended.creator_id === userId ? ended.partner_id : ended.creator_id;
+  if (partnerId) {
+    broadcastToUser(partnerId, { type: 'pact:updated', pactId, status: 'ended' });
+  }
+  res.json({ ok: true, pacts: getMorningPactsForUser(userId, todayIso) });
+});
+
+// ============================================================================
+// FASE 3: IA COACH REAL — INSIGHTS SEMANAIS & GERADOR DE AFIRMAÇÕES
+// ============================================================================
+const weeklyInsightsCache = new Map<
+  string,
+  { expiresAt: number; payload: Record<string, unknown> }
+>();
+const aiCoachRateLimiter = createRateLimiter({ maxRequests: 12, windowMs: 60_000 });
+
+app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const todayIso = getLocalIsoDate();
+  const forceRefresh = req.query.refresh === '1';
+  const cacheKey = `${userId}:${todayIso}`;
+
+  const cached = weeklyInsightsCache.get(cacheKey);
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    res.json(cached.payload);
+    return;
+  }
+
+  if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
+    res.status(429).json({ error: 'Aguarde alguns segundos antes de reanalisar a semana.' });
+    return;
+  }
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const metrics = computeWeeklyCorrelationMetrics(ws.logs, ws.journals);
+  const topGoal = ws.goals.find((g) => g.status === 'active') ?? ws.goals[0];
+  const firstName = ws.user.fullName.split(' ')[0] || 'Praticante';
+
+  const aiResult = await generateWeeklyAiCoachInsights({
+    firstName,
+    streakDays: ws.user.streak,
+    topGoalTitle: topGoal?.title,
+    metrics,
+  });
+
+  const payload = {
+    date: todayIso,
+    metrics,
+    ...aiResult,
+  };
+
+  weeklyInsightsCache.set(cacheKey, {
+    expiresAt: Date.now() + 6 * 60 * 60_000, // 6h cache por usuário/dia
+    payload,
+  });
+  if (weeklyInsightsCache.size > 500) {
+    const oldestKey = weeklyInsightsCache.keys().next().value;
+    if (oldestKey) weeklyInsightsCache.delete(oldestKey);
+  }
+
+  res.json(payload);
+});
+
+app.post('/api/ai/generate-affirmation', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  if (!aiCoachRateLimiter.check(userId)) {
+    res.status(429).json({ error: 'Muitas gerações em sequência. Aguarde alguns segundos.' });
+    return;
+  }
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    goalId?: string;
+    goalTitle?: string;
+    lifeAreaLabel?: string;
+    deepWhy?: string;
+    identityCommitment?: string;
+  };
+
+  const matchedGoal = body.goalId ? ws.goals.find((g) => g.id === body.goalId) : undefined;
+  const firstName = ws.user.fullName.split(' ')[0] || 'Praticante';
+
+  const result = await generateAiAffirmationFromGoal({
+    firstName,
+    lifeAreaLabel: String(body.lifeAreaLabel || matchedGoal?.lifeArea || 'Propósito').slice(0, 80),
+    goalTitle: String(body.goalTitle || matchedGoal?.title || '').slice(0, 180),
+    deepWhy: String(body.deepWhy || matchedGoal?.deepWhy || '').slice(0, 300),
+    identityCommitment: String(body.identityCommitment || matchedGoal?.identityCommitment || '').slice(0, 260),
+  });
+
+  res.status(200).json(result);
+});
+
+// ============================================================================
+// FASE 4: ONBOARDING GAMIFICADO 45s (FTUE) & VISION BOARD SUPABASE STORAGE
+// ============================================================================
+app.post('/api/onboarding/complete', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const body = (req.body || {}) as {
+    primaryFocus?: string;
+    wakeUpTargetTime?: string;
+    avatar?: Record<string, unknown>;
+  };
+
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
+    return;
+  }
+
+  const allowedFocus = new Set(['energy', 'focus', 'peace', 'discipline']);
+  const primaryFocus =
+    typeof body.primaryFocus === 'string' && allowedFocus.has(body.primaryFocus)
+      ? body.primaryFocus
+      : 'discipline';
+  const wakeUpTarget =
+    typeof body.wakeUpTargetTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.wakeUpTargetTime)
+      ? body.wakeUpTargetTime
+      : ws.user.preferences.wakeUpTarget || '06:00';
+
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak,
+  });
+  const goldRes = awardGoldOnce(wallet, 'onboarding_ftue', 50);
+  const xpGain = goldRes.awarded > 0 ? 25 : 0;
+
+  const nextPrefs = {
+    ...ws.user.preferences,
+    wakeUpTarget,
+    onboardingCompleted: true,
+    primaryFocus,
+    goldWallet: goldRes.wallet,
+  };
+
+  const nextAvatar =
+    body.avatar && typeof body.avatar === 'object'
+      ? sanitizeAvatarAgainstWallet(
+          normalizeAvatarConfig({ ...ws.user.avatar, ...body.avatar }),
+          ws.user.avatar,
+          goldRes.wallet.ownedItemIds
+        )
+      : ws.user.avatar;
+
+  const nextXp = ws.user.xp + xpGain;
+
+  markLocalUserWrite(userId);
+  db.prepare('UPDATE users SET xp = ?, avatar_json = ?, preferences_json = ? WHERE id = ?').run(
+    nextXp,
+    JSON.stringify(nextAvatar),
+    JSON.stringify(nextPrefs),
+    userId
+  );
+
+  if (xpGain > 0) {
+    creditWeeklyLeagueXp(userId, xpGain);
+  }
+
+  await syncRecordToSupabase('profiles', {
+    id: userId,
+    xp: nextXp,
+    avatar_config: nextAvatar,
+    preferences: nextPrefs,
+    updated_at: new Date().toISOString(),
+  });
+
+  const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
+    | Record<string, unknown>
+    | undefined;
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+
+  broadcastWs({ type: 'leaderboard:update', leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
+
+  res.status(200).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain,
+  });
+});
+
+app.post(
+  '/api/vision-board/upload',
+  express.json({ limit: '6mb' }),
+  requireAuth,
+  async (req: AuthedRequest, res) => {
+    const userId = req.userId as string;
+    if (!aiCoachRateLimiter.check(`vb:${userId}`)) {
+      res.status(429).json({ error: 'Muitos uploads em sequência. Aguarde alguns segundos.' });
+      return;
+    }
+
+    const dataUrl = String((req.body as { dataUrl?: unknown })?.dataUrl ?? '');
+    if (!dataUrl.startsWith('data:image/') || dataUrl.length > 5_500_000) {
+      res.status(400).json({ error: 'Imagem inválida ou acima do limite permitido (4 MB).' });
+      return;
+    }
+
+    const uploaded = await uploadVisionBoardImageToSupabase(userId, dataUrl);
+    if (uploaded) {
+      res.status(201).json({
+        url: uploaded.url,
+        storagePath: uploaded.storagePath,
+        storedInCloud: true,
+      });
+      return;
+    }
+
+    // Fallback seguro alinhado ao teto de isSafeVisionImageUrl (2MB chars)
+    if (dataUrl.length > 1_900_000) {
+      res.status(413).json({ error: 'Imagem muito grande para salvamento local. Reduza o tamanho e tente novamente.' });
+      return;
+    }
+
+    res.status(200).json({
+      url: dataUrl,
+      storagePath: null,
+      storedInCloud: false,
+    });
+  }
+);
 
 // ============================================================================
 // STREAK CALENDAR (14 DAYS) — MANUAL REWARD CLAIM ("Receber Recompensa")
@@ -6468,6 +7349,14 @@ async function startServer(): Promise<void> {
           } else if (change.table === 'group_messages') {
             const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || '');
             broadcastGroupUpdate(groupId || undefined);
+          } else if (change.table === 'morning_pacts') {
+            const creatorId = String(change.newRow?.creator_id || change.oldRow?.creator_id || '');
+            const partnerId = String(change.newRow?.partner_id || change.oldRow?.partner_id || '');
+            if (isValidUuid(creatorId)) broadcastToUser(creatorId, { type: 'pact:updated' });
+            if (isValidUuid(partnerId)) broadcastToUser(partnerId, { type: 'pact:updated' });
+          } else if (change.table === 'weekly_league_members') {
+            const memberId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
+            if (isValidUuid(memberId)) broadcastToUser(memberId, { type: 'pact:updated' });
           } else {
             broadcastWs({ type: 'group:updated' });
           }

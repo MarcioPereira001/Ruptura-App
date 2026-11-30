@@ -15,6 +15,7 @@ import {
   Gift,
   ListChecks,
   Lock,
+  Menu,
   Play,
   ScrollText,
   Share2,
@@ -32,6 +33,7 @@ import type {
   DailyLog,
   GoalLevel10,
   JournalEntry,
+  MorningPactItem,
   MorningTask,
   ShareableAchievement,
   UserProfile,
@@ -60,8 +62,13 @@ import {
 } from '../utils/goldShopCatalog';
 import { showNativeNotification, subscribeToWebPush } from '../lib/pushClient';
 import { shouldShowEveningAvatarCall } from '../utils/eveningJournalReminder';
+import { evaluateDailyQuests, type DailyQuestId } from '../utils/dailyQuests';
+import { triggerHaptic } from '../utils/haptics';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { Avatar2D3D, getAvatarCollarRatio } from './Avatar2D3D';
 import { GoldNuggetIcon } from './CelebrationOverlay';
+import { FriendStreakPanel } from './FriendStreakPanel';
+import { CompanionDockCard } from './CompanionDockCard';
 
 type HorizonMode = 'day' | 'week' | 'month';
 type GamePanelId =
@@ -122,6 +129,13 @@ interface MorningGameArenaProps {
   onOpenVisionBoard?: (editMode?: boolean) => void;
   onOpenShopTab?: () => void;
   onClaimCalendarReward?: (cycleDay: number) => Promise<void>;
+  onClaimDailyQuest?: (questId: DailyQuestId) => Promise<void>;
+  onClaimDailyQuestChest?: () => Promise<void>;
+  morningPacts?: MorningPactItem[];
+  onCreatePact?: () => Promise<{ inviteCode: string } | void>;
+  onJoinPact?: (inviteCode: string) => Promise<void>;
+  onNudgePact?: (pactId: string) => Promise<void>;
+  onClaimPactMilestone?: (pactId: string) => Promise<void>;
   onOpenDailyWelcome?: () => void;
   onOpenWeeklySummary?: () => void;
 }
@@ -160,6 +174,13 @@ export function MorningGameArena({
   onOpenVisionBoard,
   onOpenShopTab,
   onClaimCalendarReward,
+  onClaimDailyQuest,
+  onClaimDailyQuestChest,
+  morningPacts = [],
+  onCreatePact,
+  onJoinPact,
+  onNudgePact,
+  onClaimPactMilestone,
   onOpenDailyWelcome,
   onOpenWeeklySummary,
 }: MorningGameArenaProps) {
@@ -187,10 +208,13 @@ export function MorningGameArena({
   const [isDragging, setIsDragging] = useState(false);
   const [claimingDay, setClaimingDay] = useState<number | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [claimingQuestKey, setClaimingQuestKey] = useState<string | null>(null);
+  const [questClaimError, setQuestClaimError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<GamePanelId | null>(null);
   const [stageConfirmOpen, setStageConfirmOpen] = useState(false);
   const [streakCalendarOpen, setStreakCalendarOpen] = useState(false);
   const [arenaOptionsOpen, setArenaOptionsOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [eveningClockTick, setEveningClockTick] = useState(() => Math.floor(Date.now() / 60_000));
 
   useEffect(() => {
@@ -204,6 +228,22 @@ export function MorningGameArena({
     () => journals.find((j) => j.date === todayLog.date),
     [journals, todayLog.date]
   );
+
+  const dailyQuestsState = useMemo(() => {
+    const wallet = normalizeGoldWallet(user.preferences.goldWallet, {
+      xp: user.xp,
+      totalCompletedDays: user.totalCompletedDays,
+      streak: user.streak,
+      bestStreak: user.bestStreak,
+    });
+    return evaluateDailyQuests({
+      dateIso: today,
+      tasks,
+      todayLog,
+      todayJournal: todayJournalEntry ?? null,
+      rewardedKeys: wallet.rewardedKeys,
+    });
+  }, [today, tasks, todayLog, todayJournalEntry, user]);
   const showEveningJournalPrompt = useMemo(() => {
     void eveningClockTick;
     return shouldShowEveningAvatarCall(todayJournalEntry, new Date());
@@ -211,6 +251,11 @@ export function MorningGameArena({
 
   useEffect(() => {
     const onCloseTopModal = (ev: Event) => {
+      if (shareModalOpen) {
+        ev.preventDefault();
+        setShareModalOpen(false);
+        return;
+      }
       if (stageConfirmOpen) {
         ev.preventDefault();
         setStageConfirmOpen(false);
@@ -238,7 +283,7 @@ export function MorningGameArena({
     };
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-  }, [stageConfirmOpen, streakCalendarOpen, activePanel, arenaOptionsOpen, filterOpen]);
+  }, [shareModalOpen, stageConfirmOpen, streakCalendarOpen, activePanel, arenaOptionsOpen, filterOpen]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
@@ -456,7 +501,8 @@ export function MorningGameArena({
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (stageConfirmOpen) setStageConfirmOpen(false);
+        if (shareModalOpen) setShareModalOpen(false);
+        else if (stageConfirmOpen) setStageConfirmOpen(false);
         else if (streakCalendarOpen) setStreakCalendarOpen(false);
         else if (arenaOptionsOpen) setArenaOptionsOpen(false);
         else if (filterOpen) setFilterOpen(false);
@@ -474,19 +520,15 @@ export function MorningGameArena({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onDocPointerDown);
     };
-  }, [activePanel, arenaOptionsOpen, filterOpen, stageConfirmOpen, streakCalendarOpen]);
+  }, [activePanel, arenaOptionsOpen, filterOpen, shareModalOpen, stageConfirmOpen, streakCalendarOpen]);
 
   useEffect(() => {
     const hasModalOpen = Boolean(
-      activePanel || arenaOptionsOpen || stageConfirmOpen || streakCalendarOpen
+      activePanel || arenaOptionsOpen || shareModalOpen || stageConfirmOpen || streakCalendarOpen
     );
     if (!hasModalOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [activePanel, arenaOptionsOpen, stageConfirmOpen, streakCalendarOpen]);
+    return acquireBodyScrollLock();
+  }, [activePanel, arenaOptionsOpen, shareModalOpen, stageConfirmOpen, streakCalendarOpen]);
 
   // Mouse drag-to-pan without visible scrollbars (touch uses native kinetic swipe)
   useEffect(() => {
@@ -1661,19 +1703,15 @@ export function MorningGameArena({
               </button>
             )}
 
-              {/* Botão Flutuante Chamativo: Opções da Arena (abaixo do Quadro Visual) */}
+              {/* Botão Discreto de Menu: Opções da Arena (abaixo do Quadro Visual) */}
               <button
                 type="button"
                 onClick={() => setArenaOptionsOpen(true)}
                 aria-label="Abrir Opções da Arena"
                 title="Opções da Arena (Diário, Protocolo, Metas e Mais)"
-                className="group pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-2xl border border-amber-300/75 px-3 py-1.5 text-[10px] font-black tracking-wide text-slate-950 uppercase shadow-[0_10px_28px_rgba(245,158,11,0.45)] transition hover:scale-105 active:scale-95 sm:min-h-[38px] sm:px-3.5 sm:text-[11px]"
-                style={{
-                  background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 55%, #f97316 100%)',
-                }}
+                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-black/35 text-white/85 backdrop-blur-md transition hover:scale-105 hover:border-white/30 hover:bg-black/50 hover:text-white active:scale-95"
               >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>Opções da Arena</span>
+                <Menu className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -2202,31 +2240,361 @@ export function MorningGameArena({
               </button>
             )}
 
-            {nodeShareable && user.preferences.shareAchievements && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setShareModalOpen(true);
+              }}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition hover:border-[var(--accent)] hover:bg-white/5 active:scale-[0.98]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+              }}
+            >
+              <Share2 className="h-3.5 w-3.5 text-accent" />
+              <span>Compartilhar</span>
+              {shareableAchievements.filter((a) => !a.alreadyShared).length > 0 && (
+                <span className="font-mono-tabular rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-extrabold text-accent">
+                  {shareableAchievements.filter((a) => !a.alreadyShared).length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ⚡ Missões Diárias Reais + Baú Diário (Estilo Duolingo — 100% validado no servidor + Supabase) */}
+      <section
+        className="surface-card mt-3 rounded-3xl border p-4 sm:p-5"
+        style={{ borderColor: 'var(--border-strong)' }}
+        aria-label="Missões Diárias e Baú do Dia"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-base">
+              ⚡
+            </span>
+            <div>
+              <h3 className="font-display text-sm font-extrabold sm:text-base">
+                Missões do Dia
+              </h3>
+              <p className="text-[11px] opacity-70">
+                Complete as 3 metas diárias para destravar o Baú de +{dailyQuestsState.chestRewardGold} Gold &amp; +{dailyQuestsState.chestRewardXp} XP
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="font-mono-tabular rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-extrabold text-amber-300">
+              {dailyQuestsState.claimedCount}/{dailyQuestsState.totalCount} resgatadas
+            </span>
+            {dailyQuestsState.chestClaimed ? (
+              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-extrabold text-emerald-300">
+                <Check className="h-3.5 w-3.5" /> Baú Aberto
+              </span>
+            ) : (
               <button
                 type="button"
-                disabled={nodeShareable.alreadyShared || busyKey === `share-${nodeShareable.key}`}
-                onClick={() => handleQuickShare(nodeShareable.key)}
-                className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                  nodeShareable.alreadyShared
-                    ? 'border-accent-glow bg-accent-soft text-accent opacity-80'
-                    : 'hover:bg-white/5'
-                }`}
-                style={
-                  !nodeShareable.alreadyShared ? { borderColor: 'var(--border-subtle)' } : undefined
+                disabled={
+                  !dailyQuestsState.chestUnlocked ||
+                  Boolean(claimingQuestKey) ||
+                  !onClaimDailyQuestChest
                 }
+                onClick={async () => {
+                  if (!onClaimDailyQuestChest || claimingQuestKey) return;
+                  setQuestClaimError(null);
+                  setClaimingQuestKey('chest');
+                  triggerHaptic('medium');
+                  try {
+                    await onClaimDailyQuestChest();
+                  } catch (err) {
+                    setQuestClaimError(
+                      err instanceof Error ? err.message : 'Não foi possível abrir o baú agora.'
+                    );
+                  } finally {
+                    setClaimingQuestKey(null);
+                  }
+                }}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition active:scale-95 disabled:opacity-55 ${
+                  dailyQuestsState.chestUnlocked
+                    ? 'accent-glow-btn animate-pulse'
+                    : 'border opacity-70'
+                }`}
+                style={!dailyQuestsState.chestUnlocked ? { borderColor: 'var(--border-subtle)' } : undefined}
               >
-                <Share2 className="h-3.5 w-3.5 text-accent" />
-                {nodeShareable.alreadyShared
-                  ? 'Compartilhada este mês'
-                  : busyKey === `share-${nodeShareable.key}`
-                    ? 'Compartilhando...'
-                    : 'Compartilhar'}
+                <Gift className="h-3.5 w-3.5" />
+                {claimingQuestKey === 'chest'
+                  ? 'Abrindo...'
+                  : dailyQuestsState.chestUnlocked
+                    ? `Abrir Baú (+${dailyQuestsState.chestRewardGold} Gold)`
+                    : 'Baú 3/3'}
               </button>
             )}
           </div>
         </div>
+
+        {questClaimError && (
+          <p className="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {questClaimError}
+          </p>
+        )}
+
+        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+          {dailyQuestsState.quests.map((q) => {
+            const pct = Math.min(100, Math.round((q.progress / Math.max(1, q.target)) * 100));
+            const canClaim = q.completed && !q.claimed;
+            const isClaimingThis = claimingQuestKey === q.id;
+            return (
+              <div
+                key={q.id}
+                className={`flex flex-col justify-between gap-2.5 rounded-2xl border p-3 transition ${
+                  q.claimed
+                    ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                    : canClaim
+                      ? 'border-amber-400/55 bg-amber-500/[0.08]'
+                      : ''
+                }`}
+                style={
+                  !q.claimed && !canClaim
+                    ? { borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }
+                    : undefined
+                }
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-base leading-none">{q.emoji}</span>
+                      <p className="truncate text-xs font-extrabold">{q.title}</p>
+                    </div>
+                    <span className="font-mono-tabular shrink-0 rounded-lg bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300">
+                      +{q.rewardGold}G
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] opacity-70">{q.subtitle}</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-bold">
+                    <span className="font-mono-tabular opacity-75">
+                      {q.progress}/{q.target} · +{q.rewardXp} XP
+                    </span>
+                    <span className={q.claimed ? 'text-emerald-400' : canClaim ? 'text-amber-300' : 'opacity-65'}>
+                      {q.claimed ? 'Resgatada ✓' : canClaim ? 'Pronta!' : `${pct}%`}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        q.claimed
+                          ? 'bg-emerald-400'
+                          : 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  {canClaim && onClaimDailyQuest && (
+                    <button
+                      type="button"
+                      disabled={Boolean(claimingQuestKey)}
+                      onClick={async () => {
+                        if (claimingQuestKey) return;
+                        setQuestClaimError(null);
+                        setClaimingQuestKey(q.id);
+                        triggerHaptic('medium');
+                        try {
+                          await onClaimDailyQuest(q.id);
+                        } catch (err) {
+                          setQuestClaimError(
+                            err instanceof Error ? err.message : 'Erro ao resgatar missão.'
+                          );
+                        } finally {
+                          setClaimingQuestKey(null);
+                        }
+                      }}
+                      className="accent-glow-btn mt-1 flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-black transition active:scale-95 disabled:opacity-60"
+                    >
+                      <GoldNuggetIcon className="h-3.5 w-3.5" />
+                      {isClaimingThis ? 'Resgatando...' : `Resgatar +${q.rewardGold} Gold`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </section>
+
+      {/* Fase 3: Companheiro Vivo (Avatar/Pet Reativo + Evolução 3 Estágios + Modo Resgate Express IA) */}
+      <div className="mt-3">
+        <CompanionDockCard
+          user={user}
+          tasks={tasks}
+          todayLog={todayLog}
+          journals={journals}
+          onActivateExpressRescue={async () => {
+            try {
+              await onChangeRoutineMode('six_min');
+            } finally {
+              onStartRunner();
+            }
+          }}
+          onOpenWeeklyCoach={onOpenWeeklySummary}
+        />
+      </div>
+
+      {/* Fase 2: Mini-card compacto da Ofensiva em Dupla Ativa (só aparece se houver Pacto 1v1 ativo) */}
+      {morningPacts.some((p) => p.status === 'active') &&
+        onCreatePact &&
+        onJoinPact &&
+        onNudgePact &&
+        onClaimPactMilestone && (
+          <div className="mt-3">
+            <FriendStreakPanel
+              currentUser={user}
+              pacts={morningPacts}
+              compact
+              onCreatePact={onCreatePact}
+              onJoinPact={onJoinPact}
+              onNudgePact={onNudgePact}
+              onClaimPactMilestone={onClaimPactMilestone}
+            />
+          </div>
+        )}
+
+      {/* Modal Seletor de Vitórias para Compartilhar */}
+      <AnimatePresence>
+        {shareModalOpen && (
+          <motion.div
+            key="share-victories-modal-backdrop"
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShareModalOpen(false);
+            }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Compartilhar Vitórias"
+          >
+            <motion.div
+              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              className="surface-card mobile-sheet-pad max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <Trophy className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-base font-extrabold">
+                      Compartilhar Vitória
+                    </h2>
+                    <p className="text-[11px] opacity-70">
+                      Escolha qual conquista publicar no Hub da Comunidade
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareModalOpen(false)}
+                  aria-label="Fechar modal de compartilhamento"
+                  className="rounded-xl border p-2 opacity-75 transition hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {!user.preferences.shareAchievements ? (
+                <div className="mt-5 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 text-center">
+                  <p className="text-xs font-bold text-amber-300">
+                    Compartilhamento desativado no seu perfil
+                  </p>
+                  <p className="mt-1 text-[11px] opacity-80">
+                    Ative &ldquo;Compartilhar Conquistas&rdquo; na aba Perfil para publicar suas vitórias no Hub.
+                  </p>
+                </div>
+              ) : shareableAchievements.length === 0 ? (
+                <div
+                  className="mt-5 rounded-2xl border border-dashed p-6 text-center"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <Trophy className="mx-auto mb-2.5 h-8 w-8 text-amber-400 opacity-75" />
+                  <p className="text-sm font-extrabold">
+                    Você ainda não tem vitórias para compartilhar!
+                  </p>
+                  <p className="mt-1 text-xs opacity-75">
+                    Conclua uma etapa do seu Protocolo Matinal, uma meta ou sua rotina de hoje para desbloquear sua primeira vitória compartilhável.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareModalOpen(false);
+                      onStartRunner();
+                    }}
+                    className="accent-glow-btn mt-4 inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Iniciar Guia Matinal</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  {shareableAchievements.map((ach) => {
+                    const isSharingThis = busyKey === `share-${ach.key}`;
+                    return (
+                      <div
+                        key={ach.key}
+                        className="flex items-center justify-between gap-3 rounded-2xl border p-3.5"
+                        style={{
+                          borderColor: ach.alreadyShared
+                            ? 'rgba(52, 211, 153, 0.35)'
+                            : 'var(--border-subtle)',
+                          backgroundColor: 'color-mix(in srgb, var(--bg-surface) 80%, transparent)',
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="inline-block rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-extrabold text-accent">
+                            {ach.badgeLabel}
+                          </span>
+                          <p className="mt-1 truncate text-xs font-extrabold">{ach.title}</p>
+                          <p className="mt-0.5 line-clamp-2 text-[11px] opacity-75">{ach.message}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={ach.alreadyShared || isSharingThis}
+                          onClick={async () => {
+                            triggerHaptic('success');
+                            await handleQuickShare(ach.key);
+                          }}
+                          className={`shrink-0 rounded-xl px-3 py-2 text-[11px] font-extrabold transition active:scale-95 disabled:opacity-60 ${
+                            ach.alreadyShared
+                              ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              : 'accent-glow-btn'
+                          }`}
+                        >
+                          {ach.alreadyShared
+                            ? 'Publicada ✓'
+                            : isSharingThis
+                              ? 'Enviando...'
+                              : 'Publicar'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modal Flutuante: Opções da Arena (mantém a tela inicial limpa estilo jogo sem rolagem) */}
       <AnimatePresence>

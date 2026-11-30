@@ -53,7 +53,7 @@ export const AVATAR_EYE_COLORS = [
   { hex: '#1D4ED8', label: 'Safira' },
   { hex: '#4338CA', label: 'Índigo' },
   { hex: '#7E22CE', label: 'Violeta' },
-  { hex: '#BE185D', label: 'Rubi Fofo' },
+  { hex: '#BE185D', label: 'Rubi Vibrante' },
   { hex: '#64748B', label: 'Cinza Prata' },
 ] as const;
 
@@ -126,7 +126,7 @@ export const AVATAR_SHOE_COLORS = [
 export const AVATAR_ACCESSORY_COLORS = [
   { hex: '#F59E0B', label: 'Dourado' },
   { hex: '#334155', label: 'Grafite' },
-  { hex: '#EC4899', label: 'Rosa Fofo' },
+  { hex: '#EC4899', label: 'Rosa Vibrante' },
   { hex: '#38BDF8', label: 'Azul Céu' },
   { hex: '#10B981', label: 'Esmeralda' },
   { hex: '#EF4444', label: 'Cereja' },
@@ -137,7 +137,7 @@ export const AVATAR_ACCESSORY_COLORS = [
 ] as const;
 
 export const FACE_SHAPE_OPTIONS: AvatarCatalogOption<AvatarFaceShape>[] = [
-  { id: 'round', label: 'Redondinho Fofo' },
+  { id: 'round', label: 'Arredondado' },
   { id: 'chubby', label: 'Bochechudo Kawaii' },
   { id: 'oval', label: 'Oval Suave' },
   { id: 'heart', label: 'Coração Delicado' },
@@ -156,7 +156,7 @@ export const EYE_STYLE_OPTIONS: AvatarCatalogOption<AvatarEyeStyle>[] = [
   { id: 'calm', label: 'Serenos' },
   { id: 'cat', label: 'Gatinho Charmoso' },
   { id: 'wink', label: 'Piscadinha' },
-  { id: 'sleepy', label: 'Sonolento Fofo' },
+  { id: 'sleepy', label: 'Relaxado' },
   { id: 'starry', label: 'Estrelinhas' },
   { id: 'almond', label: 'Amendoados' },
   { id: 'wide', label: 'Grandes Expressivos' },
@@ -197,7 +197,7 @@ export const NOSE_STYLE_OPTIONS: AvatarCatalogOption<AvatarNoseStyle>[] = [
 export const EAR_STYLE_OPTIONS: AvatarCatalogOption<AvatarEarStyle>[] = [
   { id: 'round', label: 'Redondinha' },
   { id: 'small', label: 'Pequena' },
-  { id: 'wide', label: 'Aberta Fofa' },
+  { id: 'wide', label: 'Expressiva' },
   { id: 'pointed', label: 'Pontudinha' },
   { id: 'elf', label: 'Elfo Fantasia' },
   { id: 'pierced', label: 'Com Piercing' },
@@ -215,7 +215,7 @@ export const MOUTH_STYLE_OPTIONS: AvatarCatalogOption<AvatarMouthStyle>[] = [
   { id: 'gentle', label: 'Leve Sereno' },
   { id: 'open_happy', label: 'Alegre D' },
   { id: 'smirk', label: 'Confiante' },
-  { id: 'pout', label: 'Biquinho Fofo' },
+  { id: 'pout', label: 'Sutil' },
   { id: 'kiss', label: 'Beijinho' },
   { id: 'whistle', label: 'Assobiando' },
   { id: 'laugh', label: 'Gargalhada Feliz' },
@@ -249,12 +249,12 @@ export const HAIR_STYLE_OPTIONS: AvatarCatalogOption<AvatarHairStyle>[] = [
   { id: 'buzz', label: 'Raspado Navalhado', genderHint: 'male' },
   { id: 'spiky', label: 'Espetado Jovem', genderHint: 'male' },
   { id: 'side_part', label: 'Franja Lateral', genderHint: 'unisex' },
-  { id: 'curly', label: 'Cacheado Fofo', genderHint: 'unisex' },
+  { id: 'curly', label: 'Cacheado', genderHint: 'unisex' },
   { id: 'afro', label: 'Black Power', genderHint: 'unisex' },
   { id: 'wavy', label: 'Ondulado Médio', genderHint: 'female' },
   { id: 'wolf_cut', label: 'Wolf Cut Repicado', genderHint: 'unisex' },
   { id: 'pixie', label: 'Pixie Moderno', genderHint: 'female' },
-  { id: 'bob', label: 'Channel Fofo', genderHint: 'female' },
+  { id: 'bob', label: 'Channel Clássico', genderHint: 'female' },
   { id: 'bun', label: 'Coque Alto', genderHint: 'female' },
   { id: 'twin_buns', label: 'Dois Coques', genderHint: 'female' },
   { id: 'ponytail', label: 'Rabo de Cavalo', genderHint: 'female' },
@@ -273,7 +273,7 @@ export const HAIR_STYLE_OPTIONS: AvatarCatalogOption<AvatarHairStyle>[] = [
 export const FACIAL_HAIR_OPTIONS: AvatarCatalogOption<AvatarFacialHair>[] = [
   { id: 'none', label: 'Rosto Limpo' },
   { id: 'stubble', label: 'Por Fazer' },
-  { id: 'mustache', label: 'Bigode Fofo' },
+  { id: 'mustache', label: 'Bigode Clássico' },
   { id: 'goatee', label: 'Cavanhaque' },
   { id: 'anchor', label: 'Âncora' },
   { id: 'short_boxed', label: 'Barba Desenhada' },
@@ -289,7 +289,7 @@ export const FACIAL_HAIR_OPTIONS: AvatarCatalogOption<AvatarFacialHair>[] = [
 ];
 
 export const BODY_TYPE_OPTIONS: AvatarCatalogOption<AvatarBodyType>[] = [
-  { id: 'petite', label: 'Mignon / Fofo' },
+  { id: 'petite', label: 'Compacto / Leve' },
   { id: 'slim', label: 'Esguio' },
   { id: 'athletic', label: 'Atlético' },
   { id: 'executive', label: 'Equilibrado' },
@@ -298,7 +298,7 @@ export const BODY_TYPE_OPTIONS: AvatarCatalogOption<AvatarBodyType>[] = [
 ];
 
 export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
-  { id: 'hoodie', label: 'Moletom Fofo', genderHint: 'unisex' },
+  { id: 'hoodie', label: 'Moletom Urbano', genderHint: 'unisex' },
   { id: 'leather_jacket', label: 'Jaqueta de Couro', genderHint: 'unisex' },
   { id: 'denim_jacket', label: 'Jaqueta Jeans', genderHint: 'unisex' },
   { id: 'cyber_tech', label: 'Techwear Neon', genderHint: 'unisex' },
@@ -310,7 +310,7 @@ export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
   { id: 'cardigan', label: 'Cardigã Aconchego', genderHint: 'unisex' },
   { id: 'varsity', label: 'Jaqueta College', genderHint: 'unisex' },
   { id: 'overalls', label: 'Jardineira', genderHint: 'unisex' },
-  { id: 'dress', label: 'Vestido Fofo', genderHint: 'female' },
+  { id: 'dress', label: 'Vestido Casual', genderHint: 'female' },
   { id: 'zen', label: 'Túnica Zen', genderHint: 'unisex' },
   { id: 'explorer', label: 'Explorador', genderHint: 'unisex' },
   { id: 'kimono', label: 'Quimono Leve', genderHint: 'unisex' },
@@ -330,9 +330,9 @@ export const OUTFIT_STYLE_OPTIONS: AvatarCatalogOption<AvatarOutfitStyle>[] = [
 export const SHOE_STYLE_OPTIONS: AvatarCatalogOption<AvatarShoeStyle>[] = [
   { id: 'sneakers', label: 'Tênis Chunky' },
   { id: 'high_tops', label: 'Cano Alto' },
-  { id: 'boots', label: 'Botinha Fofa' },
+  { id: 'boots', label: 'Bota Urbana' },
   { id: 'loafers', label: 'Mocassim' },
-  { id: 'mary_jane', label: 'Sapatilha Fofa' },
+  { id: 'mary_jane', label: 'Sapatilha Clássica' },
   { id: 'sandals', label: 'Sandália Leve' },
   { id: 'barefoot', label: 'Pés Descalços' },
   { id: 'combat_boots', label: 'Coturno Tratorado' },
@@ -356,7 +356,7 @@ export const ACCESSORY_OPTIONS: AvatarCatalogOption<AvatarAccessory>[] = [
   { id: 'crown', label: 'Coroa de Ápice', genderHint: 'unisex' },
   { id: 'cat_ears', label: 'Tiara Gatinho', genderHint: 'female' },
   { id: 'earrings', label: 'Brincos Brilho', genderHint: 'female' },
-  { id: 'scarf', label: 'Cachecol Fofo', genderHint: 'unisex' },
+  { id: 'scarf', label: 'Cachecol Clássico', genderHint: 'unisex' },
   { id: 'watch', label: 'Relógio Smart', genderHint: 'male' },
   { id: 'monocle', label: 'Monóculo Dourado', genderHint: 'unisex' },
   { id: 'visor', label: 'Visor Futurista', genderHint: 'unisex' },

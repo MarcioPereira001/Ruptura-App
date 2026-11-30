@@ -15,6 +15,8 @@ interface RealtimeHandlers {
   onSocialNotification?: (toast: InAppNotificationToast) => void;
   onAppUpdateAvailable?: (release: ValidatedReleaseInfo) => void;
   onAlarmTrigger?: (payload: { alarmId: string; title?: string; body?: string; angryPhrase?: string }) => void;
+  onPactNudge?: (payload: { pactId: string; fromName: string; duoStreak: number; message: string }) => void;
+  onPactUpdated?: () => void;
 }
 
 export function useRealtimeSync(handlers: RealtimeHandlers): void {
@@ -28,7 +30,19 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
     let reconnectTimer: number | null = null;
     let groupRefreshTimer: number | null = null;
     let workspaceSyncTimer: number | null = null;
+    let pactRefreshTimer: number | null = null;
+    let connectStartedAt = 0;
     let closedByCleanup = false;
+
+    const schedulePactRefresh = () => {
+      if (pactRefreshTimer !== null) {
+        window.clearTimeout(pactRefreshTimer);
+      }
+      pactRefreshTimer = window.setTimeout(() => {
+        pactRefreshTimer = null;
+        handlersRef.current.onPactUpdated?.();
+      }, 250);
+    };
 
     const scheduleGroupRefresh = () => {
       if (groupRefreshTimer !== null) {
@@ -43,6 +57,9 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
     const scheduleWorkspaceSync = () => {
       if (workspaceSyncTimer !== null) {
         window.clearTimeout(workspaceSyncTimer);
+      }
+      if (pactRefreshTimer !== null) {
+        window.clearTimeout(pactRefreshTimer);
       }
       workspaceSyncTimer = window.setTimeout(() => {
         workspaceSyncTimer = null;
@@ -84,6 +101,7 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
         wsUrl = `${protocol}//${window.location.host}/ws`;
       }
       let currentSocket: WebSocket;
+      connectStartedAt = Date.now();
       try {
         currentSocket = new WebSocket(wsUrl);
       } catch {
@@ -124,6 +142,10 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
             title?: string;
             body?: string;
             angryPhrase?: string;
+            pactId?: string;
+            fromName?: string;
+            duoStreak?: number;
+            message?: string;
           };
           if (msg.type === 'feed:new' && msg.post) {
             handlersRef.current.onFeedNew(msg.post);
@@ -148,6 +170,15 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
               body: msg.body,
               angryPhrase: msg.angryPhrase,
             });
+          } else if (msg.type === 'pact:nudge' && msg.pactId) {
+            handlersRef.current.onPactNudge?.({
+              pactId: msg.pactId,
+              fromName: msg.fromName || 'Sua dupla',
+              duoStreak: Number(msg.duoStreak ?? 0),
+              message: msg.message || '⚡ Sua dupla te mandou energia!',
+            });
+          } else if (msg.type === 'pact:updated') {
+            schedulePactRefresh();
           }
         } catch {
           // Ignore malformed frame
@@ -171,7 +202,16 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
       if (closedByCleanup) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const wsOpen = Boolean(socket && socket.readyState === WebSocket.OPEN);
-      if (!wsOpen && (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING)) {
+      const isStuckConnecting = Boolean(
+        socket && socket.readyState === WebSocket.CONNECTING && Date.now() - connectStartedAt > 5000
+      );
+      if (
+        !wsOpen &&
+        (!socket ||
+          socket.readyState === WebSocket.CLOSED ||
+          socket.readyState === WebSocket.CLOSING ||
+          isStuckConnecting)
+      ) {
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -211,6 +251,9 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
       }
       if (workspaceSyncTimer !== null) {
         window.clearTimeout(workspaceSyncTimer);
+      }
+      if (pactRefreshTimer !== null) {
+        window.clearTimeout(pactRefreshTimer);
       }
       if (socket) {
         detachSocket(socket);

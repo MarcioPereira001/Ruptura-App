@@ -1,6 +1,6 @@
 // server.ts
 import "dotenv/config";
-import crypto3 from "node:crypto";
+import crypto4 from "node:crypto";
 import fs2 from "node:fs";
 import http from "node:http";
 import path2 from "node:path";
@@ -9,7 +9,7 @@ import * as webpush from "web-push";
 import { WebSocket, WebSocketServer } from "ws";
 
 // src/server/auth.ts
-import crypto from "node:crypto";
+import crypto2 from "node:crypto";
 var DEV_FALLBACK_SECRET = "ruptura-ritual-matinal-dev-secret-change-in-prod";
 function resolveAuthSecret() {
   const configured = process.env.AUTH_SECRET?.trim();
@@ -25,23 +25,23 @@ function resolveAuthSecret() {
 }
 var AUTH_SECRET = resolveAuthSecret();
 function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  const salt = crypto2.randomBytes(16).toString("hex");
+  const derived = crypto2.scryptSync(password, salt, 64).toString("hex");
   return `${salt}:${derived}`;
 }
 function verifyPassword(password, storedHash) {
   const parts = storedHash.split(":");
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
+  const derived = crypto2.scryptSync(password, salt, 64);
   const keyBuf = Buffer.from(keyHex, "hex");
   if (derived.length !== keyBuf.length) return false;
-  return crypto.timingSafeEqual(derived, keyBuf);
+  return crypto2.timingSafeEqual(derived, keyBuf);
 }
 var MAX_REVOKED_TOKENS = 1e4;
 var revokedTokenExpiries = /* @__PURE__ */ new Map();
 function hashTokenForRevocation(token) {
-  return crypto.createHash("sha256").update(token).digest("hex");
+  return crypto2.createHash("sha256").update(token).digest("hex");
 }
 function pruneRevokedTokens(now) {
   if (revokedTokenExpiries.size <= MAX_REVOKED_TOKENS) return;
@@ -84,7 +84,7 @@ function signSessionToken(userId, username, tokenVersion = 0) {
     v: Number.isFinite(tokenVersion) && tokenVersion >= 0 ? Math.floor(tokenVersion) : 0
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
+  const sig = crypto2.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 function verifySessionToken(token) {
@@ -92,10 +92,10 @@ function verifySessionToken(token) {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expected = crypto.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
+  const expected = crypto2.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expected);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+  if (sigBuf.length !== expectedBuf.length || !crypto2.timingSafeEqual(sigBuf, expectedBuf)) {
     return null;
   }
   if (isSessionTokenRevoked(token)) {
@@ -132,9 +132,9 @@ function extractTokenFromRequest(req) {
   return null;
 }
 function safeStringEqual(a, b) {
-  const ha = crypto.createHash("sha256").update(a).digest();
-  const hb = crypto.createHash("sha256").update(b).digest();
-  return crypto.timingSafeEqual(ha, hb);
+  const ha = crypto2.createHash("sha256").update(a).digest();
+  const hb = crypto2.createHash("sha256").update(b).digest();
+  return crypto2.timingSafeEqual(ha, hb);
 }
 function isAdminConfigured() {
   const email = (process.env.ADMIN_EMAIL || "").trim();
@@ -160,7 +160,7 @@ function signAdminToken(email) {
     // 12 hours
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
+  const sig = crypto2.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 function verifyAdminToken(token) {
@@ -168,10 +168,10 @@ function verifyAdminToken(token) {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expected = crypto.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
+  const expected = crypto2.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expected);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+  if (sigBuf.length !== expectedBuf.length || !crypto2.timingSafeEqual(sigBuf, expectedBuf)) {
     return null;
   }
   try {
@@ -207,9 +207,238 @@ function extractAdminTokenFromRequest(req) {
 
 // src/server/db.ts
 import Database from "better-sqlite3";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+// src/utils/socialCompetition.ts
+var LEAGUE_TIERS = [
+  {
+    id: "bronze",
+    order: 0,
+    name: "Bronze",
+    emoji: "\u{1F949}",
+    color: "#cd7f32",
+    accentBg: "rgba(205, 127, 50, 0.16)",
+    promotionRewardGold: 40,
+    top1RewardGold: 80
+  },
+  {
+    id: "silver",
+    order: 1,
+    name: "Prata",
+    emoji: "\u{1F948}",
+    color: "#cbd5e1",
+    accentBg: "rgba(203, 213, 225, 0.16)",
+    promotionRewardGold: 55,
+    top1RewardGold: 110
+  },
+  {
+    id: "gold",
+    order: 2,
+    name: "Ouro",
+    emoji: "\u{1F947}",
+    color: "#f59e0b",
+    accentBg: "rgba(245, 158, 11, 0.16)",
+    promotionRewardGold: 75,
+    top1RewardGold: 150
+  },
+  {
+    id: "sapphire",
+    order: 3,
+    name: "Safira",
+    emoji: "\u{1F48E}",
+    color: "#38bdf8",
+    accentBg: "rgba(56, 189, 248, 0.16)",
+    promotionRewardGold: 95,
+    top1RewardGold: 190
+  },
+  {
+    id: "ruby",
+    order: 4,
+    name: "Rubi",
+    emoji: "\u2764\uFE0F\u200D\u{1F525}",
+    color: "#f43f5e",
+    accentBg: "rgba(244, 63, 94, 0.16)",
+    promotionRewardGold: 120,
+    top1RewardGold: 240
+  },
+  {
+    id: "emerald",
+    order: 5,
+    name: "Esmeralda",
+    emoji: "\u{1F49A}",
+    color: "#10b981",
+    accentBg: "rgba(16, 185, 129, 0.16)",
+    promotionRewardGold: 150,
+    top1RewardGold: 300
+  },
+  {
+    id: "obsidian",
+    order: 6,
+    name: "Obsidiana",
+    emoji: "\u{1F5A4}",
+    color: "#a855f7",
+    accentBg: "rgba(168, 85, 247, 0.18)",
+    promotionRewardGold: 185,
+    top1RewardGold: 370
+  },
+  {
+    id: "apex",
+    order: 7,
+    name: "\xC1pice",
+    emoji: "\u{1F451}",
+    color: "#facc15",
+    accentBg: "rgba(250, 204, 21, 0.18)",
+    promotionRewardGold: 220,
+    top1RewardGold: 500
+  }
+];
+var LEAGUE_BUCKET_SIZE = 25;
+var PACT_MILESTONE_7_GOLD = 100;
+var PACT_MILESTONE_7_XP = 60;
+function getLeagueTierMeta(tier) {
+  const found = LEAGUE_TIERS.find((item) => item.id === tier);
+  return found ?? LEAGUE_TIERS[0];
+}
+function getNextLeagueTier(tier) {
+  const current = getLeagueTierMeta(tier);
+  const next = LEAGUE_TIERS[current.order + 1];
+  return next ? next.id : current.id;
+}
+function getPreviousLeagueTier(tier) {
+  const current = getLeagueTierMeta(tier);
+  const prev = LEAGUE_TIERS[current.order - 1];
+  return prev ? prev.id : current.id;
+}
+function getIsoWeekKey(date = /* @__PURE__ */ new Date()) {
+  const utc = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((utc.getTime() - yearStart.getTime()) / 864e5 + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+function getPreviousIsoWeekKey(date = /* @__PURE__ */ new Date()) {
+  const prev = new Date(date.getTime() - 7 * 864e5);
+  return getIsoWeekKey(prev);
+}
+function getWeekRemainingMs(now = /* @__PURE__ */ new Date()) {
+  const utcDay = now.getUTCDay() || 7;
+  const daysUntilSunday = 7 - utcDay;
+  const endOfWeek = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + daysUntilSunday,
+    23,
+    59,
+    59,
+    999
+  );
+  return Math.max(0, endOfWeek - now.getTime());
+}
+function computeLeagueStandings(members, tier, currentUserId) {
+  const sorted = [...members].sort((a, b) => {
+    if (b.weeklyXp !== a.weeklyXp) return b.weeklyXp - a.weeklyXp;
+    return a.joinedAt.localeCompare(b.joinedAt);
+  });
+  const total = sorted.length;
+  const isTopTier = tier === "apex";
+  const isBottomTier = tier === "bronze";
+  const promotionCutoff = isTopTier ? Math.min(3, total) : total >= 10 ? 5 : total >= 4 ? 3 : total >= 2 ? 1 : 0;
+  const relegationCount = !isBottomTier && total >= 12 ? 5 : 0;
+  const relegationStartRank = relegationCount > 0 ? total - relegationCount + 1 : null;
+  const ranked = sorted.map((item, idx) => {
+    const rank = idx + 1;
+    let zone = "safe";
+    if (promotionCutoff > 0 && rank <= promotionCutoff) {
+      zone = "promotion";
+    } else if (relegationStartRank !== null && rank >= relegationStartRank) {
+      zone = "relegation";
+    }
+    return { ...item, rank, zone };
+  });
+  const me = ranked.find((item) => item.userId === currentUserId) ?? null;
+  const myRank = me?.rank ?? null;
+  const myZone = me?.zone ?? "safe";
+  let xpToPromotion = 0;
+  if (me && myZone !== "promotion" && promotionCutoff > 0 && ranked[promotionCutoff - 1]) {
+    const targetXp = ranked[promotionCutoff - 1].weeklyXp;
+    xpToPromotion = Math.max(1, targetXp - me.weeklyXp + 1);
+  }
+  let xpToSafety = 0;
+  if (me && myZone === "relegation" && relegationStartRank !== null && ranked[relegationStartRank - 2]) {
+    const safeXp = ranked[relegationStartRank - 2].weeklyXp;
+    xpToSafety = Math.max(1, safeXp - me.weeklyXp + 1);
+  }
+  return {
+    ranked,
+    promotionCutoff,
+    relegationStartRank,
+    myRank,
+    myZone,
+    xpToPromotion,
+    xpToSafety
+  };
+}
+function computeNextWeekTierAndReward(params) {
+  const { previousTier, previousRank, previousBucketSize, previousWeeklyXp } = params;
+  const meta = getLeagueTierMeta(previousTier);
+  if (previousWeeklyXp <= 0) {
+    return {
+      nextTier: previousTier,
+      promoted: false,
+      relegated: false,
+      rewardGold: 0
+    };
+  }
+  const promotionCutoff = previousTier === "apex" ? Math.min(3, previousBucketSize) : previousBucketSize >= 10 ? 5 : previousBucketSize >= 4 ? 3 : previousBucketSize >= 2 ? 1 : 0;
+  const relegationCount = previousTier !== "bronze" && previousBucketSize >= 12 ? 5 : 0;
+  const relegationStartRank = relegationCount > 0 ? previousBucketSize - relegationCount + 1 : null;
+  if (promotionCutoff > 0 && previousRank <= promotionCutoff) {
+    const promoted = previousTier !== "apex";
+    const rewardGold = previousRank === 1 ? meta.top1RewardGold : meta.promotionRewardGold;
+    return {
+      nextTier: promoted ? getNextLeagueTier(previousTier) : previousTier,
+      promoted,
+      relegated: false,
+      rewardGold
+    };
+  }
+  if (relegationStartRank !== null && previousRank >= relegationStartRank) {
+    return {
+      nextTier: getPreviousLeagueTier(previousTier),
+      promoted: false,
+      relegated: true,
+      rewardGold: 0
+    };
+  }
+  return {
+    nextTier: previousTier,
+    promoted: false,
+    relegated: false,
+    rewardGold: 0
+  };
+}
+function computeDuoStreakAdvance(params) {
+  const { currentDuoStreak, bestDuoStreak, lastBothCompletedDate, todayIso, yesterdayIso } = params;
+  if (lastBothCompletedDate && todayIso <= lastBothCompletedDate) {
+    return {
+      duoStreak: currentDuoStreak,
+      bestDuoStreak,
+      lastBothCompletedDate,
+      changed: false
+    };
+  }
+  const nextStreak = lastBothCompletedDate === yesterdayIso ? currentDuoStreak + 1 : 1;
+  const nextBest = Math.max(bestDuoStreak, nextStreak);
+  return {
+    duoStreak: nextStreak,
+    bestDuoStreak: nextBest,
+    lastBothCompletedDate: todayIso,
+    changed: true
+  };
+}
 
 // src/utils/dailyMessageCatalog.ts
 var DEFAULT_MESSAGE_PREFERENCES = [
@@ -1187,7 +1416,357 @@ function shouldFireScheduledReminder(params) {
   if (!targetMatch || !nowMatch) return false;
   const targetMins = Number(targetMatch[1]) * 60 + Number(targetMatch[2]);
   const nowMins = Number(nowMatch[1]) * 60 + Number(nowMatch[2]);
-  return nowMins >= targetMins;
+  return nowMins >= targetMins && nowMins <= targetMins + 360;
+}
+
+// src/utils/avatarCatalog.ts
+var FACE_SHAPE_OPTIONS = [
+  { id: "round", label: "Arredondado" },
+  { id: "chubby", label: "Bochechudo Kawaii" },
+  { id: "oval", label: "Oval Suave" },
+  { id: "heart", label: "Cora\xE7\xE3o Delicado" },
+  { id: "square", label: "Marcado Jovem" },
+  { id: "diamond", label: "Diamante Fino" },
+  { id: "long", label: "Alongado Elegante" },
+  { id: "soft_square", label: "Quadrado Suave" },
+  { id: "sculpted", label: "Esculpido 3D" },
+  { id: "pear", label: "Pera Suave" },
+  { id: "triangle", label: "Tri\xE2ngulo Moderno" }
+];
+var EYE_STYLE_OPTIONS = [
+  { id: "sparkle", label: "Brilhantes" },
+  { id: "happy", label: "Sorridentes ^_^" },
+  { id: "calm", label: "Serenos" },
+  { id: "cat", label: "Gatinho Charmoso" },
+  { id: "wink", label: "Piscadinha" },
+  { id: "sleepy", label: "Relaxado" },
+  { id: "starry", label: "Estrelinhas" },
+  { id: "almond", label: "Amendoados" },
+  { id: "wide", label: "Grandes Expressivos" },
+  { id: "focused", label: "Foco Intenso" },
+  { id: "fox", label: "Olhar Raposa" },
+  { id: "heart_eyes", label: "Apaixonado \u2665" },
+  { id: "cyber", label: "Cibern\xE9tico Brilho" }
+];
+var EYEBROW_STYLE_OPTIONS = [
+  { id: "soft", label: "Suaves" },
+  { id: "arched", label: "Arqueadas" },
+  { id: "thick", label: "Cheias" },
+  { id: "straight", label: "Retas Modernas" },
+  { id: "cheerful", label: "Alegres" },
+  { id: "determined", label: "Determinadas" },
+  { id: "flat", label: "Minimal Retas" },
+  { id: "high_arch", label: "Arco Alto" },
+  { id: "slit", label: "Com Risco Urbano" },
+  { id: "feathered", label: "Plumadas Naturais" },
+  { id: "bushy", label: "Volumosas" }
+];
+var NOSE_STYLE_OPTIONS = [
+  { id: "button", label: "Bot\xE3ozinho" },
+  { id: "round", label: "Arredondado" },
+  { id: "upturned", label: "Arrebitado" },
+  { id: "pointed", label: "Delicado" },
+  { id: "wide", label: "Larguinho" },
+  { id: "minimal", label: "Pontinho Minimal" },
+  { id: "roman", label: "Romano Cl\xE1ssico" },
+  { id: "long", label: "Fino Alongado" },
+  { id: "cute_dot", label: "Mini Brilho" },
+  { id: "curved", label: "Curvado Suave" },
+  { id: "bridge", label: "Ponte Marcada" }
+];
+var EAR_STYLE_OPTIONS = [
+  { id: "round", label: "Redondinha" },
+  { id: "small", label: "Pequena" },
+  { id: "wide", label: "Expressiva" },
+  { id: "pointed", label: "Pontudinha" },
+  { id: "elf", label: "Elfo Fantasia" },
+  { id: "pierced", label: "Com Piercing" },
+  { id: "double_pierced", label: "Piercing Duplo" },
+  { id: "gauged", label: "Alargador Estiloso" },
+  { id: "rounded_big", label: "Redonda Destaque" },
+  { id: "pointed_long", label: "Elfo Longo" },
+  { id: "ear_cuff", label: "Com Ear Cuff" }
+];
+var MOUTH_STYLE_OPTIONS = [
+  { id: "smile", label: "Sorriso Doce" },
+  { id: "big_grin", label: "Sorridente Aberto" },
+  { id: "cat_smile", label: "Boquinha :3" },
+  { id: "gentle", label: "Leve Sereno" },
+  { id: "open_happy", label: "Alegre D" },
+  { id: "smirk", label: "Confiante" },
+  { id: "pout", label: "Sutil" },
+  { id: "kiss", label: "Beijinho" },
+  { id: "whistle", label: "Assobiando" },
+  { id: "laugh", label: "Gargalhada Feliz" },
+  { id: "cheeky", label: "Linguinha Brincalhona" },
+  { id: "lip_gloss", label: "L\xE1bios com Gloss" },
+  { id: "fang", label: "Sorriso Presinha" }
+];
+var EXPRESSION_LINE_OPTIONS = [
+  { id: "blush", label: "Bochechas Rosadas" },
+  { id: "freckles", label: "Sardinhas" },
+  { id: "rosy_freckles", label: "Sardas + Rubor" },
+  { id: "dimples", label: "Covinhas" },
+  { id: "laugh_lines", label: "Linhas de Sorriso" },
+  { id: "anime_shine", label: "Brilho Kawaii" },
+  { id: "mole", label: "Pinta Charmosa" },
+  { id: "none", label: "Pele Lisa" },
+  { id: "scar", label: "Cicatriz Heroica" },
+  { id: "star_sticker", label: "Estrelinha Facial" },
+  { id: "bandaid", label: "Curativo Estiloso" },
+  { id: "vitiligo", label: "Vitiligo Art\xEDstico" },
+  { id: "heart_stamp", label: "Cora\xE7\xE3o na Bochecha" }
+];
+var HAIR_STYLE_OPTIONS = [
+  { id: "short", label: "Curto Cl\xE1ssico", genderHint: "male" },
+  { id: "fade", label: "Degrad\xEA Topete", genderHint: "male" },
+  { id: "pompadour", label: "Topete Cl\xE1ssico 3D", genderHint: "male" },
+  { id: "undercut", label: "Undercut Moderno", genderHint: "male" },
+  { id: "curtains", label: "Repartido K-Pop", genderHint: "unisex" },
+  { id: "buzz", label: "Raspado Navalhado", genderHint: "male" },
+  { id: "spiky", label: "Espetado Jovem", genderHint: "male" },
+  { id: "side_part", label: "Franja Lateral", genderHint: "unisex" },
+  { id: "curly", label: "Cacheado", genderHint: "unisex" },
+  { id: "afro", label: "Black Power", genderHint: "unisex" },
+  { id: "wavy", label: "Ondulado M\xE9dio", genderHint: "female" },
+  { id: "wolf_cut", label: "Wolf Cut Repicado", genderHint: "unisex" },
+  { id: "pixie", label: "Pixie Moderno", genderHint: "female" },
+  { id: "bob", label: "Channel Cl\xE1ssico", genderHint: "female" },
+  { id: "bun", label: "Coque Alto", genderHint: "female" },
+  { id: "twin_buns", label: "Dois Coques", genderHint: "female" },
+  { id: "ponytail", label: "Rabo de Cavalo", genderHint: "female" },
+  { id: "high_ponytail", label: "Rabo Alto Volumoso", genderHint: "female" },
+  { id: "pigtails", label: "Maria-Chiquinha", genderHint: "female" },
+  { id: "braids", label: "Tran\xE7as Duplas", genderHint: "female" },
+  { id: "long", label: "Longo Fluido", genderHint: "female" },
+  { id: "bald", label: "Careca Brilhante", genderHint: "unisex" },
+  { id: "dreads", label: "Dreads Estilosos", genderHint: "unisex" },
+  { id: "french_braid", label: "Tran\xE7a Lateral", genderHint: "female" },
+  { id: "mohawk", label: "Moicano Punk", genderHint: "male" },
+  { id: "slick_back", label: "Penteado Pra Tr\xE1s", genderHint: "male" },
+  { id: "hime_cut", label: "Corte Hime Japon\xEAs", genderHint: "female" }
+];
+var FACIAL_HAIR_OPTIONS = [
+  { id: "none", label: "Rosto Limpo" },
+  { id: "stubble", label: "Por Fazer" },
+  { id: "mustache", label: "Bigode Cl\xE1ssico" },
+  { id: "goatee", label: "Cavanhaque" },
+  { id: "anchor", label: "\xC2ncora" },
+  { id: "short_boxed", label: "Barba Desenhada" },
+  { id: "van_dyke", label: "Van Dyke Estiloso" },
+  { id: "beard", label: "Barba Cheia" },
+  { id: "full_fluffy", label: "Barba Lenhador" },
+  { id: "viking", label: "Barba \xC9pica" },
+  { id: "imperial", label: "Bigode Imperial" },
+  { id: "soul_patch", label: "Mosquinha" },
+  { id: "mutton_chops", label: "Costeletas Fortes" },
+  { id: "handlebar", label: "Bigode Cl\xE1ssico" },
+  { id: "chin_curtain", label: "Barba Contorno" }
+];
+var BODY_TYPE_OPTIONS = [
+  { id: "petite", label: "Compacto / Leve" },
+  { id: "slim", label: "Esguio" },
+  { id: "athletic", label: "Atl\xE9tico" },
+  { id: "executive", label: "Equilibrado" },
+  { id: "curvy", label: "Curvil\xEDneo" },
+  { id: "broad", label: "Robusto" }
+];
+var OUTFIT_STYLE_OPTIONS = [
+  { id: "hoodie", label: "Moletom Urbano", genderHint: "unisex" },
+  { id: "leather_jacket", label: "Jaqueta de Couro", genderHint: "unisex" },
+  { id: "denim_jacket", label: "Jaqueta Jeans", genderHint: "unisex" },
+  { id: "cyber_tech", label: "Techwear Neon", genderHint: "unisex" },
+  { id: "royal_cape", label: "Manto de \xC1pice", genderHint: "unisex" },
+  { id: "sweater", label: "Su\xE9ter Tric\xF4", genderHint: "unisex" },
+  { id: "sport_jersey", label: "Camisa Esportiva", genderHint: "unisex" },
+  { id: "athlete", label: "Treino Matinal", genderHint: "unisex" },
+  { id: "executive", label: "Blazer & Gravata", genderHint: "unisex" },
+  { id: "cardigan", label: "Cardig\xE3 Aconchego", genderHint: "unisex" },
+  { id: "varsity", label: "Jaqueta College", genderHint: "unisex" },
+  { id: "overalls", label: "Jardineira", genderHint: "unisex" },
+  { id: "dress", label: "Vestido Casual", genderHint: "female" },
+  { id: "zen", label: "T\xFAnica Zen", genderHint: "unisex" },
+  { id: "explorer", label: "Explorador", genderHint: "unisex" },
+  { id: "kimono", label: "Quimono Leve", genderHint: "unisex" },
+  { id: "trench_coat", label: "Sobretudo Detetive", genderHint: "unisex" },
+  { id: "astronaut", label: "Traje Astronauta", genderHint: "unisex" },
+  { id: "streetwear", label: "Streetwear Oversized", genderHint: "unisex" },
+  { id: "polo", label: "Polo Premium", genderHint: "unisex" },
+  { id: "samurai", label: "Armadura Samurai", genderHint: "unisex" },
+  { id: "diamond_suit", label: "Traje Diamante Hologr\xE1fico \u2728", genderHint: "unisex", shopOnly: true },
+  { id: "golden_armor", label: "Armadura Real de Ouro \u{1F451}", genderHint: "unisex", shopOnly: true },
+  { id: "neon_overlord", label: "Jaqueta Cyber LED Neon \u26A1", genderHint: "unisex", shopOnly: true },
+  { id: "superhero_suit", label: "Fantasia Super-Her\xF3i \u{1F9B8}", genderHint: "unisex", shopOnly: true },
+  { id: "wizard_robe", label: "Manto Mago Arcano \u{1F52E}", genderHint: "unisex", shopOnly: true },
+  { id: "dragon_king", label: "Armadura Soberano Drag\xE3o \u{1F409}", genderHint: "unisex", shopOnly: true }
+];
+var SHOE_STYLE_OPTIONS = [
+  { id: "sneakers", label: "T\xEAnis Chunky" },
+  { id: "high_tops", label: "Cano Alto" },
+  { id: "boots", label: "Bota Urbana" },
+  { id: "loafers", label: "Mocassim" },
+  { id: "mary_jane", label: "Sapatilha Cl\xE1ssica" },
+  { id: "sandals", label: "Sand\xE1lia Leve" },
+  { id: "barefoot", label: "P\xE9s Descal\xE7os" },
+  { id: "combat_boots", label: "Coturno Tratorado" },
+  { id: "heels", label: "Salto Elegante" },
+  { id: "slip_ons", label: "Slip-On Casual" },
+  { id: "running_pro", label: "T\xEAnis Corrida Pro" },
+  { id: "oxfords", label: "Sapato Social Oxford" }
+];
+var ACCESSORY_OPTIONS = [
+  { id: "none", label: "Nenhum", genderHint: "unisex" },
+  { id: "glasses", label: "\xD3culos Retangular", genderHint: "unisex" },
+  { id: "round_glasses", label: "\xD3culos Redondo", genderHint: "unisex" },
+  { id: "sunglasses", label: "\xD3culos de Sol", genderHint: "unisex" },
+  { id: "headphones", label: "Headphone Foco", genderHint: "unisex" },
+  { id: "headband", label: "Faixa Esportiva", genderHint: "unisex" },
+  { id: "cap", label: "Bon\xE9 Urbano", genderHint: "male" },
+  { id: "beanie", label: "Gorro Quentinho", genderHint: "unisex" },
+  { id: "bow", label: "La\xE7o Grande", genderHint: "female" },
+  { id: "flower", label: "Flor Delicada", genderHint: "female" },
+  { id: "crown", label: "Coroa de \xC1pice", genderHint: "unisex" },
+  { id: "cat_ears", label: "Tiara Gatinho", genderHint: "female" },
+  { id: "earrings", label: "Brincos Brilho", genderHint: "female" },
+  { id: "scarf", label: "Cachecol Cl\xE1ssico", genderHint: "unisex" },
+  { id: "watch", label: "Rel\xF3gio Smart", genderHint: "male" },
+  { id: "monocle", label: "Mon\xF3culo Dourado", genderHint: "unisex" },
+  { id: "visor", label: "Visor Futurista", genderHint: "unisex" },
+  { id: "flower_crown", label: "Coroa de Flores", genderHint: "female" },
+  { id: "halo_ring", label: "Aur\xE9ola Dourada", genderHint: "unisex" },
+  { id: "tiara", label: "Tiara de Cristal", genderHint: "female" },
+  { id: "cyber_wings_visor", label: "Visor Laser Hologr\xE1fico \u26A1", genderHint: "unisex", shopOnly: true },
+  { id: "golden_laurel", label: "Coroa de Louros Imperador \u{1F451}", genderHint: "unisex", shopOnly: true },
+  { id: "floating_crystals", label: "Cristais Orbitais Flutuantes \u{1F48E}", genderHint: "unisex", shopOnly: true },
+  { id: "flame_crown", label: "Coroa de Fogo Solar \u{1F525}", genderHint: "unisex", shopOnly: true },
+  { id: "neon_halo_headphones", label: "Headset DJ Hologr\xE1fico \u{1F3A7}", genderHint: "unisex", shopOnly: true },
+  { id: "king_scepter_badge", label: "Ins\xEDgnia & Ombreiras Reais \u{1F6E1}\uFE0F", genderHint: "unisex", shopOnly: true },
+  { id: "ruptura_bracelet", label: 'Pulseira Met\xE1lica "R" Ruptura \u26D3\uFE0F', genderHint: "unisex", shopOnly: true },
+  { id: "ruptura_necklace", label: 'Colar Pingente "R" Ruptura \u{1F3C5}', genderHint: "unisex", shopOnly: true }
+];
+var SECONDARY_ACCESSORY_OPTIONS = [
+  { id: "none", label: "Nenhum" },
+  { id: "earrings", label: "Brincos" },
+  { id: "watch", label: "Rel\xF3gio" },
+  { id: "scarf", label: "Cachecol" },
+  { id: "bow", label: "La\xE7o" },
+  { id: "flower", label: "Flor" },
+  { id: "glasses", label: "\xD3culos" },
+  { id: "round_glasses", label: "Redondo" },
+  { id: "sunglasses", label: "Sol" },
+  { id: "headphones", label: "Fones" },
+  { id: "monocle", label: "Mon\xF3culo" },
+  { id: "visor", label: "Visor" },
+  { id: "flower_crown", label: "Coroa Flores" },
+  { id: "halo_ring", label: "Aur\xE9ola" },
+  { id: "tiara", label: "Tiara" },
+  { id: "cyber_wings_visor", label: "Visor Laser \u26A1", shopOnly: true },
+  { id: "golden_laurel", label: "Louros Ouro \u{1F451}", shopOnly: true },
+  { id: "floating_crystals", label: "Cristais \u{1F48E}", shopOnly: true },
+  { id: "flame_crown", label: "Coroa Fogo \u{1F525}", shopOnly: true },
+  { id: "neon_halo_headphones", label: "Headset DJ \u{1F3A7}", shopOnly: true },
+  { id: "king_scepter_badge", label: "Ombreiras Reais \u{1F6E1}\uFE0F", shopOnly: true },
+  { id: "ruptura_bracelet", label: 'Pulseira "R" \u26D3\uFE0F', shopOnly: true },
+  { id: "ruptura_necklace", label: 'Colar "R" \u{1F3C5}', shopOnly: true }
+];
+var AURA_OPTIONS = [
+  { id: "none", label: "Sem Aura" },
+  { id: "dawn", label: "Alvorada Azul" },
+  { id: "vital", label: "Vitalidade Verde" },
+  { id: "master", label: "Ouro Supremo" },
+  { id: "sakura", label: "P\xE9talas Sakura" },
+  { id: "cosmos", label: "Cosmos Violeta" },
+  { id: "phoenix", label: "Chama F\xEAnix" },
+  { id: "frost", label: "Cristal Glacial" },
+  { id: "lightning", label: "Raio El\xE9trico" },
+  { id: "rainbow", label: "Prisma Arco-\xCDris" },
+  { id: "angel", label: "Halo Celestial" },
+  { id: "galaxy", label: "Gal\xE1xia Nebulosa" },
+  { id: "emerald_mist", label: "N\xE9voa Esmeralda" },
+  { id: "blood_moon", label: "Lua Rubi" },
+  { id: "gold_sparks", label: "Fa\xEDscas de Ouro" },
+  { id: "neon_cyber", label: "Circuito Neon" },
+  { id: "supernova_gold", label: "Supernova de Pepitas de Ouro \u2728", shopOnly: true },
+  { id: "dragon_flame", label: "Espiral de Fogo Drac\xF4nico \u{1F525}", shopOnly: true },
+  { id: "quantum_portal", label: "Portal Qu\xE2ntico Multidimensional \u{1F300}", shopOnly: true },
+  { id: "crystal_prism", label: "Tempestade de Cristais Estelares \u{1F48E}", shopOnly: true },
+  { id: "thunder_god", label: "Rel\xE2mpagos & Orbes de Plasma \u26A1", shopOnly: true },
+  { id: "celestial_wings", label: "Asas Celestiais & Plumas de Luz \u{1FABD}", shopOnly: true }
+];
+var VEHICLE_OPTIONS = [
+  { id: "none", label: "Sem Ve\xEDculo" },
+  { id: "skateboard", label: "Skate Street Pro \u{1F6F9}", shopOnly: true },
+  { id: "rollerblades", label: "Patins Inline Neon \u{1F6FC}", shopOnly: true },
+  { id: "scooter", label: "Patinete El\xE9trico Turbo \u{1F6F4}", shopOnly: true },
+  { id: "surfboard", label: "Prancha de Surf Tropical \u{1F3C4}", shopOnly: true },
+  { id: "hoverboard", label: "Prancha Voadora Hoverboard \u26A1", shopOnly: true },
+  { id: "skyboard", label: "Skyboard Jato C\xF3smico \u{1F680}", shopOnly: true },
+  { id: "flame_board", label: "Prancha de Chamas Solares \u{1F525}", shopOnly: true },
+  { id: "golden_cloud", label: "Nuvem Voadora Dourada \u2601\uFE0F", shopOnly: true }
+];
+var PET_OPTIONS = [
+  { id: "none", label: "Sem Pet" },
+  { id: "dog_golden", label: "Dog Golden Retriever \u{1F436}", shopOnly: true },
+  { id: "cat_mystic", label: "Gatinho M\xEDstico Estelar \u{1F431}", shopOnly: true },
+  { id: "dino_rex", label: "Mini Dino T-Rex \u{1F996}", shopOnly: true },
+  { id: "bird_phoenix", label: "P\xE1ssaro F\xEAnix Dourado \u{1F985}", shopOnly: true },
+  { id: "panda_zen", label: "Mini Panda Zen \u{1F43C}", shopOnly: true },
+  { id: "fox_spirit", label: "Raposinha de Fogo \u{1F98A}", shopOnly: true },
+  { id: "dragon_baby", label: "Beb\xEA Drag\xE3o Esmeralda \u{1F409}", shopOnly: true },
+  { id: "robo_buddy", label: "Rob\xF4zinho Flutuante IA \u{1F916}", shopOnly: true }
+];
+function clampAvatarScale(scale) {
+  if (typeof scale !== "number" || !Number.isFinite(scale)) return 1;
+  return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
+}
+function mapExpressionToMouth(expr) {
+  if (expr === "radiant") return "big_grin";
+  if (expr === "determined") return "smirk";
+  if (expr === "focused") return "gentle";
+  return "smile";
+}
+var HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+function validHex(val, fallback) {
+  return typeof val === "string" && HEX_COLOR_RE.test(val.trim()) ? val.trim() : fallback;
+}
+function validEnum(val, allowed, fallback) {
+  return typeof val === "string" && allowed.some((item) => item.id === val) ? val : fallback;
+}
+function normalizeAvatarConfig(raw) {
+  const merged = { ...DEFAULT_AVATAR, ...raw || {} };
+  const resolvedMouth = raw?.mouthStyle ? validEnum(raw.mouthStyle, MOUTH_STYLE_OPTIONS, DEFAULT_AVATAR.mouthStyle ?? "smile") : raw?.expression ? mapExpressionToMouth(raw.expression) : DEFAULT_AVATAR.mouthStyle ?? "smile";
+  const accessory = validEnum(merged.accessory, ACCESSORY_OPTIONS, "none");
+  const rawAccessory2 = validEnum(merged.accessory2, SECONDARY_ACCESSORY_OPTIONS, "none");
+  return {
+    gender: merged.gender === "female" ? "female" : "male",
+    bodyType: validEnum(merged.bodyType, BODY_TYPE_OPTIONS, DEFAULT_AVATAR.bodyType),
+    hairStyle: validEnum(merged.hairStyle, HAIR_STYLE_OPTIONS, DEFAULT_AVATAR.hairStyle),
+    facialHair: validEnum(merged.facialHair, FACIAL_HAIR_OPTIONS, DEFAULT_AVATAR.facialHair),
+    outfit: validEnum(merged.outfit, OUTFIT_STYLE_OPTIONS, DEFAULT_AVATAR.outfit),
+    aura: validEnum(merged.aura, AURA_OPTIONS, DEFAULT_AVATAR.aura),
+    expression: merged.expression === "serene" || merged.expression === "focused" || merged.expression === "radiant" || merged.expression === "determined" ? merged.expression : DEFAULT_AVATAR.expression,
+    avatarScale: clampAvatarScale(merged.avatarScale),
+    skinTone: validHex(merged.skinTone, DEFAULT_AVATAR.skinTone),
+    faceShape: validEnum(merged.faceShape, FACE_SHAPE_OPTIONS, "round"),
+    eyeStyle: validEnum(merged.eyeStyle, EYE_STYLE_OPTIONS, "sparkle"),
+    eyeColor: validHex(merged.eyeColor, "#1E293B"),
+    eyebrowStyle: validEnum(merged.eyebrowStyle, EYEBROW_STYLE_OPTIONS, "soft"),
+    noseStyle: validEnum(merged.noseStyle, NOSE_STYLE_OPTIONS, "button"),
+    earStyle: validEnum(merged.earStyle, EAR_STYLE_OPTIONS, "round"),
+    mouthStyle: resolvedMouth,
+    expressionLines: validEnum(merged.expressionLines, EXPRESSION_LINE_OPTIONS, "blush"),
+    hairColor: validHex(merged.hairColor, DEFAULT_AVATAR.hairColor),
+    outfitColor: validHex(merged.outfitColor, DEFAULT_AVATAR.outfitColor),
+    pantsColor: validHex(merged.pantsColor, "#1E293B"),
+    shoeStyle: validEnum(merged.shoeStyle, SHOE_STYLE_OPTIONS, "sneakers"),
+    shoeColor: validHex(raw?.shoeColor, validHex(raw?.outfitColor, validHex(merged.shoeColor, "#D97706"))),
+    accessory,
+    accessoryColor: validHex(merged.accessoryColor, "#F59E0B"),
+    accessory2: rawAccessory2 === accessory ? "none" : rawAccessory2,
+    accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? "#38BDF8"),
+    vehicle: validEnum(merged.vehicle, VEHICLE_OPTIONS, "none"),
+    pet: validEnum(merged.pet, PET_OPTIONS, "none")
+  };
 }
 
 // src/utils/goldShopCatalog.ts
@@ -1371,10 +1950,10 @@ var GOLD_SHOP_ITEMS = [
     id: "shop-pet-cat-mystic",
     category: "pets",
     name: "Gatinho M\xEDstico Estelar",
-    subtitle: "Gatinho fofo com olhos brilhantes e pingente de lua crescente",
+    subtitle: "Gato m\xEDstico com olhos brilhantes e pingente de lua crescente",
     priceGold: 980,
     rarity: "raro",
-    badge: "M\xEDstico & Fofo",
+    badge: "M\xEDstico Lunar",
     petId: "cat_mystic"
   },
   {
@@ -2697,6 +3276,52 @@ function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_ai_pregen_created
       ON ai_pregenerated_queue(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS weekly_league_members (
+      id TEXT PRIMARY KEY,
+      week_key TEXT NOT NULL,
+      tier TEXT NOT NULL DEFAULT 'bronze',
+      bucket_index INTEGER NOT NULL DEFAULT 0,
+      user_id TEXT NOT NULL,
+      weekly_xp INTEGER NOT NULL DEFAULT 0,
+      promoted INTEGER NOT NULL DEFAULT 0,
+      relegated INTEGER NOT NULL DEFAULT 0,
+      reward_claimed INTEGER NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(week_key, user_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_weekly_league_bucket
+      ON weekly_league_members(week_key, tier, bucket_index, weekly_xp DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_weekly_league_user
+      ON weekly_league_members(user_id, week_key DESC);
+
+    CREATE TABLE IF NOT EXISTS morning_pacts (
+      id TEXT PRIMARY KEY,
+      invite_code TEXT NOT NULL UNIQUE,
+      creator_id TEXT NOT NULL,
+      partner_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      duo_streak INTEGER NOT NULL DEFAULT 0,
+      best_duo_streak INTEGER NOT NULL DEFAULT 0,
+      last_both_completed_date TEXT,
+      last_nudge_by TEXT,
+      last_nudge_date TEXT,
+      milestone_7_claimed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (partner_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_morning_pacts_creator
+      ON morning_pacts(creator_id, status);
+
+    CREATE INDEX IF NOT EXISTS idx_morning_pacts_partner
+      ON morning_pacts(partner_id, status);
   `);
   seedCommunityIfEmpty();
   ensureSeedGenderAndUuidConsistency();
@@ -2883,7 +3508,7 @@ function seedSocialChallengesIfEmpty() {
   tx();
 }
 function createUserStarterData(userId) {
-  const goalId = crypto2.randomUUID();
+  const goalId = crypto3.randomUUID();
   const goalBase = buildDefaultGoal(userId);
   const goal = { id: goalId, ...goalBase };
   db.prepare(`
@@ -2905,7 +3530,7 @@ function createUserStarterData(userId) {
     goal.status
   );
   const tasksBase = buildDefaultBookTasks(userId, goalId);
-  const tasks = tasksBase.map((t) => ({ id: crypto2.randomUUID(), ...t }));
+  const tasks = tasksBase.map((t) => ({ id: crypto3.randomUUID(), ...t }));
   const insertTask = db.prepare(`
     INSERT INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2934,7 +3559,7 @@ function createUserStarterData(userId) {
     );
   }
   const affBase = buildDefaultAffirmation(userId);
-  const affirmation = { id: crypto2.randomUUID(), ...affBase };
+  const affirmation = { id: crypto3.randomUUID(), ...affBase };
   db.prepare(`
     INSERT INTO affirmations (id, user_id, life_area, what_i_want, why_i_want_it, who_i_commit_to_be, what_i_commit_to_do, inspiring_quote, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -3219,7 +3844,7 @@ function mergeUserHistoryRangeIntoSqlite(userId, logs, journals) {
       `).run(
         userId,
         l.date,
-        crypto2.randomUUID(),
+        crypto3.randomUUID(),
         userId,
         l.date,
         JSON.stringify(l.completedTaskIds),
@@ -3275,12 +3900,12 @@ function generateGroupInviteCode() {
   for (let attempt = 0; attempt < 25; attempt += 1) {
     let code = "";
     for (let i = 0; i < 8; i += 1) {
-      code += alphabet[crypto2.randomInt(0, alphabet.length)];
+      code += alphabet[crypto3.randomInt(0, alphabet.length)];
     }
     const existing = db.prepare("SELECT id FROM accountability_groups WHERE UPPER(invite_code) = UPPER(?)").get(code);
     if (!existing) return code;
   }
-  return crypto2.randomUUID().slice(0, 8).toUpperCase();
+  return crypto3.randomUUID().slice(0, 8).toUpperCase();
 }
 function getCommunityFeed(viewerUserId, limit = 40, before) {
   const safeLimit = Math.min(60, Math.max(1, limit));
@@ -3924,7 +4549,7 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
       `).run(
         hydrated.uid,
         l.date,
-        crypto2.randomUUID(),
+        crypto3.randomUUID(),
         hydrated.uid,
         l.date,
         JSON.stringify(l.completedTaskIds),
@@ -4459,7 +5084,7 @@ function getOrCreateAppSetting(key, generator) {
 function upsertPushSubscription(params) {
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const existing = db.prepare("SELECT id, created_at, last_sent_date FROM push_subscriptions WHERE endpoint = ?").get(params.endpoint);
-  const id = existing?.id ?? crypto2.randomUUID();
+  const id = existing?.id ?? crypto3.randomUUID();
   const createdAt = existing?.created_at ?? nowIso;
   const lastSentDate = existing?.last_sent_date ?? null;
   db.prepare(`
@@ -4566,7 +5191,7 @@ function getLastCareNotificationIso(userId, triggerTypes) {
   return row?.created_at ?? null;
 }
 function recordCareNotificationLog(params) {
-  const id = crypto2.randomUUID();
+  const id = crypto3.randomUUID();
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
     "INSERT INTO ai_care_log (id, user_id, trigger_type, event_key, title, body, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -4709,7 +5334,7 @@ function deleteUserAccountLocal(userId) {
 }
 var systemLogInsertCounter = 0;
 function insertSystemLog(params) {
-  const id = crypto2.randomUUID();
+  const id = crypto3.randomUUID();
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   const method = (params.method || "").slice(0, 16);
   const reqPath = (params.path || "").slice(0, 200);
@@ -4795,7 +5420,7 @@ function createUserFeedback(params) {
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(params.userId);
   if (!userRow) return null;
   const user = mapUserRow(userRow);
-  const id = crypto2.randomUUID();
+  const id = crypto3.randomUUID();
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const rating = Math.min(5, Math.max(1, Math.round(Number(params.rating || 5))));
   const cleanMsg = String(params.message || "").trim().slice(0, 2e3);
@@ -4907,7 +5532,7 @@ function getActiveValidatedRelease() {
   };
 }
 function setActiveValidatedRelease(params) {
-  const id = crypto2.randomUUID();
+  const id = crypto3.randomUUID();
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const tx = db.transaction(() => {
     db.prepare("UPDATE app_releases SET is_active = 0").run();
@@ -5032,6 +5657,424 @@ function getGroupVisibilityAndMembers(groupId) {
     memberSet.add(String(grp.creator_id));
   }
   return { visibility, memberIds: Array.from(memberSet) };
+}
+function resolvePreviousWeekOutcome(userId, prevWeekKey) {
+  const prevRow = db.prepare("SELECT * FROM weekly_league_members WHERE user_id = ? AND week_key = ?").get(userId, prevWeekKey);
+  if (!prevRow) {
+    const latest = db.prepare("SELECT tier FROM weekly_league_members WHERE user_id = ? ORDER BY week_key DESC LIMIT 1").get(userId);
+    const inheritedTier = latest?.tier ?? "bronze";
+    return {
+      nextTier: inheritedTier,
+      prevRow: null,
+      prevRank: 0,
+      promoted: false,
+      relegated: false,
+      rewardGold: 0
+    };
+  }
+  const bucketRows = db.prepare(
+    "SELECT user_id, weekly_xp, joined_at FROM weekly_league_members WHERE week_key = ? AND tier = ? AND bucket_index = ?"
+  ).all(prevRow.week_key, prevRow.tier, prevRow.bucket_index);
+  const standings = computeLeagueStandings(
+    bucketRows.map((r) => ({
+      userId: r.user_id,
+      weeklyXp: Number(r.weekly_xp ?? 0),
+      joinedAt: r.joined_at
+    })),
+    prevRow.tier,
+    userId
+  );
+  const prevRank = standings.myRank ?? bucketRows.length;
+  const outcome = computeNextWeekTierAndReward({
+    previousTier: prevRow.tier,
+    previousRank: prevRank,
+    previousBucketSize: bucketRows.length,
+    previousWeeklyXp: Number(prevRow.weekly_xp ?? 0)
+  });
+  if (prevRow.promoted !== (outcome.promoted ? 1 : 0) || prevRow.relegated !== (outcome.relegated ? 1 : 0)) {
+    db.prepare("UPDATE weekly_league_members SET promoted = ?, relegated = ?, updated_at = ? WHERE id = ?").run(
+      outcome.promoted ? 1 : 0,
+      outcome.relegated ? 1 : 0,
+      (/* @__PURE__ */ new Date()).toISOString(),
+      prevRow.id
+    );
+  }
+  return {
+    nextTier: outcome.nextTier,
+    prevRow,
+    prevRank,
+    promoted: outcome.promoted,
+    relegated: outcome.relegated,
+    rewardGold: outcome.rewardGold
+  };
+}
+function ensureUserInWeeklyLeague(userId, now = /* @__PURE__ */ new Date()) {
+  const weekKey = getIsoWeekKey(now);
+  const existing = db.prepare("SELECT * FROM weekly_league_members WHERE week_key = ? AND user_id = ?").get(weekKey, userId);
+  if (existing) return existing;
+  const prevWeekKey = getPreviousIsoWeekKey(now);
+  const { nextTier } = resolvePreviousWeekOutcome(userId, prevWeekKey);
+  const bucketCounts = db.prepare(
+    `SELECT bucket_index, COUNT(*) AS cnt
+       FROM weekly_league_members
+       WHERE week_key = ? AND tier = ?
+       GROUP BY bucket_index
+       ORDER BY bucket_index ASC`
+  ).all(weekKey, nextTier);
+  let chosenBucket = 0;
+  for (const b of bucketCounts) {
+    if (Number(b.cnt) < LEAGUE_BUCKET_SIZE) {
+      chosenBucket = Number(b.bucket_index);
+      break;
+    }
+    chosenBucket = Number(b.bucket_index) + 1;
+  }
+  const nowIso = now.toISOString();
+  const id = crypto3.randomUUID();
+  db.prepare(
+    `INSERT OR IGNORE INTO weekly_league_members
+      (id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)`
+  ).run(id, weekKey, nextTier, chosenBucket, userId, nowIso, nowIso);
+  return db.prepare("SELECT * FROM weekly_league_members WHERE week_key = ? AND user_id = ?").get(weekKey, userId);
+}
+function addWeeklyLeagueXp(userId, xpDelta, now = /* @__PURE__ */ new Date()) {
+  const delta = Math.round(xpDelta);
+  if (!Number.isFinite(delta) || delta === 0) return null;
+  const row = ensureUserInWeeklyLeague(userId, now);
+  const nowIso = now.toISOString();
+  db.prepare(
+    "UPDATE weekly_league_members SET weekly_xp = MAX(0, weekly_xp + ?), updated_at = ? WHERE id = ?"
+  ).run(delta, nowIso, row.id);
+  return db.prepare("SELECT * FROM weekly_league_members WHERE id = ?").get(row.id);
+}
+function getWeeklyLeagueBoardForUser(userId, now = /* @__PURE__ */ new Date()) {
+  const myRow = ensureUserInWeeklyLeague(userId, now);
+  const weekKey = myRow.week_key;
+  const tier = myRow.tier;
+  const bucketSizeRow = db.prepare(
+    "SELECT COUNT(*) AS cnt FROM weekly_league_members WHERE week_key = ? AND tier = ? AND bucket_index = ?"
+  ).get(weekKey, tier, myRow.bucket_index);
+  if (tier === "bronze" && Number(bucketSizeRow?.cnt ?? 0) < LEAGUE_BUCKET_SIZE) {
+    const spotsLeft = LEAGUE_BUCKET_SIZE - Number(bucketSizeRow?.cnt ?? 0);
+    const activePeers = db.prepare(
+      `SELECT id, xp FROM users
+         WHERE id != ?
+           AND id NOT IN (SELECT user_id FROM weekly_league_members WHERE week_key = ?)
+         ORDER BY COALESCE(last_active_at, created_at) DESC, xp DESC
+         LIMIT ?`
+    ).all(userId, weekKey, spotsLeft);
+    const nowIso = now.toISOString();
+    const insertStmt = db.prepare(
+      `INSERT OR IGNORE INTO weekly_league_members
+        (id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)`
+    );
+    for (const peer of activePeers) {
+      insertStmt.run(crypto3.randomUUID(), weekKey, tier, myRow.bucket_index, peer.id, nowIso, nowIso);
+    }
+  }
+  const members = db.prepare(
+    `SELECT m.user_id, m.weekly_xp, m.joined_at, u.name, u.avatar_json, u.level, u.streak_days
+       FROM weekly_league_members m
+       JOIN users u ON u.id = m.user_id
+       WHERE m.week_key = ? AND m.tier = ? AND m.bucket_index = ?`
+  ).all(weekKey, tier, myRow.bucket_index);
+  const standingsResult = computeLeagueStandings(
+    members.map((m) => ({
+      userId: m.user_id,
+      weeklyXp: Number(m.weekly_xp ?? 0),
+      joinedAt: m.joined_at,
+      name: m.name,
+      avatar: normalizeAvatarConfig(safeJsonParse(m.avatar_json, DEFAULT_AVATAR)),
+      level: Number(m.level ?? 1),
+      streakDays: Number(m.streak_days ?? 0)
+    })),
+    tier,
+    userId
+  );
+  const prevWeekKey = getPreviousIsoWeekKey(now);
+  const prevOutcome = resolvePreviousWeekOutcome(userId, prevWeekKey);
+  let previousReward = null;
+  if (prevOutcome.prevRow && prevOutcome.rewardGold > 0) {
+    previousReward = {
+      weekKey: prevWeekKey,
+      tier: prevOutcome.prevRow.tier,
+      rank: prevOutcome.prevRank,
+      promoted: prevOutcome.promoted,
+      relegated: prevOutcome.relegated,
+      rewardGold: prevOutcome.rewardGold,
+      claimed: Boolean(prevOutcome.prevRow.reward_claimed)
+    };
+  }
+  return {
+    weekKey,
+    tier,
+    bucketIndex: Number(myRow.bucket_index),
+    remainingMs: getWeekRemainingMs(now),
+    promotionCutoff: standingsResult.promotionCutoff,
+    relegationStartRank: standingsResult.relegationStartRank,
+    myRank: standingsResult.myRank,
+    myZone: standingsResult.myZone,
+    myWeeklyXp: Number(myRow.weekly_xp ?? 0),
+    xpToPromotion: standingsResult.xpToPromotion,
+    xpToSafety: standingsResult.xpToSafety,
+    standings: standingsResult.ranked.map((item) => ({
+      userId: item.userId,
+      name: item.name,
+      avatar: item.avatar,
+      level: item.level,
+      streakDays: item.streakDays,
+      weeklyXp: item.weeklyXp,
+      rank: item.rank,
+      zone: item.zone,
+      isCurrentUser: item.userId === userId
+    })),
+    previousReward
+  };
+}
+function markPreviousLeagueRewardClaimed(userId, weekKey) {
+  const row = db.prepare("SELECT * FROM weekly_league_members WHERE user_id = ? AND week_key = ?").get(userId, weekKey);
+  if (!row) return null;
+  db.prepare("UPDATE weekly_league_members SET reward_claimed = 1, updated_at = ? WHERE id = ?").run(
+    (/* @__PURE__ */ new Date()).toISOString(),
+    row.id
+  );
+  return db.prepare("SELECT * FROM weekly_league_members WHERE id = ?").get(row.id);
+}
+function generatePactInviteCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let suffix = "";
+  const bytes = crypto3.randomBytes(6);
+  for (let i = 0; i < 6; i += 1) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `RUP-${suffix}`;
+}
+function createMorningPact(creatorId) {
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const id = crypto3.randomUUID();
+  let inviteCode = generatePactInviteCode();
+  for (let tries = 0; tries < 5; tries += 1) {
+    const exists = db.prepare("SELECT 1 FROM morning_pacts WHERE invite_code = ?").get(inviteCode);
+    if (!exists) break;
+    inviteCode = generatePactInviteCode();
+  }
+  db.prepare(
+    `INSERT INTO morning_pacts
+      (id, invite_code, creator_id, partner_id, status, duo_streak, best_duo_streak, last_both_completed_date, last_nudge_by, last_nudge_date, milestone_7_claimed, created_at, updated_at)
+     VALUES (?, ?, ?, NULL, 'pending', 0, 0, NULL, NULL, NULL, 0, ?, ?)`
+  ).run(id, inviteCode, creatorId, nowIso, nowIso);
+  return db.prepare("SELECT * FROM morning_pacts WHERE id = ?").get(id);
+}
+function joinMorningPactByCode(userId, rawCode) {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) return { status: "not_found", pact: null };
+  const pact = db.prepare("SELECT * FROM morning_pacts WHERE UPPER(invite_code) = ? AND status != 'ended'").get(code);
+  if (!pact) return { status: "not_found", pact: null };
+  if (pact.creator_id === userId) return { status: "self_invite", pact };
+  if (pact.partner_id === userId) return { status: "already_member", pact };
+  if (pact.partner_id && pact.partner_id !== userId) return { status: "full", pact: null };
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  db.prepare(
+    "UPDATE morning_pacts SET partner_id = ?, status = 'active', updated_at = ? WHERE id = ?"
+  ).run(userId, nowIso, pact.id);
+  const updated = db.prepare("SELECT * FROM morning_pacts WHERE id = ?").get(pact.id);
+  return { status: "joined", pact: updated };
+}
+function hasUserCompletedRoutineOnDate(userId, dateIso) {
+  const log = db.prepare("SELECT routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, dateIso);
+  return Boolean(log?.routine_completed);
+}
+function getMorningPactsForUser(userId, todayIso) {
+  const rows = db.prepare(
+    `SELECT * FROM morning_pacts
+       WHERE (creator_id = ? OR partner_id = ?) AND status != 'ended'
+       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC`
+  ).all(userId, userId);
+  const myCompletedToday = hasUserCompletedRoutineOnDate(userId, todayIso);
+  const myUserRow = db.prepare("SELECT preferences_json FROM users WHERE id = ?").get(userId);
+  const myPrefs = safeJsonParse(myUserRow?.preferences_json, {});
+  const myRewardedKeys = new Set(
+    Array.isArray(myPrefs.goldWallet?.rewardedKeys) ? myPrefs.goldWallet.rewardedKeys : []
+  );
+  return rows.map((row) => {
+    const isCreator = row.creator_id === userId;
+    const partnerId = isCreator ? row.partner_id : row.creator_id;
+    let partner = null;
+    if (partnerId) {
+      const pRow = db.prepare("SELECT id, name, avatar_json, level, streak_days FROM users WHERE id = ?").get(partnerId);
+      if (pRow) {
+        partner = {
+          id: pRow.id,
+          name: pRow.name,
+          avatar: normalizeAvatarConfig(safeJsonParse(pRow.avatar_json, DEFAULT_AVATAR)),
+          level: Number(pRow.level ?? 1),
+          streakDays: Number(pRow.streak_days ?? 0),
+          completedToday: hasUserCompletedRoutineOnDate(pRow.id, todayIso)
+        };
+      }
+    }
+    const nudgedTodayByMe = row.last_nudge_date === todayIso && row.last_nudge_by === userId;
+    const nudgedTodayByPartner = row.last_nudge_date === todayIso && Boolean(partnerId) && row.last_nudge_by === partnerId;
+    const canNudgeToday = row.status === "active" && Boolean(partner) && !partner.completedToday && !nudgedTodayByMe;
+    const duoStreak = Number(row.duo_streak ?? 0);
+    const milestone7Claimed = myRewardedKeys.has(`pact_milestone_7:${row.id}`);
+    return {
+      id: row.id,
+      inviteCode: row.invite_code,
+      status: row.status ?? "pending",
+      isCreator,
+      duoStreak,
+      bestDuoStreak: Number(row.best_duo_streak ?? 0),
+      lastBothCompletedDate: row.last_both_completed_date ?? null,
+      myCompletedToday,
+      partner,
+      canNudgeToday,
+      nudgedTodayByMe,
+      nudgedTodayByPartner,
+      milestone7Eligible: duoStreak >= 7 && !milestone7Claimed,
+      milestone7Claimed,
+      createdAt: row.created_at
+    };
+  });
+}
+function getMorningPactById(pactId) {
+  const row = db.prepare("SELECT * FROM morning_pacts WHERE id = ?").get(pactId);
+  return row ?? null;
+}
+function recordPactNudge(pactId, senderId, todayIso) {
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.status !== "active") return null;
+  db.prepare(
+    "UPDATE morning_pacts SET last_nudge_by = ?, last_nudge_date = ?, updated_at = ? WHERE id = ?"
+  ).run(senderId, todayIso, (/* @__PURE__ */ new Date()).toISOString(), pactId);
+  return getMorningPactById(pactId);
+}
+function advanceMorningPactsOnRoutineComplete(userId, todayIso) {
+  const activePacts = db.prepare(
+    "SELECT * FROM morning_pacts WHERE (creator_id = ? OR partner_id = ?) AND status = 'active' AND partner_id IS NOT NULL"
+  ).all(userId, userId);
+  if (activePacts.length === 0) return [];
+  const [y, m, d] = todayIso.split("-").map(Number);
+  const yesterdayDate = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) - 1));
+  const yesterdayIso = yesterdayDate.toISOString().slice(0, 10);
+  const updatedRows = [];
+  for (const pact of activePacts) {
+    const partnerId = pact.creator_id === userId ? pact.partner_id : pact.creator_id;
+    if (!partnerId) continue;
+    if (!hasUserCompletedRoutineOnDate(partnerId, todayIso)) continue;
+    const advance = computeDuoStreakAdvance({
+      currentDuoStreak: Number(pact.duo_streak ?? 0),
+      bestDuoStreak: Number(pact.best_duo_streak ?? 0),
+      lastBothCompletedDate: pact.last_both_completed_date ?? null,
+      todayIso,
+      yesterdayIso
+    });
+    if (advance.changed) {
+      db.prepare(
+        `UPDATE morning_pacts
+         SET duo_streak = ?, best_duo_streak = ?, last_both_completed_date = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        advance.duoStreak,
+        advance.bestDuoStreak,
+        advance.lastBothCompletedDate,
+        (/* @__PURE__ */ new Date()).toISOString(),
+        pact.id
+      );
+      const refreshed = getMorningPactById(pact.id);
+      if (refreshed) updatedRows.push(refreshed);
+    }
+  }
+  return updatedRows;
+}
+function markPactMilestone7Claimed(pactId) {
+  db.prepare("UPDATE morning_pacts SET milestone_7_claimed = 1, updated_at = ? WHERE id = ?").run(
+    (/* @__PURE__ */ new Date()).toISOString(),
+    pactId
+  );
+  return getMorningPactById(pactId);
+}
+function endMorningPact(pactId, userId) {
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.creator_id !== userId && pact.partner_id !== userId) return null;
+  db.prepare("UPDATE morning_pacts SET status = 'ended', updated_at = ? WHERE id = ?").run(
+    (/* @__PURE__ */ new Date()).toISOString(),
+    pactId
+  );
+  return getMorningPactById(pactId);
+}
+function mergeLeaguesAndPactsIntoSqlite(payload) {
+  const knownUsers = new Set(
+    db.prepare("SELECT id FROM users").all().map((u2) => u2.id)
+  );
+  const upsertLeague = db.prepare(`
+    INSERT INTO weekly_league_members
+      (id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(week_key, user_id) DO UPDATE SET
+      tier = excluded.tier,
+      bucket_index = excluded.bucket_index,
+      weekly_xp = MAX(weekly_league_members.weekly_xp, excluded.weekly_xp),
+      promoted = MAX(weekly_league_members.promoted, excluded.promoted),
+      relegated = MAX(weekly_league_members.relegated, excluded.relegated),
+      reward_claimed = MAX(weekly_league_members.reward_claimed, excluded.reward_claimed),
+      updated_at = excluded.updated_at
+  `);
+  const upsertPact = db.prepare(`
+    INSERT INTO morning_pacts
+      (id, invite_code, creator_id, partner_id, status, duo_streak, best_duo_streak, last_both_completed_date, last_nudge_by, last_nudge_date, milestone_7_claimed, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      partner_id = COALESCE(excluded.partner_id, morning_pacts.partner_id),
+      status = excluded.status,
+      duo_streak = MAX(morning_pacts.duo_streak, excluded.duo_streak),
+      best_duo_streak = MAX(morning_pacts.best_duo_streak, excluded.best_duo_streak),
+      last_both_completed_date = COALESCE(excluded.last_both_completed_date, morning_pacts.last_both_completed_date),
+      last_nudge_by = COALESCE(excluded.last_nudge_by, morning_pacts.last_nudge_by),
+      last_nudge_date = COALESCE(excluded.last_nudge_date, morning_pacts.last_nudge_date),
+      milestone_7_claimed = MAX(morning_pacts.milestone_7_claimed, excluded.milestone_7_claimed),
+      updated_at = excluded.updated_at
+  `);
+  const runTx = db.transaction(() => {
+    for (const l of payload.leagues) {
+      if (!knownUsers.has(l.user_id)) continue;
+      upsertLeague.run(
+        l.id,
+        l.week_key,
+        l.tier,
+        l.bucket_index,
+        l.user_id,
+        l.weekly_xp,
+        l.promoted ? 1 : 0,
+        l.relegated ? 1 : 0,
+        l.reward_claimed ? 1 : 0,
+        l.joined_at,
+        l.updated_at
+      );
+    }
+    for (const p of payload.pacts) {
+      if (!knownUsers.has(p.creator_id)) continue;
+      if (p.partner_id && !knownUsers.has(p.partner_id)) continue;
+      upsertPact.run(
+        p.id,
+        p.invite_code,
+        p.creator_id,
+        p.partner_id,
+        p.status,
+        p.duo_streak,
+        p.best_duo_streak,
+        p.last_both_completed_date,
+        p.last_nudge_by,
+        p.last_nudge_date,
+        p.milestone_7_claimed ? 1 : 0,
+        p.created_at,
+        p.updated_at
+      );
+    }
+  });
+  runTx();
 }
 
 // src/server/aiCareEngine.ts
@@ -5485,27 +6528,33 @@ async function generateDailyWelcomeMessage(ctx) {
   const zodiacStr = sel.zodiac ? `${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}, arqu\xE9tipo: ${sel.zodiac.archetype})` : "data de nascimento n\xE3o informada";
   const numerologyStr = `Caminho de Vida: ${sel.numerology.lifePathNumber ?? "n\xE3o informado"} | Dia Pessoal hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? " [Portal Numerol\xF3gico]" : ""}`;
   const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
-  const prompt = `Voc\xEA \xE9 o mentor de sabedoria matinal do aplicativo Ruptura.
-Sua miss\xE3o \xE9 escrever a MENSAGEM DO DIA de boas-vindas para ${callUser} ao abrir o aplicativo pela primeira vez hoje (${ctx.localIsoDate}).
+  const prompt = `Voc\xEA \xE9 um mentor humano de alt\xEDssimo impacto \u2014 com a presen\xE7a, empatia cir\xFArgica e firmeza inspiradora de um grande pastor/conselheiro de vida e coach real que conhece a alma de quem est\xE1 \xE0 sua frente.
+Sua miss\xE3o \xE9 falar diretamente com ${callUser} no primeiro contato da manh\xE3 de hoje (${ctx.localIsoDate}), como se voc\xEA soubesse exatamente o que essa pessoa precisa ouvir neste instante para levantar o queixo e agir.
 
 REGRA DE OURO DE FOCO TEM\xC1TICO (N\xC3O MISTURE TEMAS):
-- O usu\xE1rio escolheu suas prefer\xEAncias e, pelo algoritmo de looping justo + prioridade de for\xE7a do dia, o \xDANICO TEMA DE HOJE \xE9: "${sel.preference.label}" (${sel.selectionReason}).
+- O \xDANICO TEMA DE HOJE \xE9: "${sel.preference.label}" (${sel.selectionReason}).
 - Instru\xE7\xE3o de dom\xEDnio deste tema: ${sel.preference.aiKnowledgeGuide}
 - T\xF3pico/cren\xE7a complementar informado pelo usu\xE1rio: ${ctx.careProfile.customBeliefTopic || "nenhum"}
 
-DADOS REAIS DO USU\xC1RIO PARA PERSONALIZA\xC7\xC3O CIR\xDARGICA:
+PSICOLOGIA E ESTRUTURA OBRIGAT\xD3RIA (COMUNICA\xC7\xC3O HUMANA REAL \u2014 ZERO CLICH\xCAS DE CALEND\xC1RIO):
+1. Espelho emp\xE1tico real: comece falando direto com o cora\xE7\xE3o/momento atual de ${callUser} (use o sentimento do \xFAltimo di\xE1rio, a meta ativa ou a ofensiva como pista real do que ele/ela est\xE1 vivendo ou carregando, sem parecer rob\xF3tico nem citar "segundo seus dados").
+2. Virada de chave firme e verdadeira: entregue 1 verdade concreta que desarma a procrastina\xE7\xE3o ou o peso silencioso e desperta coragem genu\xEDna (como um mentor experiente falando olho no olho).
+3. Chamado pessoal de a\xE7\xE3o: feche chamando ${callUser} para vencer esta manh\xE3 com presen\xE7a e honra \xE0 pr\xF3pria palavra.
+
+DADOS REAIS DO USU\xC1RIO (USE COM NATURALIDADE E SUTILEZA):
 - Nome/Apelido: ${callUser}
 - Data de Nascimento: ${ctx.careProfile.userBirthday || "n\xE3o informada"}
 - Astrologia Solar calculada: ${zodiacStr}
 - Numerologia Pitag\xF3rica calculada para hoje: ${numerologyStr}
 - Afirma\xE7\xE3o pessoal declarada: ${ctx.topAffirmationText || "Evoluir com consist\xEAncia e prop\xF3sito"}
 - Meta principal ativa: ${ctx.topGoalTitle || "Cumprir o ritual matinal"}
-- \xDAltimo registro do Di\xE1rio/Gratid\xE3o: sentimento "${latestJournal?.dominantFeeling || "focado"}", gratid\xE3o "${(latestJournal?.gratitude || "").slice(0, 110) || "pela vida e sa\xFAde"}"
+- \xDAltimo registro do Di\xE1rio/Gratid\xE3o: sentimento "${latestJournal?.dominantFeeling || "em busca de clareza"}", humor ${latestJournal?.moodScore ?? "n\xE3o informado"}/10, gratid\xE3o "${(latestJournal?.gratitude || "").slice(0, 110) || "pela vida e sa\xFAde"}"
 - Ofensiva atual: ${ctx.streak} dias
 
 FORMATO OBRIGAT\xD3RIO DA RESPOSTA:
-- Escreva um \xFAnico par\xE1grafo inspirador, profundo e memor\xE1vel em Portugu\xEAs do Brasil (entre 150 e 260 caracteres).
-- N\xC3O coloque aspas no in\xEDcio ou no fim (a interface j\xE1 exibe a mensagem entre aspas ""), N\xC3O use markdown e N\xC3O use hashtags.
+- Escreva em 1 \xFAnico par\xE1grafo fluido, direto, caloroso e marcante em Portugu\xEAs do Brasil (entre 190 e 310 caracteres).
+- Proibido frases vazias como "tenha um \xF3timo dia", "voc\xEA consegue", "acredite nos seus sonhos". Fale como gente de verdade falando com gente de verdade.
+- N\xC3O coloque aspas no in\xEDcio ou no fim, N\xC3O use markdown e N\xC3O use hashtags.
 - Retorne APENAS o texto puro da mensagem.`;
   let timeoutHandle = null;
   try {
@@ -5547,6 +6596,157 @@ FORMATO OBRIGAT\xD3RIO DA RESPOSTA:
       source: "fallback",
       date: ctx.localIsoDate
     };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+async function generateWeeklyAiCoachInsights(params) {
+  const { firstName, streakDays, topGoalTitle, metrics } = params;
+  const fallbackInsights = [];
+  if (metrics.avgMoodWithRoutine !== null && metrics.avgMoodWithoutRoutine !== null) {
+    const diff = Number((metrics.avgMoodWithRoutine - metrics.avgMoodWithoutRoutine).toFixed(1));
+    fallbackInsights.push(
+      diff > 0 ? `Nos dias em que voc\xEA fechou a rotina, seu humor m\xE9dio foi ${metrics.avgMoodWithRoutine}/10 vs ${metrics.avgMoodWithoutRoutine}/10 nos demais dias (+${diff} pontos reais).` : `Seu humor m\xE9dio ficou em ${metrics.avgMoodWithRoutine}/10 nos dias de rotina fechada \u2014 manter o ritual estabiliza sua base emocional.`
+    );
+  } else if (metrics.avgMoodWithRoutine !== null) {
+    fallbackInsights.push(
+      `Seu humor m\xE9dio nos dias de protocolo conclu\xEDdo foi ${metrics.avgMoodWithRoutine}/10 \u2014 excelente sinal de clareza mental.`
+    );
+  } else {
+    fallbackInsights.push(
+      `Voc\xEA fechou ${metrics.completedDays} dias com ${metrics.totalMinutesFocused} min de foco e ${metrics.totalPagesRead} p\xE1ginas lidas.`
+    );
+  }
+  if (metrics.roughSleepDays >= 2) {
+    fallbackInsights.push(
+      `Foram registrados ${metrics.roughSleepDays} dias de sono agitado recentemente. Nos dias pesados, use o Protocolo Express (6 min) para proteger sua ofensiva sem sobrecarga.`
+    );
+  } else if (metrics.bestWeekdayLabel) {
+    fallbackInsights.push(
+      `${metrics.bestWeekdayLabel} tem sido seu dia mais forte de execu\xE7\xE3o. Repita o que voc\xEA faz na v\xE9spera desse dia para multiplicar sua consist\xEAncia.`
+    );
+  } else {
+    fallbackInsights.push(
+      `Registrar o Check-in Express (30s) no Di\xE1rio libera correla\xE7\xF5es mais precisas entre seu sono, foco e humor.`
+    );
+  }
+  fallbackInsights.push(
+    streakDays >= 7 ? `Com ${streakDays} dias de ofensiva, voc\xEA j\xE1 est\xE1 consolidando o h\xE1bito no autom\xE1tico \u2014 mantenha o foco na sua meta "${topGoalTitle || "Protocolo Matinal"}".` : `Foque em encadear 3 manh\xE3s seguidas esta semana para acelerar sua evolu\xE7\xE3o de Pet e subir de divis\xE3o na Liga Semanal.`
+  );
+  const fallbackResult = {
+    summaryHeadline: metrics.consistencyPct >= 70 ? `Semana de alta consist\xEAncia (${metrics.consistencyPct}%), ${firstName}!` : `Diagn\xF3stico de evolu\xE7\xE3o para destravar sua semana, ${firstName}`,
+    insights: fallbackInsights.slice(0, 3),
+    tomorrowMicroAction: metrics.roughSleepDays >= 2 ? "Prepare o ambiente de descanso 20 min mais cedo hoje e deixe o Modo Express (6 min) como plano B amanh\xE3." : "Deixe seu copo de \xE1gua e livro prontos hoje \xE0 noite para come\xE7ar a etapa 1 em menos de 60 segundos amanh\xE3.",
+    source: "fallback"
+  };
+  const client = getGeminiClient();
+  if (!client) return fallbackResult;
+  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  const prompt = `Voc\xEA \xE9 o Coach de Alta Performance do aplicativo Ruptura-App (focado em rotina matinal SAVERS, disciplina leve e psicologia comportamental).
+Analise os dados REAIS dos \xFAltimos ${metrics.daysAnalyzed} dias de ${firstName}:
+- Dias com rotina 100% conclu\xEDda: ${metrics.completedDays} (${metrics.consistencyPct}%)
+- Ofensiva atual: ${streakDays} dias
+- Minutos focados acumulados: ${metrics.totalMinutesFocused} min
+- P\xE1ginas lidas: ${metrics.totalPagesRead}
+- Humor m\xE9dio COM rotina: ${metrics.avgMoodWithRoutine ?? "sem dados"}/10
+- Humor m\xE9dio SEM rotina: ${metrics.avgMoodWithoutRoutine ?? "sem dados"}/10
+- Dias com sono agitado: ${metrics.roughSleepDays}
+- Dia mais consistente: ${metrics.bestWeekdayLabel || "em constru\xE7\xE3o"}
+- Meta principal ativa: ${topGoalTitle || "Consist\xEAncia matinal"}
+
+Retorne EXCLUSIVAMENTE um JSON v\xE1lido (sem markdown, sem \`\`\`json) neste formato exato:
+{
+  "summaryHeadline": "frase curta de at\xE9 80 chars resumindo a semana",
+  "insights": [
+    "insight 1 citando n\xFAmeros reais acima (at\xE9 170 chars)",
+    "insight 2 identificando padr\xE3o ou ponto de atrito (at\xE9 170 chars)",
+    "insight 3 refor\xE7ando identidade e pr\xF3ximo passo (at\xE9 170 chars)"
+  ],
+  "tomorrowMicroAction": "1 micro-a\xE7\xE3o pr\xE1tica e concreta para amanh\xE3 cedo (at\xE9 160 chars)"
+}`;
+  let timeoutHandle = null;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error("Gemini weekly insights timeout (8000ms)")), 8e3);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({ model, input: prompt, store: false }),
+      timeoutPromise
+    ]);
+    const raw = (interaction.output_text || "").replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim();
+    const parsed = JSON.parse(raw);
+    const cleanInsights = Array.isArray(parsed.insights) ? parsed.insights.filter((x) => typeof x === "string" && x.trim().length > 8).slice(0, 3).map((x) => x.trim().slice(0, 220)) : [];
+    if (typeof parsed.summaryHeadline === "string" && parsed.summaryHeadline.trim().length > 4 && cleanInsights.length >= 2 && typeof parsed.tomorrowMicroAction === "string" && parsed.tomorrowMicroAction.trim().length > 8) {
+      return {
+        summaryHeadline: parsed.summaryHeadline.trim().slice(0, 110),
+        insights: cleanInsights,
+        tomorrowMicroAction: parsed.tomorrowMicroAction.trim().slice(0, 200),
+        source: "gemini"
+      };
+    }
+    return fallbackResult;
+  } catch (err) {
+    console.warn("[AI Coach] Weekly insights fallback:", err instanceof Error ? err.message : String(err));
+    return fallbackResult;
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+async function generateAiAffirmationFromGoal(params) {
+  const { firstName, lifeAreaLabel, goalTitle, deepWhy, identityCommitment } = params;
+  const cleanGoal = goalTitle.trim() || `evoluir em ${lifeAreaLabel}`;
+  const cleanWhy = deepWhy?.trim() || `construir uma vida com mais clareza, energia e liberdade em ${lifeAreaLabel}`;
+  const fallback = {
+    whatIWant: `Eu realizo "${cleanGoal}" com consist\xEAncia, clareza e excel\xEAncia todos os dias.`,
+    whyIWantIt: `Porque ${cleanWhy.charAt(0).toLowerCase()}${cleanWhy.slice(1)}.`,
+    whoICommitToBe: identityCommitment?.trim() || `Eu me comprometo a ser a vers\xE3o disciplinada, presente e confiante de ${firstName} que honra a pr\xF3pria palavra.`,
+    whatICommitToDo: `Eu ajo todos os dias com pelo menos 1 bloco focado nesta meta logo ap\xF3s meu Protocolo Matinal, sem negociar com desculpas.`,
+    inspiringQuote: "A disciplina di\xE1ria transforma o que parecia distante na sua nova identidade.",
+    source: "fallback"
+  };
+  const client = getGeminiClient();
+  if (!client) return fallback;
+  const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  const prompt = `Voc\xEA \xE9 especialista em Afirma\xE7\xF5es Estruturadas de Identidade (m\xE9todo Hal Elrod / Miracle Morning).
+Crie uma afirma\xE7\xE3o poderosa em 1\xAA pessoa (Portugu\xEAs do Brasil) para ${firstName}:
+- \xC1rea da Vida: ${lifeAreaLabel}
+- Meta de \xC1pice: ${cleanGoal}
+- Porqu\xEA Profundo: ${cleanWhy}
+- Identidade Desejada: ${identityCommitment?.trim() || "disciplinada, consistente e realizadora"}
+
+Retorne EXCLUSIVAMENTE um JSON v\xE1lido (sem markdown, sem \`\`\`json):
+{
+  "whatIWant": "O que eu quero de verdade (1\xAA pessoa, presente, at\xE9 160 chars)",
+  "whyIWantIt": "Por que isso importa profundamente para mim (at\xE9 160 chars)",
+  "whoICommitToBe": "Quem eu me comprometo a ser para merecer isso (at\xE9 160 chars)",
+  "whatICommitToDo": "A\xE7\xE3o di\xE1ria concreta que me comprometo a fazer (at\xE9 160 chars)",
+  "inspiringQuote": "1 frase curta marcante de impacto (at\xE9 110 chars)"
+}`;
+  let timeoutHandle = null;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error("Gemini affirmation timeout (7500ms)")), 7500);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({ model, input: prompt, store: false }),
+      timeoutPromise
+    ]);
+    const raw = (interaction.output_text || "").replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim();
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.whatIWant === "string" && parsed.whatIWant.trim().length > 5 && typeof parsed.whyIWantIt === "string" && parsed.whyIWantIt.trim().length > 5 && typeof parsed.whoICommitToBe === "string" && parsed.whoICommitToBe.trim().length > 5 && typeof parsed.whatICommitToDo === "string" && parsed.whatICommitToDo.trim().length > 5) {
+      return {
+        whatIWant: parsed.whatIWant.trim().slice(0, 220),
+        whyIWantIt: parsed.whyIWantIt.trim().slice(0, 220),
+        whoICommitToBe: parsed.whoICommitToBe.trim().slice(0, 220),
+        whatICommitToDo: parsed.whatICommitToDo.trim().slice(0, 220),
+        inspiringQuote: (parsed.inspiringQuote || fallback.inspiringQuote).trim().slice(0, 140),
+        source: "gemini"
+      };
+    }
+    return fallback;
+  } catch (err) {
+    console.warn("[AI Coach] Affirmation fallback:", err instanceof Error ? err.message : String(err));
+    return fallback;
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
@@ -6262,7 +7462,7 @@ async function syncRecordToSupabase(table, payload, onConflict) {
   const client = getSupabaseAdmin();
   if (!client) return;
   const requiredUuidKeys = table === "system_logs" ? ["id", "post_id", "follower_id", "following_id", "challenge_id"] : ["id", "user_id", "post_id", "follower_id", "following_id", "challenge_id"];
-  const optionalUuidKeys = table === "system_logs" ? ["user_id", "group_id", "goal_id", "creator_id"] : ["group_id", "goal_id", "creator_id"];
+  const optionalUuidKeys = table === "system_logs" ? ["user_id", "group_id", "goal_id", "creator_id", "partner_id", "last_nudge_by"] : ["group_id", "goal_id", "creator_id", "partner_id", "last_nudge_by"];
   if (hasNonUuidKeys(payload, requiredUuidKeys, optionalUuidKeys)) {
     return;
   }
@@ -6505,7 +7705,9 @@ function subscribeToSupabaseCommunityRealtime(onChange) {
     "goals_level10",
     "affirmations",
     "user_feedbacks",
-    "app_releases"
+    "app_releases",
+    "weekly_league_members",
+    "morning_pacts"
   ];
   let activeChannel = null;
   let reconnectTimer = null;
@@ -6699,6 +7901,81 @@ async function hasCareNotificationInSupabase(userId, eventKey, withinMinutes) {
     return false;
   }
 }
+async function uploadVisionBoardImageToSupabase(userId, dataUrl) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId)) return null;
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+  const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+  const buffer = Buffer.from(match[2], "base64");
+  if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
+    return null;
+  }
+  const storagePath = `${userId}/${crypto.randomUUID()}.${ext}`;
+  try {
+    const { error: uploadErr } = await admin.storage.from("vision-board").upload(storagePath, buffer, {
+      contentType: mime,
+      upsert: false
+    });
+    if (uploadErr) {
+      console.warn("[Supabase Storage] vision-board upload skipped:", uploadErr.message);
+      return null;
+    }
+    const { data: signed, error: signErr } = await admin.storage.from("vision-board").createSignedUrl(storagePath, 31536e3);
+    if (signErr || !signed?.signedUrl) {
+      console.warn("[Supabase Storage] vision-board sign skipped:", signErr?.message);
+      return null;
+    }
+    return { url: signed.signedUrl, storagePath };
+  } catch (err) {
+    console.warn("[Supabase Storage] vision-board exception:", err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+async function fetchLeaguesAndPactsFromSupabase() {
+  const admin = getSupabaseAdmin();
+  if (!admin) return null;
+  try {
+    const [{ data: leagueRows, error: lErr }, { data: pactRows, error: pErr }] = await Promise.all([
+      admin.from("weekly_league_members").select("id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at").order("updated_at", { ascending: false }).limit(1e3),
+      admin.from("morning_pacts").select("id, invite_code, creator_id, partner_id, status, duo_streak, best_duo_streak, last_both_completed_date, last_nudge_by, last_nudge_date, milestone_7_claimed, created_at, updated_at").order("updated_at", { ascending: false }).limit(500)
+    ]);
+    if (lErr && pErr) return null;
+    return {
+      leagues: (leagueRows || []).map((r) => ({
+        id: String(r.id),
+        week_key: String(r.week_key),
+        tier: String(r.tier || "bronze"),
+        bucket_index: Number(r.bucket_index ?? 0),
+        user_id: String(r.user_id),
+        weekly_xp: Number(r.weekly_xp ?? 0),
+        promoted: Boolean(r.promoted),
+        relegated: Boolean(r.relegated),
+        reward_claimed: Boolean(r.reward_claimed),
+        joined_at: String(r.joined_at || (/* @__PURE__ */ new Date()).toISOString()),
+        updated_at: String(r.updated_at || (/* @__PURE__ */ new Date()).toISOString())
+      })),
+      pacts: (pactRows || []).map((p) => ({
+        id: String(p.id),
+        invite_code: String(p.invite_code),
+        creator_id: String(p.creator_id),
+        partner_id: p.partner_id ? String(p.partner_id) : null,
+        status: String(p.status || "pending"),
+        duo_streak: Number(p.duo_streak ?? 0),
+        best_duo_streak: Number(p.best_duo_streak ?? 0),
+        last_both_completed_date: p.last_both_completed_date ? String(p.last_both_completed_date) : null,
+        last_nudge_by: p.last_nudge_by ? String(p.last_nudge_by) : null,
+        last_nudge_date: p.last_nudge_date ? String(p.last_nudge_date) : null,
+        milestone_7_claimed: Boolean(p.milestone_7_claimed),
+        created_at: String(p.created_at || (/* @__PURE__ */ new Date()).toISOString()),
+        updated_at: String(p.updated_at || (/* @__PURE__ */ new Date()).toISOString())
+      }))
+    };
+  } catch {
+    return null;
+  }
+}
 
 // src/utils/visionBoardCatalog.ts
 var u = (photoId, w = 800) => `https://images.unsplash.com/photo-${photoId}?auto=format&fit=crop&w=${w}&q=80`;
@@ -6779,7 +8056,7 @@ var CURATED_VISION_IMAGES = [
   // PETS
   makeItem("vb-golden", "Golden Retriever Feliz", "pets", "1552053831-71594a27632d", ["cachorro", "pet", "golden retriever", "cao", "animal", "amor"]),
   makeItem("vb-gato", "Gatinho Aconchegante", "pets", "1514888286974-6c03e2ca1dba", ["gato", "gatinho", "pet", "felino", "animal"]),
-  makeItem("vb-filhote", "Filhote Fofo", "pets", "1587300003388-59208cc962cb", ["filhote", "cachorro", "pet", "fofo", "cao"]),
+  makeItem("vb-filhote", "Filhote Carinhoso", "pets", "1587300003388-59208cc962cb", ["filhote", "cachorro", "pet", "cao"]),
   makeItem("vb-pets-parque", "Passeio com Pet", "pets", "1548199973-03cce0bbc87b", ["cachorros", "pet", "parque", "alegria", "passeio"]),
   // CARREIRA & SUCESSO
   makeItem("vb-escritorio", "Escrit\xF3rio Executivo Moderno", "carreira", "1497366216548-37526070297c", ["escritorio", "empresa", "carreira", "negocios", "sucesso"]),
@@ -6940,353 +8217,146 @@ function searchCuratedVisionImages(query, category = "all") {
   }).filter((entry) => entry !== null).sort((a, b) => b.score - a.score).map((entry) => entry.img);
 }
 
-// src/utils/avatarCatalog.ts
-var FACE_SHAPE_OPTIONS = [
-  { id: "round", label: "Redondinho Fofo" },
-  { id: "chubby", label: "Bochechudo Kawaii" },
-  { id: "oval", label: "Oval Suave" },
-  { id: "heart", label: "Cora\xE7\xE3o Delicado" },
-  { id: "square", label: "Marcado Jovem" },
-  { id: "diamond", label: "Diamante Fino" },
-  { id: "long", label: "Alongado Elegante" },
-  { id: "soft_square", label: "Quadrado Suave" },
-  { id: "sculpted", label: "Esculpido 3D" },
-  { id: "pear", label: "Pera Suave" },
-  { id: "triangle", label: "Tri\xE2ngulo Moderno" }
-];
-var EYE_STYLE_OPTIONS = [
-  { id: "sparkle", label: "Brilhantes" },
-  { id: "happy", label: "Sorridentes ^_^" },
-  { id: "calm", label: "Serenos" },
-  { id: "cat", label: "Gatinho Charmoso" },
-  { id: "wink", label: "Piscadinha" },
-  { id: "sleepy", label: "Sonolento Fofo" },
-  { id: "starry", label: "Estrelinhas" },
-  { id: "almond", label: "Amendoados" },
-  { id: "wide", label: "Grandes Expressivos" },
-  { id: "focused", label: "Foco Intenso" },
-  { id: "fox", label: "Olhar Raposa" },
-  { id: "heart_eyes", label: "Apaixonado \u2665" },
-  { id: "cyber", label: "Cibern\xE9tico Brilho" }
-];
-var EYEBROW_STYLE_OPTIONS = [
-  { id: "soft", label: "Suaves" },
-  { id: "arched", label: "Arqueadas" },
-  { id: "thick", label: "Cheias" },
-  { id: "straight", label: "Retas Modernas" },
-  { id: "cheerful", label: "Alegres" },
-  { id: "determined", label: "Determinadas" },
-  { id: "flat", label: "Minimal Retas" },
-  { id: "high_arch", label: "Arco Alto" },
-  { id: "slit", label: "Com Risco Urbano" },
-  { id: "feathered", label: "Plumadas Naturais" },
-  { id: "bushy", label: "Volumosas" }
-];
-var NOSE_STYLE_OPTIONS = [
-  { id: "button", label: "Bot\xE3ozinho" },
-  { id: "round", label: "Arredondado" },
-  { id: "upturned", label: "Arrebitado" },
-  { id: "pointed", label: "Delicado" },
-  { id: "wide", label: "Larguinho" },
-  { id: "minimal", label: "Pontinho Minimal" },
-  { id: "roman", label: "Romano Cl\xE1ssico" },
-  { id: "long", label: "Fino Alongado" },
-  { id: "cute_dot", label: "Mini Brilho" },
-  { id: "curved", label: "Curvado Suave" },
-  { id: "bridge", label: "Ponte Marcada" }
-];
-var EAR_STYLE_OPTIONS = [
-  { id: "round", label: "Redondinha" },
-  { id: "small", label: "Pequena" },
-  { id: "wide", label: "Aberta Fofa" },
-  { id: "pointed", label: "Pontudinha" },
-  { id: "elf", label: "Elfo Fantasia" },
-  { id: "pierced", label: "Com Piercing" },
-  { id: "double_pierced", label: "Piercing Duplo" },
-  { id: "gauged", label: "Alargador Estiloso" },
-  { id: "rounded_big", label: "Redonda Destaque" },
-  { id: "pointed_long", label: "Elfo Longo" },
-  { id: "ear_cuff", label: "Com Ear Cuff" }
-];
-var MOUTH_STYLE_OPTIONS = [
-  { id: "smile", label: "Sorriso Doce" },
-  { id: "big_grin", label: "Sorridente Aberto" },
-  { id: "cat_smile", label: "Boquinha :3" },
-  { id: "gentle", label: "Leve Sereno" },
-  { id: "open_happy", label: "Alegre D" },
-  { id: "smirk", label: "Confiante" },
-  { id: "pout", label: "Biquinho Fofo" },
-  { id: "kiss", label: "Beijinho" },
-  { id: "whistle", label: "Assobiando" },
-  { id: "laugh", label: "Gargalhada Feliz" },
-  { id: "cheeky", label: "Linguinha Brincalhona" },
-  { id: "lip_gloss", label: "L\xE1bios com Gloss" },
-  { id: "fang", label: "Sorriso Presinha" }
-];
-var EXPRESSION_LINE_OPTIONS = [
-  { id: "blush", label: "Bochechas Rosadas" },
-  { id: "freckles", label: "Sardinhas" },
-  { id: "rosy_freckles", label: "Sardas + Rubor" },
-  { id: "dimples", label: "Covinhas" },
-  { id: "laugh_lines", label: "Linhas de Sorriso" },
-  { id: "anime_shine", label: "Brilho Kawaii" },
-  { id: "mole", label: "Pinta Charmosa" },
-  { id: "none", label: "Pele Lisa" },
-  { id: "scar", label: "Cicatriz Heroica" },
-  { id: "star_sticker", label: "Estrelinha Facial" },
-  { id: "bandaid", label: "Curativo Estiloso" },
-  { id: "vitiligo", label: "Vitiligo Art\xEDstico" },
-  { id: "heart_stamp", label: "Cora\xE7\xE3o na Bochecha" }
-];
-var HAIR_STYLE_OPTIONS = [
-  { id: "short", label: "Curto Cl\xE1ssico", genderHint: "male" },
-  { id: "fade", label: "Degrad\xEA Topete", genderHint: "male" },
-  { id: "pompadour", label: "Topete Cl\xE1ssico 3D", genderHint: "male" },
-  { id: "undercut", label: "Undercut Moderno", genderHint: "male" },
-  { id: "curtains", label: "Repartido K-Pop", genderHint: "unisex" },
-  { id: "buzz", label: "Raspado Navalhado", genderHint: "male" },
-  { id: "spiky", label: "Espetado Jovem", genderHint: "male" },
-  { id: "side_part", label: "Franja Lateral", genderHint: "unisex" },
-  { id: "curly", label: "Cacheado Fofo", genderHint: "unisex" },
-  { id: "afro", label: "Black Power", genderHint: "unisex" },
-  { id: "wavy", label: "Ondulado M\xE9dio", genderHint: "female" },
-  { id: "wolf_cut", label: "Wolf Cut Repicado", genderHint: "unisex" },
-  { id: "pixie", label: "Pixie Moderno", genderHint: "female" },
-  { id: "bob", label: "Channel Fofo", genderHint: "female" },
-  { id: "bun", label: "Coque Alto", genderHint: "female" },
-  { id: "twin_buns", label: "Dois Coques", genderHint: "female" },
-  { id: "ponytail", label: "Rabo de Cavalo", genderHint: "female" },
-  { id: "high_ponytail", label: "Rabo Alto Volumoso", genderHint: "female" },
-  { id: "pigtails", label: "Maria-Chiquinha", genderHint: "female" },
-  { id: "braids", label: "Tran\xE7as Duplas", genderHint: "female" },
-  { id: "long", label: "Longo Fluido", genderHint: "female" },
-  { id: "bald", label: "Careca Brilhante", genderHint: "unisex" },
-  { id: "dreads", label: "Dreads Estilosos", genderHint: "unisex" },
-  { id: "french_braid", label: "Tran\xE7a Lateral", genderHint: "female" },
-  { id: "mohawk", label: "Moicano Punk", genderHint: "male" },
-  { id: "slick_back", label: "Penteado Pra Tr\xE1s", genderHint: "male" },
-  { id: "hime_cut", label: "Corte Hime Japon\xEAs", genderHint: "female" }
-];
-var FACIAL_HAIR_OPTIONS = [
-  { id: "none", label: "Rosto Limpo" },
-  { id: "stubble", label: "Por Fazer" },
-  { id: "mustache", label: "Bigode Fofo" },
-  { id: "goatee", label: "Cavanhaque" },
-  { id: "anchor", label: "\xC2ncora" },
-  { id: "short_boxed", label: "Barba Desenhada" },
-  { id: "van_dyke", label: "Van Dyke Estiloso" },
-  { id: "beard", label: "Barba Cheia" },
-  { id: "full_fluffy", label: "Barba Lenhador" },
-  { id: "viking", label: "Barba \xC9pica" },
-  { id: "imperial", label: "Bigode Imperial" },
-  { id: "soul_patch", label: "Mosquinha" },
-  { id: "mutton_chops", label: "Costeletas Fortes" },
-  { id: "handlebar", label: "Bigode Cl\xE1ssico" },
-  { id: "chin_curtain", label: "Barba Contorno" }
-];
-var BODY_TYPE_OPTIONS = [
-  { id: "petite", label: "Mignon / Fofo" },
-  { id: "slim", label: "Esguio" },
-  { id: "athletic", label: "Atl\xE9tico" },
-  { id: "executive", label: "Equilibrado" },
-  { id: "curvy", label: "Curvil\xEDneo" },
-  { id: "broad", label: "Robusto" }
-];
-var OUTFIT_STYLE_OPTIONS = [
-  { id: "hoodie", label: "Moletom Fofo", genderHint: "unisex" },
-  { id: "leather_jacket", label: "Jaqueta de Couro", genderHint: "unisex" },
-  { id: "denim_jacket", label: "Jaqueta Jeans", genderHint: "unisex" },
-  { id: "cyber_tech", label: "Techwear Neon", genderHint: "unisex" },
-  { id: "royal_cape", label: "Manto de \xC1pice", genderHint: "unisex" },
-  { id: "sweater", label: "Su\xE9ter Tric\xF4", genderHint: "unisex" },
-  { id: "sport_jersey", label: "Camisa Esportiva", genderHint: "unisex" },
-  { id: "athlete", label: "Treino Matinal", genderHint: "unisex" },
-  { id: "executive", label: "Blazer & Gravata", genderHint: "unisex" },
-  { id: "cardigan", label: "Cardig\xE3 Aconchego", genderHint: "unisex" },
-  { id: "varsity", label: "Jaqueta College", genderHint: "unisex" },
-  { id: "overalls", label: "Jardineira", genderHint: "unisex" },
-  { id: "dress", label: "Vestido Fofo", genderHint: "female" },
-  { id: "zen", label: "T\xFAnica Zen", genderHint: "unisex" },
-  { id: "explorer", label: "Explorador", genderHint: "unisex" },
-  { id: "kimono", label: "Quimono Leve", genderHint: "unisex" },
-  { id: "trench_coat", label: "Sobretudo Detetive", genderHint: "unisex" },
-  { id: "astronaut", label: "Traje Astronauta", genderHint: "unisex" },
-  { id: "streetwear", label: "Streetwear Oversized", genderHint: "unisex" },
-  { id: "polo", label: "Polo Premium", genderHint: "unisex" },
-  { id: "samurai", label: "Armadura Samurai", genderHint: "unisex" },
-  { id: "diamond_suit", label: "Traje Diamante Hologr\xE1fico \u2728", genderHint: "unisex", shopOnly: true },
-  { id: "golden_armor", label: "Armadura Real de Ouro \u{1F451}", genderHint: "unisex", shopOnly: true },
-  { id: "neon_overlord", label: "Jaqueta Cyber LED Neon \u26A1", genderHint: "unisex", shopOnly: true },
-  { id: "superhero_suit", label: "Fantasia Super-Her\xF3i \u{1F9B8}", genderHint: "unisex", shopOnly: true },
-  { id: "wizard_robe", label: "Manto Mago Arcano \u{1F52E}", genderHint: "unisex", shopOnly: true },
-  { id: "dragon_king", label: "Armadura Soberano Drag\xE3o \u{1F409}", genderHint: "unisex", shopOnly: true }
-];
-var SHOE_STYLE_OPTIONS = [
-  { id: "sneakers", label: "T\xEAnis Chunky" },
-  { id: "high_tops", label: "Cano Alto" },
-  { id: "boots", label: "Botinha Fofa" },
-  { id: "loafers", label: "Mocassim" },
-  { id: "mary_jane", label: "Sapatilha Fofa" },
-  { id: "sandals", label: "Sand\xE1lia Leve" },
-  { id: "barefoot", label: "P\xE9s Descal\xE7os" },
-  { id: "combat_boots", label: "Coturno Tratorado" },
-  { id: "heels", label: "Salto Elegante" },
-  { id: "slip_ons", label: "Slip-On Casual" },
-  { id: "running_pro", label: "T\xEAnis Corrida Pro" },
-  { id: "oxfords", label: "Sapato Social Oxford" }
-];
-var ACCESSORY_OPTIONS = [
-  { id: "none", label: "Nenhum", genderHint: "unisex" },
-  { id: "glasses", label: "\xD3culos Retangular", genderHint: "unisex" },
-  { id: "round_glasses", label: "\xD3culos Redondo", genderHint: "unisex" },
-  { id: "sunglasses", label: "\xD3culos de Sol", genderHint: "unisex" },
-  { id: "headphones", label: "Headphone Foco", genderHint: "unisex" },
-  { id: "headband", label: "Faixa Esportiva", genderHint: "unisex" },
-  { id: "cap", label: "Bon\xE9 Urbano", genderHint: "male" },
-  { id: "beanie", label: "Gorro Quentinho", genderHint: "unisex" },
-  { id: "bow", label: "La\xE7o Grande", genderHint: "female" },
-  { id: "flower", label: "Flor Delicada", genderHint: "female" },
-  { id: "crown", label: "Coroa de \xC1pice", genderHint: "unisex" },
-  { id: "cat_ears", label: "Tiara Gatinho", genderHint: "female" },
-  { id: "earrings", label: "Brincos Brilho", genderHint: "female" },
-  { id: "scarf", label: "Cachecol Fofo", genderHint: "unisex" },
-  { id: "watch", label: "Rel\xF3gio Smart", genderHint: "male" },
-  { id: "monocle", label: "Mon\xF3culo Dourado", genderHint: "unisex" },
-  { id: "visor", label: "Visor Futurista", genderHint: "unisex" },
-  { id: "flower_crown", label: "Coroa de Flores", genderHint: "female" },
-  { id: "halo_ring", label: "Aur\xE9ola Dourada", genderHint: "unisex" },
-  { id: "tiara", label: "Tiara de Cristal", genderHint: "female" },
-  { id: "cyber_wings_visor", label: "Visor Laser Hologr\xE1fico \u26A1", genderHint: "unisex", shopOnly: true },
-  { id: "golden_laurel", label: "Coroa de Louros Imperador \u{1F451}", genderHint: "unisex", shopOnly: true },
-  { id: "floating_crystals", label: "Cristais Orbitais Flutuantes \u{1F48E}", genderHint: "unisex", shopOnly: true },
-  { id: "flame_crown", label: "Coroa de Fogo Solar \u{1F525}", genderHint: "unisex", shopOnly: true },
-  { id: "neon_halo_headphones", label: "Headset DJ Hologr\xE1fico \u{1F3A7}", genderHint: "unisex", shopOnly: true },
-  { id: "king_scepter_badge", label: "Ins\xEDgnia & Ombreiras Reais \u{1F6E1}\uFE0F", genderHint: "unisex", shopOnly: true },
-  { id: "ruptura_bracelet", label: 'Pulseira Met\xE1lica "R" Ruptura \u26D3\uFE0F', genderHint: "unisex", shopOnly: true },
-  { id: "ruptura_necklace", label: 'Colar Pingente "R" Ruptura \u{1F3C5}', genderHint: "unisex", shopOnly: true }
-];
-var SECONDARY_ACCESSORY_OPTIONS = [
-  { id: "none", label: "Nenhum" },
-  { id: "earrings", label: "Brincos" },
-  { id: "watch", label: "Rel\xF3gio" },
-  { id: "scarf", label: "Cachecol" },
-  { id: "bow", label: "La\xE7o" },
-  { id: "flower", label: "Flor" },
-  { id: "glasses", label: "\xD3culos" },
-  { id: "round_glasses", label: "Redondo" },
-  { id: "sunglasses", label: "Sol" },
-  { id: "headphones", label: "Fones" },
-  { id: "monocle", label: "Mon\xF3culo" },
-  { id: "visor", label: "Visor" },
-  { id: "flower_crown", label: "Coroa Flores" },
-  { id: "halo_ring", label: "Aur\xE9ola" },
-  { id: "tiara", label: "Tiara" },
-  { id: "cyber_wings_visor", label: "Visor Laser \u26A1", shopOnly: true },
-  { id: "golden_laurel", label: "Louros Ouro \u{1F451}", shopOnly: true },
-  { id: "floating_crystals", label: "Cristais \u{1F48E}", shopOnly: true },
-  { id: "flame_crown", label: "Coroa Fogo \u{1F525}", shopOnly: true },
-  { id: "neon_halo_headphones", label: "Headset DJ \u{1F3A7}", shopOnly: true },
-  { id: "king_scepter_badge", label: "Ombreiras Reais \u{1F6E1}\uFE0F", shopOnly: true },
-  { id: "ruptura_bracelet", label: 'Pulseira "R" \u26D3\uFE0F', shopOnly: true },
-  { id: "ruptura_necklace", label: 'Colar "R" \u{1F3C5}', shopOnly: true }
-];
-var AURA_OPTIONS = [
-  { id: "none", label: "Sem Aura" },
-  { id: "dawn", label: "Alvorada Azul" },
-  { id: "vital", label: "Vitalidade Verde" },
-  { id: "master", label: "Ouro Supremo" },
-  { id: "sakura", label: "P\xE9talas Sakura" },
-  { id: "cosmos", label: "Cosmos Violeta" },
-  { id: "phoenix", label: "Chama F\xEAnix" },
-  { id: "frost", label: "Cristal Glacial" },
-  { id: "lightning", label: "Raio El\xE9trico" },
-  { id: "rainbow", label: "Prisma Arco-\xCDris" },
-  { id: "angel", label: "Halo Celestial" },
-  { id: "galaxy", label: "Gal\xE1xia Nebulosa" },
-  { id: "emerald_mist", label: "N\xE9voa Esmeralda" },
-  { id: "blood_moon", label: "Lua Rubi" },
-  { id: "gold_sparks", label: "Fa\xEDscas de Ouro" },
-  { id: "neon_cyber", label: "Circuito Neon" },
-  { id: "supernova_gold", label: "Supernova de Pepitas de Ouro \u2728", shopOnly: true },
-  { id: "dragon_flame", label: "Espiral de Fogo Drac\xF4nico \u{1F525}", shopOnly: true },
-  { id: "quantum_portal", label: "Portal Qu\xE2ntico Multidimensional \u{1F300}", shopOnly: true },
-  { id: "crystal_prism", label: "Tempestade de Cristais Estelares \u{1F48E}", shopOnly: true },
-  { id: "thunder_god", label: "Rel\xE2mpagos & Orbes de Plasma \u26A1", shopOnly: true },
-  { id: "celestial_wings", label: "Asas Celestiais & Plumas de Luz \u{1FABD}", shopOnly: true }
-];
-var VEHICLE_OPTIONS = [
-  { id: "none", label: "Sem Ve\xEDculo" },
-  { id: "skateboard", label: "Skate Street Pro \u{1F6F9}", shopOnly: true },
-  { id: "rollerblades", label: "Patins Inline Neon \u{1F6FC}", shopOnly: true },
-  { id: "scooter", label: "Patinete El\xE9trico Turbo \u{1F6F4}", shopOnly: true },
-  { id: "surfboard", label: "Prancha de Surf Tropical \u{1F3C4}", shopOnly: true },
-  { id: "hoverboard", label: "Prancha Voadora Hoverboard \u26A1", shopOnly: true },
-  { id: "skyboard", label: "Skyboard Jato C\xF3smico \u{1F680}", shopOnly: true },
-  { id: "flame_board", label: "Prancha de Chamas Solares \u{1F525}", shopOnly: true },
-  { id: "golden_cloud", label: "Nuvem Voadora Dourada \u2601\uFE0F", shopOnly: true }
-];
-var PET_OPTIONS = [
-  { id: "none", label: "Sem Pet" },
-  { id: "dog_golden", label: "Dog Golden Retriever \u{1F436}", shopOnly: true },
-  { id: "cat_mystic", label: "Gatinho M\xEDstico Estelar \u{1F431}", shopOnly: true },
-  { id: "dino_rex", label: "Mini Dino T-Rex \u{1F996}", shopOnly: true },
-  { id: "bird_phoenix", label: "P\xE1ssaro F\xEAnix Dourado \u{1F985}", shopOnly: true },
-  { id: "panda_zen", label: "Mini Panda Zen \u{1F43C}", shopOnly: true },
-  { id: "fox_spirit", label: "Raposinha de Fogo \u{1F98A}", shopOnly: true },
-  { id: "dragon_baby", label: "Beb\xEA Drag\xE3o Esmeralda \u{1F409}", shopOnly: true },
-  { id: "robo_buddy", label: "Rob\xF4zinho Flutuante IA \u{1F916}", shopOnly: true }
-];
-function clampAvatarScale(scale) {
-  if (typeof scale !== "number" || !Number.isFinite(scale)) return 1;
-  return Math.min(1.18, Math.max(0.82, Math.round(scale * 100) / 100));
+// src/utils/dailyQuests.ts
+var DAILY_CHEST_REWARD = {
+  gold: 50,
+  xp: 30
+};
+function getDailyQuestRewardKey(dateIso, questId) {
+  return `quest:${dateIso}:${questId}`;
 }
-function mapExpressionToMouth(expr) {
-  if (expr === "radiant") return "big_grin";
-  if (expr === "determined") return "smirk";
-  if (expr === "focused") return "gentle";
-  return "smile";
+function getDailyChestRewardKey(dateIso) {
+  return `quest_chest:${dateIso}`;
 }
-var HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-function validHex(val, fallback) {
-  return typeof val === "string" && HEX_COLOR_RE.test(val.trim()) ? val.trim() : fallback;
-}
-function validEnum(val, allowed, fallback) {
-  return typeof val === "string" && allowed.some((item) => item.id === val) ? val : fallback;
-}
-function normalizeAvatarConfig(raw) {
-  const merged = { ...DEFAULT_AVATAR, ...raw || {} };
-  const resolvedMouth = raw?.mouthStyle ? validEnum(raw.mouthStyle, MOUTH_STYLE_OPTIONS, DEFAULT_AVATAR.mouthStyle ?? "smile") : raw?.expression ? mapExpressionToMouth(raw.expression) : DEFAULT_AVATAR.mouthStyle ?? "smile";
-  const accessory = validEnum(merged.accessory, ACCESSORY_OPTIONS, "none");
-  const rawAccessory2 = validEnum(merged.accessory2, SECONDARY_ACCESSORY_OPTIONS, "none");
+function evaluateDailyQuests(params) {
+  const { dateIso, tasks, todayLog, todayJournal, rewardedKeys } = params;
+  const rewardedSet = new Set(rewardedKeys);
+  const activeTasks = tasks.filter((t) => t.active);
+  const completedIds = new Set(todayLog?.completedTaskIds ?? []);
+  const completedTaskCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
+  const wakeStepsCount = (todayLog?.wakeStepsCompleted ?? []).length;
+  const routineDone = Boolean(todayLog?.routineCompleted) || activeTasks.length > 0 && completedTaskCount >= activeTasks.length;
+  const stepTarget = Math.max(1, Math.min(2, activeTasks.length || 2));
+  const stepProgress = Math.min(stepTarget, completedTaskCount);
+  const hasJournalActivity = Boolean(
+    todayJournal && (todayJournal.gratitude?.trim() || todayJournal.accomplishments?.trim() || todayJournal.dailySynopsis?.trim() || todayJournal.privateDiaryText?.trim() || (todayJournal.pagesRead ?? 0) > 0 || todayJournal.morningCheckIn?.completedAt)
+  );
+  const mindDone = hasJournalActivity || wakeStepsCount >= 3;
+  const q1Key = getDailyQuestRewardKey(dateIso, "morning_steps");
+  const q2Key = getDailyQuestRewardKey(dateIso, "mind_checkin");
+  const q3Key = getDailyQuestRewardKey(dateIso, "full_protocol");
+  const quests = [
+    {
+      id: "morning_steps",
+      title: `Concluir ${stepTarget} ${stepTarget === 1 ? "etapa" : "etapas"} do Protocolo`,
+      subtitle: "Comece quebrando a in\xE9rcia logo cedo",
+      emoji: "\u26A1",
+      tier: "easy",
+      progress: stepProgress,
+      target: stepTarget,
+      completed: stepProgress >= stepTarget,
+      claimed: rewardedSet.has(q1Key),
+      rewardGold: 25,
+      rewardXp: 15,
+      rewardKey: q1Key
+    },
+    {
+      id: "mind_checkin",
+      title: "Di\xE1rio Express ou 3 passos de Igni\xE7\xE3o",
+      subtitle: "Registre 1 gratid\xE3o/leitura ou ative seu despertar",
+      emoji: "\u{1F9E0}",
+      tier: "medium",
+      progress: mindDone ? 1 : 0,
+      target: 1,
+      completed: mindDone,
+      claimed: rewardedSet.has(q2Key),
+      rewardGold: 40,
+      rewardXp: 20,
+      rewardKey: q2Key
+    },
+    {
+      id: "full_protocol",
+      title: "Fechar 100% da Rotina Matinal",
+      subtitle: "Complete todas as tarefas ativas de hoje",
+      emoji: "\u{1F451}",
+      tier: "challenge",
+      progress: routineDone ? 1 : 0,
+      target: 1,
+      completed: routineDone,
+      claimed: rewardedSet.has(q3Key),
+      rewardGold: 75,
+      rewardXp: 40,
+      rewardKey: q3Key
+    }
+  ];
+  const claimedCount = quests.filter((q) => q.claimed).length;
+  const chestRewardKey = getDailyChestRewardKey(dateIso);
+  const chestClaimed = rewardedSet.has(chestRewardKey);
+  const chestUnlocked = claimedCount === quests.length;
   return {
-    gender: merged.gender === "female" ? "female" : "male",
-    bodyType: validEnum(merged.bodyType, BODY_TYPE_OPTIONS, DEFAULT_AVATAR.bodyType),
-    hairStyle: validEnum(merged.hairStyle, HAIR_STYLE_OPTIONS, DEFAULT_AVATAR.hairStyle),
-    facialHair: validEnum(merged.facialHair, FACIAL_HAIR_OPTIONS, DEFAULT_AVATAR.facialHair),
-    outfit: validEnum(merged.outfit, OUTFIT_STYLE_OPTIONS, DEFAULT_AVATAR.outfit),
-    aura: validEnum(merged.aura, AURA_OPTIONS, DEFAULT_AVATAR.aura),
-    expression: merged.expression === "serene" || merged.expression === "focused" || merged.expression === "radiant" || merged.expression === "determined" ? merged.expression : DEFAULT_AVATAR.expression,
-    avatarScale: clampAvatarScale(merged.avatarScale),
-    skinTone: validHex(merged.skinTone, DEFAULT_AVATAR.skinTone),
-    faceShape: validEnum(merged.faceShape, FACE_SHAPE_OPTIONS, "round"),
-    eyeStyle: validEnum(merged.eyeStyle, EYE_STYLE_OPTIONS, "sparkle"),
-    eyeColor: validHex(merged.eyeColor, "#1E293B"),
-    eyebrowStyle: validEnum(merged.eyebrowStyle, EYEBROW_STYLE_OPTIONS, "soft"),
-    noseStyle: validEnum(merged.noseStyle, NOSE_STYLE_OPTIONS, "button"),
-    earStyle: validEnum(merged.earStyle, EAR_STYLE_OPTIONS, "round"),
-    mouthStyle: resolvedMouth,
-    expressionLines: validEnum(merged.expressionLines, EXPRESSION_LINE_OPTIONS, "blush"),
-    hairColor: validHex(merged.hairColor, DEFAULT_AVATAR.hairColor),
-    outfitColor: validHex(merged.outfitColor, DEFAULT_AVATAR.outfitColor),
-    pantsColor: validHex(merged.pantsColor, "#1E293B"),
-    shoeStyle: validEnum(merged.shoeStyle, SHOE_STYLE_OPTIONS, "sneakers"),
-    shoeColor: validHex(raw?.shoeColor, validHex(raw?.outfitColor, validHex(merged.shoeColor, "#D97706"))),
-    accessory,
-    accessoryColor: validHex(merged.accessoryColor, "#F59E0B"),
-    accessory2: rawAccessory2 === accessory ? "none" : rawAccessory2,
-    accessory2Color: validHex(merged.accessory2Color, DEFAULT_AVATAR.accessory2Color ?? "#38BDF8"),
-    vehicle: validEnum(merged.vehicle, VEHICLE_OPTIONS, "none"),
-    pet: validEnum(merged.pet, PET_OPTIONS, "none")
+    date: dateIso,
+    quests,
+    claimedCount,
+    totalCount: quests.length,
+    chestRewardKey,
+    chestRewardGold: DAILY_CHEST_REWARD.gold,
+    chestRewardXp: DAILY_CHEST_REWARD.xp,
+    chestUnlocked,
+    chestClaimed
+  };
+}
+
+// src/utils/companionEngine.ts
+var WEEKDAY_LABELS = ["Domingo", "Segunda", "Ter\xE7a", "Quarta", "Quinta", "Sexta", "S\xE1bado"];
+function computeWeeklyCorrelationMetrics(logs, journals) {
+  const recentLogs = logs.slice(0, 7);
+  const journalByDate = new Map(journals.map((j) => [j.date, j]));
+  let completedDays = 0;
+  let totalMinutesFocused = 0;
+  let totalPagesRead = 0;
+  const moodsWithRoutine = [];
+  const moodsWithoutRoutine = [];
+  let roughSleepDays = 0;
+  const weekdayCompletions = /* @__PURE__ */ new Map();
+  for (const log of recentLogs) {
+    totalMinutesFocused += Number(log.minutesFocused ?? 0);
+    totalPagesRead += Number(log.pagesReadToday ?? 0);
+    const j = journalByDate.get(log.date);
+    if (log.routineCompleted) {
+      completedDays += 1;
+      const d = /* @__PURE__ */ new Date(`${log.date}T12:00:00Z`);
+      if (!Number.isNaN(d.getTime())) {
+        const wd = d.getUTCDay();
+        weekdayCompletions.set(wd, (weekdayCompletions.get(wd) ?? 0) + 1);
+      }
+      if (j && j.moodScore > 0) moodsWithRoutine.push(j.moodScore);
+    } else if (j && j.moodScore > 0) {
+      moodsWithoutRoutine.push(j.moodScore);
+    }
+    if (j?.morningCheckIn?.sleepQuality === "agitado") {
+      roughSleepDays += 1;
+    }
+  }
+  const avg = (arr) => arr.length > 0 ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : null;
+  let bestWeekdayLabel = null;
+  let bestCount = 0;
+  for (const [wd, count] of weekdayCompletions.entries()) {
+    if (count > bestCount) {
+      bestCount = count;
+      bestWeekdayLabel = WEEKDAY_LABELS[wd] ?? null;
+    }
+  }
+  const daysAnalyzed = Math.max(recentLogs.length, 7);
+  return {
+    daysAnalyzed,
+    completedDays,
+    consistencyPct: Math.min(100, Math.round(completedDays / Math.min(daysAnalyzed, 7) * 100)),
+    totalMinutesFocused,
+    totalPagesRead,
+    avgMoodWithRoutine: avg(moodsWithRoutine),
+    avgMoodWithoutRoutine: avg(moodsWithoutRoutine),
+    roughSleepDays,
+    bestWeekdayLabel
   };
 }
 
@@ -7742,7 +8812,7 @@ async function notifyUserInAppAndPush(params) {
     broadcastToUser(params.targetUserId, {
       type: "social:notification",
       notification: {
-        id: crypto3.randomUUID(),
+        id: crypto4.randomUUID(),
         title: params.title,
         body: params.body,
         category: params.category,
@@ -8016,6 +9086,10 @@ async function syncCommunityFromSupabase(force = false) {
         mergeCommunitySnapshotIntoSqlite(snapshot);
         lastCommunitySyncAt = Date.now();
       }
+      const socialComp = await fetchLeaguesAndPactsFromSupabase();
+      if (socialComp) {
+        mergeLeaguesAndPactsIntoSqlite(socialComp);
+      }
     } finally {
       inflightCommunitySync = null;
     }
@@ -8270,7 +9344,7 @@ function awardMedalsAndNotify(userId, allowAutoShare) {
     for (const code of newMedals) {
       const medalInfo = MEDAL_CATALOG.find((m) => m.code === code);
       if (!medalInfo) continue;
-      const postId = crypto3.randomUUID();
+      const postId = crypto4.randomUUID();
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
       const title = `Conquistou a medalha ${medalInfo.title}`;
       const message = medalInfo.description;
@@ -8537,7 +9611,7 @@ app.post("/api/auth/register", rateLimitAuth, async (req, res) => {
       });
       return;
     }
-    const userId = sbResult.uid || crypto3.randomUUID();
+    const userId = sbResult.uid || crypto4.randomUUID();
     const passHash = hashPassword(password);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     try {
@@ -8842,7 +9916,7 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     return;
   }
   const maxSort = db.prepare("SELECT COALESCE(MAX(sort_order), 0) as m FROM morning_tasks WHERE user_id = ?").get(userId);
-  const id = crypto3.randomUUID();
+  const id = crypto4.randomUUID();
   const rawDaysOfWeek = Array.isArray(body.daysOfWeek) ? Array.from(
     new Set(
       body.daysOfWeek.map((d) => Math.round(Number(d))).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
@@ -9027,7 +10101,7 @@ app.post("/api/goals", requireAuth, (req, res) => {
     res.status(400).json({ error: "Informe o t\xEDtulo da Meta de \xC1pice." });
     return;
   }
-  const id = crypto3.randomUUID();
+  const id = crypto4.randomUUID();
   const lifeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : "CARREIRA";
   const currentScore = clampInt(b.currentScore, 1, 10, 5);
   const targetScore = clampInt(b.targetScore, 1, 10, 10);
@@ -9185,7 +10259,7 @@ app.post("/api/affirmations", requireAuth, (req, res) => {
     res.status(400).json({ error: "Preencha o Passo 1 (O que voc\xEA realmente quer)." });
     return;
   }
-  const id = crypto3.randomUUID();
+  const id = crypto4.randomUUID();
   const safeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : "MENTALIDADE";
   const safeWhy = String(b.whyIWantIt || "").trim().slice(0, 600);
   const safeBe = String(b.whoICommitToBe || "").trim().slice(0, 600);
@@ -9280,7 +10354,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   }
   let logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
   if (!logRow) {
-    const newId = crypto3.randomUUID();
+    const newId = crypto4.randomUUID();
     db.prepare(
       "INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed) VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0)"
     ).run(newId, userId, targetDate, "[]", "[]");
@@ -9334,6 +10408,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   );
   if (xpDelta !== 0) {
     db.prepare("UPDATE users SET xp = MAX(0, xp + ?) WHERE id = ?").run(xpDelta, userId);
+    creditWeeklyLeagueXp(userId, xpDelta);
   }
   recomputeUserConsistencyStats(userId, targetDate);
   const goldAwards = [];
@@ -9359,6 +10434,7 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
       autoAdvanceUserChallenges(userId, ["streak_squad", "savers_30d", "morning_pact_1v1"], 1);
     }
     notifyStreakPartnersOnMorningComplete(userId, targetDate);
+    advanceAndSyncMorningPacts(userId, targetDate);
   }
   if (taskRow.saver_type === "READING" && !wasCompleted && shouldComplete) {
     const readingChallengeKey = `challenge-reading:${targetDate}:${taskId}`;
@@ -9411,7 +10487,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
   const targetDate = sanitizeIsoDate(date);
   let logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
   if (!logRow) {
-    const newId = crypto3.randomUUID();
+    const newId = crypto4.randomUUID();
     db.prepare(
       "INSERT INTO daily_logs (id, user_id, log_date, completed_task_ids_json, wake_steps_json, nma_score, minutes_focused, pages_read_today, routine_completed) VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0)"
     ).run(newId, userId, targetDate, "[]", "[]");
@@ -9438,6 +10514,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
   if (!had) {
     if (canRewardWakeDate) {
       db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+      creditWeeklyLeagueXp(userId, 10);
       goldGain = grantUserGold(userId, [
         { key: `wake:${targetDate}:${step}`, amount: GOLD_REWARDS.WAKE_STEP_COMPLETED }
       ]);
@@ -9458,6 +10535,7 @@ app.post("/api/daily-logs/wake-step", requireAuth, (req, res) => {
     }
   } else if (canRewardWakeDate) {
     db.prepare("UPDATE users SET xp = MAX(0, xp - 10) WHERE id = ?").run(userId);
+    creditWeeklyLeagueXp(userId, -10);
   }
   const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const user = mapUserRow(userRow);
@@ -9531,7 +10609,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
     ...b.morningCheckIn.eveningCompleted !== void 0 ? { eveningCompleted: Boolean(b.morningCheckIn.eveningCompleted) } : {}
   } : existingMorning;
   const morningCheckInJson = JSON.stringify(mergedMorningCheckIn);
-  const journalId = existing ? String(existing.id) : crypto3.randomUUID();
+  const journalId = existing ? String(existing.id) : crypto4.randomUUID();
   if (existing) {
     db.prepare(`
       UPDATE journal_entries SET
@@ -9962,7 +11040,7 @@ app.post("/api/community/groups/:id/messages", requireAuth, (req, res) => {
   }
   const allowedMessageTypes = /* @__PURE__ */ new Set(["checkin", "encouragement", "goal_update", "milestone"]);
   const messageType = allowedMessageTypes.has(String(b.messageType)) ? String(b.messageType) : "checkin";
-  const messageId = crypto3.randomUUID();
+  const messageId = crypto4.randomUUID();
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   const message = insertGroupMessage({
     id: messageId,
@@ -10002,7 +11080,7 @@ app.post("/api/community/groups", requireAuth, (req, res) => {
   const wakeUpWindow = String(b.wakeUpWindow || "05:30 - 07:00").trim().slice(0, 40);
   const visibility = b.visibility === "private" ? "private" : "open";
   const inviteCode = visibility === "private" ? generateGroupInviteCode() : null;
-  const groupId = crypto3.randomUUID();
+  const groupId = crypto4.randomUUID();
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(
     "INSERT INTO accountability_groups (id, creator_id, name, focus_area, description, wake_up_window, visibility, invite_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -10202,7 +11280,7 @@ app.post("/api/community/challenges", requireAuth, (req, res) => {
   const defaultTargetDt = /* @__PURE__ */ new Date();
   defaultTargetDt.setDate(defaultTargetDt.getDate() + 30);
   const targetDate = typeof b.targetDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.targetDate) ? b.targetDate : getLocalIsoDate(defaultTargetDt);
-  const challengeId = crypto3.randomUUID();
+  const challengeId = crypto4.randomUUID();
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   db.prepare(`
     INSERT INTO community_challenges (id, creator_id, group_id, title, description, challenge_type, life_area, target_value, metric_label, target_date, created_at)
@@ -10687,7 +11765,7 @@ app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
     return;
   }
   ctx.localIsoDate = dateKey;
-  const prefsSig = crypto3.createHash("sha1").update(
+  const prefsSig = crypto4.createHash("sha1").update(
     JSON.stringify({
       prefs: ctx.careProfile.messagePreferences || [],
       custom: ctx.careProfile.customBeliefTopic || "",
@@ -10974,6 +12052,660 @@ app.post("/api/shop/purchase", requireAuth, async (req, res) => {
     item: shopItem
   });
 });
+var ALLOWED_DAILY_QUEST_IDS = /* @__PURE__ */ new Set([
+  "morning_steps",
+  "mind_checkin",
+  "full_protocol"
+]);
+app.post("/api/quests/daily/claim", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const body = req.body || {};
+  const questId = String(body.questId || "").trim();
+  const targetDate = typeof body.date === "string" && ISO_DATE_RE.test(body.date.trim()) ? body.date.trim() : getLocalIsoDate();
+  if (!ALLOWED_DAILY_QUEST_IDS.has(questId)) {
+    res.status(400).json({ error: "Miss\xE3o di\xE1ria inv\xE1lida." });
+    return;
+  }
+  if (!isWithinRewardDateWindow(targetDate)) {
+    res.status(400).json({ error: "S\xF3 \xE9 poss\xEDvel resgatar miss\xF5es do dia atual." });
+    return;
+  }
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak
+  });
+  const todayLog = ws.logs.find((l) => l.date === targetDate) ?? null;
+  const todayJournal = ws.journals.find((j) => j.date === targetDate) ?? null;
+  const snapshot = evaluateDailyQuests({
+    dateIso: targetDate,
+    tasks: ws.tasks,
+    todayLog,
+    todayJournal,
+    rewardedKeys: wallet.rewardedKeys
+  });
+  const quest = snapshot.quests.find((q) => q.id === questId);
+  if (!quest) {
+    res.status(404).json({ error: "Miss\xE3o n\xE3o encontrada." });
+    return;
+  }
+  if (!quest.completed) {
+    res.status(400).json({ error: "Conclua esta miss\xE3o antes de resgatar a recompensa." });
+    return;
+  }
+  if (quest.claimed) {
+    res.status(409).json({ error: "Recompensa desta miss\xE3o j\xE1 foi resgatada hoje." });
+    return;
+  }
+  const goldRes = awardGoldOnce(wallet, quest.rewardKey, quest.rewardGold);
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet
+  };
+  const nextXp = ws.user.xp + quest.rewardXp;
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET xp = ?, preferences_json = ? WHERE id = ?").run(
+    nextXp,
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  creditWeeklyLeagueXp(userId, quest.rewardXp);
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    xp: nextXp,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+  const afterSnapshot = evaluateDailyQuests({
+    dateIso: targetDate,
+    tasks: ws.tasks,
+    todayLog,
+    todayJournal,
+    rewardedKeys: goldRes.wallet.rewardedKeys
+  });
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain: quest.rewardXp,
+    questId,
+    chestUnlocked: afterSnapshot.chestUnlocked
+  });
+});
+app.post("/api/quests/daily/claim-chest", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const body = req.body || {};
+  const targetDate = typeof body.date === "string" && ISO_DATE_RE.test(body.date.trim()) ? body.date.trim() : getLocalIsoDate();
+  if (!isWithinRewardDateWindow(targetDate)) {
+    res.status(400).json({ error: "S\xF3 \xE9 poss\xEDvel abrir o Ba\xFA Di\xE1rio do dia atual." });
+    return;
+  }
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak
+  });
+  const todayLog = ws.logs.find((l) => l.date === targetDate) ?? null;
+  const todayJournal = ws.journals.find((j) => j.date === targetDate) ?? null;
+  const snapshot = evaluateDailyQuests({
+    dateIso: targetDate,
+    tasks: ws.tasks,
+    todayLog,
+    todayJournal,
+    rewardedKeys: wallet.rewardedKeys
+  });
+  if (!snapshot.chestUnlocked) {
+    res.status(400).json({
+      error: `Resgate todas as 3 miss\xF5es de hoje (${snapshot.claimedCount}/3) para destravar o Ba\xFA Di\xE1rio.`
+    });
+    return;
+  }
+  if (snapshot.chestClaimed) {
+    res.status(409).json({ error: "O Ba\xFA Di\xE1rio de hoje j\xE1 foi aberto." });
+    return;
+  }
+  const goldRes = awardGoldOnce(wallet, snapshot.chestRewardKey, snapshot.chestRewardGold);
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet
+  };
+  const nextXp = ws.user.xp + snapshot.chestRewardXp;
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET xp = ?, preferences_json = ? WHERE id = ?").run(
+    nextXp,
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  creditWeeklyLeagueXp(userId, snapshot.chestRewardXp);
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    xp: nextXp,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain: snapshot.chestRewardXp
+  });
+});
+function syncLeagueRowToSupabase(row) {
+  void syncRecordToSupabase(
+    "weekly_league_members",
+    {
+      id: row.id,
+      week_key: row.week_key,
+      tier: row.tier,
+      bucket_index: row.bucket_index,
+      user_id: row.user_id,
+      weekly_xp: row.weekly_xp,
+      promoted: Boolean(row.promoted),
+      relegated: Boolean(row.relegated),
+      reward_claimed: Boolean(row.reward_claimed),
+      joined_at: row.joined_at,
+      updated_at: row.updated_at
+    },
+    "week_key,user_id"
+  );
+}
+function creditWeeklyLeagueXp(userId, xpDelta) {
+  try {
+    const updated = addWeeklyLeagueXp(userId, xpDelta);
+    if (updated) {
+      syncLeagueRowToSupabase(updated);
+    }
+  } catch (err) {
+    console.warn("[Leagues] Failed to credit weekly XP:", err instanceof Error ? err.message : String(err));
+  }
+}
+function syncPactRowToSupabase(row) {
+  void syncRecordToSupabase(
+    "morning_pacts",
+    {
+      id: row.id,
+      invite_code: row.invite_code,
+      creator_id: row.creator_id,
+      partner_id: row.partner_id,
+      status: row.status,
+      duo_streak: row.duo_streak,
+      best_duo_streak: row.best_duo_streak,
+      last_both_completed_date: row.last_both_completed_date,
+      last_nudge_by: row.last_nudge_by,
+      last_nudge_date: row.last_nudge_date,
+      milestone_7_claimed: Boolean(row.milestone_7_claimed),
+      created_at: row.created_at,
+      updated_at: row.updated_at
+    },
+    "id"
+  );
+}
+function advanceAndSyncMorningPacts(userId, todayIso) {
+  try {
+    const advanced = advanceMorningPactsOnRoutineComplete(userId, todayIso);
+    for (const pact of advanced) {
+      syncPactRowToSupabase(pact);
+      const partnerId = pact.creator_id === userId ? pact.partner_id : pact.creator_id;
+      if (partnerId) {
+        broadcastToUser(partnerId, {
+          type: "pact:updated",
+          pactId: pact.id,
+          duoStreak: pact.duo_streak
+        });
+        void notifyUserInAppAndPush({
+          targetUserId: partnerId,
+          title: `\u{1F525} ${pact.duo_streak} dias juntos no Pacto!`,
+          body: pact.duo_streak === 7 ? "Voc\xEAs bateram 7 dias seguidos juntos! Resgatem +100 Gold no Pacto Matinal!" : "Voc\xEAs dois conclu\xEDram a rotina hoje e acenderam a chama da dupla!",
+          category: "social",
+          tag: `pact-streak-${pact.id}-${todayIso}`
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("[Pacts] Failed to advance duo streak:", err instanceof Error ? err.message : String(err));
+  }
+}
+app.get("/api/leagues/current", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  await syncCommunityFromSupabase(false);
+  const board = getWeeklyLeagueBoardForUser(userId);
+  res.json(board);
+});
+app.post("/api/leagues/claim-reward", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const board = getWeeklyLeagueBoardForUser(userId);
+  const prev = board.previousReward;
+  if (!prev || prev.rewardGold <= 0) {
+    res.status(400).json({ error: "Nenhuma recompensa de liga pendente para resgatar." });
+    return;
+  }
+  if (prev.claimed) {
+    res.status(409).json({ error: "Recompensa da liga anterior j\xE1 foi resgatada." });
+    return;
+  }
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const rewardKey = `league_reward:${prev.weekKey}`;
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak
+  });
+  const goldRes = awardGoldOnce(wallet, rewardKey, prev.rewardGold);
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet
+  };
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET preferences_json = ? WHERE id = ?").run(JSON.stringify(nextPrefs), userId);
+  const updatedLeagueRow = markPreviousLeagueRewardClaimed(userId, prev.weekKey);
+  if (updatedLeagueRow) {
+    syncLeagueRowToSupabase(updatedLeagueRow);
+  }
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    board: getWeeklyLeagueBoardForUser(userId)
+  });
+});
+app.get("/api/pacts", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  await syncCommunityFromSupabase(false);
+  const todayIso = sanitizeIsoDate(typeof req.query.date === "string" ? req.query.date : void 0);
+  const pacts = getMorningPactsForUser(userId, todayIso);
+  res.json({ pacts });
+});
+app.post("/api/pacts/create", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const todayIso = sanitizeIsoDate(req.body?.date);
+  const existing = getMorningPactsForUser(userId, todayIso);
+  if (existing.length >= 5) {
+    res.status(400).json({ error: "Voc\xEA atingiu o limite de 5 Pactos Matinais simult\xE2neos." });
+    return;
+  }
+  const created = createMorningPact(userId);
+  syncPactRowToSupabase(created);
+  res.status(201).json({
+    pactId: created.id,
+    inviteCode: created.invite_code,
+    pacts: getMorningPactsForUser(userId, todayIso)
+  });
+});
+app.post("/api/pacts/join", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const body = req.body || {};
+  const code = String(body.inviteCode ?? "").trim();
+  const todayIso = sanitizeIsoDate(body.date);
+  if (!code || code.length < 4 || code.length > 24) {
+    res.status(400).json({ error: "C\xF3digo de convite do Pacto inv\xE1lido." });
+    return;
+  }
+  const existingPacts = getMorningPactsForUser(userId, todayIso);
+  if (existingPacts.length >= 5) {
+    res.status(400).json({ error: "Voc\xEA atingiu o limite de 5 Pactos Matinais simult\xE2neos." });
+    return;
+  }
+  const result = joinMorningPactByCode(userId, code);
+  if (result.status === "not_found") {
+    res.status(404).json({ error: "Pacto n\xE3o encontrado. Verifique o c\xF3digo de convite." });
+    return;
+  }
+  if (result.status === "self_invite") {
+    res.status(400).json({ error: "Compartilhe esse c\xF3digo com um amigo \u2014 voc\xEA j\xE1 \xE9 o criador deste Pacto." });
+    return;
+  }
+  if (result.status === "full") {
+    res.status(409).json({ error: "Este Pacto 1v1 j\xE1 tem uma dupla completa." });
+    return;
+  }
+  if (result.pact && result.status === "joined") {
+    syncPactRowToSupabase(result.pact);
+    const joinerRow = db.prepare("SELECT name FROM users WHERE id = ?").get(userId);
+    const joinerName = joinerRow?.name || "Seu parceiro";
+    broadcastToUser(result.pact.creator_id, {
+      type: "pact:updated",
+      pactId: result.pact.id,
+      status: "active"
+    });
+    void notifyUserInAppAndPush({
+      targetUserId: result.pact.creator_id,
+      title: "\u{1F91D} Pacto Matinal 1v1 Ativado!",
+      body: `${joinerName} aceitou seu convite! Completem a rotina hoje para acender a ofensiva em dupla.`,
+      category: "social",
+      tag: `pact-joined-${result.pact.id}`
+    });
+  }
+  res.status(200).json({
+    status: result.status,
+    pactId: result.pact?.id ?? null,
+    pacts: getMorningPactsForUser(userId, todayIso)
+  });
+});
+app.post("/api/pacts/:id/nudge", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const pactId = String(req.params.id || "").trim();
+  const todayIso = getLocalIsoDate();
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.status !== "active" || pact.creator_id !== userId && pact.partner_id !== userId) {
+    res.status(404).json({ error: "Pacto ativo n\xE3o encontrado." });
+    return;
+  }
+  const partnerId = pact.creator_id === userId ? pact.partner_id : pact.creator_id;
+  if (!partnerId) {
+    res.status(400).json({ error: "Aguardando seu parceiro aceitar o convite." });
+    return;
+  }
+  const nudgeEventKey = `pact-nudge:${pactId}:${todayIso}`;
+  if (pact.last_nudge_date === todayIso && pact.last_nudge_by === userId || hasCareNotificationSentRecently(userId, nudgeEventKey, 20 * 60)) {
+    res.status(429).json({ error: "Voc\xEA j\xE1 mandou energia hoje! Aguarde o pr\xF3ximo dia." });
+    return;
+  }
+  recordCareLogAndSync({
+    userId,
+    triggerType: "pact_nudge",
+    eventKey: nudgeEventKey,
+    title: "Energia enviada ao parceiro",
+    body: `Nudge enviado no pacto ${pactId}`,
+    source: "fallback"
+  });
+  const updated = recordPactNudge(pactId, userId, todayIso);
+  if (updated) {
+    syncPactRowToSupabase(updated);
+  }
+  const senderRow = db.prepare("SELECT name FROM users WHERE id = ?").get(userId);
+  const senderName = senderRow?.name || "Sua dupla";
+  const streakLabel = pact.duo_streak > 0 ? `para manter nossa ofensiva de ${pact.duo_streak} ${pact.duo_streak === 1 ? "dia" : "dias"} juntos!` : "para acendermos nossa ofensiva em dupla hoje!";
+  broadcastToUser(partnerId, {
+    type: "pact:nudge",
+    pactId,
+    fromName: senderName,
+    duoStreak: pact.duo_streak,
+    message: `\u26A1 ${senderName} te mandou energia! Bora fechar a rotina ${streakLabel}`
+  });
+  await notifyUserInAppAndPush({
+    targetUserId: partnerId,
+    title: `\u26A1 ${senderName} te mandou energia!`,
+    body: `Bora concluir a rotina hoje ${streakLabel} At\xE9 o Modo Express 6 min j\xE1 salva!`,
+    category: "social",
+    tag: `pact-nudge-${pactId}-${todayIso}`
+  });
+  res.status(200).json({
+    ok: true,
+    pacts: getMorningPactsForUser(userId, todayIso)
+  });
+});
+app.post("/api/pacts/:id/claim-milestone", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const pactId = String(req.params.id || "").trim();
+  const todayIso = sanitizeIsoDate(req.body?.date);
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.status !== "active" || pact.creator_id !== userId && pact.partner_id !== userId) {
+    res.status(404).json({ error: "Pacto ativo n\xE3o encontrado." });
+    return;
+  }
+  if (Number(pact.duo_streak ?? 0) < 7) {
+    res.status(400).json({ error: "Completem 7 dias consecutivos juntos para desbloquear +100 Gold." });
+    return;
+  }
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const rewardKey = `pact_milestone_7:${pactId}`;
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak
+  });
+  const goldRes = awardGoldOnce(wallet, rewardKey, PACT_MILESTONE_7_GOLD);
+  if (goldRes.awarded <= 0) {
+    res.status(409).json({ error: "Recompensa de 7 dias deste Pacto j\xE1 foi resgatada." });
+    return;
+  }
+  const nextPrefs = {
+    ...ws.user.preferences,
+    goldWallet: goldRes.wallet
+  };
+  const nextXp = ws.user.xp + PACT_MILESTONE_7_XP;
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET xp = ?, preferences_json = ? WHERE id = ?").run(
+    nextXp,
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  creditWeeklyLeagueXp(userId, PACT_MILESTONE_7_XP);
+  const updatedPact = markPactMilestone7Claimed(pactId);
+  if (updatedPact) {
+    syncPactRowToSupabase(updatedPact);
+  }
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    xp: nextXp,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(201).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain: PACT_MILESTONE_7_XP,
+    pacts: getMorningPactsForUser(userId, todayIso)
+  });
+});
+app.delete("/api/pacts/:id", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const pactId = String(req.params.id || "").trim();
+  const todayIso = sanitizeIsoDate(typeof req.query.date === "string" ? req.query.date : void 0);
+  const ended = endMorningPact(pactId, userId);
+  if (!ended) {
+    res.status(404).json({ error: "Pacto n\xE3o encontrado." });
+    return;
+  }
+  syncPactRowToSupabase(ended);
+  const partnerId = ended.creator_id === userId ? ended.partner_id : ended.creator_id;
+  if (partnerId) {
+    broadcastToUser(partnerId, { type: "pact:updated", pactId, status: "ended" });
+  }
+  res.json({ ok: true, pacts: getMorningPactsForUser(userId, todayIso) });
+});
+var weeklyInsightsCache = /* @__PURE__ */ new Map();
+var aiCoachRateLimiter = createRateLimiter({ maxRequests: 12, windowMs: 6e4 });
+app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const todayIso = getLocalIsoDate();
+  const forceRefresh = req.query.refresh === "1";
+  const cacheKey = `${userId}:${todayIso}`;
+  const cached = weeklyInsightsCache.get(cacheKey);
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    res.json(cached.payload);
+    return;
+  }
+  if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
+    res.status(429).json({ error: "Aguarde alguns segundos antes de reanalisar a semana." });
+    return;
+  }
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const metrics = computeWeeklyCorrelationMetrics(ws.logs, ws.journals);
+  const topGoal = ws.goals.find((g) => g.status === "active") ?? ws.goals[0];
+  const firstName = ws.user.fullName.split(" ")[0] || "Praticante";
+  const aiResult = await generateWeeklyAiCoachInsights({
+    firstName,
+    streakDays: ws.user.streak,
+    topGoalTitle: topGoal?.title,
+    metrics
+  });
+  const payload = {
+    date: todayIso,
+    metrics,
+    ...aiResult
+  };
+  weeklyInsightsCache.set(cacheKey, {
+    expiresAt: Date.now() + 6 * 60 * 6e4,
+    // 6h cache por usuário/dia
+    payload
+  });
+  if (weeklyInsightsCache.size > 500) {
+    const oldestKey = weeklyInsightsCache.keys().next().value;
+    if (oldestKey) weeklyInsightsCache.delete(oldestKey);
+  }
+  res.json(payload);
+});
+app.post("/api/ai/generate-affirmation", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  if (!aiCoachRateLimiter.check(userId)) {
+    res.status(429).json({ error: "Muitas gera\xE7\xF5es em sequ\xEAncia. Aguarde alguns segundos." });
+    return;
+  }
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const body = req.body || {};
+  const matchedGoal = body.goalId ? ws.goals.find((g) => g.id === body.goalId) : void 0;
+  const firstName = ws.user.fullName.split(" ")[0] || "Praticante";
+  const result = await generateAiAffirmationFromGoal({
+    firstName,
+    lifeAreaLabel: String(body.lifeAreaLabel || matchedGoal?.lifeArea || "Prop\xF3sito").slice(0, 80),
+    goalTitle: String(body.goalTitle || matchedGoal?.title || "").slice(0, 180),
+    deepWhy: String(body.deepWhy || matchedGoal?.deepWhy || "").slice(0, 300),
+    identityCommitment: String(body.identityCommitment || matchedGoal?.identityCommitment || "").slice(0, 260)
+  });
+  res.status(200).json(result);
+});
+app.post("/api/onboarding/complete", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const body = req.body || {};
+  const ws = getUserWorkspace(userId);
+  if (!ws) {
+    res.status(404).json({ error: "Usu\xE1rio n\xE3o encontrado." });
+    return;
+  }
+  const allowedFocus = /* @__PURE__ */ new Set(["energy", "focus", "peace", "discipline"]);
+  const primaryFocus = typeof body.primaryFocus === "string" && allowedFocus.has(body.primaryFocus) ? body.primaryFocus : "discipline";
+  const wakeUpTarget = typeof body.wakeUpTargetTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.wakeUpTargetTime) ? body.wakeUpTargetTime : ws.user.preferences.wakeUpTarget || "06:00";
+  const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
+    xp: ws.user.xp,
+    totalCompletedDays: ws.user.totalCompletedDays,
+    streak: ws.user.streak,
+    bestStreak: ws.user.bestStreak
+  });
+  const goldRes = awardGoldOnce(wallet, "onboarding_ftue", 50);
+  const xpGain = goldRes.awarded > 0 ? 25 : 0;
+  const nextPrefs = {
+    ...ws.user.preferences,
+    wakeUpTarget,
+    onboardingCompleted: true,
+    primaryFocus,
+    goldWallet: goldRes.wallet
+  };
+  const nextAvatar = body.avatar && typeof body.avatar === "object" ? sanitizeAvatarAgainstWallet(
+    normalizeAvatarConfig({ ...ws.user.avatar, ...body.avatar }),
+    ws.user.avatar,
+    goldRes.wallet.ownedItemIds
+  ) : ws.user.avatar;
+  const nextXp = ws.user.xp + xpGain;
+  markLocalUserWrite(userId);
+  db.prepare("UPDATE users SET xp = ?, avatar_json = ?, preferences_json = ? WHERE id = ?").run(
+    nextXp,
+    JSON.stringify(nextAvatar),
+    JSON.stringify(nextPrefs),
+    userId
+  );
+  if (xpGain > 0) {
+    creditWeeklyLeagueXp(userId, xpGain);
+  }
+  await syncRecordToSupabase("profiles", {
+    id: userId,
+    xp: nextXp,
+    avatar_config: nextAvatar,
+    preferences: nextPrefs,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  const updatedUser = updatedRow ? mapUserRow(updatedRow) : ws.user;
+  broadcastWs({ type: "leaderboard:update", leaderboard: getLeaderboard(12) });
+  broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  res.status(200).json({
+    user: updatedUser,
+    goldGain: goldRes.awarded,
+    xpGain
+  });
+});
+app.post(
+  "/api/vision-board/upload",
+  express.json({ limit: "6mb" }),
+  requireAuth,
+  async (req, res) => {
+    const userId = req.userId;
+    if (!aiCoachRateLimiter.check(`vb:${userId}`)) {
+      res.status(429).json({ error: "Muitos uploads em sequ\xEAncia. Aguarde alguns segundos." });
+      return;
+    }
+    const dataUrl = String(req.body?.dataUrl ?? "");
+    if (!dataUrl.startsWith("data:image/") || dataUrl.length > 55e5) {
+      res.status(400).json({ error: "Imagem inv\xE1lida ou acima do limite permitido (4 MB)." });
+      return;
+    }
+    const uploaded = await uploadVisionBoardImageToSupabase(userId, dataUrl);
+    if (uploaded) {
+      res.status(201).json({
+        url: uploaded.url,
+        storagePath: uploaded.storagePath,
+        storedInCloud: true
+      });
+      return;
+    }
+    if (dataUrl.length > 19e5) {
+      res.status(413).json({ error: "Imagem muito grande para salvamento local. Reduza o tamanho e tente novamente." });
+      return;
+    }
+    res.status(200).json({
+      url: dataUrl,
+      storagePath: null,
+      storedInCloud: false
+    });
+  }
+);
 app.post("/api/rewards/streak-calendar/claim", requireAuth, async (req, res) => {
   const userId = req.userId;
   const rawDay = Number(req.body?.cycleDay);
@@ -12515,6 +14247,14 @@ async function startServer() {
           } else if (change.table === "group_messages") {
             const groupId = String(change.newRow?.group_id || change.oldRow?.group_id || "");
             broadcastGroupUpdate(groupId || void 0);
+          } else if (change.table === "morning_pacts") {
+            const creatorId = String(change.newRow?.creator_id || change.oldRow?.creator_id || "");
+            const partnerId = String(change.newRow?.partner_id || change.oldRow?.partner_id || "");
+            if (isValidUuid(creatorId)) broadcastToUser(creatorId, { type: "pact:updated" });
+            if (isValidUuid(partnerId)) broadcastToUser(partnerId, { type: "pact:updated" });
+          } else if (change.table === "weekly_league_members") {
+            const memberId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
+            if (isValidUuid(memberId)) broadcastToUser(memberId, { type: "pact:updated" });
           } else {
             broadcastWs({ type: "group:updated" });
           }

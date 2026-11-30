@@ -316,7 +316,7 @@ export function AvatarBuilderStudio({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-lg font-semibold">
-                {onboardingMode ? 'Prévia do Seu Personagem' : 'Estúdio Fofo de Avatar'}
+                {onboardingMode ? 'Prévia do Seu Personagem' : 'Estúdio de Avatar'}
               </h2>
               {typeof userLevel === 'number' && (
                 <p className="font-mono-tabular text-[11px] text-accent">
@@ -331,7 +331,7 @@ export function AvatarBuilderStudio({
               style={{ borderColor: 'var(--border-strong)' }}
             >
               <Shuffle className="h-3.5 w-3.5 text-accent" />
-              Surpresa Fofa
+              Estilo Surpresa
             </button>
           </div>
 

@@ -17,7 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import type { VisionBoardConfig, VisionBoardItem } from '../types/miracle';
-import { fetchDailyVisionPhrase, searchVisionBoardLibrary } from '../lib/api';
+import { fetchDailyVisionPhrase, searchVisionBoardLibrary, uploadVisionBoardImage } from '../lib/api';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { getLocalIsoDate } from '../utils/miracleRules';
 import {
   CURATED_VISION_IMAGES,
@@ -89,6 +90,7 @@ export function VisionBoardModal({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const pendingUploadsRef = useRef<Map<string, Promise<string | null>>>(new Map());
 
   // Daily AI motivational phrase
   const [dailyPhrase, setDailyPhrase] = useState<string | null>(null);
@@ -360,6 +362,7 @@ export function VisionBoardModal({
       return;
     }
     setSaveError(null);
+    const targetSlot = replacingSlotIdx;
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -383,8 +386,9 @@ export function VisionBoardModal({
           quality -= 0.12;
           compressed = canvas.toDataURL('image/jpeg', quality);
         }
+        const newItemId = `vb-up-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
         const newItem: VisionBoardItem = {
-          id: `vb-up-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: newItemId,
           url: compressed,
           thumbUrl: '',
           title: file.name.replace(/\.[^.]+$/, '').slice(0, 50) || 'Minha Foto',
@@ -393,14 +397,32 @@ export function VisionBoardModal({
           source: 'upload',
         };
         setItems((prev) => {
-          if (replacingSlotIdx !== null && replacingSlotIdx >= 0 && replacingSlotIdx < prev.length) {
-            return prev.map((it, i) => (i === replacingSlotIdx ? newItem : it));
+          if (targetSlot !== null && targetSlot >= 0 && targetSlot < prev.length) {
+            return prev.map((it, i) => (i === targetSlot ? newItem : it));
           }
           if (prev.length >= 10) return prev;
           return [...prev, newItem];
         });
         setPickerOpen(false);
         setReplacingSlotIdx(null);
+
+        // Fase 4: Envia para o bucket privado 'vision-board' no Supabase Storage e rastreia a promise
+        // para que handleSave aguarde a Signed URL antes de gravar no perfil
+        const uploadPromise = uploadVisionBoardImage(compressed)
+          .then((uploaded) => {
+            if (uploaded.storedInCloud && uploaded.url) {
+              setItems((prev) =>
+                prev.map((it) => (it.id === newItemId ? { ...it, url: uploaded.url } : it))
+              );
+              return uploaded.url;
+            }
+            return null;
+          })
+          .catch(() => null)
+          .finally(() => {
+            pendingUploadsRef.current.delete(newItemId);
+          });
+        pendingUploadsRef.current.set(newItemId, uploadPromise);
       } catch {
         setSaveError('Não foi possível comprimir esta foto. Tente outra imagem JPG ou PNG.');
       } finally {
@@ -423,14 +445,32 @@ export function VisionBoardModal({
   }
 
   async function handleSave() {
+    if (saving) return;
     setSaving(true);
     setSaveError(null);
     setSaveNotice(null);
     try {
+      // Aguarda eventuais uploads em andamento para salvar Signed URLs (não Base64)
+      const resolvedUrls = new Map<string, string>();
+      const pendingEntries = Array.from(pendingUploadsRef.current.entries());
+      if (pendingEntries.length > 0) {
+        const results = await Promise.allSettled(
+          pendingEntries.map(async ([id, p]) => ({ id, url: await p }))
+        );
+        for (const r of results) {
+          if (r.status === 'fulfilled' && r.value.url) {
+            resolvedUrls.set(r.value.id, r.value.url);
+          }
+        }
+      }
+      const finalItems = items.slice(0, 10).map((it) => {
+        const cloudUrl = resolvedUrls.get(it.id);
+        return cloudUrl ? { ...it, url: cloudUrl } : it;
+      });
       await onSaveVisionBoard({
-        configured: items.length > 0,
+        configured: finalItems.length > 0,
         title: boardTitle.trim() || 'Meu Quadro dos Sonhos',
-        items: items.slice(0, 10),
+        items: finalItems,
       });
       setSaveNotice('Quadro dos Sonhos salvo e sincronizado na nuvem!');
       setEditMode(false);

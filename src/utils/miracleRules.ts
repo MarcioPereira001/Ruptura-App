@@ -935,7 +935,8 @@ export function shouldFireScheduledReminder(params: {
 
   const targetMins = Number(targetMatch[1]) * 60 + Number(targetMatch[2]);
   const nowMins = Number(nowMatch[1]) * 60 + Number(nowMatch[2]);
-  return nowMins >= targetMins;
+  // Janela máxima de 6h após o horário programado (evita disparar lembrete matinal às 23h)
+  return nowMins >= targetMins && nowMins <= targetMins + 360;
 }
 
 export function buildMilestoneMotivationalAlert(params: {

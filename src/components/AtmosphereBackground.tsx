@@ -26,8 +26,19 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
     if (!ctx) return;
 
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let width = (canvas.width = window.innerWidth);
-    let height = (canvas.height = window.innerHeight);
+    const getDpr = () => Math.min(2, window.devicePixelRatio || 1);
+    let dpr = getDpr();
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    const applyCanvasSize = (w: number, h: number) => {
+      dpr = getDpr();
+      width = w;
+      height = h;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    applyCanvasSize(width, height);
 
     const particles = Array.from({ length: 28 }, (_, i) => ({
       x: ((i * 193) % 100) / 100,
@@ -71,15 +82,18 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
       }
     };
 
+    let resizeTimer: number | null = null;
     const handleResize = () => {
       if (!canvas) return;
-      const nextW = window.innerWidth;
-      const nextH = window.innerHeight;
-      // Ignora micro-variações de altura causadas pela barra de endereço mobile ao rolar (evita piscar o fundo)
-      if (nextW === width && Math.abs(nextH - height) < 120) return;
-      width = canvas.width = nextW;
-      height = canvas.height = nextH;
-      drawFrame();
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        const nextW = window.innerWidth;
+        const nextH = window.innerHeight;
+        // Ignora micro-variações de altura causadas pela barra de endereço mobile ao rolar (evita piscar o fundo)
+        if (nextW === width && Math.abs(nextH - height) < 120) return;
+        applyCanvasSize(nextW, nextH);
+        drawFrame();
+      }, 120);
     };
 
     const handleVisibility = () => {
@@ -100,6 +114,7 @@ export function AtmosphereBackground({ theme, accent }: AtmosphereBackgroundProp
     return () => {
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibility);
+      if (resizeTimer) window.clearTimeout(resizeTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [dark, accentRgb]);

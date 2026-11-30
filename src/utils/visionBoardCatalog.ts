@@ -132,7 +132,7 @@ export const CURATED_VISION_IMAGES: VisionLibraryImage[] = [
   // PETS
   makeItem('vb-golden', 'Golden Retriever Feliz', 'pets', '1552053831-71594a27632d', ['cachorro', 'pet', 'golden retriever', 'cao', 'animal', 'amor']),
   makeItem('vb-gato', 'Gatinho Aconchegante', 'pets', '1514888286974-6c03e2ca1dba', ['gato', 'gatinho', 'pet', 'felino', 'animal']),
-  makeItem('vb-filhote', 'Filhote Fofo', 'pets', '1587300003388-59208cc962cb', ['filhote', 'cachorro', 'pet', 'fofo', 'cao']),
+  makeItem('vb-filhote', 'Filhote Carinhoso', 'pets', '1587300003388-59208cc962cb', ['filhote', 'cachorro', 'pet', 'cao']),
   makeItem('vb-pets-parque', 'Passeio com Pet', 'pets', '1548199973-03cce0bbc87b', ['cachorros', 'pet', 'parque', 'alegria', 'passeio']),
 
   // CARREIRA & SUCESSO

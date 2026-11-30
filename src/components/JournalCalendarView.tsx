@@ -18,6 +18,7 @@ import {
   getMonthRangeIso,
   getRecentDates,
 } from '../utils/miracleRules';
+import { triggerHaptic } from '../utils/haptics';
 
 interface JournalCalendarViewProps {
   userId?: string;
@@ -143,6 +144,7 @@ export function JournalCalendarView({
   const [readingInsights, setReadingInsights] = useState('');
   const [sharedToFeed, setSharedToFeed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [expressMode, setExpressMode] = useState(true);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const lastLoadedDateRef = useRef<string | null>(null);
@@ -440,6 +442,7 @@ export function JournalCalendarView({
       } catch {
         // ignore
       }
+      triggerHaptic('success');
       setSavedMsg('Seu diário pessoal foi salvo com privacidade total.');
     } catch (err) {
       setSaveError(
@@ -502,7 +505,38 @@ export function JournalCalendarView({
             </div>
           </div>
 
-          {saveError && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className="inline-flex rounded-xl border p-1"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setExpressMode(true)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                    expressMode ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  ⚡ Express (30s)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpressMode(false)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                    !expressMode ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  📖 Diário Completo &amp; Íntimo
+                </button>
+              </div>
+              <span className="text-[11px] opacity-70">
+                {expressMode
+                  ? 'Registro rápido: sentimento, humor, energia e gratidão.'
+                  : 'Todos os campos de reflexão, leitura e páginas íntimas.'}
+              </span>
+            </div>
+
+            {saveError && (
             <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-400">
               {saveError}
             </div>
@@ -699,6 +733,7 @@ export function JournalCalendarView({
               </div>
             </div>
 
+            {!expressMode && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="j-improvements" className="mb-1 block text-xs font-medium opacity-85">
@@ -729,9 +764,11 @@ export function JournalCalendarView({
                 />
               </div>
             </div>
+            )}
           </div>
 
           {/* SECTION 2: Meu Diário Pessoal Íntimo & Privado */}
+          {!expressMode && (
           <div
             className="space-y-4 border-t pt-5"
             style={{ borderColor: 'var(--border-subtle)' }}
@@ -827,12 +864,15 @@ export function JournalCalendarView({
               </p>
             </div>
           </div>
+          )}
 
           {/* SECTION 3: Reading Log & Optional Public Synopsis */}
           <div
             className="space-y-4 border-t pt-5"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
+            {!expressMode && (
+              <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="sm:col-span-2">
                 <label htmlFor="j-book" className="mb-1 block text-xs font-medium opacity-80">
@@ -894,6 +934,8 @@ export function JournalCalendarView({
                 style={{ borderColor: 'var(--border-strong)' }}
               />
             </div>
+              </>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
               <label className="flex items-center gap-2 text-xs opacity-85">

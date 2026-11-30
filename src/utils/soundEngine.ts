@@ -207,6 +207,26 @@ interface TrackedAudioNode {
 const activeAlarmNodes = new Set<TrackedAudioNode>();
 const activeNotificationNodes = new Set<TrackedAudioNode>();
 let notifAutoStopTimer: ReturnType<typeof setTimeout> | null = null;
+let idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleAudioIdleSuspend(delayMs = 18_000): void {
+  if (idleSuspendTimer) {
+    globalThis.clearTimeout(idleSuspendTimer);
+    idleSuspendTimer = null;
+  }
+  idleSuspendTimer = globalThis.setTimeout(() => {
+    idleSuspendTimer = null;
+    if (
+      sharedAudioCtx &&
+      sharedAudioCtx.state === 'running' &&
+      activeAlarmNodes.size === 0 &&
+      activeNotificationNodes.size === 0 &&
+      activeAlarmTimer === null
+    ) {
+      void sharedAudioCtx.suspend().catch(() => {});
+    }
+  }, delayMs);
+}
 
 function playSilentUnlockSample(ctx: AudioContext): void {
   try {
@@ -678,6 +698,7 @@ export function playNotificationSound(
 
   if (ctx.state === 'running') {
     trigger();
+    scheduleAudioIdleSuspend();
     return;
   }
 
@@ -709,6 +730,7 @@ export function playNotificationSound(
       pendingNotificationOnEnded = undefined;
       if (nextPreset && ctx.state === 'running' && elapsed < 1200) {
         scheduleNotificationPattern(ctx, nextPreset);
+        scheduleAudioIdleSuspend();
         if (nextOnEnded) {
           notifAutoStopTimer = globalThis.setTimeout(() => {
             notifAutoStopTimer = null;

@@ -22,20 +22,33 @@ import type {
   GoalLevel10,
   InAppNotificationToast,
   MorningJournalCheckIn,
+  MorningPactItem,
   MorningTask,
   SmartAlarm,
   UserPreferences,
   ValidatedReleaseInfo,
   VictoryCelebrationStyle,
+  WeeklyLeagueBoard,
 } from './types/miracle';
 import type { WorkspacePayload } from './lib/api';
 import {
   ApiError,
   apiFetch,
+  claimDailyQuest,
+  claimDailyQuestChest,
+  claimLeagueReward,
+  claimPactMilestone,
   claimStreakCalendarReward,
+  completeQuickOnboarding,
+  createMorningPact,
+  endMorningPact,
   fetchActiveRelease,
+  fetchCurrentLeague,
   fetchHistoryRange,
   fetchMoreCommunityFeed,
+  fetchMorningPacts,
+  joinMorningPact,
+  nudgeMorningPact,
   purchaseGoldShopItem,
   setStoredToken,
 } from './lib/api';
@@ -76,6 +89,8 @@ import {
 } from './utils/morningGuideReminders';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
+import { triggerHaptic } from './utils/haptics';
+import type { DailyQuestId } from './utils/dailyQuests';
 import {
   buildMilestoneMotivationalAlert,
   buildShareableAchievements,
@@ -98,6 +113,7 @@ import { Avatar2D3D } from './components/Avatar2D3D';
 import { AuthView } from './components/AuthView';
 import { CelebrationOverlay, GoldNuggetIcon } from './components/CelebrationOverlay';
 import { MorningGameArena } from './components/MorningGameArena';
+import { QuickOnboardingModal } from './components/QuickOnboardingModal';
 import { MorningGuideReminderBanner } from './components/MorningGuideReminderBanner';
 import { MorningRunnerModal } from './components/MorningRunnerModal';
 import { VisionBoardModal } from './components/VisionBoardModal';
@@ -151,6 +167,10 @@ export default function App() {
     (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/'))
   );
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
+  const [leagueBoard, setLeagueBoard] = useState<WeeklyLeagueBoard | null>(null);
+  const [leagueLoading, setLeagueLoading] = useState(false);
+  const [morningPacts, setMorningPacts] = useState<MorningPactItem[]>([]);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [bootLoading, setBootLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     try {
@@ -296,6 +316,21 @@ export default function App() {
 
     // 3. Se estiver em aba secundária, volta para a tela inicial ('today') — respeitando guarda de alterações não salvas em 'care'
     if (workspace && activeTab !== 'today') {
+      if (activeTab === 'profile') {
+        const leaveEv = new CustomEvent('ruptura:before-leave-profile', {
+          cancelable: true,
+          detail: {
+            proceed: () => {
+              setActiveTab('today');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            },
+          },
+        });
+        window.dispatchEvent(leaveEv);
+        if (leaveEv.defaultPrevented) {
+          return true;
+        }
+      }
       if (activeTab === 'care') {
         const leaveEv = new CustomEvent('ruptura:before-leave-care', {
           cancelable: true,
@@ -376,6 +411,21 @@ export default function App() {
 
   const navigateToTab = useCallback(
     (nextTab: AppTab, scrollBehavior: ScrollBehavior = 'auto') => {
+      if (activeTab === 'profile' && nextTab !== 'profile') {
+        const leaveEv = new CustomEvent('ruptura:before-leave-profile', {
+          cancelable: true,
+          detail: {
+            proceed: () => {
+              setActiveTab(nextTab);
+              window.scrollTo({ top: 0, behavior: scrollBehavior });
+            },
+          },
+        });
+        window.dispatchEvent(leaveEv);
+        if (leaveEv.defaultPrevented) {
+          return;
+        }
+      }
       if (activeTab === 'care' && nextTab !== 'care') {
         const leaveEv = new CustomEvent('ruptura:before-leave-care', {
           cancelable: true,
@@ -1325,6 +1375,22 @@ export default function App() {
       playNotificationSound(soundPreset);
       void showNativeNotification(toast.title, toast.body, `ruptura-social-${toast.id}`);
     },
+    onPactNudge: ({ pactId, fromName, message }) => {
+      triggerHaptic('combo');
+      const soundPreset = workspace?.user.preferences.careProfile?.notificationSound ?? 'brisa_suave';
+      playNotificationSound(soundPreset);
+      pushCornerToast({
+        id: `pact-nudge-${pactId}-${Date.now()}`,
+        title: `⚡ ${fromName} te mandou energia!`,
+        body: message,
+        category: 'social',
+        createdAt: new Date().toISOString(),
+      });
+      void refreshLeagueAndPacts();
+    },
+    onPactUpdated: () => {
+      void refreshLeagueAndPacts();
+    },
     onAlarmTrigger: ({ alarmId, angryPhrase }) => {
       if (!workspace) return;
       const care = normalizeCareProfile(workspace.user.preferences.careProfile);
@@ -2112,6 +2178,200 @@ export default function App() {
     </div>
   );
 
+  async function handleClaimDailyQuest(questId: DailyQuestId) {
+    const today = getLocalIsoDate();
+    const res = await claimDailyQuest(questId, today);
+    setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+    triggerHaptic('success');
+    triggerCelebration({
+      kind: 'victory_day',
+      title: 'Missão Diária Resgatada! ⚡',
+      subtitle: res.chestUnlocked
+        ? `Você ganhou +${res.goldGain} Gold e +${res.xpGain} XP! Seu Baú Diário (3/3) está pronto para abrir!`
+        : `Você ganhou +${res.goldGain} Gold e +${res.xpGain} XP pela sua consistência hoje.`,
+      badgeText: `+${res.xpGain} XP · +${res.goldGain} Gold`,
+      goldReward: res.goldGain > 0 ? res.goldGain : undefined,
+      confetti: true,
+      avatars: [
+        {
+          name: res.user.fullName.split(' ')[0],
+          avatar: res.user.avatar,
+          streak: res.user.streak,
+        },
+      ],
+    });
+  }
+
+  async function handleClaimDailyQuestChest() {
+    const today = getLocalIsoDate();
+    const res = await claimDailyQuestChest(today);
+    setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+    triggerHaptic('chest');
+    triggerCelebration({
+      kind: 'victory_day',
+      title: 'Baú Diário Aberto! 🎁✨',
+      subtitle: `3/3 Missões concluídas! Você recebeu +${res.goldGain} Gold e +${res.xpGain} XP de bônus especial.`,
+      badgeText: `Baú 3/3 · +${res.goldGain} Gold`,
+      goldReward: res.goldGain > 0 ? res.goldGain : undefined,
+      confetti: true,
+      avatars: [
+        {
+          name: res.user.fullName.split(' ')[0],
+          avatar: res.user.avatar,
+          streak: res.user.streak,
+        },
+      ],
+    });
+  }
+
+  const leaguePactReqIdRef = useRef(0);
+  const refreshLeagueAndPacts = useCallback(async () => {
+    const reqId = ++leaguePactReqIdRef.current;
+    setLeagueLoading(true);
+    try {
+      const today = getLocalIsoDate();
+      const [leagueRes, pactsRes] = await Promise.all([
+        fetchCurrentLeague().catch(() => null),
+        fetchMorningPacts(today).catch(() => null),
+      ]);
+      if (leaguePactReqIdRef.current !== reqId) return;
+      if (leagueRes) setLeagueBoard(leagueRes);
+      if (pactsRes) setMorningPacts(pactsRes.pacts);
+    } finally {
+      if (leaguePactReqIdRef.current === reqId) {
+        setLeagueLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const uid = workspace?.user?.id;
+    if (!uid) {
+      setLeagueBoard(null);
+      setMorningPacts([]);
+      return;
+    }
+    if (activeTab === 'today' || activeTab === 'community') {
+      void refreshLeagueAndPacts();
+    }
+  }, [workspace?.user?.id, activeTab, refreshLeagueAndPacts]);
+
+  // Deep-link automático /?pact=RUP-XXXXXX após autenticação
+  useEffect(() => {
+    const uid = workspace?.user?.id;
+    if (!uid) return;
+    let cancelled = false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const pactCode = params.get('pact')?.trim();
+      if (!pactCode) return;
+      params.delete('pact');
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+
+      const today = getLocalIsoDate();
+      void joinMorningPact(pactCode, today)
+        .then((res) => {
+          if (cancelled) return;
+          setMorningPacts(res.pacts);
+          if (res.status === 'joined') {
+            triggerHaptic('success');
+            triggerCelebration({
+              kind: 'duo_achievement',
+              title: 'Pacto Matinal 1v1 Ativado! 🔥',
+              subtitle: 'Vocês agora dividem uma Ofensiva em Dupla. Completem a rotina hoje!',
+              badgeText: 'Dupla Conectada',
+              confetti: true,
+            });
+          }
+        })
+        .catch(() => {
+          // Código expirado/próprio — mantém fluxo sem bloquear o app
+        });
+    } catch {
+      // ignore URL parsing errors
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace?.user?.id]);
+
+  async function handleRefreshLeague() {
+    setLeagueLoading(true);
+    try {
+      const board = await fetchCurrentLeague();
+      setLeagueBoard(board);
+    } finally {
+      setLeagueLoading(false);
+    }
+  }
+
+  async function handleClaimLeagueReward() {
+    const res = await claimLeagueReward();
+    setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+    setLeagueBoard(res.board);
+    triggerHaptic('chest');
+    triggerCelebration({
+      kind: 'victory_day',
+      title: 'Prêmio de Liga Resgatado! 🏆',
+      subtitle: `Você garantiu +${res.goldGain} Gold pelo seu desempenho na Liga Semanal!`,
+      badgeText: `+${res.goldGain} Gold`,
+      goldReward: res.goldGain > 0 ? res.goldGain : undefined,
+      confetti: true,
+    });
+  }
+
+  async function handleCreatePact() {
+    const today = getLocalIsoDate();
+    const res = await createMorningPact(today);
+    setMorningPacts(res.pacts);
+    return { inviteCode: res.inviteCode };
+  }
+
+  async function handleJoinPact(inviteCode: string) {
+    const today = getLocalIsoDate();
+    const res = await joinMorningPact(inviteCode, today);
+    setMorningPacts(res.pacts);
+    if (res.status === 'joined') {
+      triggerHaptic('success');
+      triggerCelebration({
+        kind: 'duo_achievement',
+        title: 'Pacto Matinal 1v1 Ativado! 🤝🔥',
+        subtitle: 'Sua Ofensiva em Dupla está no ar! 7 dias juntos liberam +100 Gold para cada.',
+        badgeText: 'Ofensiva em Dupla',
+        confetti: true,
+      });
+    }
+  }
+
+  async function handleNudgePact(pactId: string) {
+    const today = getLocalIsoDate();
+    const res = await nudgeMorningPact(pactId, today);
+    setMorningPacts(res.pacts);
+  }
+
+  async function handleClaimPactMilestone(pactId: string) {
+    const today = getLocalIsoDate();
+    const res = await claimPactMilestone(pactId, today);
+    setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+    setMorningPacts(res.pacts);
+    triggerHaptic('chest');
+    triggerCelebration({
+      kind: 'duo_achievement',
+      title: '7 Dias em Dupla! 🏆🔥',
+      subtitle: `Você resgatou +${res.goldGain} Gold e +${res.xpGain} XP pelo Pacto Matinal 1v1!`,
+      badgeText: `Dupla 7d · +${res.goldGain} Gold`,
+      goldReward: res.goldGain > 0 ? res.goldGain : undefined,
+      confetti: true,
+    });
+  }
+
+  async function handleEndPact(pactId: string) {
+    const today = getLocalIsoDate();
+    const res = await endMorningPact(pactId, today);
+    setMorningPacts(res.pacts);
+  }
+
   async function handleClaimCalendarReward(cycleDay: number) {
     if (claimingCalendarRef.current) return;
     claimingCalendarRef.current = true;
@@ -2892,6 +3152,13 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'auto' });
                 }}
                 onClaimCalendarReward={handleClaimCalendarReward}
+                onClaimDailyQuest={handleClaimDailyQuest}
+                onClaimDailyQuestChest={handleClaimDailyQuestChest}
+                morningPacts={morningPacts}
+                onCreatePact={handleCreatePact}
+                onJoinPact={handleJoinPact}
+                onNudgePact={handleNudgePact}
+                onClaimPactMilestone={handleClaimPactMilestone}
                 onOpenDailyWelcome={() => {
                   setDailyWelcomeReviewOnly(true);
                   setDailyWelcomeOpen(true);
@@ -2970,6 +3237,16 @@ export default function App() {
                 onCreateChallenge={handleCreateChallenge}
                 onToggleChallengeJoin={handleToggleChallengeJoin}
                 onContributeChallenge={handleContributeChallenge}
+                leagueBoard={leagueBoard}
+                leagueLoading={leagueLoading}
+                onRefreshLeague={handleRefreshLeague}
+                onClaimLeagueReward={handleClaimLeagueReward}
+                morningPacts={morningPacts}
+                onCreatePact={handleCreatePact}
+                onJoinPact={handleJoinPact}
+                onNudgePact={handleNudgePact}
+                onClaimPactMilestone={handleClaimPactMilestone}
+                onEndPact={handleEndPact}
               />
             )}
 
@@ -3127,6 +3404,7 @@ export default function App() {
         goals={goals}
         visionBoard={normalizeVisionBoard(user.preferences.visionBoard)}
         userAvatar={user.avatar}
+        userFirstName={user.preferences.careProfile?.userNickname || user.fullName.split(' ')[0] || 'Praticante'}
         todayJournal={journals.find((j) => j.date === todayIso) ?? null}
         onSaveJournal={(payload) => handleSaveJournal(payload, { silent: true })}
         onClose={() => setRunnerOpen(false)}
@@ -3201,6 +3479,37 @@ export default function App() {
         logs={logs}
         tasks={tasks}
         onClose={() => setWeeklySummaryOpen(false)}
+      />
+
+      {/* Fase 4: Onboarding Gamificado de 45s (FTUE) para novos usuários */}
+      <QuickOnboardingModal
+        open={
+          !onboardingDismissed &&
+          user.totalCompletedDays === 0 &&
+          !user.preferences.onboardingCompleted &&
+          !dailyWelcomeOpen &&
+          !runnerOpen
+        }
+        user={user}
+        onSkip={() => {
+          setOnboardingDismissed(true);
+          void handleSaveProfile({
+            preferences: { ...user.preferences, onboardingCompleted: true },
+          }).catch(() => {});
+        }}
+        onComplete={async (payload) => {
+          const res = await completeQuickOnboarding(payload);
+          setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
+          setOnboardingDismissed(true);
+          triggerCelebration({
+            kind: 'victory_day',
+            title: '1ª Vitória Conquistada! 🔥',
+            subtitle: `Bem-vindo à Arena! Você ganhou +${res.goldGain} Gold e +${res.xpGain} XP pela sua 1ª respiração guiada.`,
+            badgeText: `+${res.goldGain} Gold · Início Épico`,
+            goldReward: res.goldGain > 0 ? res.goldGain : undefined,
+            confetti: true,
+          });
+        }}
       />
 
       {/* Avisos escalonados pós-despertar (5 em 5 min por 40 min: Laranja Opaco -> Laranja -> Amarelo -> 3x Vermelho com Avatar Bravo) */}

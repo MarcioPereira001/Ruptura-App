@@ -477,6 +477,8 @@ export interface UserPreferences {
   reminderTime: string;
   shareAchievements: boolean;
   avatarSetupDone?: boolean;
+  onboardingCompleted?: boolean;
+  primaryFocus?: 'energy' | 'focus' | 'peace' | 'discipline';
   careProfile?: CareProfile;
   visionBoard?: VisionBoardConfig;
   goldWallet?: GoldWallet;
@@ -945,4 +947,80 @@ export interface CelebrationEvent {
   medalTier?: AchievementMedal['tier'];
   durationMs?: number;
 }
+
+export type LeagueTier =
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'sapphire'
+  | 'ruby'
+  | 'emerald'
+  | 'obsidian'
+  | 'apex';
+
+export interface WeeklyLeagueStandingEntry {
+  userId: string;
+  name: string;
+  avatar: AvatarConfig;
+  level: number;
+  streakDays: number;
+  weeklyXp: number;
+  rank: number;
+  zone: 'promotion' | 'safe' | 'relegation';
+  isCurrentUser: boolean;
+}
+
+export interface PreviousWeekLeagueReward {
+  weekKey: string;
+  tier: LeagueTier;
+  rank: number;
+  promoted: boolean;
+  relegated: boolean;
+  rewardGold: number;
+  claimed: boolean;
+}
+
+export interface WeeklyLeagueBoard {
+  weekKey: string;
+  tier: LeagueTier;
+  bucketIndex: number;
+  remainingMs: number;
+  promotionCutoff: number;
+  relegationStartRank: number | null;
+  myRank: number | null;
+  myZone: 'promotion' | 'safe' | 'relegation';
+  myWeeklyXp: number;
+  xpToPromotion: number;
+  xpToSafety: number;
+  standings: WeeklyLeagueStandingEntry[];
+  previousReward: PreviousWeekLeagueReward | null;
+}
+
+export interface MorningPactPartner {
+  id: string;
+  name: string;
+  avatar: AvatarConfig;
+  level: number;
+  streakDays: number;
+  completedToday: boolean;
+}
+
+export interface MorningPactItem {
+  id: string;
+  inviteCode: string;
+  status: 'pending' | 'active' | 'ended';
+  isCreator: boolean;
+  duoStreak: number;
+  bestDuoStreak: number;
+  lastBothCompletedDate: string | null;
+  myCompletedToday: boolean;
+  partner: MorningPactPartner | null;
+  canNudgeToday: boolean;
+  nudgedTodayByMe: boolean;
+  nudgedTodayByPartner: boolean;
+  milestone7Eligible: boolean;
+  milestone7Claimed: boolean;
+  createdAt: string;
+}
+
 

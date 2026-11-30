@@ -38,6 +38,7 @@ import { computeLevelFromXp } from '../utils/miracleRules';
 import { normalizeAvatarConfig } from '../utils/avatarCatalog';
 import { AvatarBuilderStudio } from './AvatarBuilderStudio';
 import { PWAInstallStatusCard } from './PWAControls';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 type ProfileTabId = 'avatar' | 'appearance' | 'medals' | 'account';
 
@@ -78,6 +79,8 @@ export function ProfileCustomizerView({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingAvatarExitAction, setPendingAvatarExitAction] = useState<(() => void) | null>(null);
+  const [savingBeforeExit, setSavingBeforeExit] = useState(false);
 
   const savedThemeRef = useRef({
     theme: user.preferences.theme,
@@ -321,6 +324,86 @@ export function ProfileCustomizerView({
     { id: 'account', label: 'Atalhos & Conta', subtitle: 'Alarmes, senha e LGPD', icon: SlidersHorizontal },
   ];
 
+  const isAvatarDirty =
+    JSON.stringify(avatar) !== JSON.stringify(normalizeAvatarConfig(user.avatar));
+
+  useEffect(() => {
+    const onBeforeLeaveProfile = (ev: Event) => {
+      if (activeProfileTab !== 'avatar' || !isAvatarDirty) return;
+      ev.preventDefault();
+      const customEv = ev as CustomEvent<{ proceed?: () => void }>;
+      const proceedFn = customEv.detail?.proceed;
+      if (proceedFn) {
+        setPendingAvatarExitAction(() => proceedFn);
+      }
+    };
+    window.addEventListener('ruptura:before-leave-profile', onBeforeLeaveProfile);
+    return () => window.removeEventListener('ruptura:before-leave-profile', onBeforeLeaveProfile);
+  }, [activeProfileTab, isAvatarDirty]);
+
+  useEffect(() => {
+    if (!pendingAvatarExitAction) return;
+    const release = acquireBodyScrollLock();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingBeforeExit) {
+        setPendingAvatarExitAction(null);
+      }
+    };
+    const onCloseTop = (ev: Event) => {
+      ev.preventDefault();
+      if (!savingBeforeExit) {
+        setPendingAvatarExitAction(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('ruptura:close-top-modal', onCloseTop);
+    return () => {
+      release();
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('ruptura:close-top-modal', onCloseTop);
+    };
+  }, [pendingAvatarExitAction, savingBeforeExit]);
+
+  const handleConfirmSaveAndExit = async () => {
+    if (savingBeforeExit) return;
+    setSavingBeforeExit(true);
+    setSaveError(null);
+    try {
+      const cleanName = fullName.trim().slice(0, 80) || user.fullName;
+      // Mescla sobre user.preferences mais recente para nunca sobrescrever goldWallet/visionBoard/careProfile
+      const mergedPrefs: UserPreferences = {
+        ...user.preferences,
+        theme: prefs.theme,
+        accent: prefs.accent,
+        widgets: prefs.widgets,
+        shareAchievements: prefs.shareAchievements,
+        avatarSetupDone: true,
+      };
+      await onSaveProfile({
+        fullName: cleanName,
+        bio: bio.trim().slice(0, 320),
+        avatar,
+        preferences: mergedPrefs,
+      });
+      const proceed = pendingAvatarExitAction;
+      setPendingAvatarExitAction(null);
+      if (proceed) proceed();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Erro ao salvar visual do avatar.');
+    } finally {
+      setSavingBeforeExit(false);
+    }
+  };
+
+  const handleDiscardAndExit = () => {
+    if (savingBeforeExit) return;
+    setAvatar(normalizeAvatarConfig(user.avatar));
+    setSaveError(null);
+    const proceed = pendingAvatarExitAction;
+    setPendingAvatarExitAction(null);
+    if (proceed) proceed();
+  };
+
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Navegação por Guias Responsiva (sem precisar arrastar) */}
@@ -336,7 +419,13 @@ export function ProfileCustomizerView({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveProfileTab(tab.id)}
+                onClick={() => {
+                  if (activeProfileTab === 'avatar' && tab.id !== 'avatar' && isAvatarDirty) {
+                    setPendingAvatarExitAction(() => () => setActiveProfileTab(tab.id));
+                    return;
+                  }
+                  setActiveProfileTab(tab.id);
+                }}
                 className={`flex min-h-[58px] flex-col items-start justify-center rounded-2xl border px-3 py-2 text-left transition ${
                   active
                     ? 'border-accent-glow bg-accent-soft text-[var(--accent)] shadow-sm'
@@ -1046,6 +1135,60 @@ export function ProfileCustomizerView({
           </div>
         )}
       </section>
+        </div>
+      )}
+
+      {/* Modal de Confirmação ao Sair da Edição do Visual do Avatar */}
+      {pendingAvatarExitAction && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar saída da edição de avatar"
+        >
+          <div
+            className="surface-card w-full max-w-md rounded-3xl border p-5 shadow-2xl sm:p-6"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <h3 className="font-display text-lg font-extrabold">
+              Tem certeza que deseja sair?
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed opacity-80 sm:text-sm">
+              Você alterou o visual do seu Avatar e ainda não salvou. Deseja salvar as alterações antes de sair?
+            </p>
+            {saveError && (
+              <p className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {saveError}
+              </p>
+            )}
+            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row-reverse">
+              <button
+                type="button"
+                disabled={savingBeforeExit}
+                onClick={() => void handleConfirmSaveAndExit()}
+                className="accent-glow-btn flex-1 rounded-2xl px-4 py-3 text-xs font-extrabold shadow-lg transition active:scale-[0.98] disabled:opacity-60"
+              >
+                {savingBeforeExit ? 'Salvando...' : 'Sim, sair e salvar'}
+              </button>
+              <button
+                type="button"
+                disabled={savingBeforeExit}
+                onClick={() => setPendingAvatarExitAction(null)}
+                className="flex-1 rounded-2xl border px-4 py-3 text-xs font-bold transition hover:bg-white/5 active:scale-[0.98]"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                Não, continuar editando
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={savingBeforeExit}
+              onClick={handleDiscardAndExit}
+              className="mt-2.5 w-full rounded-xl py-1.5 text-[11px] font-semibold opacity-65 transition hover:opacity-100"
+            >
+              Sair sem salvar alterações
+            </button>
+          </div>
         </div>
       )}
     </div>

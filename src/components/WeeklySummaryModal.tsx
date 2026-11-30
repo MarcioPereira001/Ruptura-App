@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Award, Clock, Flame, Share2, Shield, Sparkles, Trophy, X } from 'lucide-react';
+import { Award, Brain, Clock, Flame, RefreshCw, Share2, Shield, Sparkles, Trophy, X } from 'lucide-react';
 import type { DailyLog, MorningTask, UserProfile } from '../types/miracle';
 import { computeLevelFromXp, getLocalIsoDate } from '../utils/miracleRules';
 import { normalizeGoldWallet } from '../utils/goldShopCatalog';
+import { fetchWeeklyAiInsights, type WeeklyAiCoachResponse } from '../lib/api';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { Avatar2D3D } from './Avatar2D3D';
 
 interface WeeklySummaryModalProps {
@@ -23,11 +25,31 @@ export function WeeklySummaryModal({
 }: WeeklySummaryModalProps) {
   const [sharing, setSharing] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [aiCoach, setAiCoach] = useState<WeeklyAiCoachResponse | null>(null);
+  const [loadingAi, setLoadingAi] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    let cancelled = false;
+    setLoadingAi(true);
+    void fetchWeeklyAiInsights(getLocalIsoDate())
+      .then((res) => {
+        if (!cancelled) setAiCoach(res);
+      })
+      .catch(() => {
+        // Silently keep metrics card without blocking modal
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAi(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const releaseLock = acquireBodyScrollLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -38,7 +60,7 @@ export function WeeklySummaryModal({
     window.addEventListener('keydown', onKey);
     window.addEventListener('ruptura:close-top-modal', onCloseTop);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseLock();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('ruptura:close-top-modal', onCloseTop);
     };
@@ -341,6 +363,54 @@ export function WeeklySummaryModal({
                   </span>
                 </div>
               )}
+
+              {/* Fase 3: Coach IA — Correlações Reais da Sua Semana */}
+              <div className="mt-4 w-full rounded-2xl border border-indigo-400/30 bg-indigo-500/10 p-4 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-indigo-300 uppercase">
+                    <Brain className="h-4 w-4" />
+                    <span>Coach IA · Correlações da Semana</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingAi}
+                    onClick={() => {
+                      if (loadingAi) return;
+                      setLoadingAi(true);
+                      void fetchWeeklyAiInsights(getLocalIsoDate(), true)
+                        .then((res) => setAiCoach(res))
+                        .catch(() => {})
+                        .finally(() => setLoadingAi(false));
+                    }}
+                    className="rounded-lg border border-white/10 p-1 text-indigo-200 transition hover:bg-white/10 disabled:opacity-50"
+                    title="Reanalisar semana com IA"
+                    aria-label="Atualizar insights IA"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${loadingAi ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+
+                {loadingAi && !aiCoach ? (
+                  <p className="mt-2 text-xs text-slate-300">
+                    Cruzando seus registros de rotina, sono e humor...
+                  </p>
+                ) : aiCoach ? (
+                  <div className="mt-2 space-y-2.5">
+                    <p className="text-xs font-bold text-white">{aiCoach.summaryHeadline}</p>
+                    <ul className="space-y-1.5 text-[11px] leading-relaxed text-slate-200">
+                      {aiCoach.insights.map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-1.5">
+                          <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-amber-300" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                      <strong>Micro-ajuste para amanhã:</strong> {aiCoach.tomorrowMicroAction}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
 
               {shareNote && (
                 <p className="mt-3 text-xs font-semibold text-emerald-300">{shareNote}</p>

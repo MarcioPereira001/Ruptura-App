@@ -34,10 +34,12 @@ import type {
   GroupMessageType,
   GroupVisibility,
   LifeArea,
+  MorningPactItem,
   PublicProfileData,
   ShareableAchievement,
   SocialConnection,
   UserProfile,
+  WeeklyLeagueBoard,
 } from '../types/miracle';
 import type { LeaderboardEntry } from '../lib/api';
 import {
@@ -50,8 +52,10 @@ import { LIFE_AREA_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
 import { extractContactsFromText, parseContactImportFile } from '../utils/contactParser';
 import { Avatar2D3D } from './Avatar2D3D';
+import { WeeklyLeaguePanel } from './WeeklyLeaguePanel';
+import { FriendStreakPanel } from './FriendStreakPanel';
 
-type HubSection = 'feed' | 'friends' | 'challenges' | 'groups';
+type HubSection = 'leagues' | 'feed' | 'friends' | 'challenges' | 'groups';
 
 interface CommunityHubViewProps {
   currentUser: UserProfile;
@@ -92,6 +96,16 @@ interface CommunityHubViewProps {
   }) => Promise<void>;
   onToggleChallengeJoin?: (challengeId: string) => Promise<void>;
   onContributeChallenge?: (challengeId: string, delta?: number) => Promise<void>;
+  leagueBoard?: WeeklyLeagueBoard | null;
+  leagueLoading?: boolean;
+  onRefreshLeague?: () => Promise<void>;
+  onClaimLeagueReward?: () => Promise<void>;
+  morningPacts?: MorningPactItem[];
+  onCreatePact?: () => Promise<{ inviteCode: string } | void>;
+  onJoinPact?: (inviteCode: string) => Promise<void>;
+  onNudgePact?: (pactId: string) => Promise<void>;
+  onClaimPactMilestone?: (pactId: string) => Promise<void>;
+  onEndPact?: (pactId: string) => Promise<void>;
 }
 
 const CHALLENGE_TYPE_LABELS: Record<string, string> = {
@@ -129,6 +143,16 @@ export function CommunityHubView({
   onCreateChallenge,
   onToggleChallengeJoin,
   onContributeChallenge,
+  leagueBoard = null,
+  leagueLoading = false,
+  onRefreshLeague,
+  onClaimLeagueReward,
+  morningPacts = [],
+  onCreatePact,
+  onJoinPact,
+  onNudgePact,
+  onClaimPactMilestone,
+  onEndPact,
 }: CommunityHubViewProps) {
   const [section, setSection] = useState<HubSection>('feed');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -612,11 +636,16 @@ export function CommunityHubView({
         >
           {(
             [
+              {
+                id: 'leagues',
+                label: '🏆 Ligas',
+                count: leagueBoard?.myRank ? `#${leagueBoard.myRank}` : '8',
+              },
               { id: 'feed', label: 'Feed & Ranking', count: feed.length },
               {
                 id: 'friends',
-                label: 'Amigos & Ofensivas',
-                count: activeStreakBuddies.length,
+                label: 'Amigos & Duplas',
+                count: activeStreakBuddies.length + morningPacts.filter((p) => p.status === 'active').length,
               },
               {
                 id: 'challenges',
@@ -651,6 +680,16 @@ export function CommunityHubView({
           })}
         </div>
       </section>
+
+      {/* SECTION 0: LIGAS SEMANAIS COMPETITIVAS (8 DIVISÕES) */}
+      {section === 'leagues' && (
+        <WeeklyLeaguePanel
+          board={leagueBoard}
+          loading={leagueLoading}
+          onRefresh={onRefreshLeague ?? (async () => {})}
+          onClaimPreviousReward={onClaimLeagueReward ?? (async () => {})}
+        />
+      )}
 
       {/* SECTION 1: FEED & RANKING */}
       {section === 'feed' && (
@@ -857,6 +896,19 @@ export function CommunityHubView({
       {/* SECTION 2: AMIGOS & OFENSIVAS JUNTOS (SHARED STREAKS WITH DUAL AVATARS) */}
       {section === 'friends' && (
         <div className="space-y-6">
+          {/* Fase 2: Pacto Matinal 1v1 & Ofensiva em Dupla Real */}
+          {onCreatePact && onJoinPact && onNudgePact && onClaimPactMilestone && (
+            <FriendStreakPanel
+              currentUser={currentUser}
+              pacts={morningPacts}
+              onCreatePact={onCreatePact}
+              onJoinPact={onJoinPact}
+              onNudgePact={onNudgePact}
+              onClaimPactMilestone={onClaimPactMilestone}
+              onEndPact={onEndPact}
+            />
+          )}
+
           {/* Active Streak Buddies Showcase */}
           <section className="surface-card space-y-4 rounded-3xl p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">

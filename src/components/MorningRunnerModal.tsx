@@ -25,12 +25,16 @@ import type {
   JournalEntry,
   MorningJournalCheckIn,
   MorningTask,
+  SaverType,
   VisionBoardConfig,
 } from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
+import { triggerHaptic } from '../utils/haptics';
 import { hasCompletedEveningJournal } from '../utils/eveningJournalReminder';
 import { playNotificationSound } from '../utils/soundEngine';
+import { MorningAvatarStage } from './MorningAvatarStage';
 import { Avatar2D3D } from './Avatar2D3D';
 
 const MORNING_FEELING_PRESETS = [
@@ -58,6 +62,7 @@ interface MorningRunnerModalProps {
   goals: GoalLevel10[];
   visionBoard?: VisionBoardConfig;
   userAvatar?: AvatarConfig;
+  userFirstName?: string;
   todayJournal?: JournalEntry | null;
   onSaveJournal?: (payload: {
     date: string;
@@ -87,6 +92,7 @@ export function MorningRunnerModal({
   goals,
   visionBoard,
   userAvatar,
+  userFirstName,
   todayJournal,
   onSaveJournal,
   onClose,
@@ -102,6 +108,7 @@ export function MorningRunnerModal({
     [tasks]
   );
   const [stepIndex, setStepIndex] = useState(0);
+  const [sessionCombo, setSessionCombo] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [running, setRunning] = useState(false);
   const [hasStartedStep, setHasStartedStep] = useState(false);
@@ -132,7 +139,13 @@ export function MorningRunnerModal({
 
   // Ativação Corporal: contagem regressiva configurável para troca de exercícios + respiro
   const [exerciseIntervalEnabled, setExerciseIntervalEnabled] = useState(true);
-  const [workSecInput, setWorkSecInput] = useState('15');
+  const [exerciseSubStage, setExerciseSubStage] = useState<'stretch' | 'workout'>('stretch');
+  const [exercisePhaseOriginSec, setExercisePhaseOriginSec] = useState(0);
+  const [celebratingStep, setCelebratingStep] = useState(false);
+  const [celebratingSaverType, setCelebratingSaverType] = useState<SaverType | null>(null);
+  const celebrationTimerRef = useRef<number | null>(null);
+  const modalSessionTokenRef = useRef(0);
+  const [workSecInput, setWorkSecInput] = useState('30');
   const [restSecInput, setRestSecInput] = useState('5');
   const lastExercisePhaseKeyRef = useRef<string>('');
   const wasModalOpenRef = useRef(false);
@@ -162,6 +175,16 @@ export function MorningRunnerModal({
   useEffect(() => {
     if (!open) {
       wasModalOpenRef.current = false;
+      modalSessionTokenRef.current += 1;
+      if (celebrationTimerRef.current) {
+        window.clearTimeout(celebrationTimerRef.current);
+        celebrationTimerRef.current = null;
+      }
+      setCelebratingStep(false);
+      setCelebratingSaverType(null);
+      setExerciseSubStage('stretch');
+      setExercisePhaseOriginSec(0);
+      setSessionCombo(0);
       return;
     }
     if (wasModalOpenRef.current) return;
@@ -290,12 +313,11 @@ export function MorningRunnerModal({
         setEditingAffOpen(false);
       }
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
@@ -315,21 +337,23 @@ export function MorningRunnerModal({
   // 3-3-3 breathing cycle (9 seconds total) derived deterministically from real elapsed seconds
   const elapsedSeconds = Math.max(0, totalSeconds - secondsLeft);
 
-  // Ativação Corporal: ciclo regressivo determinístico (Exercício 15..0 -> Respiro 5..0, ambos editáveis)
+  // Ativação Corporal: ciclo regressivo determinístico ancorado em exercisePhaseOriginSec (evita salto ao trocar 20/30/45s)
   const parsedWork = Number.parseInt(workSecInput, 10);
   const parsedRest = Number.parseInt(restSecInput, 10);
-  const safeWorkSecs = Number.isFinite(parsedWork) ? Math.min(180, Math.max(5, parsedWork)) : 15;
+  const safeWorkSecs = Number.isFinite(parsedWork) ? Math.min(180, Math.max(5, parsedWork)) : 30;
   const safeRestSecs = Number.isFinite(parsedRest) ? Math.min(60, Math.max(0, parsedRest)) : 5;
   const exerciseCycleLen = safeWorkSecs + safeRestSecs;
   const isExerciseFinished = secondsLeft <= 0 && hasStartedStep;
-  const exercisePosInCycle = elapsedSeconds % Math.max(1, exerciseCycleLen);
-  const exerciseRoundNumber = Math.floor(elapsedSeconds / Math.max(1, exerciseCycleLen)) + 1;
+  const phaseElapsed = Math.max(0, elapsedSeconds - exercisePhaseOriginSec);
+  const exercisePosInCycle = phaseElapsed % Math.max(1, exerciseCycleLen);
+  const exerciseRoundNumber = Math.floor(phaseElapsed / Math.max(1, exerciseCycleLen)) + 1;
   const isExerciseRestPhase = !isExerciseFinished && safeRestSecs > 0 && exercisePosInCycle >= safeWorkSecs;
-  const exercisePhaseRemaining = isExerciseFinished
+  const rawPhaseRemaining = isExerciseFinished
     ? 0
     : isExerciseRestPhase
       ? Math.max(0, exerciseCycleLen - exercisePosInCycle)
       : Math.max(0, safeWorkSecs - exercisePosInCycle);
+  const exercisePhaseRemaining = isExerciseFinished ? 0 : Math.min(secondsLeft, rawPhaseRemaining);
   const exercisePhaseTotal = isExerciseRestPhase ? safeRestSecs : safeWorkSecs;
   const exercisePhasePct = isExerciseFinished
     ? 100
@@ -648,9 +672,32 @@ export function MorningRunnerModal({
       const focusedMins = Math.max(1, Math.round((totalSeconds - secondsLeft) / 60) || 1);
       if (!isCompleted) {
         await onCompleteTask(currentTask.id, focusedMins);
+        setSessionCombo((c) => {
+          const next = c + 1;
+          triggerHaptic(next >= 2 ? 'combo' : 'success');
+          return next;
+        });
+        // Avatar comemora no topo com balão específico da etapa concluída antes de avançar (cancelável no fechamento/unmount)
+        const sessionToken = modalSessionTokenRef.current;
+        setCelebratingSaverType(currentTask.saverType);
+        setCelebratingStep(true);
+        await new Promise<void>((resolve) => {
+          if (celebrationTimerRef.current) window.clearTimeout(celebrationTimerRef.current);
+          celebrationTimerRef.current = window.setTimeout(() => {
+            celebrationTimerRef.current = null;
+            resolve();
+          }, 1450);
+        });
+        if (modalSessionTokenRef.current !== sessionToken) return;
+        setCelebratingStep(false);
+        setCelebratingSaverType(null);
+      } else {
+        triggerHaptic('light');
       }
       setEditingTaskOpen(false);
       setEditingAffOpen(false);
+      setExerciseSubStage('stretch');
+      setExercisePhaseOriginSec(0);
       if (safeStepIndex < activeTasks.length - 1) {
         setStepIndex(safeStepIndex + 1);
       } else {
@@ -665,44 +712,96 @@ export function MorningRunnerModal({
 
   if (!open || !currentTask) return null;
 
+  const completedStepsCount = activeTasks.filter((t) => completedTaskIds.includes(t.id)).length;
+  const overallProgressPct = Math.round(
+    (completedStepsCount / Math.max(1, activeTasks.length)) * 100
+  );
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Modo Guiado do Protocolo de Ativação"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 overflow-y-auto"
+      style={{
+        background:
+          'radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--accent) 22%, var(--bg-base)) 0%, var(--bg-base) 52%, var(--bg-base) 100%)',
+      }}
     >
-      <div className="surface-elevated mobile-sheet-pad relative max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl sm:p-8">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="font-mono-tabular text-xs font-medium tracking-wider text-accent uppercase">
-              Etapa {safeStepIndex + 1} de {activeTasks.length} ·{' '}
-              {mode === 'six_min' ? 'Ritual Express (6 Minutos)' : 'Ritual Completo'}
-            </p>
-            {stepError && (
-              <p className="mt-1 text-xs font-semibold text-rose-400">{stepError}</p>
-            )}
-            <h2 className="font-display mt-1 text-2xl font-semibold sm:text-3xl">
-              {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
-            </h2>
+      <div className="mobile-sheet-pad relative mx-auto min-h-dvh w-full max-w-3xl px-4 pt-4 pb-10 sm:px-6 sm:pt-6">
+        {/* Game HUD Topo: Barra de Progresso Segmentada por Etapa + Fechar */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+              <span className="font-mono-tabular tracking-wider text-accent uppercase">
+                Etapa {safeStepIndex + 1}/{activeTasks.length} ·{' '}
+                {mode === 'six_min' ? 'Express 6 min' : 'Ritual Completo'}
+              </span>
+              <span className="font-mono-tabular opacity-80">
+                {completedStepsCount}/{activeTasks.length} concluídas ({overallProgressPct}%)
+              </span>
+            </div>
+            {/* Barra de Progresso por Etapa */}
+            <div className="mt-2 flex items-center gap-1.5" aria-label="Progresso das etapas">
+              {activeTasks.map((t, idx) => {
+                const done = completedTaskIds.includes(t.id);
+                const isCurrent = idx === safeStepIndex;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setStepIndex(idx);
+                      setExerciseSubStage('stretch');
+                    }}
+                    title={`${SAVER_LABELS[t.saverType].letter} — ${t.title}`}
+                    className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/12 transition hover:bg-white/20"
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: done ? '100%' : isCurrent ? `${Math.max(18, elapsedPct)}%` : '0%',
+                        backgroundColor: done ? '#34d399' : 'var(--accent)',
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar modo guiado"
-            className="rounded-xl border p-2 opacity-75 transition hover:opacity-100"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="shrink-0 rounded-xl border border-white/15 bg-black/25 p-2 opacity-80 backdrop-blur-md transition hover:opacity-100"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Progress Bar */}
-        <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-          <div
-            className="h-full transition-all duration-500"
-            style={{ width: `${elapsedPct}%`, backgroundColor: 'var(--accent)' }}
+        {/* Palco do Avatar no Topo: Animações em Looping por Etapa + Balão de Vitória + Quadro dos Sonhos */}
+        <div className="mt-3">
+          <MorningAvatarStage
+            avatar={userAvatar}
+            saverType={currentTask.saverType}
+            running={running}
+            celebratingStep={celebratingStep}
+            celebratingSaverType={celebratingSaverType}
+            exerciseSubStage={exerciseSubStage}
+            elapsedSeconds={elapsedSeconds}
+            visionItems={visionBoard?.items ?? []}
+            firstName={userFirstName}
           />
+        </div>
+
+        {/* Título da Etapa Atual */}
+        <div className="mt-2 text-center sm:text-left">
+          {stepError && (
+            <p className="mb-1 text-xs font-semibold text-rose-400">{stepError}</p>
+          )}
+          <h2 className="font-display text-2xl font-extrabold sm:text-3xl">
+            {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
+          </h2>
         </div>
 
         {/* Timer + Controls */}
@@ -750,6 +849,11 @@ export function MorningRunnerModal({
             >
               <RotateCcw className="h-4 w-4" />
             </button>
+            {sessionCombo >= 2 && (
+              <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-black text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.28)]">
+                🔥 COMBO x{Math.min(2, 1 + (sessionCombo - 1) * 0.25).toFixed(2).replace(/\.00$/, '')}
+              </span>
+            )}
             {onUpdateTask && (
               <button
                 type="button"
@@ -892,7 +996,7 @@ export function MorningRunnerModal({
                         ? 'Posicione-se antes de dar Play'
                         : meditationVideoActive
                           ? 'Respiração concluída · Vídeo em reprodução'
-                          : `Ciclo ${breathCycleNumber} de ${BREATHING_INTRO_CYCLES} · Ritmo 3 · 3 · 3s`}
+                          : `Ciclo ${breathCycleNumber} de ${effectiveIntroCycles} · Ritmo 3 · 3 · 3s`}
                     </p>
                   </div>
                 </div>
@@ -959,7 +1063,7 @@ export function MorningRunnerModal({
                     Posicione-se em Meditação antes de dar Play
                   </h3>
                   <p className="mt-1.5 max-w-md text-xs leading-relaxed opacity-80 sm:text-sm">
-                    Sente-se confortavelmente fora da cama, mantenha a coluna alinhada e relaxe os ombros. Ao apertar <strong>Play</strong>, faremos <strong>3 ciclos de respiração (3s inspire · 3s pausa · 3s expire)</strong> e em seguida o vídeo da Meditação Matinal começará sozinho.
+                    Sente-se confortavelmente fora da cama, mantenha a coluna alinhada e relaxe os ombros. Ao apertar <strong>Play</strong>, faremos <strong>{effectiveIntroCycles} {effectiveIntroCycles === 1 ? 'ciclo' : 'ciclos'} de respiração (3s inspire · 3s pausa · 3s expire)</strong> e em seguida o vídeo da Meditação Matinal começará sozinho.
                   </p>
 
                   <button
@@ -1406,6 +1510,84 @@ export function MorningRunnerModal({
                     : `${currentTask.durationMinutes} min · Restam ${mins}:${secs}`}
                 </span>
               </div>
+
+              {/* Exercícios em 2 Etapas: Etapa 1 Alongamentos + Etapa 2 Exercícios (20s / 30s / 45s ao vivo) */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setExerciseSubStage('stretch');
+                  }}
+                  className={`rounded-2xl border px-3 py-2.5 text-left transition ${
+                    exerciseSubStage === 'stretch'
+                      ? 'border-accent-glow bg-accent-soft text-accent shadow-sm'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                  style={exerciseSubStage !== 'stretch' ? { borderColor: 'var(--border-subtle)' } : undefined}
+                >
+                  <p className="text-[10px] font-extrabold tracking-wider uppercase">Etapa 1</p>
+                  <p className="text-xs font-extrabold">🤸 Alongamentos</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setExerciseSubStage('workout');
+                    setExercisePhaseOriginSec(elapsedSeconds);
+                  }}
+                  className={`rounded-2xl border px-3 py-2.5 text-left transition ${
+                    exerciseSubStage === 'workout'
+                      ? 'border-accent-glow bg-accent-soft text-accent shadow-sm'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                  style={exerciseSubStage !== 'workout' ? { borderColor: 'var(--border-subtle)' } : undefined}
+                >
+                  <p className="text-[10px] font-extrabold tracking-wider uppercase">Etapa 2</p>
+                  <p className="text-xs font-extrabold">🔥 Exercícios (20/30/45s)</p>
+                </button>
+              </div>
+
+              {exerciseSubStage === 'workout' && (
+                <div
+                  className="space-y-2 rounded-2xl border p-3.5"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    backgroundColor: 'color-mix(in srgb, var(--accent) 8%, var(--bg-surface))',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold">
+                      ⚡ Ritmo Rápido dos Exercícios (altere com o cronômetro rodando!)
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[20, 30, 45].map((presetSec) => {
+                      const activePreset = safeWorkSecs === presetSec && exerciseIntervalEnabled;
+                      return (
+                        <button
+                          key={presetSec}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('medium');
+                            setExerciseIntervalEnabled(true);
+                            setWorkSecInput(String(presetSec));
+                            setExercisePhaseOriginSec(elapsedSeconds);
+                          }}
+                          className={`min-h-[42px] rounded-xl border font-mono-tabular text-sm font-black transition active:scale-95 ${
+                            activePreset
+                              ? 'accent-glow-btn border-transparent shadow-md'
+                              : 'hover:border-[var(--accent)] hover:bg-white/5'
+                          }`}
+                          style={!activePreset ? { borderColor: 'var(--border-strong)' } : undefined}
+                        >
+                          {presetSec}s
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Controle de Contagem Regressiva para Troca de Exercícios + Respiro Editável */}
               <div

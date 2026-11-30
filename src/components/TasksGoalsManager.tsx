@@ -13,6 +13,8 @@ import type {
 import { FIEE_LABELS, LIFE_AREA_LABELS, SAVER_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
 import { GOLD_REWARDS, computeGoalGoldReward } from '../utils/goldShopCatalog';
+import { generateAiAffirmation } from '../lib/api';
+import { triggerHaptic } from '../utils/haptics';
 import { GoldNuggetIcon } from './CelebrationOverlay';
 
 interface TasksGoalsManagerProps {
@@ -192,6 +194,8 @@ export function TasksGoalsManager({
   const [whatIWant, setWhatIWant] = useState(() =>
     typeof initialDraft.whatIWant === 'string' ? initialDraft.whatIWant : ''
   );
+  const [generatingAiAff, setGeneratingAiAff] = useState(false);
+  const [aiAffNotice, setAiAffNotice] = useState<string | null>(null);
   const [whyIWantIt, setWhyIWantIt] = useState(() =>
     typeof initialDraft.whyIWantIt === 'string' ? initialDraft.whyIWantIt : ''
   );
@@ -1248,9 +1252,61 @@ export function TasksGoalsManager({
                   Fechar
                 </button>
               </div>
-            <p className="text-xs opacity-75">
-              Afirmações orientadas à ação e identidade alinham seu foco mental aos seus compromissos reais.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs opacity-75">
+                Afirmações orientadas à ação e identidade alinham seu foco mental aos seus compromissos reais.
+              </p>
+              <button
+                type="button"
+                disabled={generatingAiAff}
+                onClick={async () => {
+                  if (generatingAiAff) return;
+                  setGeneratingAiAff(true);
+                  setAiAffNotice(null);
+                  try {
+                    triggerHaptic('medium');
+                    const matchedGoal =
+                      goals.find((g) => g.lifeArea === affArea && g.status === 'active') ??
+                      goals.find((g) => g.status === 'active') ??
+                      goals[0];
+                    const res = await generateAiAffirmation({
+                      goalId: matchedGoal?.id,
+                      goalTitle: whatIWant.trim() || matchedGoal?.title,
+                      lifeAreaLabel: LIFE_AREA_LABELS[affArea],
+                      deepWhy: whyIWantIt.trim() || matchedGoal?.deepWhy,
+                      identityCommitment: whoICommitToBe.trim() || matchedGoal?.identityCommitment,
+                    });
+                    setWhatIWant(res.whatIWant);
+                    setWhyIWantIt(res.whyIWantIt);
+                    setWhoICommitToBe(res.whoICommitToBe);
+                    setWhatICommitToDo(res.whatICommitToDo);
+                    setInspiringQuote(res.inspiringQuote);
+                    triggerHaptic('success');
+                    setAiAffNotice(
+                      matchedGoal
+                        ? `✨ Gerada com IA a partir da meta "${matchedGoal.title}". Revise e salve!`
+                        : '✨ Afirmação de identidade gerada com IA! Revise e salve.'
+                    );
+                  } catch (err) {
+                    triggerHaptic('error');
+                    setAiAffNotice(
+                      err instanceof Error ? err.message : 'Falha ao gerar afirmação com IA.'
+                    );
+                  } finally {
+                    setGeneratingAiAff(false);
+                  }
+                }}
+                className="accent-glow-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold shadow-sm transition active:scale-95 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{generatingAiAff ? 'Gerando com IA...' : 'Gerar Afirmação com IA'}</span>
+              </button>
+            </div>
+            {aiAffNotice && (
+              <p className="rounded-xl border border-indigo-400/35 bg-indigo-500/10 px-3 py-2 text-xs font-medium text-indigo-200">
+                {aiAffNotice}
+              </p>
+            )}
 
             <div>
               <label htmlFor="aff-area" className="mb-1 block text-xs font-medium opacity-80">

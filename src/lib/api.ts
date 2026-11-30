@@ -13,12 +13,14 @@ import type {
   GroupMessage,
   GroupMessageType,
   JournalEntry,
+  MorningPactItem,
   MorningTask,
   PublicProfileData,
   SocialConnection,
   UserFeedbackItem,
   UserProfile,
   ValidatedReleaseInfo,
+  WeeklyLeagueBoard,
 } from '../types/miracle';
 
 export class ApiError extends Error {
@@ -314,6 +316,188 @@ export async function claimStreakCalendarReward(cycleDay: number): Promise<{
   return apiFetch('/api/rewards/streak-calendar/claim', {
     method: 'POST',
     body: JSON.stringify({ cycleDay }),
+  });
+}
+
+export async function claimDailyQuest(
+  questId: 'morning_steps' | 'mind_checkin' | 'full_protocol',
+  date: string
+): Promise<{
+  user: UserProfile;
+  goldGain: number;
+  xpGain: number;
+  questId: string;
+  chestUnlocked: boolean;
+}> {
+  return apiFetch('/api/quests/daily/claim', {
+    method: 'POST',
+    body: JSON.stringify({ questId, date }),
+  });
+}
+
+export async function claimDailyQuestChest(date: string): Promise<{
+  user: UserProfile;
+  goldGain: number;
+  xpGain: number;
+}> {
+  return apiFetch('/api/quests/daily/claim-chest', {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
+}
+
+export async function fetchCurrentLeague(): Promise<WeeklyLeagueBoard> {
+  return apiFetch('/api/leagues/current', { cache: 'no-store' });
+}
+
+export async function claimLeagueReward(): Promise<{
+  user: UserProfile;
+  goldGain: number;
+  board: WeeklyLeagueBoard;
+}> {
+  return apiFetch('/api/leagues/claim-reward', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function fetchMorningPacts(date: string): Promise<{ pacts: MorningPactItem[] }> {
+  return apiFetch(`/api/pacts?date=${encodeURIComponent(date)}`, { cache: 'no-store' });
+}
+
+export async function createMorningPact(date: string): Promise<{
+  pactId: string;
+  inviteCode: string;
+  pacts: MorningPactItem[];
+}> {
+  return apiFetch('/api/pacts/create', {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
+}
+
+export async function joinMorningPact(
+  inviteCode: string,
+  date: string
+): Promise<{
+  status: 'joined' | 'already_member';
+  pactId: string | null;
+  pacts: MorningPactItem[];
+}> {
+  return apiFetch('/api/pacts/join', {
+    method: 'POST',
+    body: JSON.stringify({ inviteCode, date }),
+  });
+}
+
+export async function nudgeMorningPact(
+  pactId: string,
+  date: string
+): Promise<{ ok: boolean; pacts: MorningPactItem[] }> {
+  return apiFetch(`/api/pacts/${encodeURIComponent(pactId)}/nudge`, {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
+}
+
+export async function claimPactMilestone(
+  pactId: string,
+  date: string
+): Promise<{
+  user: UserProfile;
+  goldGain: number;
+  xpGain: number;
+  pacts: MorningPactItem[];
+}> {
+  return apiFetch(`/api/pacts/${encodeURIComponent(pactId)}/claim-milestone`, {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
+}
+
+export async function endMorningPact(
+  pactId: string,
+  date: string
+): Promise<{ ok: boolean; pacts: MorningPactItem[] }> {
+  return apiFetch(`/api/pacts/${encodeURIComponent(pactId)}?date=${encodeURIComponent(date)}`, {
+    method: 'DELETE',
+  });
+}
+
+export interface WeeklyAiCoachResponse {
+  date: string;
+  summaryHeadline: string;
+  insights: string[];
+  tomorrowMicroAction: string;
+  source: 'gemini' | 'fallback';
+  metrics: {
+    daysAnalyzed: number;
+    completedDays: number;
+    consistencyPct: number;
+    totalMinutesFocused: number;
+    totalPagesRead: number;
+    avgMoodWithRoutine: number | null;
+    avgMoodWithoutRoutine: number | null;
+    roughSleepDays: number;
+    bestWeekdayLabel: string | null;
+  };
+}
+
+export async function fetchWeeklyAiInsights(
+  date: string,
+  refresh = false
+): Promise<WeeklyAiCoachResponse> {
+  return apiFetch(
+    `/api/ai/weekly-insights?date=${encodeURIComponent(date)}${refresh ? '&refresh=1' : ''}`,
+    { cache: 'no-store' }
+  );
+}
+
+export interface GeneratedAffirmationResponse {
+  whatIWant: string;
+  whyIWantIt: string;
+  whoICommitToBe: string;
+  whatICommitToDo: string;
+  inspiringQuote: string;
+  source: 'gemini' | 'fallback';
+}
+
+export async function generateAiAffirmation(payload: {
+  goalId?: string;
+  goalTitle?: string;
+  lifeAreaLabel?: string;
+  deepWhy?: string;
+  identityCommitment?: string;
+}): Promise<GeneratedAffirmationResponse> {
+  return apiFetch('/api/ai/generate-affirmation', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function completeQuickOnboarding(payload: {
+  primaryFocus: 'energy' | 'focus' | 'peace' | 'discipline';
+  wakeUpTargetTime: string;
+  avatar?: Partial<UserProfile['avatar']>;
+}): Promise<{
+  user: UserProfile;
+  goldGain: number;
+  xpGain: number;
+}> {
+  return apiFetch('/api/onboarding/complete', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadVisionBoardImage(dataUrl: string): Promise<{
+  url: string;
+  storagePath: string | null;
+  storedInCloud: boolean;
+}> {
+  return apiFetch('/api/vision-board/upload', {
+    method: 'POST',
+    body: JSON.stringify({ dataUrl }),
   });
 }
 

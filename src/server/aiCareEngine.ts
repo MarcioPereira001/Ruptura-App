@@ -623,27 +623,33 @@ export async function generateDailyWelcomeMessage(
   const numerologyStr = `Caminho de Vida: ${sel.numerology.lifePathNumber ?? 'não informado'} | Dia Pessoal hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? ' [Portal Numerológico]' : ''}`;
 
   const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
-  const prompt = `Você é o mentor de sabedoria matinal do aplicativo Ruptura.
-Sua missão é escrever a MENSAGEM DO DIA de boas-vindas para ${callUser} ao abrir o aplicativo pela primeira vez hoje (${ctx.localIsoDate}).
+  const prompt = `Você é um mentor humano de altíssimo impacto — com a presença, empatia cirúrgica e firmeza inspiradora de um grande pastor/conselheiro de vida e coach real que conhece a alma de quem está à sua frente.
+Sua missão é falar diretamente com ${callUser} no primeiro contato da manhã de hoje (${ctx.localIsoDate}), como se você soubesse exatamente o que essa pessoa precisa ouvir neste instante para levantar o queixo e agir.
 
 REGRA DE OURO DE FOCO TEMÁTICO (NÃO MISTURE TEMAS):
-- O usuário escolheu suas preferências e, pelo algoritmo de looping justo + prioridade de força do dia, o ÚNICO TEMA DE HOJE é: "${sel.preference.label}" (${sel.selectionReason}).
+- O ÚNICO TEMA DE HOJE é: "${sel.preference.label}" (${sel.selectionReason}).
 - Instrução de domínio deste tema: ${sel.preference.aiKnowledgeGuide}
 - Tópico/crença complementar informado pelo usuário: ${ctx.careProfile.customBeliefTopic || 'nenhum'}
 
-DADOS REAIS DO USUÁRIO PARA PERSONALIZAÇÃO CIRÚRGICA:
+PSICOLOGIA E ESTRUTURA OBRIGATÓRIA (COMUNICAÇÃO HUMANA REAL — ZERO CLICHÊS DE CALENDÁRIO):
+1. Espelho empático real: comece falando direto com o coração/momento atual de ${callUser} (use o sentimento do último diário, a meta ativa ou a ofensiva como pista real do que ele/ela está vivendo ou carregando, sem parecer robótico nem citar "segundo seus dados").
+2. Virada de chave firme e verdadeira: entregue 1 verdade concreta que desarma a procrastinação ou o peso silencioso e desperta coragem genuína (como um mentor experiente falando olho no olho).
+3. Chamado pessoal de ação: feche chamando ${callUser} para vencer esta manhã com presença e honra à própria palavra.
+
+DADOS REAIS DO USUÁRIO (USE COM NATURALIDADE E SUTILEZA):
 - Nome/Apelido: ${callUser}
 - Data de Nascimento: ${ctx.careProfile.userBirthday || 'não informada'}
 - Astrologia Solar calculada: ${zodiacStr}
 - Numerologia Pitagórica calculada para hoje: ${numerologyStr}
 - Afirmação pessoal declarada: ${ctx.topAffirmationText || 'Evoluir com consistência e propósito'}
 - Meta principal ativa: ${ctx.topGoalTitle || 'Cumprir o ritual matinal'}
-- Último registro do Diário/Gratidão: sentimento "${latestJournal?.dominantFeeling || 'focado'}", gratidão "${(latestJournal?.gratitude || '').slice(0, 110) || 'pela vida e saúde'}"
+- Último registro do Diário/Gratidão: sentimento "${latestJournal?.dominantFeeling || 'em busca de clareza'}", humor ${latestJournal?.moodScore ?? 'não informado'}/10, gratidão "${(latestJournal?.gratitude || '').slice(0, 110) || 'pela vida e saúde'}"
 - Ofensiva atual: ${ctx.streak} dias
 
 FORMATO OBRIGATÓRIO DA RESPOSTA:
-- Escreva um único parágrafo inspirador, profundo e memorável em Português do Brasil (entre 150 e 260 caracteres).
-- NÃO coloque aspas no início ou no fim (a interface já exibe a mensagem entre aspas ""), NÃO use markdown e NÃO use hashtags.
+- Escreva em 1 único parágrafo fluido, direto, caloroso e marcante em Português do Brasil (entre 190 e 310 caracteres).
+- Proibido frases vazias como "tenha um ótimo dia", "você consegue", "acredite nos seus sonhos". Fale como gente de verdade falando com gente de verdade.
+- NÃO coloque aspas no início ou no fim, NÃO use markdown e NÃO use hashtags.
 - Retorne APENAS o texto puro da mensagem.`;
 
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
@@ -691,6 +697,247 @@ FORMATO OBRIGATÓRIO DA RESPOSTA:
       source: 'fallback',
       date: ctx.localIsoDate,
     };
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+
+export interface WeeklyCoachInsightsResult {
+  summaryHeadline: string;
+  insights: string[];
+  tomorrowMicroAction: string;
+  source: 'gemini' | 'fallback';
+}
+
+export async function generateWeeklyAiCoachInsights(params: {
+  firstName: string;
+  streakDays: number;
+  topGoalTitle?: string;
+  metrics: {
+    daysAnalyzed: number;
+    completedDays: number;
+    consistencyPct: number;
+    totalMinutesFocused: number;
+    totalPagesRead: number;
+    avgMoodWithRoutine: number | null;
+    avgMoodWithoutRoutine: number | null;
+    roughSleepDays: number;
+    bestWeekdayLabel: string | null;
+  };
+}): Promise<WeeklyCoachInsightsResult> {
+  const { firstName, streakDays, topGoalTitle, metrics } = params;
+
+  const fallbackInsights: string[] = [];
+  if (metrics.avgMoodWithRoutine !== null && metrics.avgMoodWithoutRoutine !== null) {
+    const diff = Number((metrics.avgMoodWithRoutine - metrics.avgMoodWithoutRoutine).toFixed(1));
+    fallbackInsights.push(
+      diff > 0
+        ? `Nos dias em que você fechou a rotina, seu humor médio foi ${metrics.avgMoodWithRoutine}/10 vs ${metrics.avgMoodWithoutRoutine}/10 nos demais dias (+${diff} pontos reais).`
+        : `Seu humor médio ficou em ${metrics.avgMoodWithRoutine}/10 nos dias de rotina fechada — manter o ritual estabiliza sua base emocional.`
+    );
+  } else if (metrics.avgMoodWithRoutine !== null) {
+    fallbackInsights.push(
+      `Seu humor médio nos dias de protocolo concluído foi ${metrics.avgMoodWithRoutine}/10 — excelente sinal de clareza mental.`
+    );
+  } else {
+    fallbackInsights.push(
+      `Você fechou ${metrics.completedDays} dias com ${metrics.totalMinutesFocused} min de foco e ${metrics.totalPagesRead} páginas lidas.`
+    );
+  }
+
+  if (metrics.roughSleepDays >= 2) {
+    fallbackInsights.push(
+      `Foram registrados ${metrics.roughSleepDays} dias de sono agitado recentemente. Nos dias pesados, use o Protocolo Express (6 min) para proteger sua ofensiva sem sobrecarga.`
+    );
+  } else if (metrics.bestWeekdayLabel) {
+    fallbackInsights.push(
+      `${metrics.bestWeekdayLabel} tem sido seu dia mais forte de execução. Repita o que você faz na véspera desse dia para multiplicar sua consistência.`
+    );
+  } else {
+    fallbackInsights.push(
+      `Registrar o Check-in Express (30s) no Diário libera correlações mais precisas entre seu sono, foco e humor.`
+    );
+  }
+
+  fallbackInsights.push(
+    streakDays >= 7
+      ? `Com ${streakDays} dias de ofensiva, você já está consolidando o hábito no automático — mantenha o foco na sua meta "${topGoalTitle || 'Protocolo Matinal'}".`
+      : `Foque em encadear 3 manhãs seguidas esta semana para acelerar sua evolução de Pet e subir de divisão na Liga Semanal.`
+  );
+
+  const fallbackResult: WeeklyCoachInsightsResult = {
+    summaryHeadline:
+      metrics.consistencyPct >= 70
+        ? `Semana de alta consistência (${metrics.consistencyPct}%), ${firstName}!`
+        : `Diagnóstico de evolução para destravar sua semana, ${firstName}`,
+    insights: fallbackInsights.slice(0, 3),
+    tomorrowMicroAction:
+      metrics.roughSleepDays >= 2
+        ? 'Prepare o ambiente de descanso 20 min mais cedo hoje e deixe o Modo Express (6 min) como plano B amanhã.'
+        : 'Deixe seu copo de água e livro prontos hoje à noite para começar a etapa 1 em menos de 60 segundos amanhã.',
+    source: 'fallback',
+  };
+
+  const client = getGeminiClient();
+  if (!client) return fallbackResult;
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const prompt = `Você é o Coach de Alta Performance do aplicativo Ruptura-App (focado em rotina matinal SAVERS, disciplina leve e psicologia comportamental).
+Analise os dados REAIS dos últimos ${metrics.daysAnalyzed} dias de ${firstName}:
+- Dias com rotina 100% concluída: ${metrics.completedDays} (${metrics.consistencyPct}%)
+- Ofensiva atual: ${streakDays} dias
+- Minutos focados acumulados: ${metrics.totalMinutesFocused} min
+- Páginas lidas: ${metrics.totalPagesRead}
+- Humor médio COM rotina: ${metrics.avgMoodWithRoutine ?? 'sem dados'}/10
+- Humor médio SEM rotina: ${metrics.avgMoodWithoutRoutine ?? 'sem dados'}/10
+- Dias com sono agitado: ${metrics.roughSleepDays}
+- Dia mais consistente: ${metrics.bestWeekdayLabel || 'em construção'}
+- Meta principal ativa: ${topGoalTitle || 'Consistência matinal'}
+
+Retorne EXCLUSIVAMENTE um JSON válido (sem markdown, sem \`\`\`json) neste formato exato:
+{
+  "summaryHeadline": "frase curta de até 80 chars resumindo a semana",
+  "insights": [
+    "insight 1 citando números reais acima (até 170 chars)",
+    "insight 2 identificando padrão ou ponto de atrito (até 170 chars)",
+    "insight 3 reforçando identidade e próximo passo (até 170 chars)"
+  ],
+  "tomorrowMicroAction": "1 micro-ação prática e concreta para amanhã cedo (até 160 chars)"
+}`;
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error('Gemini weekly insights timeout (8000ms)')), 8000);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({ model, input: prompt, store: false }),
+      timeoutPromise,
+    ]);
+    const raw = (interaction.output_text || '')
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const parsed = JSON.parse(raw) as Partial<WeeklyCoachInsightsResult>;
+    const cleanInsights = Array.isArray(parsed.insights)
+      ? parsed.insights
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 8)
+          .slice(0, 3)
+          .map((x) => x.trim().slice(0, 220))
+      : [];
+    if (
+      typeof parsed.summaryHeadline === 'string' &&
+      parsed.summaryHeadline.trim().length > 4 &&
+      cleanInsights.length >= 2 &&
+      typeof parsed.tomorrowMicroAction === 'string' &&
+      parsed.tomorrowMicroAction.trim().length > 8
+    ) {
+      return {
+        summaryHeadline: parsed.summaryHeadline.trim().slice(0, 110),
+        insights: cleanInsights,
+        tomorrowMicroAction: parsed.tomorrowMicroAction.trim().slice(0, 200),
+        source: 'gemini',
+      };
+    }
+    return fallbackResult;
+  } catch (err) {
+    console.warn('[AI Coach] Weekly insights fallback:', err instanceof Error ? err.message : String(err));
+    return fallbackResult;
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+
+export interface GeneratedAffirmationResult {
+  whatIWant: string;
+  whyIWantIt: string;
+  whoICommitToBe: string;
+  whatICommitToDo: string;
+  inspiringQuote: string;
+  source: 'gemini' | 'fallback';
+}
+
+export async function generateAiAffirmationFromGoal(params: {
+  firstName: string;
+  lifeAreaLabel: string;
+  goalTitle: string;
+  deepWhy?: string;
+  identityCommitment?: string;
+}): Promise<GeneratedAffirmationResult> {
+  const { firstName, lifeAreaLabel, goalTitle, deepWhy, identityCommitment } = params;
+  const cleanGoal = goalTitle.trim() || `evoluir em ${lifeAreaLabel}`;
+  const cleanWhy = deepWhy?.trim() || `construir uma vida com mais clareza, energia e liberdade em ${lifeAreaLabel}`;
+
+  const fallback: GeneratedAffirmationResult = {
+    whatIWant: `Eu realizo "${cleanGoal}" com consistência, clareza e excelência todos os dias.`,
+    whyIWantIt: `Porque ${cleanWhy.charAt(0).toLowerCase()}${cleanWhy.slice(1)}.`,
+    whoICommitToBe:
+      identityCommitment?.trim() ||
+      `Eu me comprometo a ser a versão disciplinada, presente e confiante de ${firstName} que honra a própria palavra.`,
+    whatICommitToDo: `Eu ajo todos os dias com pelo menos 1 bloco focado nesta meta logo após meu Protocolo Matinal, sem negociar com desculpas.`,
+    inspiringQuote: 'A disciplina diária transforma o que parecia distante na sua nova identidade.',
+    source: 'fallback',
+  };
+
+  const client = getGeminiClient();
+  if (!client) return fallback;
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const prompt = `Você é especialista em Afirmações Estruturadas de Identidade (método Hal Elrod / Miracle Morning).
+Crie uma afirmação poderosa em 1ª pessoa (Português do Brasil) para ${firstName}:
+- Área da Vida: ${lifeAreaLabel}
+- Meta de Ápice: ${cleanGoal}
+- Porquê Profundo: ${cleanWhy}
+- Identidade Desejada: ${identityCommitment?.trim() || 'disciplinada, consistente e realizadora'}
+
+Retorne EXCLUSIVAMENTE um JSON válido (sem markdown, sem \`\`\`json):
+{
+  "whatIWant": "O que eu quero de verdade (1ª pessoa, presente, até 160 chars)",
+  "whyIWantIt": "Por que isso importa profundamente para mim (até 160 chars)",
+  "whoICommitToBe": "Quem eu me comprometo a ser para merecer isso (até 160 chars)",
+  "whatICommitToDo": "Ação diária concreta que me comprometo a fazer (até 160 chars)",
+  "inspiringQuote": "1 frase curta marcante de impacto (até 110 chars)"
+}`;
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error('Gemini affirmation timeout (7500ms)')), 7500);
+    });
+    const interaction = await Promise.race([
+      client.interactions.create({ model, input: prompt, store: false }),
+      timeoutPromise,
+    ]);
+    const raw = (interaction.output_text || '')
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const parsed = JSON.parse(raw) as Partial<GeneratedAffirmationResult>;
+    if (
+      typeof parsed.whatIWant === 'string' &&
+      parsed.whatIWant.trim().length > 5 &&
+      typeof parsed.whyIWantIt === 'string' &&
+      parsed.whyIWantIt.trim().length > 5 &&
+      typeof parsed.whoICommitToBe === 'string' &&
+      parsed.whoICommitToBe.trim().length > 5 &&
+      typeof parsed.whatICommitToDo === 'string' &&
+      parsed.whatICommitToDo.trim().length > 5
+    ) {
+      return {
+        whatIWant: parsed.whatIWant.trim().slice(0, 220),
+        whyIWantIt: parsed.whyIWantIt.trim().slice(0, 220),
+        whoICommitToBe: parsed.whoICommitToBe.trim().slice(0, 220),
+        whatICommitToDo: parsed.whatICommitToDo.trim().slice(0, 220),
+        inspiringQuote: (parsed.inspiringQuote || fallback.inspiringQuote).trim().slice(0, 140),
+        source: 'gemini',
+      };
+    }
+    return fallback;
+  } catch (err) {
+    console.warn('[AI Coach] Affirmation fallback:', err instanceof Error ? err.message : String(err));
+    return fallback;
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }

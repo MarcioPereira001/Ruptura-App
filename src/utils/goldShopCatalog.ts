@@ -285,10 +285,10 @@ export const GOLD_SHOP_ITEMS: GoldShopItem[] = [
     id: 'shop-pet-cat-mystic',
     category: 'pets',
     name: 'Gatinho Místico Estelar',
-    subtitle: 'Gatinho fofo com olhos brilhantes e pingente de lua crescente',
+    subtitle: 'Gato místico com olhos brilhantes e pingente de lua crescente',
     priceGold: 980,
     rarity: 'raro',
-    badge: 'Místico & Fofo',
+    badge: 'Místico Lunar',
     petId: 'cat_mystic',
   },
   {

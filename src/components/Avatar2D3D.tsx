@@ -35,10 +35,26 @@ export function getAvatarCollarRatio(avatarScale?: number): { xRatio: number; yR
   };
 }
 
+export type AvatarPose =
+  | 'idle'
+  | 'victory'
+  | 'hanging'
+  | 'flex'
+  | 'journal_call'
+  | 'meditate'
+  | 'authority'
+  | 'visualize'
+  | 'exercise_stretch'
+  | 'exercise_jacks'
+  | 'exercise_bodybuilder_front'
+  | 'exercise_bodybuilder_back'
+  | 'reading'
+  | 'writing';
+
 interface Avatar2D3DProps {
   config: AvatarConfig;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'tile';
-  pose?: 'idle' | 'victory' | 'hanging' | 'flex' | 'journal_call';
+  pose?: AvatarPose;
   motionMode?: AvatarMotionMode;
   moodOverride?: 'angry' | 'sad';
   divineGlow?: boolean;
@@ -156,7 +172,17 @@ const Avatar2D3DInner = ({
   const isFemale = config.gender === 'female';
   const isHanging = pose === 'hanging' && !isTile;
   const isVictory = pose === 'victory' && !isTile;
-  const isFlex = pose === 'flex' && !isTile;
+  const isFlex = (pose === 'flex' || pose === 'exercise_bodybuilder_front') && !isTile;
+  const isBodyBack = pose === 'exercise_bodybuilder_back' && !isTile;
+  const isMeditate = pose === 'meditate' && !isTile;
+  const isAuthority = pose === 'authority' && !isTile;
+  const isVisualize = pose === 'visualize' && !isTile;
+  const isStretch = pose === 'exercise_stretch' && !isTile;
+  const isJacks = pose === 'exercise_jacks' && !isTile;
+  const isReading = pose === 'reading' && !isTile;
+  const isWriting = pose === 'writing' && !isTile;
+  const isSeatedPose = isMeditate || isReading;
+  const isEyesClosedPose = isMeditate || isVisualize;
   const isJournalCall = pose === 'journal_call' && !isTile;
   const isAngry = moodOverride === 'angry' && !isTile;
   const isSad = moodOverride === 'sad' && !isTile;
@@ -1414,7 +1440,68 @@ const Avatar2D3DInner = ({
           />
         )}
 
-        {/* LEGS (Skin for dress/sandals/barefoot, pants otherwise) */}
+        {/* LEGS (Seated Lotus/Reading OR Jumping Jacks OR Standard Standing) */}
+        {isSeatedPose ? (
+          <g>
+            {/* Almofada zen / assento confortável */}
+            <ellipse cx="110" cy="240" rx="56" ry="12" fill="var(--accent)" opacity="0.22" />
+            <ellipse cx="110" cy="234" rx="46" ry="10" fill="#1e293b" stroke="var(--accent)" strokeWidth="1.6" opacity="0.85" />
+            {/* Pernas cruzadas integradas ao corpo do avatar */}
+            <path
+              d="M 68 220 C 74 196, 98 194, 110 212 C 122 194, 146 196, 152 220 C 142 232, 122 230, 110 224 C 98 230, 78 232, 68 220 Z"
+              fill={config.outfit === 'dress' ? `url(#skin-${uid})` : `url(#pants-${uid})`}
+              stroke="rgba(15,23,42,0.35)"
+              strokeWidth="1.2"
+            />
+            {/* Pés/sapatos dobrados em lótus */}
+            <ellipse cx="86" cy="226" rx="11" ry="5.5" fill={config.shoeStyle === 'barefoot' ? `url(#skin-${uid})` : shoeBase} />
+            <ellipse cx="134" cy="226" rx="11" ry="5.5" fill={config.shoeStyle === 'barefoot' ? `url(#skin-${uid})` : shoeBase} />
+            {isMeditate && (
+              <g opacity="0.55">
+                <circle cx="110" cy="172" r="54" fill="none" stroke="var(--accent)" strokeWidth="1.4" strokeDasharray="6 6">
+                  <animate attributeName="r" values="48;62;48" dur="3.4s" repeatCount="indefinite" />
+                  <animate attributeName="opacity" values="0.18;0.58;0.18" dur="3.4s" repeatCount="indefinite" />
+                </circle>
+              </g>
+            )}
+          </g>
+        ) : isJacks ? (
+          <g>
+            {/* Perna esquerda abrindo e fechando no polichinelo */}
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="rotate"
+                values="0 100 188; 22 100 188; 0 100 188"
+                dur="0.72s"
+                repeatCount="indefinite"
+              />
+              <path
+                d={`M ${hipL + 3} 184 L ${Math.max(82, hipL + 1)} 244 C ${Math.max(82, hipL + 1)} 250, 102 250, 102 244 L 106 190 Z`}
+                fill={config.outfit === 'dress' ? `url(#skin-${uid})` : `url(#pants-${uid})`}
+              />
+              <rect x="78" y="245" width="27" height="11" rx="5.5" fill={shoeBase} />
+              <rect x="77" y="253" width="29" height="4.5" rx="2" fill="#f8fafc" />
+            </g>
+            {/* Perna direita abrindo e fechando no polichinelo */}
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="rotate"
+                values="0 120 188; -22 120 188; 0 120 188"
+                dur="0.72s"
+                repeatCount="indefinite"
+              />
+              <path
+                d={`M 114 190 L 118 244 C 118 250, ${Math.min(138, hipR - 1)} 250, ${Math.min(138, hipR - 1)} 244 L ${hipR - 3} 184 Z`}
+                fill={config.outfit === 'dress' ? `url(#skin-${uid})` : `url(#pants-${uid})`}
+              />
+              <rect x="115" y="245" width="27" height="11" rx="5.5" fill={shoeBase} />
+              <rect x="114" y="253" width="29" height="4.5" rx="2" fill="#f8fafc" />
+            </g>
+          </g>
+        ) : (
+        <>
         {config.outfit === 'dress' ? (
           <g>
             <path d="M 92 192 L 90 245 C 90 250, 102 250, 102 245 L 105 192 Z" fill={`url(#skin-${uid})`} />
@@ -1535,6 +1622,8 @@ const Avatar2D3DInner = ({
             {config.shoeStyle === 'running_pro' && <path d="M 122 248 L 136 250" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" />}
             {config.shoeStyle === 'oxfords' && <path d="M 122 247 L 134 247" stroke={shoeLight} strokeWidth="1.6" strokeLinecap="round" />}
           </g>
+        )}
+        </>
         )}
 
         {/* SHOP VEHICLES, BOARDS & SKATES UNDER FEET (WITH ANIMATED RARITY FX) */}
@@ -1680,7 +1769,92 @@ const Avatar2D3DInner = ({
         )}
 
         {/* LEFT ARM */}
-        {isFlex ? (
+        {isMeditate ? (
+          <g>
+            {/* Braço esquerdo apoiado no joelho em mudra de meditação */}
+            <path
+              d={`M ${shoulderL + 2} 131 C ${shoulderL - 16} 152, ${shoulderL - 22} 186, 70 212 L 80 216 C ${shoulderL - 10} 190, ${shoulderL - 4} 158, ${shoulderL + 9} 141 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderL + 3} 127 C ${shoulderL - 14} 136, ${shoulderL - 18} 156, ${shoulderL - 14} 168 L ${shoulderL - 2} 164 L ${shoulderL + 9} 139 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx="72" cy="214" r="7.4" fill={`url(#skin-${uid})`} />
+            <circle cx="72" cy="214" r="11" fill="none" stroke="var(--accent)" strokeWidth="1.2" opacity="0.6">
+              <animate attributeName="r" values="9;14;9" dur="2.8s" repeatCount="indefinite" />
+              <animate attributeName="opacity" values="0.25;0.75;0.25" dur="2.8s" repeatCount="indefinite" />
+            </circle>
+          </g>
+        ) : isAuthority || isBodyBack ? (
+          <g>
+            {/* Pose de Autoridade / Dorsal: cotovelo aberto para fora e mão firme na cintura */}
+            <path
+              d={`M ${shoulderL + 2} 130 C ${shoulderL - 22} 138, ${shoulderL - 28} 158, ${shoulderL - 18} 172 L ${hipL + 6} 178 L ${hipL + 9} 167 L ${shoulderL - 8} 161 C ${shoulderL - 12} 153, ${shoulderL - 6} 143, ${shoulderL + 8} 139 Z`}
+              fill={`url(#skin-${uid})`}
+              stroke={skinDark}
+              strokeWidth="0.5"
+            />
+            <path
+              d={`M ${shoulderL + 3} 126 C ${shoulderL - 16} 132, ${shoulderL - 22} 146, ${shoulderL - 16} 156 L ${shoulderL - 4} 152 L ${shoulderL + 8} 138 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx={hipL + 6} cy="173" r="7.2" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isStretch ? (
+          <g>
+            {/* Alongamento: braço esquerdo estendido acima da cabeça em arco */}
+            <animateTransform
+              attributeName="transform"
+              type="rotate"
+              values="-7 110 140; 7 110 140; -7 110 140"
+              dur="3.2s"
+              repeatCount="indefinite"
+            />
+            <path
+              d={`M ${shoulderL + 2} 131 C ${shoulderL - 14} 108, ${shoulderL - 4} 78, 96 60 L 106 66 C ${shoulderL + 6} 84, ${shoulderL + 2} 110, ${shoulderL + 10} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderL + 3} 127 C ${shoulderL - 10} 118, ${shoulderL - 10} 102, ${shoulderL - 4} 95 L ${shoulderL + 8} 101 L ${shoulderL + 10} 135 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx="101" cy="61" r="7.2" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isJacks ? (
+          <g>
+            {/* Polichinelo: braço esquerdo abre e sobe acima da cabeça em 0.72s */}
+            <animateTransform
+              attributeName="transform"
+              type="rotate"
+              values={`0 ${shoulderL + 4} 134; 138 ${shoulderL + 4} 134; 0 ${shoulderL + 4} 134`}
+              dur="0.72s"
+              repeatCount="indefinite"
+            />
+            <path
+              d={`M ${shoulderL + 2} 129 C ${shoulderL - 12} 148, ${shoulderL - 12} 172, ${shoulderL - 6} 188 L ${shoulderL + 6} 186 C ${shoulderL + 2} 170, ${shoulderL + 4} 150, ${shoulderL + 9} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderL + 3} 126 C ${shoulderL - 11} 134, ${shoulderL - 12} 154, ${shoulderL - 8} 164 L ${shoulderL + 5} 162 L ${shoulderL + 9} 137 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx={shoulderL - 1} cy="190" r="7.2" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isReading || isWriting ? (
+          <g>
+            {/* Braço esquerdo dobrado à frente segurando livro/caderno */}
+            <path
+              d={`M ${shoulderL + 2} 131 C ${shoulderL - 12} 148, ${shoulderL - 8} 168, 92 174 L 96 163 C 86 158, ${shoulderL + 2} 148, ${shoulderL + 9} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderL + 3} 127 C ${shoulderL - 10} 136, ${shoulderL - 10} 152, ${shoulderL - 4} 160 L ${shoulderL + 7} 157 L ${shoulderL + 9} 138 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx="93" cy="170" r="6.8" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isFlex ? (
           <g>
             {/* Upper flexed bicep + forearm raised */}
             <path
@@ -1746,7 +1920,117 @@ const Avatar2D3DInner = ({
         )}
 
         {/* RIGHT ARM */}
-        {isFlex ? (
+        {isMeditate ? (
+          <g>
+            {/* Braço direito apoiado no joelho em mudra de meditação */}
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 16} 152, ${shoulderR + 22} 186, 150 212 L 140 216 C ${shoulderR + 10} 190, ${shoulderR + 4} 158, ${shoulderR - 9} 141 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 127 C ${shoulderR + 14} 136, ${shoulderR + 18} 156, ${shoulderR + 14} 168 L ${shoulderR + 2} 164 L ${shoulderR - 9} 139 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx="148" cy="214" r="7.4" fill={`url(#skin-${uid})`} />
+            <circle cx="148" cy="214" r="11" fill="none" stroke="var(--accent)" strokeWidth="1.2" opacity="0.6">
+              <animate attributeName="r" values="9;14;9" dur="2.8s" repeatCount="indefinite" />
+              <animate attributeName="opacity" values="0.25;0.75;0.25" dur="2.8s" repeatCount="indefinite" />
+            </circle>
+          </g>
+        ) : isAuthority || isBodyBack ? (
+          <g>
+            {/* Pose de Autoridade / Dorsal: cotovelo aberto para fora e mão firme na cintura */}
+            <path
+              d={`M ${shoulderR - 2} 130 C ${shoulderR + 22} 138, ${shoulderR + 28} 158, ${shoulderR + 18} 172 L ${hipR - 6} 178 L ${hipR - 9} 167 L ${shoulderR + 8} 161 C ${shoulderR + 12} 153, ${shoulderR + 6} 143, ${shoulderR - 8} 139 Z`}
+              fill={`url(#skin-${uid})`}
+              stroke={skinDark}
+              strokeWidth="0.5"
+            />
+            <path
+              d={`M ${shoulderR - 3} 126 C ${shoulderR + 16} 132, ${shoulderR + 22} 146, ${shoulderR + 16} 156 L ${shoulderR + 4} 152 L ${shoulderR - 8} 138 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx={hipR - 6} cy="173" r="7.2" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isStretch ? (
+          <g>
+            {/* Alongamento: braço direito estendido acima da cabeça em arco */}
+            <animateTransform
+              attributeName="transform"
+              type="rotate"
+              values="-7 110 140; 7 110 140; -7 110 140"
+              dur="3.2s"
+              repeatCount="indefinite"
+            />
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 14} 108, ${shoulderR + 4} 78, 124 60 L 114 66 C ${shoulderR - 6} 84, ${shoulderR - 2} 110, ${shoulderR - 10} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 127 C ${shoulderR + 10} 118, ${shoulderR + 10} 102, ${shoulderR + 4} 95 L ${shoulderR - 8} 101 L ${shoulderR - 10} 135 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx="119" cy="61" r="7.2" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isJacks ? (
+          <g>
+            {/* Polichinelo: braço direito abre e sobe acima da cabeça em 0.72s */}
+            <animateTransform
+              attributeName="transform"
+              type="rotate"
+              values={`0 ${shoulderR - 4} 134; -138 ${shoulderR - 4} 134; 0 ${shoulderR - 4} 134`}
+              dur="0.72s"
+              repeatCount="indefinite"
+            />
+            <path
+              d={`M ${shoulderR - 2} 129 C ${shoulderR + 12} 148, ${shoulderR + 12} 172, ${shoulderR + 6} 188 L ${shoulderR - 6} 186 C ${shoulderR - 2} 170, ${shoulderR - 4} 150, ${shoulderR - 9} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 126 C ${shoulderR + 11} 134, ${shoulderR + 12} 154, ${shoulderR + 8} 164 L ${shoulderR - 5} 162 L ${shoulderR - 9} 137 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx={shoulderR + 1} cy="190" r="7.2" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isReading ? (
+          <g>
+            {/* Braço direito segurando livro aberto */}
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 12} 148, ${shoulderR + 8} 168, 128 174 L 124 163 C 134 158, ${shoulderR - 2} 148, ${shoulderR - 9} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 127 C ${shoulderR + 10} 136, ${shoulderR + 10} 152, ${shoulderR + 4} 160 L ${shoulderR - 7} 157 L ${shoulderR - 9} 138 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <circle cx="127" cy="170" r="6.8" fill={`url(#skin-${uid})`} />
+          </g>
+        ) : isWriting ? (
+          <g>
+            {/* Braço direito animado escrevendo com caneta */}
+            <path
+              d={`M ${shoulderR - 2} 131 C ${shoulderR + 12} 148, ${shoulderR + 8} 168, 126 172 L 122 162 C 132 157, ${shoulderR - 2} 148, ${shoulderR - 9} 139 Z`}
+              fill={`url(#skin-${uid})`}
+            />
+            <path
+              d={`M ${shoulderR - 3} 127 C ${shoulderR + 10} 136, ${shoulderR + 10} 152, ${shoulderR + 4} 160 L ${shoulderR - 7} 157 L ${shoulderR - 9} 138 Z`}
+              fill={`url(#outfit-${uid})`}
+            />
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="-3,0; 4,-2; -2,2; 3,1; -3,0"
+                dur="1.4s"
+                repeatCount="indefinite"
+              />
+              <circle cx="123" cy="168" r="6.6" fill={`url(#skin-${uid})`} />
+              {/* Caneta elegante */}
+              <line x1="122" y1="168" x2="112" y2="177" stroke="#f59e0b" strokeWidth="2.8" strokeLinecap="round" />
+              <circle cx="111.5" cy="177.5" r="1.4" fill="#0f172a" />
+            </g>
+          </g>
+        ) : isFlex ? (
           <g>
             {/* Upper flexed bicep + forearm raised */}
             <path
@@ -2471,8 +2755,21 @@ const Avatar2D3DInner = ({
           <path d="M 74 82 C 74 108, 90 118, 110 118 C 130 118, 146 108, 146 82 L 142 84 C 140 102, 127 110, 110 110 C 93 110, 80 102, 78 84 Z" fill={`url(#hair-${uid})`} stroke={hairDeep} strokeWidth="0.65" />
         )}
 
-        {/* EYES (8 cute styles) */}
+        {/* EYES (8 styles + closed serene override for Meditate / Visualize) */}
         <g>
+          {isEyesClosedPose ? (
+            <g stroke="#0f172a" strokeWidth="2.5" strokeLinecap="round" fill="none">
+              <path d="M 88 77 Q 96 82.5 104 77" />
+              <path d="M 116 77 Q 124 82.5 132 77" />
+              {isFemale && (
+                <>
+                  <path d="M 88 77 L 85.5 75.5" strokeWidth="1.6" />
+                  <path d="M 132 77 L 134.5 75.5" strokeWidth="1.6" />
+                </>
+              )}
+            </g>
+          ) : (
+            <>
           {config.eyeStyle === 'happy' && (
             <g stroke="#0f172a" strokeWidth="2.8" strokeLinecap="round" fill="none">
               <path d="M 89 77 Q 96 69 103 77" />
@@ -2616,7 +2913,61 @@ const Avatar2D3DInner = ({
               <path d="M 131 72 L 134 69.5" />
             </g>
           )}
+            </>
+          )}
         </g>
+
+        {/* PROPS INTEGRADAS NA FRENTE DO CORPO (LIVRO EM LEITURA / CADERNO EM DIÁRIO) */}
+        {isReading && (
+          <g>
+            {/* Livro aberto estilizado com capa dura + páginas virando */}
+            <path d="M 82 158 L 110 164 L 110 192 L 82 186 Z" fill="#1e3a8a" stroke="#60a5fa" strokeWidth="1.2" />
+            <path d="M 138 158 L 110 164 L 110 192 L 138 186 Z" fill="#1d4ed8" stroke="#60a5fa" strokeWidth="1.2" />
+            <path d="M 85 156 L 109 162 L 109 188 L 85 182 Z" fill="#f8fafc" />
+            <path d="M 135 156 L 111 162 L 111 188 L 135 182 Z" fill="#f1f5f9" />
+            {/* Linhas sutis do texto */}
+            <line x1="89" y1="164" x2="105" y2="167" stroke="#94a3b8" strokeWidth="1.2" />
+            <line x1="89" y1="170" x2="105" y2="173" stroke="#94a3b8" strokeWidth="1.2" />
+            <line x1="115" y1="167" x2="131" y2="164" stroke="#94a3b8" strokeWidth="1.2" />
+            <line x1="115" y1="173" x2="131" y2="170" stroke="#94a3b8" strokeWidth="1.2" />
+            {/* Página animada virando */}
+            <path d="M 110 162 Q 122 153 133 158 L 133 182 Q 122 179 110 188 Z" fill="#ffffff" opacity="0.85">
+              <animate
+                attributeName="d"
+                values="M 110 162 Q 122 154 133 158 L 133 182 Q 122 179 110 188 Z; M 110 162 Q 110 148 110 156 L 110 184 Q 110 178 110 188 Z; M 110 162 Q 98 154 87 158 L 87 182 Q 98 179 110 188 Z; M 110 162 Q 122 154 133 158 L 133 182 Q 122 179 110 188 Z"
+                dur="3.4s"
+                repeatCount="indefinite"
+              />
+            </path>
+          </g>
+        )}
+        {isWriting && (
+          <g>
+            {/* Caderno aberto na frente do tronco */}
+            <path d="M 84 162 L 110 167 L 110 194 L 84 189 Z" fill="#334155" stroke="#fbbf24" strokeWidth="1.2" />
+            <path d="M 134 162 L 110 167 L 110 194 L 134 189 Z" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.2" />
+            <path d="M 87 160 L 109 165 L 109 190 L 87 185 Z" fill="#fefce8" />
+            <path d="M 131 160 L 111 165 L 111 190 L 131 185 Z" fill="#fef9c3" />
+            <line x1="90" y1="168" x2="105" y2="171" stroke="#cbd5e1" strokeWidth="1.2" />
+            <line x1="90" y1="175" x2="105" y2="178" stroke="#cbd5e1" strokeWidth="1.2" />
+            <line x1="114" y1="171" x2="127" y2="168" stroke="#cbd5e1" strokeWidth="1.2" />
+            <line x1="114" y1="178" x2="127" y2="175" stroke="#cbd5e1" strokeWidth="1.2" />
+            {/* Mão esquerda segurando o caderno + mão direita com caneta POR CIMA das páginas (z-order correto) */}
+            <circle cx="85" cy="175" r="5.2" fill={`url(#skin-${uid})`} stroke={skinDark} strokeWidth="0.6" />
+            <g>
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                values="-3,0; 4,-2; -2,2; 3,1; -3,0"
+                dur="1.4s"
+                repeatCount="indefinite"
+              />
+              <circle cx="123" cy="172" r="5.5" fill={`url(#skin-${uid})`} stroke={skinDark} strokeWidth="0.6" />
+              <line x1="122" y1="172" x2="112" y2="180" stroke="#f59e0b" strokeWidth="2.8" strokeLinecap="round" />
+              <circle cx="111.5" cy="180.5" r="1.4" fill="#0f172a" />
+            </g>
+          </g>
+        )}
 
         {/* EYEBROWS (6 styles + angry/sad override) */}
         <g fill="none" stroke={isAngry ? '#7f1d1d' : hairDark} strokeLinecap="round">

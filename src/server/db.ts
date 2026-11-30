@@ -21,8 +21,11 @@ import type {
   GroupMessageType,
   GroupVisibility,
   JournalEntry,
+  LeagueTier,
   LifeArea,
+  MorningPactItem,
   MorningTask,
+  PreviousWeekLeagueReward,
   PublicProfileData,
   SocialConnection,
   SystemLogEntry,
@@ -31,7 +34,19 @@ import type {
   UserPreferences,
   UserProfile,
   ValidatedReleaseInfo,
+  WeeklyLeagueBoard,
 } from '../types/miracle';
+import {
+  LEAGUE_BUCKET_SIZE,
+  computeDuoStreakAdvance,
+  computeLeagueStandings,
+  computeNextWeekTierAndReward,
+  getIsoWeekKey,
+  getPreviousIsoWeekKey,
+  getWeekRemainingMs,
+  type LeagueTierId,
+} from '../utils/socialCompetition';
+import { normalizeAvatarConfig } from '../utils/avatarCatalog';
 import {
   DEFAULT_AVATAR,
   DEFAULT_PREFERENCES,
@@ -351,6 +366,52 @@ export function initDatabase(): void {
 
     CREATE INDEX IF NOT EXISTS idx_ai_pregen_created
       ON ai_pregenerated_queue(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS weekly_league_members (
+      id TEXT PRIMARY KEY,
+      week_key TEXT NOT NULL,
+      tier TEXT NOT NULL DEFAULT 'bronze',
+      bucket_index INTEGER NOT NULL DEFAULT 0,
+      user_id TEXT NOT NULL,
+      weekly_xp INTEGER NOT NULL DEFAULT 0,
+      promoted INTEGER NOT NULL DEFAULT 0,
+      relegated INTEGER NOT NULL DEFAULT 0,
+      reward_claimed INTEGER NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(week_key, user_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_weekly_league_bucket
+      ON weekly_league_members(week_key, tier, bucket_index, weekly_xp DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_weekly_league_user
+      ON weekly_league_members(user_id, week_key DESC);
+
+    CREATE TABLE IF NOT EXISTS morning_pacts (
+      id TEXT PRIMARY KEY,
+      invite_code TEXT NOT NULL UNIQUE,
+      creator_id TEXT NOT NULL,
+      partner_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      duo_streak INTEGER NOT NULL DEFAULT 0,
+      best_duo_streak INTEGER NOT NULL DEFAULT 0,
+      last_both_completed_date TEXT,
+      last_nudge_by TEXT,
+      last_nudge_date TEXT,
+      milestone_7_claimed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (partner_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_morning_pacts_creator
+      ON morning_pacts(creator_id, status);
+
+    CREATE INDEX IF NOT EXISTS idx_morning_pacts_partner
+      ON morning_pacts(partner_id, status);
   `);
 
   seedCommunityIfEmpty();
@@ -3311,6 +3372,606 @@ export function getGroupVisibilityAndMembers(
   }
   return { visibility, memberIds: Array.from(memberSet) };
 }
+
+// ── Fase 2: Ligas Semanais (8 Divisões) & Ofensiva em Dupla (Morning Pacts 1v1) ──
+
+interface WeeklyLeagueRow {
+  id: string;
+  week_key: string;
+  tier: string;
+  bucket_index: number;
+  user_id: string;
+  weekly_xp: number;
+  promoted: number;
+  relegated: number;
+  reward_claimed: number;
+  joined_at: string;
+  updated_at: string;
+}
+
+function resolvePreviousWeekOutcome(userId: string, prevWeekKey: string): {
+  nextTier: LeagueTierId;
+  prevRow: WeeklyLeagueRow | null;
+  prevRank: number;
+  promoted: boolean;
+  relegated: boolean;
+  rewardGold: number;
+} {
+  const prevRow = db
+    .prepare('SELECT * FROM weekly_league_members WHERE user_id = ? AND week_key = ?')
+    .get(userId, prevWeekKey) as WeeklyLeagueRow | undefined;
+
+  if (!prevRow) {
+    // Herda a última liga conhecida do usuário (caso ficou uma semana fora) ou começa em Bronze
+    const latest = db
+      .prepare('SELECT tier FROM weekly_league_members WHERE user_id = ? ORDER BY week_key DESC LIMIT 1')
+      .get(userId) as { tier?: string } | undefined;
+    const inheritedTier = (latest?.tier as LeagueTierId | undefined) ?? 'bronze';
+    return {
+      nextTier: inheritedTier,
+      prevRow: null,
+      prevRank: 0,
+      promoted: false,
+      relegated: false,
+      rewardGold: 0,
+    };
+  }
+
+  const bucketRows = db
+    .prepare(
+      'SELECT user_id, weekly_xp, joined_at FROM weekly_league_members WHERE week_key = ? AND tier = ? AND bucket_index = ?'
+    )
+    .all(prevRow.week_key, prevRow.tier, prevRow.bucket_index) as Array<{
+    user_id: string;
+    weekly_xp: number;
+    joined_at: string;
+  }>;
+
+  const standings = computeLeagueStandings(
+    bucketRows.map((r) => ({
+      userId: r.user_id,
+      weeklyXp: Number(r.weekly_xp ?? 0),
+      joinedAt: r.joined_at,
+    })),
+    prevRow.tier as LeagueTierId,
+    userId
+  );
+
+  const prevRank = standings.myRank ?? bucketRows.length;
+  const outcome = computeNextWeekTierAndReward({
+    previousTier: prevRow.tier as LeagueTierId,
+    previousRank: prevRank,
+    previousBucketSize: bucketRows.length,
+    previousWeeklyXp: Number(prevRow.weekly_xp ?? 0),
+  });
+
+  if (prevRow.promoted !== (outcome.promoted ? 1 : 0) || prevRow.relegated !== (outcome.relegated ? 1 : 0)) {
+    db.prepare('UPDATE weekly_league_members SET promoted = ?, relegated = ?, updated_at = ? WHERE id = ?').run(
+      outcome.promoted ? 1 : 0,
+      outcome.relegated ? 1 : 0,
+      new Date().toISOString(),
+      prevRow.id
+    );
+  }
+
+  return {
+    nextTier: outcome.nextTier,
+    prevRow,
+    prevRank,
+    promoted: outcome.promoted,
+    relegated: outcome.relegated,
+    rewardGold: outcome.rewardGold,
+  };
+}
+
+export function ensureUserInWeeklyLeague(userId: string, now: Date = new Date()): WeeklyLeagueRow {
+  const weekKey = getIsoWeekKey(now);
+  const existing = db
+    .prepare('SELECT * FROM weekly_league_members WHERE week_key = ? AND user_id = ?')
+    .get(weekKey, userId) as WeeklyLeagueRow | undefined;
+
+  if (existing) return existing;
+
+  const prevWeekKey = getPreviousIsoWeekKey(now);
+  const { nextTier } = resolvePreviousWeekOutcome(userId, prevWeekKey);
+
+  // Encontra o primeiro bucket com espaço (< LEAGUE_BUCKET_SIZE) nessa divisão/semana
+  const bucketCounts = db
+    .prepare(
+      `SELECT bucket_index, COUNT(*) AS cnt
+       FROM weekly_league_members
+       WHERE week_key = ? AND tier = ?
+       GROUP BY bucket_index
+       ORDER BY bucket_index ASC`
+    )
+    .all(weekKey, nextTier) as Array<{ bucket_index: number; cnt: number }>;
+
+  let chosenBucket = 0;
+  for (const b of bucketCounts) {
+    if (Number(b.cnt) < LEAGUE_BUCKET_SIZE) {
+      chosenBucket = Number(b.bucket_index);
+      break;
+    }
+    chosenBucket = Number(b.bucket_index) + 1;
+  }
+
+  const nowIso = now.toISOString();
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT OR IGNORE INTO weekly_league_members
+      (id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)`
+  ).run(id, weekKey, nextTier, chosenBucket, userId, nowIso, nowIso);
+
+  return db
+    .prepare('SELECT * FROM weekly_league_members WHERE week_key = ? AND user_id = ?')
+    .get(weekKey, userId) as WeeklyLeagueRow;
+}
+
+export function addWeeklyLeagueXp(userId: string, xpDelta: number, now: Date = new Date()): WeeklyLeagueRow | null {
+  const delta = Math.round(xpDelta);
+  if (!Number.isFinite(delta) || delta === 0) return null;
+  const row = ensureUserInWeeklyLeague(userId, now);
+  const nowIso = now.toISOString();
+  db.prepare(
+    'UPDATE weekly_league_members SET weekly_xp = MAX(0, weekly_xp + ?), updated_at = ? WHERE id = ?'
+  ).run(delta, nowIso, row.id);
+  return db.prepare('SELECT * FROM weekly_league_members WHERE id = ?').get(row.id) as WeeklyLeagueRow;
+}
+
+export function getWeeklyLeagueBoardForUser(userId: string, now: Date = new Date()): WeeklyLeagueBoard {
+  const myRow = ensureUserInWeeklyLeague(userId, now);
+  const weekKey = myRow.week_key;
+  const tier = myRow.tier as LeagueTier;
+
+  // Popula suavemente outros usuários ativos reais que ainda não entraram na semana atual (mantém chave viva)
+  const bucketSizeRow = db
+    .prepare(
+      'SELECT COUNT(*) AS cnt FROM weekly_league_members WHERE week_key = ? AND tier = ? AND bucket_index = ?'
+    )
+    .get(weekKey, tier, myRow.bucket_index) as { cnt: number };
+
+  // Popula suavemente outros usuários ativos reais apenas na liga Bronze (nunca mistura novatos em divisões superiores)
+  if (tier === 'bronze' && Number(bucketSizeRow?.cnt ?? 0) < LEAGUE_BUCKET_SIZE) {
+    const spotsLeft = LEAGUE_BUCKET_SIZE - Number(bucketSizeRow?.cnt ?? 0);
+    const activePeers = db
+      .prepare(
+        `SELECT id, xp FROM users
+         WHERE id != ?
+           AND id NOT IN (SELECT user_id FROM weekly_league_members WHERE week_key = ?)
+         ORDER BY COALESCE(last_active_at, created_at) DESC, xp DESC
+         LIMIT ?`
+      )
+      .all(userId, weekKey, spotsLeft) as Array<{ id: string; xp: number }>;
+
+    const nowIso = now.toISOString();
+    const insertStmt = db.prepare(
+      `INSERT OR IGNORE INTO weekly_league_members
+        (id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)`
+    );
+    for (const peer of activePeers) {
+      insertStmt.run(crypto.randomUUID(), weekKey, tier, myRow.bucket_index, peer.id, nowIso, nowIso);
+    }
+  }
+
+  const members = db
+    .prepare(
+      `SELECT m.user_id, m.weekly_xp, m.joined_at, u.name, u.avatar_json, u.level, u.streak_days
+       FROM weekly_league_members m
+       JOIN users u ON u.id = m.user_id
+       WHERE m.week_key = ? AND m.tier = ? AND m.bucket_index = ?`
+    )
+    .all(weekKey, tier, myRow.bucket_index) as Array<{
+    user_id: string;
+    weekly_xp: number;
+    joined_at: string;
+    name: string;
+    avatar_json: string;
+    level: number;
+    streak_days: number;
+  }>;
+
+  const standingsResult = computeLeagueStandings(
+    members.map((m) => ({
+      userId: m.user_id,
+      weeklyXp: Number(m.weekly_xp ?? 0),
+      joinedAt: m.joined_at,
+      name: m.name,
+      avatar: normalizeAvatarConfig(safeJsonParse(m.avatar_json, DEFAULT_AVATAR)),
+      level: Number(m.level ?? 1),
+      streakDays: Number(m.streak_days ?? 0),
+    })),
+    tier,
+    userId
+  );
+
+  // Verifica recompensa pendente da semana anterior
+  const prevWeekKey = getPreviousIsoWeekKey(now);
+  const prevOutcome = resolvePreviousWeekOutcome(userId, prevWeekKey);
+  let previousReward: PreviousWeekLeagueReward | null = null;
+  if (prevOutcome.prevRow && prevOutcome.rewardGold > 0) {
+    previousReward = {
+      weekKey: prevWeekKey,
+      tier: prevOutcome.prevRow.tier as LeagueTier,
+      rank: prevOutcome.prevRank,
+      promoted: prevOutcome.promoted,
+      relegated: prevOutcome.relegated,
+      rewardGold: prevOutcome.rewardGold,
+      claimed: Boolean(prevOutcome.prevRow.reward_claimed),
+    };
+  }
+
+  return {
+    weekKey,
+    tier,
+    bucketIndex: Number(myRow.bucket_index),
+    remainingMs: getWeekRemainingMs(now),
+    promotionCutoff: standingsResult.promotionCutoff,
+    relegationStartRank: standingsResult.relegationStartRank,
+    myRank: standingsResult.myRank,
+    myZone: standingsResult.myZone,
+    myWeeklyXp: Number(myRow.weekly_xp ?? 0),
+    xpToPromotion: standingsResult.xpToPromotion,
+    xpToSafety: standingsResult.xpToSafety,
+    standings: standingsResult.ranked.map((item) => ({
+      userId: item.userId,
+      name: item.name,
+      avatar: item.avatar,
+      level: item.level,
+      streakDays: item.streakDays,
+      weeklyXp: item.weeklyXp,
+      rank: item.rank,
+      zone: item.zone,
+      isCurrentUser: item.userId === userId,
+    })),
+    previousReward,
+  };
+}
+
+export function markPreviousLeagueRewardClaimed(userId: string, weekKey: string): WeeklyLeagueRow | null {
+  const row = db
+    .prepare('SELECT * FROM weekly_league_members WHERE user_id = ? AND week_key = ?')
+    .get(userId, weekKey) as WeeklyLeagueRow | undefined;
+  if (!row) return null;
+  db.prepare('UPDATE weekly_league_members SET reward_claimed = 1, updated_at = ? WHERE id = ?').run(
+    new Date().toISOString(),
+    row.id
+  );
+  return db.prepare('SELECT * FROM weekly_league_members WHERE id = ?').get(row.id) as WeeklyLeagueRow;
+}
+
+export interface MorningPactRow {
+  id: string;
+  invite_code: string;
+  creator_id: string;
+  partner_id: string | null;
+  status: string;
+  duo_streak: number;
+  best_duo_streak: number;
+  last_both_completed_date: string | null;
+  last_nudge_by: string | null;
+  last_nudge_date: string | null;
+  milestone_7_claimed: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export function generatePactInviteCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  const bytes = crypto.randomBytes(6);
+  for (let i = 0; i < 6; i += 1) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `RUP-${suffix}`;
+}
+
+export function createMorningPact(creatorId: string): MorningPactRow {
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  let inviteCode = generatePactInviteCode();
+  for (let tries = 0; tries < 5; tries += 1) {
+    const exists = db.prepare('SELECT 1 FROM morning_pacts WHERE invite_code = ?').get(inviteCode);
+    if (!exists) break;
+    inviteCode = generatePactInviteCode();
+  }
+  db.prepare(
+    `INSERT INTO morning_pacts
+      (id, invite_code, creator_id, partner_id, status, duo_streak, best_duo_streak, last_both_completed_date, last_nudge_by, last_nudge_date, milestone_7_claimed, created_at, updated_at)
+     VALUES (?, ?, ?, NULL, 'pending', 0, 0, NULL, NULL, NULL, 0, ?, ?)`
+  ).run(id, inviteCode, creatorId, nowIso, nowIso);
+  return db.prepare('SELECT * FROM morning_pacts WHERE id = ?').get(id) as MorningPactRow;
+}
+
+export function joinMorningPactByCode(
+  userId: string,
+  rawCode: string
+): { status: 'joined' | 'already_member' | 'not_found' | 'self_invite' | 'full'; pact: MorningPactRow | null } {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) return { status: 'not_found', pact: null };
+
+  const pact = db
+    .prepare("SELECT * FROM morning_pacts WHERE UPPER(invite_code) = ? AND status != 'ended'")
+    .get(code) as MorningPactRow | undefined;
+  if (!pact) return { status: 'not_found', pact: null };
+  if (pact.creator_id === userId) return { status: 'self_invite', pact };
+  if (pact.partner_id === userId) return { status: 'already_member', pact };
+  if (pact.partner_id && pact.partner_id !== userId) return { status: 'full', pact: null };
+
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    "UPDATE morning_pacts SET partner_id = ?, status = 'active', updated_at = ? WHERE id = ?"
+  ).run(userId, nowIso, pact.id);
+
+  const updated = db.prepare('SELECT * FROM morning_pacts WHERE id = ?').get(pact.id) as MorningPactRow;
+  return { status: 'joined', pact: updated };
+}
+
+function hasUserCompletedRoutineOnDate(userId: string, dateIso: string): boolean {
+  const log = db
+    .prepare('SELECT routine_completed FROM daily_logs WHERE user_id = ? AND log_date = ?')
+    .get(userId, dateIso) as { routine_completed?: number } | undefined;
+  return Boolean(log?.routine_completed);
+}
+
+export function getMorningPactsForUser(userId: string, todayIso: string): MorningPactItem[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM morning_pacts
+       WHERE (creator_id = ? OR partner_id = ?) AND status != 'ended'
+       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC`
+    )
+    .all(userId, userId) as MorningPactRow[];
+
+  const myCompletedToday = hasUserCompletedRoutineOnDate(userId, todayIso);
+  const myUserRow = db
+    .prepare('SELECT preferences_json FROM users WHERE id = ?')
+    .get(userId) as { preferences_json?: string } | undefined;
+  const myPrefs = safeJsonParse<Record<string, unknown>>(myUserRow?.preferences_json, {});
+  const myRewardedKeys = new Set<string>(
+    Array.isArray((myPrefs.goldWallet as { rewardedKeys?: unknown } | undefined)?.rewardedKeys)
+      ? ((myPrefs.goldWallet as { rewardedKeys: string[] }).rewardedKeys)
+      : []
+  );
+
+  return rows.map((row) => {
+    const isCreator = row.creator_id === userId;
+    const partnerId = isCreator ? row.partner_id : row.creator_id;
+    let partner: MorningPactItem['partner'] = null;
+
+    if (partnerId) {
+      const pRow = db
+        .prepare('SELECT id, name, avatar_json, level, streak_days FROM users WHERE id = ?')
+        .get(partnerId) as
+        | { id: string; name: string; avatar_json: string; level: number; streak_days: number }
+        | undefined;
+      if (pRow) {
+        partner = {
+          id: pRow.id,
+          name: pRow.name,
+          avatar: normalizeAvatarConfig(safeJsonParse(pRow.avatar_json, DEFAULT_AVATAR)),
+          level: Number(pRow.level ?? 1),
+          streakDays: Number(pRow.streak_days ?? 0),
+          completedToday: hasUserCompletedRoutineOnDate(pRow.id, todayIso),
+        };
+      }
+    }
+
+    const nudgedTodayByMe = row.last_nudge_date === todayIso && row.last_nudge_by === userId;
+    const nudgedTodayByPartner =
+      row.last_nudge_date === todayIso && Boolean(partnerId) && row.last_nudge_by === partnerId;
+
+    const canNudgeToday =
+      row.status === 'active' &&
+      Boolean(partner) &&
+      !partner!.completedToday &&
+      !nudgedTodayByMe;
+
+    const duoStreak = Number(row.duo_streak ?? 0);
+    // Verifica resgate individual do usuário (permite que ambos os parceiros resgatem +100 Gold!)
+    const milestone7Claimed = myRewardedKeys.has(`pact_milestone_7:${row.id}`);
+
+    return {
+      id: row.id,
+      inviteCode: row.invite_code,
+      status: (row.status as MorningPactItem['status']) ?? 'pending',
+      isCreator,
+      duoStreak,
+      bestDuoStreak: Number(row.best_duo_streak ?? 0),
+      lastBothCompletedDate: row.last_both_completed_date ?? null,
+      myCompletedToday,
+      partner,
+      canNudgeToday,
+      nudgedTodayByMe,
+      nudgedTodayByPartner,
+      milestone7Eligible: duoStreak >= 7 && !milestone7Claimed,
+      milestone7Claimed,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+export function getMorningPactById(pactId: string): MorningPactRow | null {
+  const row = db.prepare('SELECT * FROM morning_pacts WHERE id = ?').get(pactId) as MorningPactRow | undefined;
+  return row ?? null;
+}
+
+export function recordPactNudge(pactId: string, senderId: string, todayIso: string): MorningPactRow | null {
+  const pact = getMorningPactById(pactId);
+  if (!pact || pact.status !== 'active') return null;
+  db.prepare(
+    'UPDATE morning_pacts SET last_nudge_by = ?, last_nudge_date = ?, updated_at = ? WHERE id = ?'
+  ).run(senderId, todayIso, new Date().toISOString(), pactId);
+  return getMorningPactById(pactId);
+}
+
+export function advanceMorningPactsOnRoutineComplete(userId: string, todayIso: string): MorningPactRow[] {
+  const activePacts = db
+    .prepare(
+      "SELECT * FROM morning_pacts WHERE (creator_id = ? OR partner_id = ?) AND status = 'active' AND partner_id IS NOT NULL"
+    )
+    .all(userId, userId) as MorningPactRow[];
+
+  if (activePacts.length === 0) return [];
+
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const yesterdayDate = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) - 1));
+  const yesterdayIso = yesterdayDate.toISOString().slice(0, 10);
+
+  const updatedRows: MorningPactRow[] = [];
+  for (const pact of activePacts) {
+    const partnerId = pact.creator_id === userId ? pact.partner_id : pact.creator_id;
+    if (!partnerId) continue;
+    if (!hasUserCompletedRoutineOnDate(partnerId, todayIso)) continue;
+
+    const advance = computeDuoStreakAdvance({
+      currentDuoStreak: Number(pact.duo_streak ?? 0),
+      bestDuoStreak: Number(pact.best_duo_streak ?? 0),
+      lastBothCompletedDate: pact.last_both_completed_date ?? null,
+      todayIso,
+      yesterdayIso,
+    });
+
+    if (advance.changed) {
+      db.prepare(
+        `UPDATE morning_pacts
+         SET duo_streak = ?, best_duo_streak = ?, last_both_completed_date = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        advance.duoStreak,
+        advance.bestDuoStreak,
+        advance.lastBothCompletedDate,
+        new Date().toISOString(),
+        pact.id
+      );
+      const refreshed = getMorningPactById(pact.id);
+      if (refreshed) updatedRows.push(refreshed);
+    }
+  }
+  return updatedRows;
+}
+
+export function markPactMilestone7Claimed(pactId: string): MorningPactRow | null {
+  db.prepare('UPDATE morning_pacts SET milestone_7_claimed = 1, updated_at = ? WHERE id = ?').run(
+    new Date().toISOString(),
+    pactId
+  );
+  return getMorningPactById(pactId);
+}
+
+export function endMorningPact(pactId: string, userId: string): MorningPactRow | null {
+  const pact = getMorningPactById(pactId);
+  if (!pact || (pact.creator_id !== userId && pact.partner_id !== userId)) return null;
+  db.prepare("UPDATE morning_pacts SET status = 'ended', updated_at = ? WHERE id = ?").run(
+    new Date().toISOString(),
+    pactId
+  );
+  return getMorningPactById(pactId);
+}
+
+export function mergeLeaguesAndPactsIntoSqlite(payload: {
+  leagues: Array<{
+    id: string;
+    week_key: string;
+    tier: string;
+    bucket_index: number;
+    user_id: string;
+    weekly_xp: number;
+    promoted: boolean;
+    relegated: boolean;
+    reward_claimed: boolean;
+    joined_at: string;
+    updated_at: string;
+  }>;
+  pacts: Array<{
+    id: string;
+    invite_code: string;
+    creator_id: string;
+    partner_id: string | null;
+    status: string;
+    duo_streak: number;
+    best_duo_streak: number;
+    last_both_completed_date: string | null;
+    last_nudge_by: string | null;
+    last_nudge_date: string | null;
+    milestone_7_claimed: boolean;
+    created_at: string;
+    updated_at: string;
+  }>;
+}): void {
+  const knownUsers = new Set(
+    (db.prepare('SELECT id FROM users').all() as Array<{ id: string }>).map((u) => u.id)
+  );
+  const upsertLeague = db.prepare(`
+    INSERT INTO weekly_league_members
+      (id, week_key, tier, bucket_index, user_id, weekly_xp, promoted, relegated, reward_claimed, joined_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(week_key, user_id) DO UPDATE SET
+      tier = excluded.tier,
+      bucket_index = excluded.bucket_index,
+      weekly_xp = MAX(weekly_league_members.weekly_xp, excluded.weekly_xp),
+      promoted = MAX(weekly_league_members.promoted, excluded.promoted),
+      relegated = MAX(weekly_league_members.relegated, excluded.relegated),
+      reward_claimed = MAX(weekly_league_members.reward_claimed, excluded.reward_claimed),
+      updated_at = excluded.updated_at
+  `);
+  const upsertPact = db.prepare(`
+    INSERT INTO morning_pacts
+      (id, invite_code, creator_id, partner_id, status, duo_streak, best_duo_streak, last_both_completed_date, last_nudge_by, last_nudge_date, milestone_7_claimed, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      partner_id = COALESCE(excluded.partner_id, morning_pacts.partner_id),
+      status = excluded.status,
+      duo_streak = MAX(morning_pacts.duo_streak, excluded.duo_streak),
+      best_duo_streak = MAX(morning_pacts.best_duo_streak, excluded.best_duo_streak),
+      last_both_completed_date = COALESCE(excluded.last_both_completed_date, morning_pacts.last_both_completed_date),
+      last_nudge_by = COALESCE(excluded.last_nudge_by, morning_pacts.last_nudge_by),
+      last_nudge_date = COALESCE(excluded.last_nudge_date, morning_pacts.last_nudge_date),
+      milestone_7_claimed = MAX(morning_pacts.milestone_7_claimed, excluded.milestone_7_claimed),
+      updated_at = excluded.updated_at
+  `);
+
+  const runTx = db.transaction(() => {
+    for (const l of payload.leagues) {
+      if (!knownUsers.has(l.user_id)) continue;
+      upsertLeague.run(
+        l.id,
+        l.week_key,
+        l.tier,
+        l.bucket_index,
+        l.user_id,
+        l.weekly_xp,
+        l.promoted ? 1 : 0,
+        l.relegated ? 1 : 0,
+        l.reward_claimed ? 1 : 0,
+        l.joined_at,
+        l.updated_at
+      );
+    }
+    for (const p of payload.pacts) {
+      if (!knownUsers.has(p.creator_id)) continue;
+      if (p.partner_id && !knownUsers.has(p.partner_id)) continue;
+      upsertPact.run(
+        p.id,
+        p.invite_code,
+        p.creator_id,
+        p.partner_id,
+        p.status,
+        p.duo_streak,
+        p.best_duo_streak,
+        p.last_both_completed_date,
+        p.last_nudge_by,
+        p.last_nudge_date,
+        p.milestone_7_claimed ? 1 : 0,
+        p.created_at,
+        p.updated_at
+      );
+    }
+  });
+  runTx();
+}
+
 
 
 
