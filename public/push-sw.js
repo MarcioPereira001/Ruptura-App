@@ -96,6 +96,10 @@ self.addEventListener('notificationclick', (event) => {
               fromSnooze: isSnoozeTrap,
               angryPhrase: data.angryPhrase || null,
             });
+          } else if (typeof targetUrl === 'string' && targetUrl.includes('openRunner=1')) {
+            client.postMessage({ type: 'RUPTURA_OPEN_RUNNER' });
+          } else if (typeof targetUrl === 'string' && targetUrl.includes('openJournal=1')) {
+            client.postMessage({ type: 'RUPTURA_OPEN_JOURNAL' });
           }
           return client.focus();
         }

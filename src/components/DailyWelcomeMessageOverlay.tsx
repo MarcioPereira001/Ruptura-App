@@ -6,6 +6,7 @@ import { fetchDailyWelcomeMessage } from '../lib/api';
 import { buildLocalDailyWelcomeMessage } from '../utils/dailyMessageCatalog';
 import { getLocalIsoDate } from '../utils/miracleRules';
 import { playNotificationSound } from '../utils/soundEngine';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 interface DailyWelcomeMessageOverlayProps {
   open: boolean;
@@ -62,8 +63,7 @@ export function DailyWelcomeMessageOverlay({
       setMessageReady(false);
       return;
     }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
 
     const onCloseTopModal = (ev: Event) => {
       if (reviewMode) {
@@ -91,14 +91,18 @@ export function DailyWelcomeMessageOverlay({
     setMessageReady(false);
 
     let active = true;
+    let fallbackShown = false;
     // Se a rede demorar > 2.2s, libera o fallback local sem travar o usuário
     const fallbackTimer = window.setTimeout(() => {
-      if (active) setMessageReady(true);
+      if (active) {
+        fallbackShown = true;
+        setMessageReady(true);
+      }
     }, 2200);
 
     fetchDailyWelcomeMessage(todayIso)
       .then((res) => {
-        if (!active) return;
+        if (!active || fallbackShown) return;
         window.clearTimeout(fallbackTimer);
         if (res?.message) {
           setPayload({
@@ -124,7 +128,7 @@ export function DailyWelcomeMessageOverlay({
       active = false;
       window.clearTimeout(fallbackTimer);
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, todayIso, prefsKey]);

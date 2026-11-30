@@ -503,6 +503,41 @@ export async function uploadVisionBoardImage(dataUrl: string): Promise<{
   });
 }
 
+export async function deleteVisionBoardUpload(storagePath: string): Promise<{
+  ok: boolean;
+  deleted: number;
+}> {
+  return apiFetch('/api/vision-board/upload', {
+    method: 'DELETE',
+    body: JSON.stringify({ storagePath }),
+  });
+}
+
+export async function requestPasswordRecovery(identifier: string): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  return apiFetch('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ identifier }),
+  });
+}
+
+export async function confirmPasswordRecovery(payload: {
+  accessToken: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{
+  ok: boolean;
+  token: string;
+  workspace: WorkspacePayload;
+}> {
+  return apiFetch('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function fetchActiveRelease(): Promise<{
   validatedRelease: ValidatedReleaseInfo | null;
   currentBuildId: string;

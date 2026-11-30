@@ -232,6 +232,20 @@ function hashAlarmNotificationId(alarmId: string, dayOfWeek: number): number {
   return (Math.abs(hash) % 1_800_000) + 100_000;
 }
 
+function mapIosAlarmSoundFile(soundPreset?: string): string {
+  const s = (soundPreset || '').toLowerCase();
+  if (s.includes('sirene') || s.includes('urgente') || s.includes('alerta') || s.includes('militar') || s.includes('metal') || s.includes('navio')) {
+    return 'alarm_siren.wav';
+  }
+  if (s.includes('pulso') || s.includes('energia') || s.includes('batida') || s.includes('foco') || s.includes('turbo') || s.includes('laser')) {
+    return 'alarm_pulse.wav';
+  }
+  if (s.includes('zen') || s.includes('brisa') || s.includes('suave') || s.includes('harpa') || s.includes('flauta') || s.includes('cristal')) {
+    return 'alarm_zen.wav';
+  }
+  return 'alarm_aurora.wav';
+}
+
 export async function syncAlarmsWithNativeDevice(
   alarms: SmartAlarm[],
   nativeAlarmSoundUri?: string
@@ -289,6 +303,7 @@ export async function syncAlarmsWithNativeDevice(
         id: number;
         title: string;
         body: string;
+        sound?: string;
         schedule: { on: { weekday: number; hour: number; minute: number }; allowWhileIdle: boolean };
         extra: { alarmId: string; angryPhrase: string };
       }> = [];
@@ -300,6 +315,7 @@ export async function syncAlarmsWithNativeDevice(
         const hour = Number(hourStr);
         const minute = Number(minStr);
         if (!Number.isFinite(hour) || !Number.isFinite(minute)) continue;
+        const iosSound = mapIosAlarmSoundFile(alarm.sound);
 
         for (const d of alarm.daysOfWeek) {
           // Capacitor LocalNotifications weekday: 1 = Domingo .. 7 = Sábado
@@ -308,6 +324,7 @@ export async function syncAlarmsWithNativeDevice(
             id: hashAlarmNotificationId(alarm.id, d),
             title: `⏰ ${alarm.label}`,
             body: alarm.angryPhrase,
+            sound: iosSound,
             schedule: {
               on: { weekday: capWeekday, hour, minute },
               allowWhileIdle: true,
@@ -417,6 +434,7 @@ export async function scheduleNativeSnooze(
             id: 9900001,
             title: `⏰ Soneca (${safeDelay} min) — ${alarm.label || 'Alarme Ruptura'}`,
             body: alarm.angryPhrase || 'Levanta agora e vença a sabotagem!',
+            sound: mapIosAlarmSoundFile(alarm.sound),
             schedule: { at: fireAt, allowWhileIdle: true },
             extra: {
               alarmId: alarm.id,

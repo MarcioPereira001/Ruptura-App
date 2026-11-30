@@ -1,13 +1,32 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'node:fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+function copyPublicFiltered(srcDir: string, destDir: string, skipBinaries: boolean): void {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      if (skipBinaries && entry.name === 'downloads') continue;
+      copyPublicFiltered(srcPath, destPath, skipBinaries);
+    } else if (entry.isFile()) {
+      if (skipBinaries && /\.(apk|aab)$/i.test(entry.name)) continue;
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const isCapacitorBuild = mode === 'capacitor' || process.env.CAPACITOR_BUILD === '1';
   const appBuildId =
     process.env.RENDER_GIT_COMMIT?.slice(0, 7) ||
-    `v10-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
+    process.env.APP_BUILD_ID?.trim().slice(0, 32) ||
+    'v10-stable';
 
   return {
     define: {
@@ -16,7 +35,23 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'ruptura-build-meta-and-mobile-assets',
+        closeBundle() {
+          const outDir = path.resolve(import.meta.dirname, 'dist');
+          fs.mkdirSync(outDir, { recursive: true });
+          if (isCapacitorBuild) {
+            copyPublicFiltered(path.resolve(import.meta.dirname, 'public'), outDir, true);
+          }
+          fs.writeFileSync(
+            path.join(outDir, 'build-meta.json'),
+            JSON.stringify({ buildId: appBuildId }, null, 2),
+            'utf-8'
+          );
+        },
+      },
       VitePWA({
+        disable: isCapacitorBuild,
         registerType: 'prompt',
         includeAssets: [
           'icon.svg',
@@ -116,6 +151,7 @@ export default defineConfig(() => {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'motion/react'],
     },
     build: {
+      copyPublicDir: !isCapacitorBuild,
       rollupOptions: {
         output: {
           manualChunks(id) {

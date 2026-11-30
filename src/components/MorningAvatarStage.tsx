@@ -78,14 +78,18 @@ export function MorningAvatarStage({
   const [tickSec, setTickSec] = useState(0);
   const [readingPocketIntro, setReadingPocketIntro] = useState(false);
 
-  // Tick de 1 segundo para animações em looping (Afirmações, Visualização, Fisiculturista 1s)
+  // Tick de 1 segundo para animações em looping (pausa quando o cronômetro está pausado)
   useEffect(() => {
     setTickSec(0);
+  }, [saverType, exerciseSubStage]);
+
+  useEffect(() => {
+    if (!running && !celebratingStep) return;
     const id = window.setInterval(() => {
       setTickSec((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [saverType, exerciseSubStage]);
+  }, [running, celebratingStep, saverType, exerciseSubStage]);
 
   // Micro-entrada de Leitura: "retira o livro do bolso e senta para ler"
   useEffect(() => {

@@ -392,7 +392,7 @@ export function MorningGameArena({
     nextPendingTitle: nextPendingTask?.title,
   });
 
-  const recent14 = useMemo(() => getRecentDates(14), []);
+  const recent14 = useMemo(() => getRecentDates(14), [today]);
   const consistency14 = useMemo(
     () => buildConsistencySeries(logs, tasks, recent14),
     [logs, tasks, recent14]

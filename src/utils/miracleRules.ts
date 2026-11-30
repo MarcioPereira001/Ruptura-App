@@ -228,6 +228,13 @@ export function normalizeVisionBoard(
               : cleanUrl.startsWith('data:')
                 ? ''
                 : cleanUrl;
+          const cleanStoragePath =
+            typeof it.storagePath === 'string' &&
+            it.storagePath.trim() &&
+            !it.storagePath.includes('..') &&
+            /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(it.storagePath.trim())
+              ? it.storagePath.trim().slice(0, 200)
+              : undefined;
           return {
             id: typeof it.id === 'string' && it.id.trim() ? it.id.trim().slice(0, 64) : `vb-item-${idx}`,
             url: cleanUrl,
@@ -239,6 +246,7 @@ export function normalizeVisionBoard(
               it.source === 'wikimedia' || it.source === 'openverse' || it.source === 'upload'
                 ? it.source
                 : ('curated' as const),
+            ...(cleanStoragePath ? { storagePath: cleanStoragePath } : {}),
           };
         })
     : [];
@@ -522,6 +530,26 @@ export function computeDayStatus(
   return 'missed';
 }
 
+export function isTaskScheduledForDate(
+  daysOfWeek: readonly number[] | null | undefined,
+  isoDate: string
+): boolean {
+  if (!Array.isArray(daysOfWeek) || daysOfWeek.length === 0) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return true;
+  const parsed = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) return true;
+  return daysOfWeek.includes(parsed.getDay());
+}
+
+export function getScheduledActiveTasksForDate<
+  T extends { active?: boolean; daysOfWeek?: readonly number[] | null },
+>(tasks: readonly T[], isoDate: string): T[] {
+  const activeTasks = tasks.filter((t) => Boolean(t.active));
+  if (activeTasks.length === 0) return [];
+  const scheduled = activeTasks.filter((t) => isTaskScheduledForDate(t.daysOfWeek, isoDate));
+  return scheduled.length > 0 ? scheduled : activeTasks;
+}
+
 export function buildConsistencySeries(
   logs: DailyLog[],
   tasks: MorningTask[],
@@ -534,20 +562,10 @@ export function buildConsistencySeries(
   pct: number;
   status: 'completed' | 'partial' | 'missed';
 }> {
-  const activeTasks = tasks.filter((t) => t.active);
   const logMap = new Map(logs.map((l) => [l.date, l]));
 
   return dates.map((date) => {
-    const dayOfWeek = /^\d{4}-\d{2}-\d{2}$/.test(date)
-      ? new Date(`${date}T12:00:00`).getDay()
-      : null;
-    const scheduledTasks =
-      dayOfWeek !== null
-        ? activeTasks.filter(
-            (t) => !Array.isArray(t.daysOfWeek) || t.daysOfWeek.length === 0 || t.daysOfWeek.includes(dayOfWeek)
-          )
-        : activeTasks;
-    const dayTasks = scheduledTasks.length > 0 ? scheduledTasks : activeTasks;
+    const dayTasks = getScheduledActiveTasksForDate(tasks, date);
     const dayTaskIds = new Set(dayTasks.map((t) => t.id));
     const totalCount = dayTaskIds.size;
     const log = logMap.get(date);
@@ -755,13 +773,30 @@ export function buildShareableAchievements(params: {
     });
   }
 
-  // 5. Tarefas/Metas: Metas de Ápice alcançadas dentro do mês atual
+  // 5. Tarefas/Metas: Metas de Ápice alcançadas (inclui metas batidas antecipadamente antes do prazo final)
+  const allUserPosts = params.existingFeedPosts.filter((p) => p.userId === params.user.id);
+  const allSharedIds = new Set(allUserPosts.map((p) => p.id));
+  const allSharedTitles = new Set(allUserPosts.map((p) => p.title));
+
   for (const goal of params.goals) {
     if (goal.status !== 'achieved') continue;
-    const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
-    if (goalMonth !== currentMonth) continue;
+    const achievedDateStr = goal.achievedAt ? toLocalDateStr(goal.achievedAt) : null;
+    if (achievedDateStr) {
+      if (achievedDateStr.slice(0, 7) !== currentMonth) continue;
+    } else {
+      const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
+      if (goalMonth < currentMonth) continue;
+    }
     const key = `goal:${goal.id}:${currentMonth}`;
+    const permanentKey = `goal:${goal.id}`;
     const title = `Atingiu a Meta de Ápice: ${goal.title}`;
+    const effectiveAchievedDate =
+      achievedDateStr ||
+      (goal.targetDate && goal.targetDate <= refDate ? goal.targetDate : refDate);
+    const goalAlreadyShared =
+      isShared(key, title) ||
+      allSharedIds.has(deterministicAchievementUuid(params.user.id, permanentKey)) ||
+      allSharedTitles.has(title);
     items.push({
       key,
       source: 'tasks',
@@ -769,9 +804,9 @@ export function buildShareableAchievements(params: {
       title,
       message: `Meta de ${goal.lifeArea} concluída em 100%${goal.committedAction ? ` (${goal.committedAction})` : ''}.`,
       badgeLabel: 'Meta de Ápice',
-      achievedDate: goal.targetDate || refDate,
+      achievedDate: effectiveAchievedDate,
       monthKey: currentMonth,
-      alreadyShared: isShared(key, title),
+      alreadyShared: goalAlreadyShared,
       goalId: goal.id,
     });
   }

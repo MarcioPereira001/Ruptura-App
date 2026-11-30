@@ -131,15 +131,15 @@ export function WeeklySummaryModal({
         ctx.fillStyle = '#fbbf24';
         ctx.font = '800 34px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('RESUMO DA SEMANA · RUPTURA', 540, 130);
+        ctx.fillText('RESUMO DA SEMANA · RUPTURA', 540, 130, 960);
 
         ctx.fillStyle = '#ffffff';
         ctx.font = '900 66px system-ui, sans-serif';
-        ctx.fillText(`${firstName}`, 540, 225);
+        ctx.fillText(`${firstName}`, 540, 225, 960);
 
         ctx.fillStyle = '#cbd5e1';
         ctx.font = '600 32px system-ui, sans-serif';
-        ctx.fillText(`Nível ${stats.levelInfo.level} · ${stats.levelInfo.title}`, 540, 285);
+        ctx.fillText(`Nível ${stats.levelInfo.level} · ${stats.levelInfo.title}`, 540, 285, 960);
 
         const cards = [
           { label: 'MANHÃS SEM SONECA', value: `${stats.wakeWins}/7 dias`, color: '#f59e0b' },
@@ -194,12 +194,13 @@ export function WeeklySummaryModal({
         ctx.fillText(
           `Rotina completa em ${stats.completedDays}/7 manhãs · ${stats.totalMinutes} min de foco`,
           540,
-          1040
+          1040,
+          960
         );
 
         ctx.fillStyle = '#fbbf24';
         ctx.font = '800 30px system-ui, sans-serif';
-        ctx.fillText('“Sim! Eu vou vencer.” — ruptura-app.onrender.com', 540, 1210);
+        ctx.fillText('“Sim! Eu vou vencer.” — ruptura-app.onrender.com', 540, 1210, 960);
       }
 
       const shareText = `🔥 Meu Resumo da Semana no Ruptura: ${stats.wakeWins}/7 manhãs vencidas sem soneca, ${user.streak} dias de ofensiva, ${stats.meditationMinutes} min de Meditação Matinal e ${user.xp.toLocaleString('pt-BR')} XP!`;

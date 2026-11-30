@@ -100,8 +100,25 @@ public final class RupturaAlarmScheduler {
         }
     }
 
+    private static SharedPreferences getAlarmSharedPreferences(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Context dpContext = context.isDeviceProtectedStorage()
+                    ? context
+                    : context.createDeviceProtectedStorageContext();
+            try {
+                if (!context.isDeviceProtectedStorage()) {
+                    dpContext.moveSharedPreferencesFrom(context, PREFS_NAME);
+                }
+            } catch (Exception ignored) {
+                // Ignora se ainda bloqueado durante Direct Boot
+            }
+            return dpContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        }
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
     public static int saveAndScheduleAll(Context context, JSONArray alarmsArray) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs = getAlarmSharedPreferences(context);
         cancelPreviouslyScheduled(context, prefs);
 
         prefs.edit().putString(KEY_ALARMS_JSON, alarmsArray.toString()).apply();
@@ -114,7 +131,7 @@ public final class RupturaAlarmScheduler {
 
     public static int rescheduleAllFromStorage(Context context) {
         try {
-            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences prefs = getAlarmSharedPreferences(context);
             String raw = prefs.getString(KEY_ALARMS_JSON, "[]");
             JSONArray arr = new JSONArray(raw);
             cancelPreviouslyScheduled(context, prefs);

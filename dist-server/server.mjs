@@ -1075,6 +1075,7 @@ function normalizeVisionBoard(raw) {
   const safeItems = Array.isArray(raw.items) ? raw.items.filter((it) => it && typeof it === "object" && isSafeVisionImageUrl(it.url)).slice(0, 10).map((it, idx) => {
     const cleanUrl = it.url.trim();
     const cleanThumb = typeof it.thumbUrl === "string" && isSafeVisionImageUrl(it.thumbUrl) ? it.thumbUrl.trim() : cleanUrl.startsWith("data:") ? "" : cleanUrl;
+    const cleanStoragePath = typeof it.storagePath === "string" && it.storagePath.trim() && !it.storagePath.includes("..") && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(it.storagePath.trim()) ? it.storagePath.trim().slice(0, 200) : void 0;
     return {
       id: typeof it.id === "string" && it.id.trim() ? it.id.trim().slice(0, 64) : `vb-item-${idx}`,
       url: cleanUrl,
@@ -1082,7 +1083,8 @@ function normalizeVisionBoard(raw) {
       title: typeof it.title === "string" ? it.title.trim().slice(0, 80) : "Sonho",
       category: typeof it.category === "string" ? it.category.trim().slice(0, 40) : "Sonhos",
       caption: typeof it.caption === "string" ? it.caption.trim().slice(0, 120) : "",
-      source: it.source === "wikimedia" || it.source === "openverse" || it.source === "upload" ? it.source : "curated"
+      source: it.source === "wikimedia" || it.source === "openverse" || it.source === "upload" ? it.source : "curated",
+      ...cleanStoragePath ? { storagePath: cleanStoragePath } : {}
     };
   }) : [];
   return {
@@ -1241,6 +1243,19 @@ function evaluateUnlockedMedals(stats) {
   if (stats.hasSharedOrJoinedGroup) unlocked.push("TRIBE_MENTOR");
   return unlocked;
 }
+function isTaskScheduledForDate(daysOfWeek, isoDate) {
+  if (!Array.isArray(daysOfWeek) || daysOfWeek.length === 0) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return true;
+  const parsed = /* @__PURE__ */ new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) return true;
+  return daysOfWeek.includes(parsed.getDay());
+}
+function getScheduledActiveTasksForDate(tasks, isoDate) {
+  const activeTasks = tasks.filter((t) => Boolean(t.active));
+  if (activeTasks.length === 0) return [];
+  const scheduled = activeTasks.filter((t) => isTaskScheduledForDate(t.daysOfWeek, isoDate));
+  return scheduled.length > 0 ? scheduled : activeTasks;
+}
 function getLocalIsoDate(date = /* @__PURE__ */ new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -1383,12 +1398,23 @@ function buildShareableAchievements(params) {
       taskId: task.id
     });
   }
+  const allUserPosts = params.existingFeedPosts.filter((p) => p.userId === params.user.id);
+  const allSharedIds = new Set(allUserPosts.map((p) => p.id));
+  const allSharedTitles = new Set(allUserPosts.map((p) => p.title));
   for (const goal of params.goals) {
     if (goal.status !== "achieved") continue;
-    const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
-    if (goalMonth !== currentMonth) continue;
+    const achievedDateStr = goal.achievedAt ? toLocalDateStr(goal.achievedAt) : null;
+    if (achievedDateStr) {
+      if (achievedDateStr.slice(0, 7) !== currentMonth) continue;
+    } else {
+      const goalMonth = goal.targetDate ? goal.targetDate.slice(0, 7) : currentMonth;
+      if (goalMonth < currentMonth) continue;
+    }
     const key = `goal:${goal.id}:${currentMonth}`;
+    const permanentKey = `goal:${goal.id}`;
     const title = `Atingiu a Meta de \xC1pice: ${goal.title}`;
+    const effectiveAchievedDate = achievedDateStr || (goal.targetDate && goal.targetDate <= refDate ? goal.targetDate : refDate);
+    const goalAlreadyShared = isShared(key, title) || allSharedIds.has(deterministicAchievementUuid(params.user.id, permanentKey)) || allSharedTitles.has(title);
     items.push({
       key,
       source: "tasks",
@@ -1396,9 +1422,9 @@ function buildShareableAchievements(params) {
       title,
       message: `Meta de ${goal.lifeArea} conclu\xEDda em 100%${goal.committedAction ? ` (${goal.committedAction})` : ""}.`,
       badgeLabel: "Meta de \xC1pice",
-      achievedDate: goal.targetDate || refDate,
+      achievedDate: effectiveAchievedDate,
       monthKey: currentMonth,
-      alreadyShared: isShared(key, title),
+      alreadyShared: goalAlreadyShared,
       goalId: goal.id
     });
   }
@@ -2451,7 +2477,16 @@ function computeGoalGoldReward(goal, referenceIsoDate) {
   }
   return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
 }
-var PERMANENT_REWARD_KEY_PREFIXES = ["medal:", "goal:", "share:", "calendar_claim:", "streak_item:"];
+var PERMANENT_REWARD_KEY_PREFIXES = [
+  "medal:",
+  "goal:",
+  "share:",
+  "calendar_claim:",
+  "streak_item:",
+  "pact_milestone_7:",
+  "league_reward:",
+  "onboarding_ftue"
+];
 function compactRewardedKeys(keys) {
   const unique = Array.from(new Set(keys.filter((k) => typeof k === "string")));
   const permanent = unique.filter(
@@ -2544,7 +2579,7 @@ function mergeGoldWallets(localWallet, remoteWallet, userStats) {
     ownedItemIds: mergedOwned,
     rewardedKeys: mergedKeys,
     equippedCelebration: primary.equippedCelebration,
-    streakFreezeCount: Math.min(primary.streakFreezeCount ?? 0, secondary.streakFreezeCount ?? primary.streakFreezeCount ?? 0),
+    streakFreezeCount: primary.streakFreezeCount ?? 0,
     streakFreezeUsedDates: mergedFreezeDates
   };
 }
@@ -3203,9 +3238,6 @@ function initDatabase() {
       created_at TEXT NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id
-      ON community_challenges(group_id);
-
     CREATE TABLE IF NOT EXISTS challenge_participants (
       challenge_id TEXT NOT NULL REFERENCES community_challenges(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -3323,8 +3355,13 @@ function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_morning_pacts_partner
       ON morning_pacts(partner_id, status);
   `);
-  seedCommunityIfEmpty();
+  const challengeCols = db.prepare("PRAGMA table_info(community_challenges)").all().map((c) => c.name);
+  if (!challengeCols.includes("group_id")) {
+    db.exec("ALTER TABLE community_challenges ADD COLUMN group_id TEXT REFERENCES accountability_groups(id) ON DELETE CASCADE;");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id ON community_challenges(group_id);");
   ensureSeedGenderAndUuidConsistency();
+  seedCommunityIfEmpty();
   seedSocialChallengesIfEmpty();
 }
 function ensureSeedGenderAndUuidConsistency() {
@@ -5600,9 +5637,27 @@ function getAdminUserFullDetail(userId) {
   const pushRows = db.prepare(
     "SELECT id, timezone_offset_minutes, last_sent_date, updated_at FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC"
   ).all(userId);
+  const redactText = (val) => val && val.trim() ? `[Confidencial \xB7 ${val.length} caracteres protegidos \u2014 vis\xEDvel apenas ao usu\xE1rio]` : "";
   const redactedJournals = fullHistory.journals.map((j) => ({
     ...j,
-    privateDiaryText: j.privateDiaryText ? `[Privado \xB7 ${j.privateDiaryText.length} caracteres protegidos \u2014 vis\xEDvel apenas ao usu\xE1rio]` : ""
+    gratitude: redactText(j.gratitude),
+    accomplishments: redactText(j.accomplishments),
+    improvements: redactText(j.improvements),
+    commitments: redactText(j.commitments),
+    dailySynopsis: redactText(j.dailySynopsis),
+    dominantFeeling: redactText(j.dominantFeeling),
+    whatIDid: redactText(j.whatIDid),
+    likedMost: redactText(j.likedMost),
+    dislikedMost: redactText(j.dislikedMost),
+    feelingsNotes: redactText(j.feelingsNotes),
+    readingInsights: j.readingInsights ? redactText(j.readingInsights) : void 0,
+    privateDiaryText: redactText(j.privateDiaryText),
+    morningCheckIn: j.morningCheckIn ? {
+      ...j.morningCheckIn,
+      dominantFeeling: j.morningCheckIn.dominantFeeling ? redactText(j.morningCheckIn.dominantFeeling) : void 0,
+      sleepNotes: j.morningCheckIn.sleepNotes ? redactText(j.morningCheckIn.sleepNotes) : void 0,
+      morningNote: j.morningCheckIn.morningNote ? redactText(j.morningCheckIn.morningNote) : void 0
+    } : void 0
   }));
   return {
     user: ws.user,
@@ -5748,6 +5803,15 @@ function addWeeklyLeagueXp(userId, xpDelta, now = /* @__PURE__ */ new Date()) {
   ).run(delta, nowIso, row.id);
   return db.prepare("SELECT * FROM weekly_league_members WHERE id = ?").get(row.id);
 }
+function getLeagueBucketPeerUserIds(userId, now = /* @__PURE__ */ new Date()) {
+  const weekKey = getIsoWeekKey(now);
+  const myRow = db.prepare("SELECT week_key, tier, bucket_index FROM weekly_league_members WHERE week_key = ? AND user_id = ?").get(weekKey, userId);
+  if (!myRow) return [];
+  const peers = db.prepare(
+    "SELECT user_id FROM weekly_league_members WHERE week_key = ? AND tier = ? AND bucket_index = ?"
+  ).all(myRow.week_key, myRow.tier, myRow.bucket_index);
+  return peers.map((p) => String(p.user_id));
+}
 function getWeeklyLeagueBoardForUser(userId, now = /* @__PURE__ */ new Date()) {
   const myRow = ensureUserInWeeklyLeague(userId, now);
   const weekKey = myRow.week_key;
@@ -5760,8 +5824,9 @@ function getWeeklyLeagueBoardForUser(userId, now = /* @__PURE__ */ new Date()) {
     const activePeers = db.prepare(
       `SELECT id, xp FROM users
          WHERE id != ?
+           AND id NOT LIKE 'seed-%'
            AND id NOT IN (SELECT user_id FROM weekly_league_members WHERE week_key = ?)
-         ORDER BY COALESCE(last_active_at, created_at) DESC, xp DESC
+         ORDER BY COALESCE(json_extract(preferences_json, '$.careProfile.lastActiveAt'), created_at) DESC, xp DESC
          LIMIT ?`
     ).all(userId, weekKey, spotsLeft);
     const nowIso = now.toISOString();
@@ -5775,7 +5840,7 @@ function getWeeklyLeagueBoardForUser(userId, now = /* @__PURE__ */ new Date()) {
     }
   }
   const members = db.prepare(
-    `SELECT m.user_id, m.weekly_xp, m.joined_at, u.name, u.avatar_json, u.level, u.streak_days
+    `SELECT m.user_id, m.weekly_xp, m.joined_at, u.full_name, u.avatar_json, u.xp, u.streak
        FROM weekly_league_members m
        JOIN users u ON u.id = m.user_id
        WHERE m.week_key = ? AND m.tier = ? AND m.bucket_index = ?`
@@ -5785,10 +5850,10 @@ function getWeeklyLeagueBoardForUser(userId, now = /* @__PURE__ */ new Date()) {
       userId: m.user_id,
       weeklyXp: Number(m.weekly_xp ?? 0),
       joinedAt: m.joined_at,
-      name: m.name,
+      name: m.full_name || "Praticante",
       avatar: normalizeAvatarConfig(safeJsonParse(m.avatar_json, DEFAULT_AVATAR)),
-      level: Number(m.level ?? 1),
-      streakDays: Number(m.streak_days ?? 0)
+      level: computeLevelFromXp(Number(m.xp ?? 0)).level,
+      streakDays: Number(m.streak ?? 0)
     })),
     tier,
     userId
@@ -5903,14 +5968,14 @@ function getMorningPactsForUser(userId, todayIso) {
     const partnerId = isCreator ? row.partner_id : row.creator_id;
     let partner = null;
     if (partnerId) {
-      const pRow = db.prepare("SELECT id, name, avatar_json, level, streak_days FROM users WHERE id = ?").get(partnerId);
+      const pRow = db.prepare("SELECT id, full_name, avatar_json, xp, streak FROM users WHERE id = ?").get(partnerId);
       if (pRow) {
         partner = {
           id: pRow.id,
-          name: pRow.name,
+          name: pRow.full_name || "Parceiro",
           avatar: normalizeAvatarConfig(safeJsonParse(pRow.avatar_json, DEFAULT_AVATAR)),
-          level: Number(pRow.level ?? 1),
-          streakDays: Number(pRow.streak_days ?? 0),
+          level: computeLevelFromXp(Number(pRow.xp ?? 0)).level,
+          streakDays: Number(pRow.streak ?? 0),
           completedToday: hasUserCompletedRoutineOnDate(pRow.id, todayIso)
         };
       }
@@ -6882,8 +6947,8 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       admin.from("goals_level10").select("*").eq("user_id", uid),
       admin.from("morning_tasks").select("*").eq("user_id", uid).order("sort_order", { ascending: true }),
       admin.from("affirmations").select("*").eq("user_id", uid),
-      admin.from("daily_logs").select("*").eq("user_id", uid),
-      admin.from("journal_entries").select("*").eq("user_id", uid),
+      admin.from("daily_logs").select("*").eq("user_id", uid).order("log_date", { ascending: false }).limit(365),
+      admin.from("journal_entries").select("*").eq("user_id", uid).order("entry_date", { ascending: false }).limit(365),
       admin.from("user_medals").select("medal_code, unlocked_at").eq("user_id", uid),
       admin.from("group_members").select("group_id").eq("user_id", uid),
       admin.from("push_subscriptions").select("*").eq("user_id", uid),
@@ -6895,6 +6960,18 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       return null;
     }
     if (!profile) return null;
+    const rawPrefs = profile.preferences || {};
+    let nextVisionBoard = rawPrefs.visionBoard;
+    if (nextVisionBoard && Array.isArray(nextVisionBoard.items) && nextVisionBoard.items.length > 0) {
+      const refreshedVb = await refreshVisionBoardSignedUrls(uid, nextVisionBoard);
+      nextVisionBoard = refreshedVb.visionBoard;
+      if (refreshedVb.refreshed) {
+        void admin.from("profiles").update({
+          preferences: { ...rawPrefs, visionBoard: nextVisionBoard },
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }).eq("id", uid);
+      }
+    }
     return {
       uid,
       email: String(profile.email),
@@ -6910,9 +6987,10 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
       avatar: { ...DEFAULT_AVATAR, ...profile.avatar_config || {} },
       preferences: {
         ...DEFAULT_PREFERENCES,
-        ...profile.preferences || {},
+        ...rawPrefs,
+        ...nextVisionBoard ? { visionBoard: nextVisionBoard } : {},
         goldWallet: normalizeGoldWallet(
-          (profile.preferences || {}).goldWallet,
+          rawPrefs.goldWallet,
           {
             xp: Number(profile.xp ?? 0),
             totalCompletedDays: Number(profile.total_completed_days ?? 0),
@@ -7901,6 +7979,166 @@ async function hasCareNotificationInSupabase(userId, eventKey, withinMinutes) {
     return false;
   }
 }
+function extractVisionBoardStoragePath(userId, item) {
+  if (!isValidUuid(userId)) return null;
+  const prefix = `${userId}/`;
+  if (typeof item.storagePath === "string" && item.storagePath.startsWith(prefix) && !item.storagePath.includes("..") && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(item.storagePath)) {
+    return item.storagePath;
+  }
+  if (typeof item.url === "string" && item.url.includes("/storage/v1/object/sign/vision-board/")) {
+    try {
+      const u2 = new URL(item.url);
+      const marker = "/storage/v1/object/sign/vision-board/";
+      const idx = u2.pathname.indexOf(marker);
+      if (idx >= 0) {
+        const candidate = decodeURIComponent(u2.pathname.slice(idx + marker.length));
+        if (candidate.startsWith(prefix) && !candidate.includes("..") && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(candidate)) {
+          return candidate;
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function getSignedUrlExpiryMs(rawUrl) {
+  try {
+    const u2 = new URL(rawUrl);
+    const token = u2.searchParams.get("token");
+    if (!token) return null;
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+    const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+    const payload = JSON.parse(payloadJson);
+    return typeof payload.exp === "number" && Number.isFinite(payload.exp) ? payload.exp * 1e3 : null;
+  } catch {
+    return null;
+  }
+}
+async function refreshVisionBoardSignedUrls(userId, visionBoard) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId) || !Array.isArray(visionBoard.items) || visionBoard.items.length === 0) {
+    return { visionBoard, refreshed: false };
+  }
+  let refreshed = false;
+  const minRemainingMs = 30 * 24 * 60 * 60 * 1e3;
+  const nextItems = await Promise.all(
+    visionBoard.items.map(async (item) => {
+      const storagePath = extractVisionBoardStoragePath(userId, item);
+      if (!storagePath) return item;
+      const expMs = getSignedUrlExpiryMs(item.url);
+      const needsRenewal = expMs === null || expMs - Date.now() < minRemainingMs;
+      if (!needsRenewal) {
+        if (item.storagePath !== storagePath) {
+          refreshed = true;
+          return { ...item, storagePath };
+        }
+        return item;
+      }
+      try {
+        const { data: signed, error } = await admin.storage.from("vision-board").createSignedUrl(storagePath, 31536e3);
+        if (!error && signed?.signedUrl) {
+          refreshed = true;
+          return {
+            ...item,
+            url: signed.signedUrl,
+            thumbUrl: signed.signedUrl,
+            storagePath,
+            source: "upload"
+          };
+        }
+      } catch {
+      }
+      return item.storagePath ? item : { ...item, storagePath };
+    })
+  );
+  return {
+    visionBoard: {
+      ...visionBoard,
+      items: nextItems
+    },
+    refreshed
+  };
+}
+async function deleteVisionBoardObjectsFromSupabase(userId, storagePaths) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId) || storagePaths.length === 0) return 0;
+  const prefix = `${userId}/`;
+  const safePaths = Array.from(
+    new Set(
+      storagePaths.map((p) => typeof p === "string" ? p.trim() : "").filter(
+        (p) => p.startsWith(prefix) && !p.includes("..") && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(p)
+      )
+    )
+  );
+  if (safePaths.length === 0) return 0;
+  try {
+    const { data, error } = await admin.storage.from("vision-board").remove(safePaths);
+    if (error) {
+      console.warn("[Supabase Storage] vision-board remove skipped:", error.message);
+      return 0;
+    }
+    return data?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+async function sendSupabasePasswordRecoveryEmail(identifier, redirectTo) {
+  const admin = getSupabaseAdmin();
+  const pub = getSupabasePublic();
+  if (!admin || !pub) {
+    return { ok: false, error: "Servi\xE7o de recupera\xE7\xE3o de senha em nuvem n\xE3o configurado." };
+  }
+  try {
+    let emailToUse = identifier.trim().toLowerCase();
+    if (!emailToUse.includes("@")) {
+      const { data: profLookup } = await admin.from("profiles").select("email").eq("username", emailToUse).maybeSingle();
+      if (!profLookup?.email) {
+        return { ok: true };
+      }
+      emailToUse = String(profLookup.email).trim().toLowerCase();
+    }
+    const { error } = await pub.auth.resetPasswordForEmail(emailToUse, { redirectTo });
+    if (error) {
+      console.warn("[SupabaseAuth] resetPasswordForEmail warning:", error.message);
+    }
+    return { ok: true };
+  } catch (err) {
+    console.warn("[SupabaseAuth] resetPasswordForEmail exception:", err);
+    return { ok: true };
+  }
+}
+async function verifySupabaseRecoveryAccessToken(accessToken) {
+  const admin = getSupabaseAdmin();
+  if (!admin || !accessToken || accessToken.length < 20) return null;
+  try {
+    const parts = accessToken.split(".");
+    if (parts.length === 3) {
+      const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+      const payload = JSON.parse(payloadJson);
+      if (Array.isArray(payload.amr) && payload.amr.length > 0) {
+        const hasRecoveryMethod = payload.amr.some((entry) => {
+          const m = typeof entry === "string" ? entry : entry?.method;
+          return m === "recovery" || m === "otp";
+        });
+        if (!hasRecoveryMethod) {
+          return null;
+        }
+      }
+    }
+    const { data, error } = await admin.auth.getUser(accessToken);
+    if (error || !data?.user?.id || !isValidUuid(data.user.id)) {
+      return null;
+    }
+    return {
+      uid: data.user.id,
+      email: String(data.user.email || "").toLowerCase()
+    };
+  } catch {
+    return null;
+  }
+}
 async function uploadVisionBoardImageToSupabase(userId, dataUrl) {
   const admin = getSupabaseAdmin();
   if (!admin || !isValidUuid(userId)) return null;
@@ -8231,7 +8469,7 @@ function getDailyChestRewardKey(dateIso) {
 function evaluateDailyQuests(params) {
   const { dateIso, tasks, todayLog, todayJournal, rewardedKeys } = params;
   const rewardedSet = new Set(rewardedKeys);
-  const activeTasks = tasks.filter((t) => t.active);
+  const activeTasks = getScheduledActiveTasksForDate(tasks, dateIso);
   const completedIds = new Set(todayLog?.completedTaskIds ?? []);
   const completedTaskCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
   const wakeStepsCount = (todayLog?.wakeStepsCompleted ?? []).length;
@@ -8309,7 +8547,7 @@ function evaluateDailyQuests(params) {
 // src/utils/companionEngine.ts
 var WEEKDAY_LABELS = ["Domingo", "Segunda", "Ter\xE7a", "Quarta", "Quinta", "Sexta", "S\xE1bado"];
 function computeWeeklyCorrelationMetrics(logs, journals) {
-  const recentLogs = logs.slice(0, 7);
+  const recentLogs = [...logs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
   const journalByDate = new Map(journals.map((j) => [j.date, j]));
   let completedDays = 0;
   let totalMinutesFocused = 0;
@@ -8652,7 +8890,26 @@ function syncLastActiveThrottled(userId, preferences) {
 var inviteCodeLimiter = createRateLimiter({ windowMs: 10 * 60 * 1e3, maxRequests: 12 });
 var feedbackRateLimiter = createRateLimiter({ windowMs: 10 * 60 * 1e3, maxRequests: 5 });
 var challengeProgressLimiter = createRateLimiter({ windowMs: 10 * 60 * 1e3, maxRequests: 25 });
-var SERVER_BUILD_ID = process.env.RENDER_GIT_COMMIT?.slice(0, 7) || `v10-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "")}`;
+function resolveServerBuildId() {
+  if (process.env.RENDER_GIT_COMMIT) {
+    return process.env.RENDER_GIT_COMMIT.slice(0, 7);
+  }
+  if (process.env.APP_BUILD_ID) {
+    return process.env.APP_BUILD_ID.trim().slice(0, 32);
+  }
+  try {
+    const metaPath = path2.resolve(process.cwd(), "dist", "build-meta.json");
+    if (fs2.existsSync(metaPath)) {
+      const parsed = JSON.parse(fs2.readFileSync(metaPath, "utf-8"));
+      if (parsed.buildId && typeof parsed.buildId === "string" && parsed.buildId.trim()) {
+        return parsed.buildId.trim().slice(0, 32);
+      }
+    }
+  } catch {
+  }
+  return "v10-stable";
+}
+var SERVER_BUILD_ID = resolveServerBuildId();
 var latencyWindow = [];
 var totalHttpRequests = 0;
 var totalHttpErrors = 0;
@@ -9415,6 +9672,7 @@ function autoAdvanceUserChallenges(userId, challengeTypes, delta) {
   }
 }
 function handleKeepAlive(_req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.setHeader("Pragma", "no-cache");
   res.setHeader("Expires", "0");
@@ -9482,8 +9740,14 @@ app.get("/api/downloads/android-apk", async (_req, res) => {
   }
   res.redirect(302, remoteUrl);
 });
+app.options(["/api/health", "/api/ping"], (_req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.status(204).end();
+});
 app.get(["/api/health", "/api/cron/keep-alive", "/api/ping"], handleKeepAlive);
 app.head(["/api/health", "/api/cron/keep-alive", "/api/ping"], (_req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.status(200).end();
 });
@@ -9794,6 +10058,113 @@ app.patch("/api/auth/password", requireAuth, async (req, res) => {
   });
   res.json({ ok: true, token: freshToken });
 });
+var passwordRecoveryLimiter = createRateLimiter({ windowMs: 15 * 60 * 1e3, maxRequests: 6 });
+app.post("/api/auth/forgot-password", async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const rl = passwordRecoveryLimiter.check(`forgot:${clientIp}`);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+    res.status(429).json({ error: "Muitas tentativas. Aguarde alguns minutos antes de solicitar novamente." });
+    return;
+  }
+  const rawIdentifier = String(req.body?.identifier ?? "").trim().toLowerCase();
+  if (!rawIdentifier || rawIdentifier.length < 3 || rawIdentifier.length > 120) {
+    res.status(400).json({ error: "Informe seu e-mail ou nome de usu\xE1rio cadastrado." });
+    return;
+  }
+  if (!isSupabaseConfigured()) {
+    res.status(503).json({
+      error: "Recupera\xE7\xE3o autom\xE1tica por e-mail indispon\xEDvel neste ambiente. Entre em contato com o administrador."
+    });
+    return;
+  }
+  const publicBaseUrl = (process.env.PUBLIC_APP_URL || "https://ruptura-app.onrender.com").replace(/\/+$/, "");
+  await sendSupabasePasswordRecoveryEmail(rawIdentifier, `${publicBaseUrl}/`);
+  res.status(200).json({
+    ok: true,
+    message: "Se a conta estiver cadastrada, enviamos um link seguro de redefini\xE7\xE3o para o e-mail vinculado."
+  });
+});
+app.post("/api/auth/reset-password", async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const rl = passwordRecoveryLimiter.check(`reset:${clientIp}`);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfterSeconds));
+    res.status(429).json({ error: "Muitas tentativas. Aguarde alguns minutos e tente novamente." });
+    return;
+  }
+  const { accessToken, newPassword, confirmPassword } = req.body || {};
+  const tokenStr = typeof accessToken === "string" ? accessToken.trim() : "";
+  const nextPass = typeof newPassword === "string" ? newPassword : "";
+  if (!tokenStr) {
+    res.status(400).json({ error: "Token de recupera\xE7\xE3o ausente ou expirado. Solicite um novo link." });
+    return;
+  }
+  if (!nextPass) {
+    res.status(400).json({ error: "Informe a nova senha." });
+    return;
+  }
+  if (confirmPassword !== void 0 && nextPass !== confirmPassword) {
+    res.status(400).json({ error: "A confirma\xE7\xE3o da nova senha n\xE3o coincide." });
+    return;
+  }
+  const verified = await verifySupabaseRecoveryAccessToken(tokenStr);
+  if (!verified) {
+    res.status(401).json({ error: "Link de recupera\xE7\xE3o inv\xE1lido ou expirado. Solicite um novo e-mail." });
+    return;
+  }
+  let localRow = db.prepare("SELECT id, username, email, full_name FROM users WHERE id = ?").get(verified.uid);
+  if (!localRow) {
+    const hydrated = await hydrateUserFromSupabaseById(verified.uid);
+    if (hydrated) {
+      upsertHydratedUserFromSupabase(hydrated);
+      localRow = db.prepare("SELECT id, username, email, full_name FROM users WHERE id = ?").get(verified.uid);
+    }
+  }
+  if (!localRow) {
+    res.status(404).json({ error: "Conta associada n\xE3o encontrada." });
+    return;
+  }
+  const policy = evaluatePasswordPolicy(nextPass, {
+    email: localRow.email,
+    username: localRow.username,
+    fullName: localRow.full_name
+  });
+  if (!policy.isValid) {
+    res.status(400).json({ error: policy.firstError || "Escolha uma senha forte." });
+    return;
+  }
+  const supaUpdate = await updateAuthUserCredentialsInSupabase(verified.uid, { password: nextPass });
+  if (!supaUpdate.ok) {
+    res.status(502).json({ error: supaUpdate.error || "Falha ao redefinir senha na nuvem." });
+    return;
+  }
+  const nextHash = hashPassword(nextPass);
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(nextHash, verified.uid);
+  const { nextVersion, updatedPreferences } = bumpUserTokenVersion(verified.uid);
+  if (updatedPreferences) {
+    void syncRecordToSupabase("profiles", {
+      id: verified.uid,
+      preferences: updatedPreferences,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  const freshSessionToken = signSessionToken(verified.uid, localRow.username, nextVersion);
+  setAuthCookie(res, freshSessionToken);
+  logSystemEvent({
+    level: "AUTH",
+    method: "POST",
+    path: "/api/auth/reset-password",
+    statusCode: 200,
+    userId: verified.uid,
+    message: "Senha redefinida via link seguro de recupera\xE7\xE3o (sess\xF5es antigas revogadas).",
+    meta: { tokenVersion: nextVersion },
+    persistRemote: true
+  });
+  refreshUserStreakIfStale(verified.uid);
+  const workspace = buildFullWorkspace(verified.uid);
+  res.status(200).json({ ok: true, token: freshSessionToken, workspace });
+});
 app.get("/api/workspace", requireAuth, async (req, res) => {
   const userId = req.userId;
   if (isSupabaseConfigured()) {
@@ -9874,7 +10245,16 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
       merged.careProfile = normalizedCare;
     }
     if (p.visionBoard && typeof p.visionBoard === "object") {
-      merged.visionBoard = normalizeVisionBoard(p.visionBoard);
+      const normalizedVb = normalizeVisionBoard(p.visionBoard);
+      const prevItems = current.preferences.visionBoard?.items ?? [];
+      const nextPaths = new Set(
+        normalizedVb.items.map((it) => extractVisionBoardStoragePath(userId, it)).filter((sp) => Boolean(sp))
+      );
+      const removedPaths = prevItems.map((it) => extractVisionBoardStoragePath(userId, it)).filter((sp) => typeof sp === "string" && !nextPaths.has(sp));
+      if (removedPaths.length > 0) {
+        void deleteVisionBoardObjectsFromSupabase(userId, removedPaths);
+      }
+      merged.visionBoard = normalizedVb;
     }
     if (p.goldWallet && typeof p.goldWallet === "object") {
       const gw = p.goldWallet;
@@ -10160,7 +10540,8 @@ app.post("/api/goals", requireAuth, (req, res) => {
     frequency_label: String(b.frequencyLabel || "Di\xE1rio").slice(0, 60),
     target_date: targetDate,
     progress_pct: progressPct,
-    status
+    status,
+    created_at: createdAt
   });
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "goals_level10" });
@@ -10385,8 +10766,16 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   } else {
     prevIds.delete(taskId);
   }
-  const activeTasks = db.prepare("SELECT id FROM morning_tasks WHERE user_id = ? AND active = 1").all(userId);
-  const activeSet = new Set(activeTasks.map((t) => t.id));
+  const activeTasksRaw = db.prepare("SELECT id, days_of_week_json FROM morning_tasks WHERE user_id = ? AND active = 1").all(userId);
+  const scheduledTasks = getScheduledActiveTasksForDate(
+    activeTasksRaw.map((t) => ({
+      id: t.id,
+      active: true,
+      daysOfWeek: safeJsonParse(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6])
+    })),
+    targetDate
+  );
+  const activeSet = new Set(scheduledTasks.map((t) => t.id));
   const completedActiveCount = Array.from(prevIds).filter((id) => activeSet.has(id)).length;
   const wasRoutineDone = Boolean(logRow.routine_completed);
   const isRoutineDoneNow = activeSet.size > 0 && completedActiveCount >= activeSet.size;
@@ -10692,6 +11081,7 @@ app.post("/api/journal", requireAuth, (req, res) => {
     );
     if (isWithinRewardDateWindow(targetDate)) {
       db.prepare("UPDATE users SET xp = xp + 25 WHERE id = ?").run(userId);
+      creditWeeklyLeagueXp(userId, 25);
     }
   }
   const logRow = db.prepare("SELECT * FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, targetDate);
@@ -11452,6 +11842,7 @@ app.post("/api/community/challenges/:id/progress", requireAuth, (req, res) => {
   let goldGain = 0;
   if (!alreadyAwardedXpToday) {
     db.prepare("UPDATE users SET xp = xp + 10 WHERE id = ?").run(userId);
+    creditWeeklyLeagueXp(userId, 10);
     goldGain = grantUserGold(userId, [
       { key: xpEventKey, amount: GOLD_REWARDS.CHALLENGE_CONTRIBUTION }
     ]);
@@ -11692,7 +12083,16 @@ function buildUserAiCareContext(userId, timezoneOffsetMinutes = 180, alarmId) {
   const localMs = now.getTime() - timezoneOffsetMinutes * 6e4;
   const localDayOfWeek = new Date(localMs).getUTCDay();
   const logRow = db.prepare("SELECT completed_task_ids_json FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, isoDate);
-  const activeTasks = db.prepare("SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(userId);
+  const activeTasksRaw = db.prepare("SELECT id, title, days_of_week_json FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(userId);
+  const activeTasks = getScheduledActiveTasksForDate(
+    activeTasksRaw.map((t) => ({
+      id: t.id,
+      title: t.title,
+      active: true,
+      daysOfWeek: safeJsonParse(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6])
+    })),
+    isoDate
+  );
   const completedIds = new Set(
     logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
   );
@@ -11926,6 +12326,9 @@ app.post("/api/care/alarm-complete", requireAuth, (req, res) => {
   const alreadyRewarded = !canRewardAlarmDate || !alarmExists || alarmsRewardedToday >= 3 || hasCareNotificationSentRecently(userId, eventKey, 24 * 60);
   const xpGain = alreadyRewarded ? 0 : 15;
   const result = xpGain > 0 ? grantAlarmAntiSabotageXp(userId, xpGain) : null;
+  if (xpGain > 0 && result) {
+    creditWeeklyLeagueXp(userId, xpGain);
+  }
   const goldGain = alreadyRewarded ? 0 : grantUserGold(userId, [
     { key: `alarm:${dateKey}:${requestedAlarmId}`, amount: GOLD_REWARDS.ALARM_VICTORY }
   ]);
@@ -12249,6 +12652,12 @@ function creditWeeklyLeagueXp(userId, xpDelta) {
     const updated = addWeeklyLeagueXp(userId, xpDelta);
     if (updated) {
       syncLeagueRowToSupabase(updated);
+      const peers = getLeagueBucketPeerUserIds(userId);
+      for (const peerId of peers) {
+        if (peerId !== userId && isValidUuid(peerId)) {
+          broadcastToUser(peerId, { type: "pact:updated" });
+        }
+      }
     }
   } catch (err) {
     console.warn("[Leagues] Failed to credit weekly XP:", err instanceof Error ? err.message : String(err));
@@ -12303,6 +12712,10 @@ function advanceAndSyncMorningPacts(userId, todayIso) {
 app.get("/api/leagues/current", requireAuth, async (req, res) => {
   const userId = req.userId;
   await syncCommunityFromSupabase(false);
+  const myLeagueRow = ensureUserInWeeklyLeague(userId);
+  if (myLeagueRow) {
+    syncLeagueRowToSupabase(myLeagueRow);
+  }
   const board = getWeeklyLeagueBoardForUser(userId);
   res.json(board);
 });
@@ -12407,8 +12820,8 @@ app.post("/api/pacts/join", requireAuth, (req, res) => {
   }
   if (result.pact && result.status === "joined") {
     syncPactRowToSupabase(result.pact);
-    const joinerRow = db.prepare("SELECT name FROM users WHERE id = ?").get(userId);
-    const joinerName = joinerRow?.name || "Seu parceiro";
+    const joinerRow = db.prepare("SELECT full_name FROM users WHERE id = ?").get(userId);
+    const joinerName = joinerRow?.full_name || "Seu parceiro";
     broadcastToUser(result.pact.creator_id, {
       type: "pact:updated",
       pactId: result.pact.id,
@@ -12459,8 +12872,8 @@ app.post("/api/pacts/:id/nudge", requireAuth, async (req, res) => {
   if (updated) {
     syncPactRowToSupabase(updated);
   }
-  const senderRow = db.prepare("SELECT name FROM users WHERE id = ?").get(userId);
-  const senderName = senderRow?.name || "Sua dupla";
+  const senderRow = db.prepare("SELECT full_name FROM users WHERE id = ?").get(userId);
+  const senderName = senderRow?.full_name || "Sua dupla";
   const streakLabel = pact.duo_streak > 0 ? `para manter nossa ofensiva de ${pact.duo_streak} ${pact.duo_streak === 1 ? "dia" : "dias"} juntos!` : "para acendermos nossa ofensiva em dupla hoje!";
   broadcastToUser(partnerId, {
     type: "pact:nudge",
@@ -12585,7 +12998,9 @@ app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
     }
   } catch {
   }
-  if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
+  const weeklyRl = aiCoachRateLimiter.check(`weekly:${userId}`);
+  if (!weeklyRl.allowed) {
+    res.setHeader("Retry-After", String(weeklyRl.retryAfterSeconds));
     res.status(429).json({ error: "Aguarde alguns segundos antes de carregar seus insights." });
     return;
   }
@@ -12632,7 +13047,9 @@ app.get("/api/ai/weekly-insights", requireAuth, async (req, res) => {
 });
 app.post("/api/ai/generate-affirmation", requireAuth, async (req, res) => {
   const userId = req.userId;
-  if (!aiCoachRateLimiter.check(userId)) {
+  const affRl = aiCoachRateLimiter.check(userId);
+  if (!affRl.allowed) {
+    res.setHeader("Retry-After", String(affRl.retryAfterSeconds));
     res.status(429).json({ error: "Muitas gera\xE7\xF5es em sequ\xEAncia. Aguarde alguns segundos." });
     return;
   }
@@ -12718,7 +13135,9 @@ app.post(
   requireAuth,
   async (req, res) => {
     const userId = req.userId;
-    if (!aiCoachRateLimiter.check(`vb:${userId}`)) {
+    const uploadRl = aiCoachRateLimiter.check(`vb:${userId}`);
+    if (!uploadRl.allowed) {
+      res.setHeader("Retry-After", String(uploadRl.retryAfterSeconds));
       res.status(429).json({ error: "Muitos uploads em sequ\xEAncia. Aguarde alguns segundos." });
       return;
     }
@@ -12747,6 +13166,19 @@ app.post(
     });
   }
 );
+app.delete("/api/vision-board/upload", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const rawPath = String(
+    req.body?.storagePath ?? (typeof req.query.storagePath === "string" ? req.query.storagePath : "")
+  ).trim();
+  const safePath = extractVisionBoardStoragePath(userId, { storagePath: rawPath });
+  if (!safePath) {
+    res.status(400).json({ error: "Caminho de arquivo inv\xE1lido." });
+    return;
+  }
+  const deleted = await deleteVisionBoardObjectsFromSupabase(userId, [safePath]);
+  res.status(200).json({ ok: true, deleted });
+});
 app.post("/api/rewards/streak-calendar/claim", requireAuth, async (req, res) => {
   const userId = req.userId;
   const rawDay = Number(req.body?.cycleDay);
@@ -14295,7 +14727,12 @@ async function startServer() {
             if (isValidUuid(partnerId)) broadcastToUser(partnerId, { type: "pact:updated" });
           } else if (change.table === "weekly_league_members") {
             const memberId = String(change.newRow?.user_id || change.oldRow?.user_id || "");
-            if (isValidUuid(memberId)) broadcastToUser(memberId, { type: "pact:updated" });
+            if (isValidUuid(memberId)) {
+              const notifyIds = /* @__PURE__ */ new Set([memberId, ...getLeagueBucketPeerUserIds(memberId)]);
+              for (const uid of notifyIds) {
+                if (isValidUuid(uid)) broadcastToUser(uid, { type: "pact:updated" });
+              }
+            }
           } else {
             broadcastWs({ type: "group:updated" });
           }

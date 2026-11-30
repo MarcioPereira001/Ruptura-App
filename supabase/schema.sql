@@ -1245,5 +1245,204 @@ create index if not exists idx_daily_logs_user_completed_date
 create index if not exists idx_tasks_user_active_sort
   on public.morning_tasks (user_id, active, sort_order);
 
+-- ============================================================================
+-- FASE 2: LIGAS SEMANAIS (8 DIVISÕES) & OFENSIVA EM DUPLA (MORNING PACTS 1v1)
+-- ============================================================================
+create table if not exists public.weekly_league_members (
+  id uuid primary key default gen_random_uuid(),
+  week_key text not null,
+  tier text not null default 'bronze'
+    check (tier in ('bronze', 'silver', 'gold', 'sapphire', 'ruby', 'emerald', 'obsidian', 'apex')),
+  bucket_index integer not null default 0 check (bucket_index >= 0),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  weekly_xp integer not null default 0 check (weekly_xp >= 0),
+  promoted boolean not null default false,
+  relegated boolean not null default false,
+  reward_claimed boolean not null default false,
+  joined_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint uq_weekly_league_user_week unique (week_key, user_id)
+);
+
+create index if not exists idx_weekly_league_bucket_xp
+  on public.weekly_league_members (week_key, tier, bucket_index, weekly_xp desc);
+
+create index if not exists idx_weekly_league_user_week
+  on public.weekly_league_members (user_id, week_key desc);
+
+alter table public.weekly_league_members enable row level security;
+alter table public.weekly_league_members replica identity full;
+
+create or replace function private.is_in_my_league_bucket(
+  p_week_key text,
+  p_tier text,
+  p_bucket_index integer
+)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.weekly_league_members me
+    where me.user_id = (select auth.uid())
+      and me.week_key = p_week_key
+      and me.tier = p_tier
+      and me.bucket_index = p_bucket_index
+  );
+$$;
+
+revoke all on function private.is_in_my_league_bucket(text, text, integer) from public, anon;
+grant execute on function private.is_in_my_league_bucket(text, text, integer) to authenticated, service_role;
+
+drop policy if exists "weekly_league_select_authenticated" on public.weekly_league_members;
+create policy "weekly_league_select_authenticated"
+  on public.weekly_league_members
+  for select
+  to authenticated
+  using (
+    user_id = (select auth.uid())
+    or private.is_in_my_league_bucket(week_key, tier, bucket_index)
+  );
+
+revoke insert, update, delete on public.weekly_league_members from anon, authenticated;
+grant select on public.weekly_league_members to authenticated;
+grant all on public.weekly_league_members to service_role;
+
+drop trigger if exists trg_weekly_league_updated_at on public.weekly_league_members;
+create trigger trg_weekly_league_updated_at
+  before update on public.weekly_league_members
+  for each row execute function public.set_updated_at();
+
+create table if not exists public.morning_pacts (
+  id uuid primary key default gen_random_uuid(),
+  invite_code text not null unique,
+  creator_id uuid not null references public.profiles(id) on delete cascade,
+  partner_id uuid references public.profiles(id) on delete cascade,
+  status text not null default 'pending'
+    check (status in ('pending', 'active', 'ended')),
+  duo_streak integer not null default 0 check (duo_streak >= 0),
+  best_duo_streak integer not null default 0 check (best_duo_streak >= 0),
+  last_both_completed_date text,
+  last_nudge_by uuid references public.profiles(id) on delete set null,
+  last_nudge_date text,
+  milestone_7_claimed boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_morning_pacts_creator_status
+  on public.morning_pacts (creator_id, status);
+
+create index if not exists idx_morning_pacts_partner_status
+  on public.morning_pacts (partner_id, status);
+
+create index if not exists idx_morning_pacts_last_nudge_by
+  on public.morning_pacts (last_nudge_by)
+  where last_nudge_by is not null;
+
+alter table public.morning_pacts enable row level security;
+alter table public.morning_pacts replica identity full;
+
+drop policy if exists "morning_pacts_select_participants" on public.morning_pacts;
+create policy "morning_pacts_select_participants"
+  on public.morning_pacts
+  for select
+  to authenticated
+  using (
+    creator_id = (select auth.uid())
+    or partner_id = (select auth.uid())
+  );
+
+revoke insert, update, delete on public.morning_pacts from anon, authenticated;
+grant select on public.morning_pacts to authenticated;
+grant all on public.morning_pacts to service_role;
+
+drop trigger if exists trg_morning_pacts_updated_at on public.morning_pacts;
+create trigger trg_morning_pacts_updated_at
+  before update on public.morning_pacts
+  for each row execute function public.set_updated_at();
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'weekly_league_members'
+    ) then
+      alter publication supabase_realtime add table public.weekly_league_members;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'morning_pacts'
+    ) then
+      alter publication supabase_realtime add table public.morning_pacts;
+    end if;
+  end if;
+end $$;
+
+-- ============================================================================
+-- FASE 4: BUCKET PRIVADO SUPABASE STORAGE PARA VISION BOARD
+-- ============================================================================
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'vision-board',
+  'vision-board',
+  false,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "vision_board_select_own" on storage.objects;
+create policy "vision_board_select_own"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'vision-board'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
+
+drop policy if exists "vision_board_insert_own" on storage.objects;
+create policy "vision_board_insert_own"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (
+    bucket_id = 'vision-board'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
+
+drop policy if exists "vision_board_update_own" on storage.objects;
+create policy "vision_board_update_own"
+  on storage.objects
+  for update
+  to authenticated
+  using (
+    bucket_id = 'vision-board'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  )
+  with check (
+    bucket_id = 'vision-board'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
+
+drop policy if exists "vision_board_delete_own" on storage.objects;
+create policy "vision_board_delete_own"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
+    bucket_id = 'vision-board'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
+
+
 
 

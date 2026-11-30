@@ -314,7 +314,10 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
   - `GET /api/feedback` e `POST /api/feedback` — Lista os feedbacks do usuário autenticado e envia novo feedback (`category`, `rating`, `message`) sincronizado com `user_feedbacks` no SQLite e Supabase.
   - `POST /api/admin/login`, `GET /api/admin/session`, `POST /api/admin/logout` — Autenticação administrativa exclusiva (`admin@ruptura.app`) com verificação *timing-safe* SHA-256 e cookie/token `ruptura_admin_token`.
   - `GET /api/admin/overview` — Retorna telemetria em tempo real (`onlineClients`, `avgLatencyMs`, `p95LatencyMs`, `lastLatencyMs`, `totalRequests`, `errorCount`, `memoryRssMb`, `uptimeSeconds`, `validatedRelease`), lista filtrável de `system_logs`, resumo de todos os usuários e todos os feedbacks recebidos.
-  - `GET /api/admin/users/:id/full` — Inspeção 360° de qualquer usuário (perfil, progressos `daily_logs`, tarefas e subtarefas, Metas de Ápice, afirmações, medalhas, feedbacks e diários completos incluindo `privateDiaryText`).
+  - `GET /api/admin/users/:id/full` — Inspeção operacional de qualquer usuário (perfil, progressos `daily_logs`, tarefas e subtarefas, Metas de Ápice, afirmações, medalhas, feedbacks e metadados de diário com textos pessoais e `privateDiaryText` **redatados** para privacidade estrita).
+  - `POST /api/auth/forgot-password` e `POST /api/auth/reset-password` — Fluxo completo de recuperação de senha via Supabase Auth Recovery Token com validação criptográfica, atualização sincronizada (SQLite + Supabase Auth) e revogação de sessões antigas (`token_version`).
+  - `GET /api/leagues/current`, `POST /api/leagues/claim-reward`, `GET /api/pacts`, `POST /api/pacts/create`, `POST /api/pacts/join`, `POST /api/pacts/:id/nudge`, `POST /api/pacts/:id/claim-milestone`, `DELETE /api/pacts/:id` — Ligas Semanais (8 divisões em chaves de 25 jogadores) e Pactos Matinais 1v1 com sincronização em tempo real e push.
+  - `POST /api/vision-board/upload` e `DELETE /api/vision-board/upload` — Upload privado no bucket `vision-board` do Supabase Storage com persistência de `storagePath`, renovação automática de Signed URLs e limpeza de objetos órfãos.
   - `PATCH /api/admin/users/:id/credentials` — Altera nome, e-mail e/ou senha de qualquer usuário sincronizando com SQLite e Supabase Auth Admin (`auth.admin.updateUserById`) + `public.profiles`.
   - `PATCH /api/admin/feedbacks/:id` — Atualiza status (`novo`, `lido`, `resolvido`) e resposta administrativa (`adminNotes`) de um feedback.
   - `POST /api/admin/releases/validate` — Valida uma versão de deploy (`app_releases`), transmite `app:update-available` via WebSocket e envia Web Push em segundo plano convidando os usuários a atualizar.
@@ -322,17 +325,19 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
   - `GET /api/account/export` — Exporta JSON completo de portabilidade de dados do titular.
   - `DELETE /api/account` — Exclui permanentemente conta e dados do SQLite e do Supabase (`auth.admin.deleteUser` + cascade) e limpa o cookie `ruptura_token`.
 - **Canal WebSocket (`/ws?token=<token>`)**:
-  - Eventos emitidos pelo servidor: `presence:count`, `feed:new`, `feed:liked`, `group:updated`, `leaderboard:update`, `app:update-available`, `social:notification` e `workspace:sync` (direcionados aos sockets autenticados do próprio `userId`).
+  - Eventos emitidos pelo servidor: `presence:count`, `feed:new`, `feed:liked`, `group:updated`, `leaderboard:update`, `pact:updated`, `pact:nudge`, `app:update-available`, `social:notification` e `workspace:sync` (direcionados aos sockets autenticados do próprio `userId` e pares de liga/pacto).
 
 ---
 
 ## 8. Como Implantar em Produção (Render + Supabase)
 
 1. **Banco de Dados no Supabase (`project_ref: kjjykcppvsvdmrihrztn`)**:
-   - Execute o conteúdo completo de `supabase/schema.sql` no SQL Editor do Supabase. O script é 100% idempotente e inclui todas as 18 tabelas, a view `public_profiles`, o RPC `toggle_post_like`, triggers seguros com `set search_path = public` e as políticas RLS otimizadas com `(select auth.uid())`.
-   - Verifique em *Database → Replication* que `supabase_realtime` inclui as 16 tabelas listadas em `supabase/schema.sql`.
-2. **Servidor MCP Supabase**:
-   - Configurado apontando para `https://mcp.supabase.com/mcp?project_ref=kjjykcppvsvdmrihrztn&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cfeedback%2Cnotebooks%2Cstorage` com autenticação Bearer PAT (`sbp_...`), permitindo inspeção de tabelas, advisors de segurança/performance, logs e migrations em tempo real.
+   - Execute o conteúdo completo de `supabase/schema.sql` no SQL Editor do Supabase. O script é 100% idempotente e inclui todas as 23 tabelas (incluindo `weekly_league_members` e `morning_pacts`), o bucket privado `vision-board` no Storage, a view `public_profiles`, o RPC `toggle_post_like`, funções `SECURITY DEFINER` em schema `private` sem recursão RLS, `REPLICA IDENTITY FULL`, triggers seguros com `set search_path = public` e as políticas RLS otimizadas com `(select auth.uid())`.
+   - Verifique em *Database → Replication* que `supabase_realtime` inclui todas as tabelas comunitárias, privadas e de competição listadas em `supabase/schema.sql`.
+2. **Builds Mobile (Capacitor Android & iOS)**:
+   - Execute `npm run cap:sync` (`vite build --mode capacitor && npx cap sync`) para gerar assets limpos sem embutir APKs aninhados no bundle nativo.
+   - **Android**: inclui `RupturaAlarmService` (Foreground Service `mediaPlayback`), botão `"Parar Alarme"` direto na notificação e na tela `offline.html`, suporte a Direct Boot (`createDeviceProtectedStorageContext`) e `allowNavigation` restrito a `ruptura-app.onrender.com`.
+   - **iOS**: os 4 toques `.wav` (`alarm_aurora.wav`, `alarm_pulse.wav`, `alarm_siren.wav`, `alarm_zen.wav`) estão registrados no `project.pbxproj`, `SceneDelegate.swift` reutiliza a `UIWindow` do storyboard e `Info.plist` declara `NSCameraUsageDescription` e `NSPhotoLibraryUsageDescription`.
 3. **Gerar Chaves VAPID (Opcional — recomendável fixar no Render)**:
    - Execute localmente: `npx web-push generate-vapid-keys`
    - Caso omitidas em ambiente local, o backend gera e persiste automaticamente um par VAPID em `app_settings` no SQLite; em produção no Render (disco efêmero), **configure `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY` nas Environment Variables** para manter inscrições válidas após deploys.
@@ -346,7 +351,8 @@ O sistema opera em arquitetura **Dual-Store (SQLite WAL local + Supabase Postgre
      - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
      - `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
      - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:admin@ruptura.app`)
+     - `GEMINI_API_KEY` (opcional, ativa IA Coach e mensagens diárias com fallback determinístico offline)
 5. **Checklist de Verificação Antes do Deploy**:
-   - Testes unitários (29/29): `npm test`
+   - Testes unitários e de integração: `npm test`
    - Checagem de tipos & build completo: `npm run lint && npm run build`
    - Smoke-test de produção: `NODE_ENV=production PORT=3100 npm start` e validar `GET /api/health` e `GET /api/push/vapid-public-key`.

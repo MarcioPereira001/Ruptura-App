@@ -47,3 +47,17 @@ CREATE POLICY "vision_board_delete_own"
     bucket_id = 'vision-board'
     AND (storage.foldername(name))[1] = (select auth.uid())::text
   );
+
+DROP POLICY IF EXISTS "vision_board_update_own" ON storage.objects;
+CREATE POLICY "vision_board_update_own"
+  ON storage.objects
+  FOR UPDATE
+  TO authenticated
+  USING (
+    bucket_id = 'vision-board'
+    AND (storage.foldername(name))[1] = (select auth.uid())::text
+  )
+  WITH CHECK (
+    bucket_id = 'vision-board'
+    AND (storage.foldername(name))[1] = (select auth.uid())::text
+  );

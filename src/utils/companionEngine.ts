@@ -1,4 +1,5 @@
 import type { AvatarPet, DailyLog, JournalEntry } from '../types/miracle';
+import { getLocalIsoDate } from './miracleRules';
 
 export type PetEvolutionStageId = 'hatchling' | 'guardian' | 'legendary';
 
@@ -104,6 +105,7 @@ export function evaluateCompanionState(params: {
   completedTasksToday: number;
   totalActiveTasks: number;
   recentJournals: readonly Pick<JournalEntry, 'date' | 'moodScore' | 'energyScore' | 'morningCheckIn'>[];
+  referenceDateIso?: string;
 }): CompanionLiveState {
   const {
     firstName,
@@ -114,10 +116,21 @@ export function evaluateCompanionState(params: {
     completedTasksToday,
     totalActiveTasks,
     recentJournals,
+    referenceDateIso,
   } = params;
 
   const petEvolution = computePetEvolution(xp, streakDays);
-  const lastTwo = recentJournals.slice(0, 2);
+  const refIso = referenceDateIso ?? getLocalIsoDate();
+  const refMs = Date.parse(`${refIso}T12:00:00Z`);
+  const sortedJournals = [...recentJournals].sort((a, b) => b.date.localeCompare(a.date));
+  const recentWindowJournals = sortedJournals.filter((j) => {
+    if (!Number.isFinite(refMs) || !/^\d{4}-\d{2}-\d{2}$/.test(j.date)) return true;
+    const jMs = Date.parse(`${j.date}T12:00:00Z`);
+    if (!Number.isFinite(jMs)) return false;
+    const diffDays = (refMs - jMs) / (1000 * 60 * 60 * 24);
+    return diffDays >= -1 && diffDays <= 2;
+  });
+  const lastTwo = recentWindowJournals.slice(0, 2);
   const hadRoughSleepOrMood = lastTwo.some(
     (j) =>
       j.morningCheckIn?.sleepQuality === 'agitado' ||
@@ -180,7 +193,24 @@ export function evaluateCompanionState(params: {
     };
   }
 
-  // 4. Manhã ativa (04h–11h59)
+  // 4. Madrugada calma (00h–03h59)
+  if (hour >= 0 && hour < 4) {
+    return {
+      mode: 'night_calm',
+      badge: '🌙 Madrugada Calma',
+      headline: `Hora de descansar, ${firstName}!`,
+      message:
+        completedTasksToday > 0
+          ? 'Você já avançou nas etapas hoje. Priorize o sono para sustentar sua energia amanhã.'
+          : 'O sono reparador prepara seu corpo e sua mente para despertar forte no horário.',
+      rescueRecommended: false,
+      rescueReason: null,
+      pose: 'idle',
+      petEvolution,
+    };
+  }
+
+  // 5. Manhã ativa (04h–11h59)
   if (hour >= 4 && hour < 12) {
     const remaining = Math.max(0, totalActiveTasks - completedTasksToday);
     return {
@@ -275,7 +305,7 @@ export function computeWeeklyCorrelationMetrics(
   logs: readonly Pick<DailyLog, 'date' | 'routineCompleted' | 'minutesFocused' | 'pagesReadToday'>[],
   journals: readonly Pick<JournalEntry, 'date' | 'moodScore' | 'energyScore' | 'morningCheckIn'>[]
 ): WeeklyCorrelationMetrics {
-  const recentLogs = logs.slice(0, 7);
+  const recentLogs = [...logs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
   const journalByDate = new Map(journals.map((j) => [j.date, j]));
 
   let completedDays = 0;

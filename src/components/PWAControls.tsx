@@ -14,6 +14,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { isNativePlatformApp } from '../lib/nativeAlarmBridge';
 import type { PwaPlatform } from '../lib/pwaInstallStore';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 const ANDROID_APK_DOWNLOAD_PATH = '/api/downloads/android-apk';
 
@@ -38,14 +39,13 @@ function PWAInstallGuideModal({
   const isMacSafari = platform === 'mac-safari';
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);

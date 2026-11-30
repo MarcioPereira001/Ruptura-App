@@ -309,15 +309,16 @@ export function MorningRunnerModal({
       }
     };
     const onCloseTopModal = (ev: Event) => {
+      ev.preventDefault();
       if (editingTaskOpen) {
-        ev.preventDefault();
         setEditingTaskOpen(false);
         return;
       }
       if (editingAffOpen) {
-        ev.preventDefault();
         setEditingAffOpen(false);
+        return;
       }
+      onClose();
     };
     const releaseScrollLock = acquireBodyScrollLock();
     window.addEventListener('keydown', onKeyDown);
@@ -1090,6 +1091,9 @@ export function MorningRunnerModal({
                   </div>
                   <p className="text-xs leading-relaxed opacity-80">
                     Feche os olhos ou acompanhe com serenidade enquanto o cronômetro segue rodando.
+                  </p>
+                  <p className="text-[11px] opacity-65">
+                    No iPhone/Safari ou em modo silencioso, toque no vídeo acima caso o autoplay seja pausado pelo sistema.
                   </p>
                 </div>
               ) : (

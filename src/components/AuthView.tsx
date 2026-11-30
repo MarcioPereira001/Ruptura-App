@@ -1,7 +1,8 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   BookOpenCheck,
   Check,
@@ -9,11 +10,17 @@ import {
   Eye,
   EyeOff,
   Flame,
+  KeyRound,
   Shield,
   Sparkles,
 } from 'lucide-react';
 import type { WorkspacePayload } from '../lib/api';
-import { apiFetch, setStoredToken } from '../lib/api';
+import {
+  apiFetch,
+  confirmPasswordRecovery,
+  requestPasswordRecovery,
+  setStoredToken,
+} from '../lib/api';
 import { Avatar2D3D } from './Avatar2D3D';
 import { DEFAULT_AVATAR } from '../utils/miracleRules';
 import { evaluatePasswordPolicy } from '../utils/passwordPolicy';
@@ -24,7 +31,8 @@ interface AuthViewProps {
 
 export function AuthView({ onAuthenticated }: AuthViewProps) {
   const prefersReducedMotion = useReducedMotion();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>('login');
+  const [recoveryToken, setRecoveryToken] = useState<string>('');
   const [identifier, setIdentifier] = useState('');
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
@@ -34,7 +42,26 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    try {
+      const hash = window.location.hash.replace(/^#/, '');
+      if (!hash) return;
+      const hashParams = new URLSearchParams(hash);
+      const accessToken = hashParams.get('access_token');
+      const type = hashParams.get('type');
+      if (accessToken && type === 'recovery') {
+        setRecoveryToken(accessToken);
+        setMode('reset');
+        setNotice('Link de recuperação validado! Crie sua nova senha abaixo.');
+        window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+      }
+    } catch {
+      // ignore hash parse errors
+    }
+  }, []);
 
   const passwordPolicy = useMemo(
     () => evaluatePasswordPolicy(password, { email, username, fullName }),
@@ -42,20 +69,42 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   );
   const passwordsMatch =
     confirmPassword.length > 0 && password === confirmPassword;
+  const needsStrongPassword = mode === 'register' || mode === 'reset';
   const registerReady =
-    mode === 'login' || (passwordPolicy.isValid && passwordsMatch);
+    !needsStrongPassword || (passwordPolicy.isValid && passwordsMatch);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (loading) return;
     setError(null);
+    setNotice(null);
 
     const cleanIdentifier = identifier.trim();
     const cleanFullName = fullName.trim();
     const cleanUsername = username.trim();
     const cleanEmail = email.trim();
 
-    if (mode === 'register') {
+    if (mode === 'forgot') {
+      if (!cleanIdentifier || cleanIdentifier.length < 3) {
+        setError('Informe seu e-mail ou nome de usuário cadastrado.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await requestPasswordRecovery(cleanIdentifier);
+        setNotice(
+          res.message ||
+            'Se a conta estiver cadastrada, enviamos o link de redefinição para o e-mail vinculado.'
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erro ao solicitar recuperação de senha.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (needsStrongPassword) {
       if (!passwordPolicy.isValid) {
         setError(passwordPolicy.firstError || 'Crie uma senha forte para continuar.');
         return;
@@ -68,7 +117,15 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
     setLoading(true);
     try {
-      if (mode === 'login') {
+      if (mode === 'reset') {
+        const res = await confirmPasswordRecovery({
+          accessToken: recoveryToken,
+          newPassword: password,
+          confirmPassword,
+        });
+        setStoredToken(res.token);
+        onAuthenticated(res.workspace);
+      } else if (mode === 'login') {
         const res = await apiFetch<{ token: string; workspace: WorkspacePayload }>('/api/auth/login', {
           method: 'POST',
           body: JSON.stringify({ identifier: cleanIdentifier, password }),
@@ -201,12 +258,22 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b pb-4 sm:mb-6" style={{ borderColor: 'var(--border-subtle)' }}>
               <div>
                 <h2 className="font-display text-xl font-semibold sm:text-2xl">
-                  {mode === 'login' ? 'Entrar na sua jornada' : 'Criar conta instantânea'}
+                  {mode === 'login'
+                    ? 'Entrar na sua jornada'
+                    : mode === 'register'
+                      ? 'Criar conta instantânea'
+                      : mode === 'forgot'
+                        ? 'Recuperar acesso'
+                        : 'Definir nova senha'}
                 </h2>
                 <p className="mt-1 text-xs opacity-75 sm:text-sm">
                   {mode === 'login'
                     ? 'Seus registros, metas e ofensiva sincronizados.'
-                    : 'Cadastro direto — personalize seu avatar e inicie sua manhã.'}
+                    : mode === 'register'
+                      ? 'Cadastro direto — personalize seu avatar e inicie sua manhã.'
+                      : mode === 'forgot'
+                        ? 'Informe seu e-mail ou usuário para receber o link de redefinição.'
+                        : 'Crie uma nova senha forte para retomar sua conta com segurança.'}
                 </p>
               </div>
               <div className="flex w-full shrink-0 rounded-xl border p-1 sm:w-auto" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -219,6 +286,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     setShowPassword(false);
                     setShowConfirmPassword(false);
                     setError(null);
+                    setNotice(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1.5 ${
                     mode === 'login' ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
@@ -235,6 +303,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     setShowPassword(false);
                     setShowConfirmPassword(false);
                     setError(null);
+                    setNotice(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1.5 ${
                     mode === 'register' ? 'accent-glow-btn' : 'opacity-75 hover:opacity-100'
@@ -251,6 +320,15 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                 className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300"
               >
                 {error}
+              </div>
+            )}
+
+            {notice && (
+              <div
+                role="status"
+                className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300"
+              >
+                {notice}
               </div>
             )}
 
@@ -314,7 +392,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     />
                   </div>
                 </>
-              ) : (
+              ) : mode !== 'reset' ? (
                 <div>
                   <label htmlFor="auth-identifier" className="mb-1.5 block text-xs font-medium opacity-80">
                     E-mail ou nome de usuário
@@ -334,23 +412,41 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                     style={{ borderColor: 'var(--border-strong)' }}
                   />
                 </div>
-              )}
+              ) : null}
 
+              {mode !== 'forgot' && (
               <div>
-                <label htmlFor="auth-password" className="mb-1.5 block text-xs font-medium opacity-80">
-                  Senha
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="auth-password" className="block text-xs font-medium opacity-80">
+                    {mode === 'reset' ? 'Nova senha' : 'Senha'}
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('forgot');
+                        setPassword('');
+                        setError(null);
+                        setNotice(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent transition hover:underline"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      Esqueci minha senha
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <input
                     id="auth-password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    autoComplete={needsStrongPassword ? 'new-password' : 'current-password'}
                     required
-                    minLength={mode === 'register' ? 8 : 6}
+                    minLength={needsStrongPassword ? 8 : 6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={
-                      mode === 'register' ? 'Mínimo 8 caracteres fortes' : 'Mínimo 6 caracteres'
+                      needsStrongPassword ? 'Mínimo 8 caracteres fortes' : 'Mínimo 6 caracteres'
                     }
                     className="min-h-[44px] w-full rounded-xl border bg-transparent py-2.5 pr-11 pl-3.5 text-sm outline-none transition focus:border-[var(--accent)]"
                     style={{ borderColor: 'var(--border-strong)' }}
@@ -365,7 +461,7 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   </button>
                 </div>
 
-                {mode === 'register' && (
+                {needsStrongPassword && (
                   <div
                     className="mt-2.5 space-y-2.5 rounded-2xl border p-3"
                     style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
@@ -462,8 +558,9 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
                   </div>
                 )}
               </div>
+              )}
 
-              {mode === 'register' && (
+              {needsStrongPassword && (
                 <div>
                   <label
                     htmlFor="auth-confirm-password"
@@ -525,16 +622,38 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
 
               <button
                 type="submit"
-                disabled={loading || (mode === 'register' && !registerReady)}
+                disabled={loading || (needsStrongPassword && !registerReady)}
                 className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition disabled:opacity-50"
               >
                 {loading
                   ? 'Sincronizando...'
                   : mode === 'login'
                     ? 'Entrar no Ritual Matinal'
-                    : 'Criar Conta e Acessar Agora'}
+                    : mode === 'register'
+                      ? 'Criar Conta e Acessar Agora'
+                      : mode === 'forgot'
+                        ? 'Enviar Link de Recuperação'
+                        : 'Salvar Nova Senha e Entrar'}
                 <ArrowRight className="h-4 w-4" />
               </button>
+
+              {(mode === 'forgot' || mode === 'reset') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setPassword('');
+                    setConfirmPassword('');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold opacity-80 transition hover:opacity-100"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Voltar para o login
+                </button>
+              )}
             </form>
           </div>
         </section>

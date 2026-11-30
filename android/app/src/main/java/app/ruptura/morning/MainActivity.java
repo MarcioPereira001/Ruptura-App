@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
@@ -29,6 +30,23 @@ public class MainActivity extends BridgeActivity {
         return value;
     }
 
+    private boolean emergencyBridgeAttached = false;
+
+    private final class OfflineEmergencyBridge {
+        @JavascriptInterface
+        public boolean isAlarmRinging() {
+            return RupturaAlarmReceiver.isAlarmRinging();
+        }
+
+        @JavascriptInterface
+        public void stopAlarmNow() {
+            RupturaAlarmReceiver.dismissAlarmCompletely(getApplicationContext());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                runOnUiThread(() -> setShowWhenLocked(false));
+            }
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(RupturaAlarmPlugin.class);
@@ -42,11 +60,17 @@ public class MainActivity extends BridgeActivity {
                 if (getBridge() != null && getBridge().getWebView() != null) {
                     String currentUrl = getBridge().getWebView().getUrl();
                     if (currentUrl != null && currentUrl.contains("offline.html")) {
+                        if (RupturaAlarmReceiver.isAlarmRinging()) {
+                            RupturaAlarmReceiver.dismissAlarmCompletely(getApplicationContext());
+                        }
                         finish();
                         return;
                     }
                     getBridge().triggerWindowJSEvent("ruptura:hardware-back");
                 } else {
+                    if (RupturaAlarmReceiver.isAlarmRinging()) {
+                        RupturaAlarmReceiver.dismissAlarmCompletely(getApplicationContext());
+                    }
                     finish();
                 }
             }
@@ -66,6 +90,10 @@ public class MainActivity extends BridgeActivity {
                 webView.setVerticalScrollBarEnabled(false);
                 webView.setHorizontalScrollBarEnabled(false);
                 webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                if (!emergencyBridgeAttached) {
+                    webView.addJavascriptInterface(new OfflineEmergencyBridge(), "RupturaOfflineEmergency");
+                    emergencyBridgeAttached = true;
+                }
             }
         } catch (Exception ignored) {
             // ignore

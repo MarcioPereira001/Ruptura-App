@@ -1,5 +1,6 @@
 package app.ruptura.morning;
 
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -17,22 +18,106 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 public class RupturaAlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "ruptura_alarm_channel_v2";
+    public static final String ACTION_DISMISS_ALARM = "app.ruptura.morning.ACTION_DISMISS_ALARM";
     public static final int ALARM_NOTIFICATION_ID = 9901;
+    private static final int DISMISS_REQUEST_CODE = 9902;
 
     private static Ringtone activeRingtone = null;
     private static MediaPlayer activeMediaPlayer = null;
     private static MediaPlayer previewMediaPlayer = null;
     private static Vibrator activeVibrator = null;
+    private static volatile boolean alarmCurrentlyRinging = false;
+
+    public static synchronized boolean isAlarmRinging() {
+        return alarmCurrentlyRinging;
+    }
+
+    public static synchronized void dismissAlarmCompletely(Context context) {
+        stopNativeAlarm(context);
+        RupturaAlarmScheduler.cancelSnooze(context);
+    }
+
+    public static Notification buildAlarmNotification(
+            Context context,
+            String alarmId,
+            String label,
+            String phrase
+    ) {
+        if (label == null || label.isEmpty()) label = "Alarme Ruptura";
+        if (phrase == null || phrase.isEmpty()) phrase = "Levanta agora e vença a sabotagem!";
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "Alarme Ruptura (Tela Cheia)",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Dispara o despertador anti-sabotagem em tela cheia acordando o celular.");
+            channel.setBypassDnd(true);
+            channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
+            channel.enableVibration(false);
+            channel.setSound(null, null);
+            nm.createNotificationChannel(channel);
+        }
+
+        Intent fullScreenIntent = new Intent(context, MainActivity.class);
+        if (alarmId != null && !alarmId.isEmpty()) {
+            fullScreenIntent.putExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID, alarmId);
+        }
+        fullScreenIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        );
+
+        PendingIntent fullScreenPi = PendingIntent.getActivity(
+                context,
+                ALARM_NOTIFICATION_ID,
+                fullScreenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Intent dismissIntent = new Intent(context, RupturaAlarmReceiver.class);
+        dismissIntent.setAction(ACTION_DISMISS_ALARM);
+        PendingIntent dismissPi = PendingIntent.getBroadcast(
+                context,
+                DISMISS_REQUEST_CODE,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        return new NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("⏰ " + label)
+                .setContentText(phrase)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(fullScreenPi)
+                .setFullScreenIntent(fullScreenPi, true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Parar Alarme", dismissPi)
+                .build();
+    }
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        String alarmId = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID);
-        String label = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_LABEL);
-        String phrase = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_PHRASE);
-        String soundPreset = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_SOUND);
+        if (intent != null && ACTION_DISMISS_ALARM.equals(intent.getAction())) {
+            dismissAlarmCompletely(context);
+            return;
+        }
+
+        String alarmId = intent != null ? intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID) : null;
+        String label = intent != null ? intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_LABEL) : null;
+        String phrase = intent != null ? intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_PHRASE) : null;
+        String soundPreset = intent != null ? intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_SOUND) : null;
 
         if (label == null || label.isEmpty()) label = "Alarme Ruptura";
         if (phrase == null || phrase.isEmpty()) phrase = "Levanta agora e vença a sabotagem!";
@@ -57,56 +142,29 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
         // 2) Toca som nativo customizado em res/raw (ou padrão) no canal USAGE_ALARM + vibração forte
         startNativeRingtoneAndVibration(context, soundPreset);
 
-        // 3) Prepara FullScreenIntent para abrir o Ruptura por cima de qualquer app/tela bloqueada
-        Intent fullScreenIntent = new Intent(context, MainActivity.class);
-        fullScreenIntent.putExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID, alarmId);
-        fullScreenIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-        );
+        // 3) Inicia ForegroundService para manter áudio vivo no Android 12..15 + FullScreenIntent com botão "Parar Alarme"
+        Notification notification = buildAlarmNotification(context, alarmId, label, phrase);
+        boolean serviceStarted = false;
+        try {
+            Intent serviceIntent = new Intent(context, RupturaAlarmService.class);
+            serviceIntent.setAction(RupturaAlarmService.ACTION_START_ALARM);
+            serviceIntent.putExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID, alarmId);
+            serviceIntent.putExtra(RupturaAlarmScheduler.EXTRA_ALARM_LABEL, label);
+            serviceIntent.putExtra(RupturaAlarmScheduler.EXTRA_ALARM_PHRASE, phrase);
+            ContextCompat.startForegroundService(context, serviceIntent);
+            serviceStarted = true;
+        } catch (Exception ignored) {
+            serviceStarted = false;
+        }
 
-        PendingIntent fullScreenPi = PendingIntent.getActivity(
-                context,
-                ALARM_NOTIFICATION_ID,
-                fullScreenIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel channel = new NotificationChannel(
-                        CHANNEL_ID,
-                        "Alarme Ruptura (Tela Cheia)",
-                        NotificationManager.IMPORTANCE_HIGH
-                );
-                channel.setDescription("Dispara o despertador anti-sabotagem em tela cheia acordando o celular.");
-                channel.setBypassDnd(true);
-                channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
-                // Som e vibração são controlados exclusivamente pelo MediaPlayer + Vibrator (evita áudio duplo)
-                channel.enableVibration(false);
-                channel.setSound(null, null);
-                nm.createNotificationChannel(channel);
-            }
-
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                    .setContentTitle("⏰ " + label)
-                    .setContentText(phrase)
-                    .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setCategory(NotificationCompat.CATEGORY_ALARM)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setOngoing(true)
-                    .setAutoCancel(false)
-                    .setContentIntent(fullScreenPi)
-                    .setFullScreenIntent(fullScreenPi, true);
-
-            try {
-                nm.notify(ALARM_NOTIFICATION_ID, builder.build());
-            } catch (Exception ignored) {
-                // ignore notification permission errors so alarm still reschedules
+        if (!serviceStarted) {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                try {
+                    nm.notify(ALARM_NOTIFICATION_ID, notification);
+                } catch (Exception ignored) {
+                    // ignore notification permission errors so alarm still reschedules
+                }
             }
         }
 
@@ -114,6 +172,14 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
         try {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
                     || android.provider.Settings.canDrawOverlays(context)) {
+                Intent fullScreenIntent = new Intent(context, MainActivity.class);
+                fullScreenIntent.putExtra(RupturaAlarmScheduler.EXTRA_ALARM_ID, alarmId);
+                fullScreenIntent.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                );
                 context.startActivity(fullScreenIntent);
             }
         } catch (Exception ignored) {
@@ -188,6 +254,7 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
     private static synchronized void startNativeRingtoneAndVibration(Context context, String soundPreset) {
         stopPreviewSound();
         stopNativeAlarm(context);
+        alarmCurrentlyRinging = true;
         boolean startedCustom = false;
         MediaPlayer mp = null;
         try {
@@ -195,13 +262,14 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
             if (soundPreset != null && (soundPreset.startsWith("content://") || soundPreset.startsWith("file://") || soundPreset.startsWith("android.resource://"))) {
                 targetUri = Uri.parse(soundPreset);
             } else if (soundPreset != null && !soundPreset.isEmpty()) {
-                // Mapeia presets do app para os 4 sons reais embound em res/raw/
-                String rawName = null;
-                if (soundPreset.contains("sirene") || soundPreset.contains("urgente") || soundPreset.contains("alerta") || soundPreset.contains("militar")) {
+                // Mapeia presets do app para os 4 sons reais embutidos em res/raw/ (paridade total com iOS)
+                String presetLower = soundPreset.toLowerCase(java.util.Locale.ROOT);
+                String rawName;
+                if (presetLower.contains("sirene") || presetLower.contains("urgente") || presetLower.contains("alerta") || presetLower.contains("militar") || presetLower.contains("metal") || presetLower.contains("navio")) {
                     rawName = "alarm_siren";
-                } else if (soundPreset.contains("pulso") || soundPreset.contains("energia") || soundPreset.contains("batida") || soundPreset.contains("foco")) {
+                } else if (presetLower.contains("pulso") || presetLower.contains("energia") || presetLower.contains("batida") || presetLower.contains("foco") || presetLower.contains("turbo") || presetLower.contains("laser")) {
                     rawName = "alarm_pulse";
-                } else if (soundPreset.contains("zen") || soundPreset.contains("brisa") || soundPreset.contains("suave") || soundPreset.contains("harpa") || soundPreset.contains("flauta")) {
+                } else if (presetLower.contains("zen") || presetLower.contains("brisa") || presetLower.contains("suave") || presetLower.contains("harpa") || presetLower.contains("flauta") || presetLower.contains("cristal")) {
                     rawName = "alarm_zen";
                 } else {
                     rawName = "alarm_aurora";
@@ -292,7 +360,14 @@ public class RupturaAlarmReceiver extends BroadcastReceiver {
     }
 
     public static synchronized void stopNativeAlarm(Context context) {
+        alarmCurrentlyRinging = false;
         stopPreviewSound();
+        try {
+            Intent stopServiceIntent = new Intent(context, RupturaAlarmService.class);
+            context.stopService(stopServiceIntent);
+        } catch (Exception ignored) {
+            // ignore
+        }
         try {
             if (activeMediaPlayer != null) {
                 if (activeMediaPlayer.isPlaying()) {

@@ -47,8 +47,16 @@ export function FriendStreakPanel({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const buildShareUrl = (code: string): string => {
-    if (typeof window === 'undefined') return `/?pact=${code}`;
-    return `${window.location.origin}/?pact=${encodeURIComponent(code)}`;
+    const publicBase = 'https://ruptura-app.onrender.com';
+    if (typeof window === 'undefined') return `${publicBase}/?pact=${encodeURIComponent(code)}`;
+    const { protocol, hostname, origin } = window.location;
+    const isLocalOrNative =
+      protocol === 'capacitor:' ||
+      protocol === 'file:' ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1';
+    const base = isLocalOrNative ? publicBase : origin;
+    return `${base}/?pact=${encodeURIComponent(code)}`;
   };
 
   const handleCopyInvite = async (code: string) => {
@@ -429,6 +437,43 @@ export function FriendStreakPanel({
                             aria-label="Copiar código do pacto"
                           >
                             <Copy className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+
+                        {!compact && onEndPact && (
+                          <button
+                            type="button"
+                            disabled={busyPactId === pact.id}
+                            onClick={async () => {
+                              if (busyPactId) return;
+                              if (
+                                typeof window !== 'undefined' &&
+                                !window.confirm(
+                                  `Deseja encerrar o Pacto 1v1 com ${pact.partner?.name ?? 'seu parceiro'}?`
+                                )
+                              ) {
+                                return;
+                              }
+                              setBusyPactId(pact.id);
+                              setFeedback(null);
+                              try {
+                                await onEndPact(pact.id);
+                                setFeedback({ type: 'ok', text: 'Pacto 1v1 encerrado.' });
+                              } catch (err) {
+                                setFeedback({
+                                  type: 'err',
+                                  text: err instanceof Error ? err.message : 'Erro ao encerrar Pacto.',
+                                });
+                              } finally {
+                                setBusyPactId(null);
+                              }
+                            }}
+                            className="rounded-xl border p-2 text-rose-400 transition hover:bg-rose-500/10 disabled:opacity-50"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title="Sair / encerrar pacto"
+                            aria-label="Encerrar pacto"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                       </div>

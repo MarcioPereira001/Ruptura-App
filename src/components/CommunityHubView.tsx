@@ -50,6 +50,7 @@ import {
 } from '../lib/api';
 import { LIFE_AREA_LABELS } from '../utils/themes';
 import { getLocalIsoDate } from '../utils/miracleRules';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { extractContactsFromText, parseContactImportFile } from '../utils/contactParser';
 import { Avatar2D3D } from './Avatar2D3D';
 import { WeeklyLeaguePanel } from './WeeklyLeaguePanel';
@@ -223,37 +224,58 @@ export function CommunityHubView({
 
   const myJoinedGroups = useMemo(() => groups.filter((g) => g.joinedByMe), [groups]);
 
+  const anyHubModalOpen = Boolean(
+    pickerOpen ||
+      publicProfile ||
+      loadingProfile ||
+      selectedGroupBoardId ||
+      createChallengeOpen ||
+      createGroupOpen
+  );
+
   useEffect(() => {
-    const onCloseTopModal = (ev: Event) => {
+    if (!anyHubModalOpen) return;
+    const releaseScrollLock = acquireBodyScrollLock();
+    const closeTop = () => {
       if (pickerOpen) {
-        ev.preventDefault();
         setPickerOpen(false);
-        return;
+        return true;
       }
       if (publicProfile || loadingProfile) {
-        ev.preventDefault();
         setPublicProfile(null);
         setLoadingProfile(false);
-        return;
+        return true;
       }
       if (selectedGroupBoardId) {
-        ev.preventDefault();
         setSelectedGroupBoardId(null);
-        return;
+        return true;
       }
       if (createChallengeOpen) {
-        ev.preventDefault();
         setCreateChallengeOpen(false);
-        return;
+        return true;
       }
       if (createGroupOpen) {
-        ev.preventDefault();
         setCreateGroupOpen(false);
+        return true;
+      }
+      return false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (closeTop()) e.preventDefault();
       }
     };
+    const onCloseTopModal = (ev: Event) => {
+      if (closeTop()) ev.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
-    return () => window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-  }, [pickerOpen, publicProfile, loadingProfile, selectedGroupBoardId, createChallengeOpen, createGroupOpen]);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
+    };
+  }, [anyHubModalOpen, pickerOpen, publicProfile, loadingProfile, selectedGroupBoardId, createChallengeOpen, createGroupOpen]);
 
   useEffect(() => {
     if (!selectedGroupBoardId) return;
@@ -629,7 +651,7 @@ export function CommunityHubView({
 
         {/* Sub-navigation tabs */}
         <div
-          className="grid grid-cols-2 gap-1.5 rounded-2xl border p-1.5 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-1.5 rounded-2xl border p-1.5 sm:grid-cols-5"
           style={{ borderColor: 'var(--border-subtle)' }}
           role="tablist"
           aria-label="Seções da comunidade"
@@ -1297,45 +1319,11 @@ export function CommunityHubView({
               </div>
               <button
                 type="button"
-                disabled={savingChallenge}
-                onClick={async () => {
-                  if (savingChallenge) return;
-                  setSavingChallenge(true);
-                  try {
-                    const targetDate = new Date();
-                    targetDate.setDate(targetDate.getDate() + 7);
-                    const firstName = currentUser.fullName.split(' ')[0] || 'Amigo';
-                    const pactTitle = `Pacto Matinal 1v1 · ${firstName} & Parceiro`;
-                    await onCreateChallenge?.({
-                      title: pactTitle,
-                      challengeType: 'morning_pact_1v1',
-                      lifeArea: 'MENTALIDADE',
-                      targetValue: 7,
-                      metricLabel: 'manhãs sem soneca',
-                      targetDate: getLocalIsoDate(targetDate),
-                      description:
-                        'Pacto 1v1 de 7 dias para vencer o despertador sem soneca e concluir o Protocolo de Ativação todos os dias.',
-                    });
-                    const appOrigin =
-                      typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin) && !window.location.origin.includes('localhost')
-                        ? window.location.origin
-                        : 'https://ruptura-app.onrender.com';
-                    const inviteText = `🌅 ${firstName} te convidou para o desafio "${pactTitle}" no Ruptura! Entre na aba Comunidade → Desafios para participar: ${appOrigin}`;
-                    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                      await navigator.share({ title: pactTitle, text: inviteText }).catch(() => {});
-                    } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                      await navigator.clipboard.writeText(inviteText).catch(() => {});
-                    }
-                  } catch {
-                    // Erro já tratado pelo handler pai ou mantido sem unhandledRejection
-                  } finally {
-                    setSavingChallenge(false);
-                  }
-                }}
-                className="accent-glow-btn mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold transition active:scale-[0.98] disabled:opacity-60"
+                onClick={() => setSection('friends')}
+                className="accent-glow-btn mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold transition active:scale-[0.98]"
               >
                 <Users className="h-4 w-4" />
-                <span>{savingChallenge ? 'Criando pacto...' : 'Criar Desafio 1v1 e Convidar'}</span>
+                <span>Abrir Pacto Matinal 1v1 (Ofensiva em Dupla)</span>
               </button>
             </div>
 

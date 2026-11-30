@@ -10,6 +10,7 @@ import {
   stopNativeAlarmSound,
   stopNativePreviewSound,
 } from '../lib/nativeAlarmBridge';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 interface AntiSabotageAlarmOverlayProps {
   alarm: SmartAlarm;
@@ -202,10 +203,9 @@ export function AntiSabotageAlarmOverlay({
       : EXTRA_ANTI_SNOOZE_LINES[(snoozeAttempts - 1) % EXTRA_ANTI_SNOOZE_LINES.length];
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
     };
   }, []);
 

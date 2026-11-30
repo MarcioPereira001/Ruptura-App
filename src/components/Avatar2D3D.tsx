@@ -1,4 +1,4 @@
-import { memo, useId } from 'react';
+import { memo, useEffect, useId, useRef } from 'react';
 import type { AvatarAccessory, AvatarConfig } from '../types/miracle';
 import { clampAvatarScale, normalizeAvatarConfig } from '../utils/avatarCatalog';
 
@@ -939,8 +939,30 @@ const Avatar2D3DInner = ({
     }
   };
 
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pauseSmil = resolvedMotion === 'none';
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      if (pauseSmil || reduced) {
+        svg.pauseAnimations?.();
+      } else {
+        svg.unpauseAnimations?.();
+      }
+    } catch {
+      // ignore unsupported SVG SMIL controls
+    }
+  }, [pauseSmil]);
+
   return (
     <svg
+      ref={svgRef}
       width={dims.w}
       height={dims.h}
       viewBox={getFocusViewBox(focusPart, config)}

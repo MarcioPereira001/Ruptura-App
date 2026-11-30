@@ -78,6 +78,7 @@ export function NativeAlarmPermissionsCard({
     buttonLabel: string;
     Icon: typeof AlarmClock;
     androidOnly?: boolean;
+    nativeOnly?: boolean;
   }> = [
     {
       key: 'exact_alarm',
@@ -91,6 +92,7 @@ export function NativeAlarmPermissionsCard({
           ? 'Autorizar Alarmes Locais no iOS'
           : 'Ativar Notificações de Alarme',
       Icon: AlarmClock,
+      nativeOnly: true,
     },
     {
       key: 'overlay',
@@ -137,8 +139,12 @@ export function NativeAlarmPermissionsCard({
     },
   ];
 
-  // Itens androidOnly (overlay, fullScreenIntent, battery) só são válidos no App Nativo Android
-  const visibleItems = items.filter((it) => (!it.androidOnly ? true : isAndroid));
+  // Itens androidOnly só aparecem no Android nativo; nativeOnly só aparecem no App Android/iOS
+  const visibleItems = items.filter((it) => {
+    if (it.androidOnly && !isAndroid) return false;
+    if (it.nativeOnly && !isNative) return false;
+    return true;
+  });
   const grantedCount = visibleItems.filter((it) => it.granted).length;
 
   return (

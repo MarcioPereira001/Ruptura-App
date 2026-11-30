@@ -6,6 +6,7 @@ import {
   getCompanionTapReaction,
   getPetDisplayName,
 } from '../utils/companionEngine';
+import { getLocalIsoDate, getScheduledActiveTasksForDate } from '../utils/miracleRules';
 import { triggerHaptic } from '../utils/haptics';
 import { Avatar2D3D } from './Avatar2D3D';
 
@@ -31,6 +32,7 @@ export function CompanionDockCard({
   const [bouncing, setBouncing] = useState(false);
   const [currentHour, setCurrentHour] = useState(() => new Date().getHours());
   const bounceTimerRef = useRef<number | null>(null);
+  const bubbleTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const syncHour = () => setCurrentHour(new Date().getHours());
@@ -40,11 +42,16 @@ export function CompanionDockCard({
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', syncHour);
       if (bounceTimerRef.current) window.clearTimeout(bounceTimerRef.current);
+      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
     };
   }, []);
 
   const firstName = user.fullName.split(' ')[0] || 'Você';
-  const activeTasks = useMemo(() => tasks.filter((t) => t.active), [tasks]);
+  const todayIso = getLocalIsoDate();
+  const activeTasks = useMemo(
+    () => getScheduledActiveTasksForDate(tasks, todayIso),
+    [tasks, todayIso]
+  );
   const completedCount = useMemo(() => {
     const doneSet = new Set(todayLog?.completedTaskIds ?? []);
     return activeTasks.filter((t) => doneSet.has(t.id)).length;
@@ -97,6 +104,11 @@ export function CompanionDockCard({
       bounceTimerRef.current = null;
       setBouncing(false);
     }, 420);
+    if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = window.setTimeout(() => {
+      bubbleTimerRef.current = null;
+      setTapBubble(null);
+    }, 6000);
   };
 
   return (

@@ -64,6 +64,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>O Ruptura utiliza a câmera caso você deseje fotografar uma inspiração para o seu Quadro dos Sonhos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>O Ruptura acessa suas fotos apenas quando você escolhe adicionar uma imagem ao seu Quadro dos Sonhos.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

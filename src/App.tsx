@@ -96,6 +96,7 @@ import {
   buildShareableAchievements,
   evaluateContextualReminder,
   getLocalIsoDate,
+  getScheduledActiveTasksForDate,
   MEDAL_CATALOG,
   normalizeCareProfile,
   normalizeVisionBoard,
@@ -556,8 +557,9 @@ export default function App() {
         return;
       }
 
-      // Gate estrito: trava quando o Admin liberar nova versionTag OU quando o servidor estiver em build mais novo com forceBlock
-      if (installed !== release.versionTag || opts?.forceBlock || buildMismatch) {
+      // Gate estrito: trava quando o Admin liberar nova versionTag OU quando houver forceBlock explícito.
+      // Divergência isolada de buildId (sem mudança de versionTag) NÃO trava mais o app (evita lock infinito).
+      if (installed !== release.versionTag || opts?.forceBlock) {
         triggerMandatoryReleaseLock(release);
       }
     },
@@ -671,9 +673,26 @@ export default function App() {
     if (!workspace?.user.id || isAdminRoute || !isNativePlatformApp()) return;
     const care = normalizeCareProfile(workspace.user.preferences.careProfile);
     void syncAlarmsWithNativeDevice(care.alarms, care.nativeAlarmSoundUri);
-    const enabledAlarm = [...care.alarms]
-      .filter((a) => a.enabled)
-      .sort((a, b) => String(a.time || '23:59').localeCompare(String(b.time || '23:59')))[0];
+    const enabledAlarm = (() => {
+      const nowD = new Date();
+      const nowMins = nowD.getHours() * 60 + nowD.getMinutes();
+      let best: { time: string; delta: number } | null = null;
+      for (const a of care.alarms) {
+        if (!a.enabled) continue;
+        const [hh, mm] = String(a.time || '').split(':').map(Number);
+        if (!Number.isFinite(hh) || !Number.isFinite(mm)) continue;
+        const days = Array.isArray(a.daysOfWeek) && a.daysOfWeek.length > 0 ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+        for (let offset = 0; offset < 8; offset += 1) {
+          const day = (nowD.getDay() + offset) % 7;
+          if (!days.includes(day)) continue;
+          const delta = offset * 1440 + hh * 60 + mm - nowMins;
+          if (delta <= 0) continue;
+          if (!best || delta < best.delta) best = { time: a.time, delta };
+          break;
+        }
+      }
+      return best ? { time: best.time } : undefined;
+    })();
     const userName =
       care.userNickname || workspace.user.fullName.split(' ')[0] || 'Ruptura';
     void syncNativeWidgetState({
@@ -963,10 +982,12 @@ export default function App() {
     const urlOpenJournal = params.get('openJournal') === '1';
     if (urlOpenJournal) {
       openJournalDirect();
-      window.history.replaceState({}, '', window.location.pathname);
+      params.delete('openJournal');
+      window.history.replaceState({ rupturaBackGuard: true }, '', `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`);
     } else if (urlOpenRunner) {
       openMorningGuideDirect();
-      window.history.replaceState({}, '', window.location.pathname);
+      params.delete('openRunner');
+      window.history.replaceState({ rupturaBackGuard: true }, '', `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`);
     } else if (urlAlarmId) {
       launchedFromAlarmRef.current = true;
       const care = normalizeCareProfile(careProfileRef.current);
@@ -977,7 +998,9 @@ export default function App() {
           startInAngryMode: params.get('snooze') === '1',
         });
       }
-      window.history.replaceState({}, '', window.location.pathname);
+      params.delete('alarmId');
+      params.delete('snooze');
+      window.history.replaceState({ rupturaBackGuard: true }, '', `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`);
     } else {
       checkPendingNativeAlarm();
     }
@@ -1000,6 +1023,10 @@ export default function App() {
             customAngryPhrase: data.angryPhrase || undefined,
           });
         }
+      } else if (data?.type === 'RUPTURA_OPEN_RUNNER') {
+        openMorningGuideDirect();
+      } else if (data?.type === 'RUPTURA_OPEN_JOURNAL') {
+        openJournalDirect();
       }
     };
     navigator.serviceWorker?.addEventListener('message', onSwMessage);
@@ -1199,6 +1226,21 @@ export default function App() {
   useEffect(() => {
     let active = true;
     async function restoreSession() {
+      // Se o usuário chegou por um link de recuperação de senha (#access_token=...&type=recovery),
+      // prioriza a tela de redefinição de senha em AuthView mesmo que já exista uma sessão anterior no navegador.
+      try {
+        const hash = window.location.hash.replace(/^#/, '');
+        if (hash) {
+          const hp = new URLSearchParams(hash);
+          if (hp.get('type') === 'recovery' && hp.get('access_token')) {
+            setWorkspace(null);
+            setBootLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // ignore hash parse errors
+      }
       try {
         const res = await apiFetch<{ authenticated: boolean; workspace?: WorkspacePayload }>(
           '/api/auth/session'
@@ -1280,8 +1322,8 @@ export default function App() {
       const ws = workspaceRef.current;
       if (!ws) return;
       const activeUser = ws.user;
-      const activeTasks = ws.tasks.filter((t) => t.active);
       const now = new Date();
+      const activeTasks = getScheduledActiveTasksForDate(ws.tasks, getLocalIsoDate(now));
       const todayIsoNow = getLocalIsoDate(now);
       const hh = String(now.getHours()).padStart(2, '0');
       const mm = String(now.getMinutes()).padStart(2, '0');
@@ -1394,7 +1436,7 @@ export default function App() {
     onAlarmTrigger: ({ alarmId, angryPhrase }) => {
       if (!workspace) return;
       const care = normalizeCareProfile(workspace.user.preferences.careProfile);
-      const found = care.alarms.find((a) => a.id === alarmId) || care.alarms[0];
+      const found = care.alarms.find((a) => a.id === alarmId);
       if (!found) return;
       const now = new Date();
       const iso = getLocalIsoDate(now);
@@ -1549,7 +1591,7 @@ export default function App() {
   }
 
   async function handleToggleTask(taskId: string, date: string, addedMinutes?: number) {
-    const activeTasks = (workspace?.tasks ?? []).filter((t) => t.active);
+    const activeTasks = getScheduledActiveTasksForDate(workspace?.tasks ?? [], date);
     const activeIds = new Set(activeTasks.map((t) => t.id));
     const prevLog = workspace?.logs.find((l) => l.date === date);
     const prevCompletedIds = new Set(prevLog?.completedTaskIds ?? []);
@@ -1557,6 +1599,7 @@ export default function App() {
     const taskObj = activeTasks.find((t) => t.id === taskId) || workspace?.tasks.find((t) => t.id === taskId);
 
     const prevXp = workspace?.user.xp ?? 0;
+    workspaceReqSeqRef.current += 1;
     const updated = await apiFetch<
       WorkspacePayload & {
         goldGain?: number;
@@ -2607,7 +2650,7 @@ export default function App() {
             }}
             onTestAlarm={(alarm, startAngry) => {
               launchedFromAlarmRef.current = false;
-              setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry) });
+              setActiveAlarmModal({ alarm, startInAngryMode: Boolean(startAngry), isTest: true });
             }}
           />
           </Suspense>

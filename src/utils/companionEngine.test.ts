@@ -39,9 +39,25 @@ test('evaluateCompanionState recommends rescue mode on rough sleep or late eveni
         morningCheckIn: { sleepQuality: 'agitado' },
       },
     ],
+    referenceDateIso: '2026-04-10',
   });
   assert.equal(roughSleep.mode, 'rescue');
   assert.equal(roughSleep.rescueRecommended, true);
+
+  const staleJournal = evaluateCompanionState({
+    firstName: 'Ana',
+    xp: 500,
+    streakDays: 8,
+    hour: 7,
+    routineCompletedToday: false,
+    completedTasksToday: 0,
+    totalActiveTasks: 6,
+    recentJournals: [
+      { date: '2026-04-01', moodScore: 3, energyScore: 3, morningCheckIn: { sleepQuality: 'agitado' } },
+    ],
+    referenceDateIso: '2026-04-10',
+  });
+  assert.equal(staleJournal.mode, 'morning_hype');
 
   const victory = evaluateCompanionState({
     firstName: 'Ana',

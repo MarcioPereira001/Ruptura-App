@@ -1,4 +1,5 @@
 import type { DailyLog, JournalEntry, MorningTask } from '../types/miracle';
+import { getScheduledActiveTasksForDate } from './miracleRules';
 
 export type DailyQuestId = 'morning_steps' | 'mind_checkin' | 'full_protocol';
 
@@ -44,7 +45,7 @@ export function getDailyChestRewardKey(dateIso: string): string {
 
 export function evaluateDailyQuests(params: {
   dateIso: string;
-  tasks: Pick<MorningTask, 'id' | 'active'>[];
+  tasks: Array<Pick<MorningTask, 'id' | 'active'> & { daysOfWeek?: readonly number[] | null }>;
   todayLog?: Pick<DailyLog, 'completedTaskIds' | 'wakeStepsCompleted' | 'routineCompleted'> | null;
   todayJournal?: Partial<
     Pick<
@@ -57,7 +58,7 @@ export function evaluateDailyQuests(params: {
   const { dateIso, tasks, todayLog, todayJournal, rewardedKeys } = params;
   const rewardedSet = new Set(rewardedKeys);
 
-  const activeTasks = tasks.filter((t) => t.active);
+  const activeTasks = getScheduledActiveTasksForDate(tasks, dateIso);
   const completedIds = new Set(todayLog?.completedTaskIds ?? []);
   const completedTaskCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
   const wakeStepsCount = (todayLog?.wakeStepsCompleted ?? []).length;

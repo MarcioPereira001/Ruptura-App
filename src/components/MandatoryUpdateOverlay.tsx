@@ -4,6 +4,7 @@ import { CheckCircle2, Download, RefreshCw, ShieldCheck, Sparkles, Sunrise } fro
 import type { ValidatedReleaseInfo } from '../types/miracle';
 import { resolveApiUrl } from '../lib/api';
 import { clearNativeWebViewCache, isNativePlatformApp } from '../lib/nativeAlarmBridge';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 interface MandatoryUpdateOverlayProps {
   release: ValidatedReleaseInfo;
@@ -20,8 +21,7 @@ export function MandatoryUpdateOverlay({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const blockEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -31,7 +31,7 @@ export function MandatoryUpdateOverlay({
     window.addEventListener('keydown', blockEscape, true);
     return () => {
       window.removeEventListener('keydown', blockEscape, true);
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
     };
   }, []);
 

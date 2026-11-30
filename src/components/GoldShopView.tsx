@@ -36,6 +36,7 @@ import {
 import { playNotificationSound } from '../utils/soundEngine';
 import { Avatar2D3D, type AvatarFocusPart } from './Avatar2D3D';
 import { GoldNuggetIcon } from './CelebrationOverlay';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 const WRIST_ACCESSORIES = new Set<AvatarAccessory>(['watch', 'ruptura_bracelet']);
 const NECK_ACCESSORIES = new Set<AvatarAccessory>(['scarf', 'ruptura_necklace']);
@@ -212,8 +213,7 @@ export function GoldShopView({
 
   useEffect(() => {
     if (!tryOnModalItem) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setTryOnModalItem(null);
     };
@@ -226,7 +226,7 @@ export function GoldShopView({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
     };
   }, [tryOnModalItem]);
 
@@ -843,10 +843,12 @@ export function GoldShopView({
                             Provando Agora
                           </span>
                         )}
-                        <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/75 px-2.5 py-1 text-[10px] font-bold text-amber-200 transition group-hover:border-amber-300 group-hover:bg-amber-400 group-hover:text-slate-950">
-                          <Eye className="h-3 w-3" />
-                          {item.celebrationId ? 'Ver Efeito' : 'Provar'}
-                        </span>
+                        {!item.consumableKind && (
+                          <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/75 px-2.5 py-1 text-[10px] font-bold text-amber-200 transition group-hover:border-amber-300 group-hover:bg-amber-400 group-hover:text-slate-950">
+                            <Eye className="h-3 w-3" />
+                            {item.celebrationId ? 'Ver Efeito' : 'Provar'}
+                          </span>
+                        )}
                       </div>
 
                       <h3 className="font-display mt-3 text-base font-bold leading-snug">

@@ -364,6 +364,14 @@ export function CareAndAlarmsPanel({
       .map((a) => {
         const [hh = '06', mm = '00'] = (a.time || '06:00').split(':');
         const validDays = a.daysOfWeek?.length ? a.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+        const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        for (let offset = 0; offset < 7; offset += 1) {
+          if (validDays.includes(startDate.getDay())) break;
+          startDate.setDate(startDate.getDate() + 1);
+        }
+        const sy = startDate.getFullYear();
+        const sm = String(startDate.getMonth() + 1).padStart(2, '0');
+        const sd = String(startDate.getDate()).padStart(2, '0');
         const byDay = validDays.map((idx) => icsDays[idx] || 'MO').join(',');
         const summary = escapeIcs(`⏰ Ruptura: ${a.label}`);
         const desc = escapeIcs(a.angryPhrase || 'Sem soneca! Abra o Ruptura agora.');
@@ -371,7 +379,7 @@ export function CareAndAlarmsPanel({
           'BEGIN:VEVENT',
           `UID:ruptura-alarm-${a.id}@ruptura.app`,
           `DTSTAMP:${dtStamp}`,
-          `DTSTART:${y}${m}${d}T${hh}${mm}00`,
+          `DTSTART:${sy}${sm}${sd}T${hh}${mm}00`,
           'DURATION:PT15M',
           `RRULE:FREQ=WEEKLY;BYDAY=${byDay}`,
           `SUMMARY:${summary}`,
@@ -1843,7 +1851,14 @@ export function CareAndAlarmsPanel({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate text-sm font-bold">{alarm.label}</p>
+                      <input
+                        type="text"
+                        value={alarm.label}
+                        maxLength={80}
+                        aria-label="Nome do alarme"
+                        onChange={(e) => updateAlarmField(alarm.id, 'label', e.target.value)}
+                        className="min-w-[120px] flex-1 rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-bold outline-none transition focus:border-[var(--border-strong)] focus:bg-[var(--bg-card)]"
+                      />
                       {isGuideAlarm && (
                         <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
                           🌅 Guia Matinal
@@ -1854,6 +1869,33 @@ export function CareAndAlarmsPanel({
                           Desativado
                         </span>
                       )}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      {DAY_LABELS.map((dLabel, idx) => {
+                        const activeDays = Array.isArray(alarm.daysOfWeek) ? alarm.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+                        const selected = activeDays.includes(idx);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              const nextDays = selected
+                                ? activeDays.filter((x) => x !== idx)
+                                : [...activeDays, idx].sort();
+                              if (nextDays.length > 0) {
+                                updateAlarmField(alarm.id, 'daysOfWeek', nextDays);
+                              }
+                            }}
+                            aria-label={`Alternar dia ${dLabel} no alarme ${alarm.label}`}
+                            className={`h-6 w-6 rounded-full text-[10px] font-bold transition ${
+                              selected ? 'bg-accent text-slate-950' : 'border opacity-55 hover:opacity-90'
+                            }`}
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            {dLabel}
+                          </button>
+                        );
+                      })}
                     </div>
                     <div className="mt-1 flex min-w-0 items-center gap-1.5">
                       {isNativeAndroid && nativeSystemSounds.length > 0 ? (

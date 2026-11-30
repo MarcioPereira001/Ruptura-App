@@ -28,6 +28,36 @@ CREATE INDEX IF NOT EXISTS idx_weekly_league_user_week
   ON public.weekly_league_members (user_id, week_key DESC);
 
 ALTER TABLE public.weekly_league_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.weekly_league_members REPLICA IDENTITY FULL;
+
+-- Helper SECURITY DEFINER em schema privado (fora da API PostgREST) para evitar recursão infinita em RLS
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM public, anon, authenticated;
+GRANT USAGE ON SCHEMA private TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION private.is_in_my_league_bucket(
+  p_week_key text,
+  p_tier text,
+  p_bucket_index integer
+)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.weekly_league_members me
+    WHERE me.user_id = (select auth.uid())
+      AND me.week_key = p_week_key
+      AND me.tier = p_tier
+      AND me.bucket_index = p_bucket_index
+  );
+$$;
+
+REVOKE ALL ON FUNCTION private.is_in_my_league_bucket(text, text, integer) FROM public, anon;
+GRANT EXECUTE ON FUNCTION private.is_in_my_league_bucket(text, text, integer) TO authenticated, service_role;
 
 DROP POLICY IF EXISTS "weekly_league_select_authenticated" ON public.weekly_league_members;
 CREATE POLICY "weekly_league_select_authenticated"
@@ -36,14 +66,7 @@ CREATE POLICY "weekly_league_select_authenticated"
   TO authenticated
   USING (
     user_id = (select auth.uid())
-    OR EXISTS (
-      SELECT 1
-      FROM public.weekly_league_members me
-      WHERE me.user_id = (select auth.uid())
-        AND me.week_key = weekly_league_members.week_key
-        AND me.tier = weekly_league_members.tier
-        AND me.bucket_index = weekly_league_members.bucket_index
-    )
+    OR private.is_in_my_league_bucket(week_key, tier, bucket_index)
   );
 
 -- Mutações de XP semanal / promoção / prêmio são exclusivamente autoritativas via backend (service_role)
@@ -81,6 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_morning_pacts_last_nudge_by
   WHERE last_nudge_by IS NOT NULL;
 
 ALTER TABLE public.morning_pacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.morning_pacts REPLICA IDENTITY FULL;
 
 DROP POLICY IF EXISTS "morning_pacts_select_participants" ON public.morning_pacts;
 CREATE POLICY "morning_pacts_select_participants"
@@ -96,6 +120,22 @@ CREATE POLICY "morning_pacts_select_participants"
 REVOKE INSERT, UPDATE, DELETE ON public.morning_pacts FROM anon, authenticated;
 GRANT SELECT ON public.morning_pacts TO authenticated;
 GRANT ALL ON public.morning_pacts TO service_role;
+
+-- Triggers automáticos de updated_at (idempotentes)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'set_updated_at') THEN
+    DROP TRIGGER IF EXISTS trg_weekly_league_updated_at ON public.weekly_league_members;
+    CREATE TRIGGER trg_weekly_league_updated_at
+      BEFORE UPDATE ON public.weekly_league_members
+      FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+    DROP TRIGGER IF EXISTS trg_morning_pacts_updated_at ON public.morning_pacts;
+    CREATE TRIGGER trg_morning_pacts_updated_at
+      BEFORE UPDATE ON public.morning_pacts
+      FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+  END IF;
+END $$;
 
 -- 3. PUBLICAÇÃO REALTIME (Idempotente)
 DO $$

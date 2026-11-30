@@ -384,8 +384,8 @@ export async function fetchFullUserWorkspaceFromSupabase(
       admin.from('goals_level10').select('*').eq('user_id', uid),
       admin.from('morning_tasks').select('*').eq('user_id', uid).order('sort_order', { ascending: true }),
       admin.from('affirmations').select('*').eq('user_id', uid),
-      admin.from('daily_logs').select('*').eq('user_id', uid),
-      admin.from('journal_entries').select('*').eq('user_id', uid),
+      admin.from('daily_logs').select('*').eq('user_id', uid).order('log_date', { ascending: false }).limit(365),
+      admin.from('journal_entries').select('*').eq('user_id', uid).order('entry_date', { ascending: false }).limit(365),
       admin.from('user_medals').select('medal_code, unlocked_at').eq('user_id', uid),
       admin.from('group_members').select('group_id').eq('user_id', uid),
       admin.from('push_subscriptions').select('*').eq('user_id', uid),
@@ -398,6 +398,22 @@ export async function fetchFullUserWorkspaceFromSupabase(
       return null;
     }
     if (!profile) return null;
+
+    const rawPrefs = (profile.preferences as Partial<UserPreferences>) || {};
+    let nextVisionBoard = rawPrefs.visionBoard;
+    if (nextVisionBoard && Array.isArray(nextVisionBoard.items) && nextVisionBoard.items.length > 0) {
+      const refreshedVb = await refreshVisionBoardSignedUrls(uid, nextVisionBoard);
+      nextVisionBoard = refreshedVb.visionBoard;
+      if (refreshedVb.refreshed) {
+        void admin
+          .from('profiles')
+          .update({
+            preferences: { ...rawPrefs, visionBoard: nextVisionBoard },
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', uid);
+      }
+    }
 
     return {
       uid,
@@ -414,9 +430,10 @@ export async function fetchFullUserWorkspaceFromSupabase(
       avatar: { ...DEFAULT_AVATAR, ...((profile.avatar_config as Partial<AvatarConfig>) || {}) },
       preferences: {
         ...DEFAULT_PREFERENCES,
-        ...((profile.preferences as Partial<UserPreferences>) || {}),
+        ...rawPrefs,
+        ...(nextVisionBoard ? { visionBoard: nextVisionBoard } : {}),
         goldWallet: normalizeGoldWallet(
-          ((profile.preferences as Partial<UserPreferences>) || {}).goldWallet,
+          rawPrefs.goldWallet,
           {
             xp: Number(profile.xp ?? 0),
             totalCompletedDays: Number(profile.total_completed_days ?? 0),
@@ -1695,6 +1712,215 @@ export async function hasCareNotificationInSupabase(
     return data.length > 0;
   } catch {
     return false;
+  }
+}
+
+export function extractVisionBoardStoragePath(
+  userId: string,
+  item: { url?: string | null; storagePath?: string | null }
+): string | null {
+  if (!isValidUuid(userId)) return null;
+  const prefix = `${userId}/`;
+  if (
+    typeof item.storagePath === 'string' &&
+    item.storagePath.startsWith(prefix) &&
+    !item.storagePath.includes('..') &&
+    /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(item.storagePath)
+  ) {
+    return item.storagePath;
+  }
+  if (typeof item.url === 'string' && item.url.includes('/storage/v1/object/sign/vision-board/')) {
+    try {
+      const u = new URL(item.url);
+      const marker = '/storage/v1/object/sign/vision-board/';
+      const idx = u.pathname.indexOf(marker);
+      if (idx >= 0) {
+        const candidate = decodeURIComponent(u.pathname.slice(idx + marker.length));
+        if (
+          candidate.startsWith(prefix) &&
+          !candidate.includes('..') &&
+          /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(candidate)
+        ) {
+          return candidate;
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function getSignedUrlExpiryMs(rawUrl: string): number | null {
+  try {
+    const u = new URL(rawUrl);
+    const token = u.searchParams.get('token');
+    if (!token) return null;
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const payload = JSON.parse(payloadJson) as { exp?: number };
+    return typeof payload.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshVisionBoardSignedUrls(
+  userId: string,
+  visionBoard: NonNullable<UserPreferences['visionBoard']>
+): Promise<{ visionBoard: NonNullable<UserPreferences['visionBoard']>; refreshed: boolean }> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId) || !Array.isArray(visionBoard.items) || visionBoard.items.length === 0) {
+    return { visionBoard, refreshed: false };
+  }
+
+  let refreshed = false;
+  const minRemainingMs = 30 * 24 * 60 * 60 * 1000; // Renova quando faltam menos de 30 dias
+  const nextItems = await Promise.all(
+    visionBoard.items.map(async (item) => {
+      const storagePath = extractVisionBoardStoragePath(userId, item);
+      if (!storagePath) return item;
+
+      const expMs = getSignedUrlExpiryMs(item.url);
+      const needsRenewal = expMs === null || expMs - Date.now() < minRemainingMs;
+      if (!needsRenewal) {
+        if (item.storagePath !== storagePath) {
+          refreshed = true;
+          return { ...item, storagePath };
+        }
+        return item;
+      }
+
+      try {
+        const { data: signed, error } = await admin.storage
+          .from('vision-board')
+          .createSignedUrl(storagePath, 31_536_000);
+        if (!error && signed?.signedUrl) {
+          refreshed = true;
+          return {
+            ...item,
+            url: signed.signedUrl,
+            thumbUrl: signed.signedUrl,
+            storagePath,
+            source: 'upload' as const,
+          };
+        }
+      } catch {
+        // Mantém URL atual caso haja falha transitória de rede
+      }
+      return item.storagePath ? item : { ...item, storagePath };
+    })
+  );
+
+  return {
+    visionBoard: {
+      ...visionBoard,
+      items: nextItems,
+    },
+    refreshed,
+  };
+}
+
+export async function deleteVisionBoardObjectsFromSupabase(
+  userId: string,
+  storagePaths: string[]
+): Promise<number> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !isValidUuid(userId) || storagePaths.length === 0) return 0;
+  const prefix = `${userId}/`;
+  const safePaths = Array.from(
+    new Set(
+      storagePaths
+        .map((p) => (typeof p === 'string' ? p.trim() : ''))
+        .filter(
+          (p) =>
+            p.startsWith(prefix) &&
+            !p.includes('..') &&
+            /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(p)
+        )
+    )
+  );
+  if (safePaths.length === 0) return 0;
+  try {
+    const { data, error } = await admin.storage.from('vision-board').remove(safePaths);
+    if (error) {
+      console.warn('[Supabase Storage] vision-board remove skipped:', error.message);
+      return 0;
+    }
+    return data?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function sendSupabasePasswordRecoveryEmail(
+  identifier: string,
+  redirectTo: string
+): Promise<{ ok: boolean; error?: string }> {
+  const admin = getSupabaseAdmin();
+  const pub = getSupabasePublic();
+  if (!admin || !pub) {
+    return { ok: false, error: 'Serviço de recuperação de senha em nuvem não configurado.' };
+  }
+  try {
+    let emailToUse = identifier.trim().toLowerCase();
+    if (!emailToUse.includes('@')) {
+      const { data: profLookup } = await admin
+        .from('profiles')
+        .select('email')
+        .eq('username', emailToUse)
+        .maybeSingle();
+      if (!profLookup?.email) {
+        // Não vaza enumeração de usuários
+        return { ok: true };
+      }
+      emailToUse = String(profLookup.email).trim().toLowerCase();
+    }
+
+    const { error } = await pub.auth.resetPasswordForEmail(emailToUse, { redirectTo });
+    if (error) {
+      console.warn('[SupabaseAuth] resetPasswordForEmail warning:', error.message);
+    }
+    return { ok: true };
+  } catch (err) {
+    console.warn('[SupabaseAuth] resetPasswordForEmail exception:', err);
+    return { ok: true };
+  }
+}
+
+export async function verifySupabaseRecoveryAccessToken(
+  accessToken: string
+): Promise<{ uid: string; email: string } | null> {
+  const admin = getSupabaseAdmin();
+  if (!admin || !accessToken || accessToken.length < 20) return null;
+  try {
+    const parts = accessToken.split('.');
+    if (parts.length === 3) {
+      const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+      const payload = JSON.parse(payloadJson) as {
+        amr?: Array<{ method?: string } | string>;
+      };
+      if (Array.isArray(payload.amr) && payload.amr.length > 0) {
+        const hasRecoveryMethod = payload.amr.some((entry) => {
+          const m = typeof entry === 'string' ? entry : entry?.method;
+          return m === 'recovery' || m === 'otp';
+        });
+        if (!hasRecoveryMethod) {
+          return null;
+        }
+      }
+    }
+    const { data, error } = await admin.auth.getUser(accessToken);
+    if (error || !data?.user?.id || !isValidUuid(data.user.id)) {
+      return null;
+    }
+    return {
+      uid: data.user.id,
+      email: String(data.user.email || '').toLowerCase(),
+    };
+  } catch {
+    return null;
   }
 }
 

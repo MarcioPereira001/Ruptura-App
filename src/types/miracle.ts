@@ -448,6 +448,7 @@ export interface VisionBoardItem {
   category: string;
   caption?: string;
   source?: 'curated' | 'wikimedia' | 'openverse' | 'upload';
+  storagePath?: string | null;
 }
 
 export interface VisionBoardConfig {
@@ -544,6 +545,7 @@ export interface GoalLevel10 {
   targetDate: string;
   progressPct: number;
   status: 'active' | 'achieved';
+  achievedAt?: string;
   createdAt?: string;
 }
 

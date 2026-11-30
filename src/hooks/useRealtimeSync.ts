@@ -58,9 +58,6 @@ export function useRealtimeSync(handlers: RealtimeHandlers): void {
       if (workspaceSyncTimer !== null) {
         window.clearTimeout(workspaceSyncTimer);
       }
-      if (pactRefreshTimer !== null) {
-        window.clearTimeout(pactRefreshTimer);
-      }
       workspaceSyncTimer = window.setTimeout(() => {
         workspaceSyncTimer = null;
         handlersRef.current.onWorkspaceSync();

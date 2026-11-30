@@ -293,9 +293,6 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id
-      ON community_challenges(group_id);
-
     CREATE TABLE IF NOT EXISTS challenge_participants (
       challenge_id TEXT NOT NULL REFERENCES community_challenges(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -414,8 +411,17 @@ export function initDatabase(): void {
       ON morning_pacts(partner_id, status);
   `);
 
-  seedCommunityIfEmpty();
+  // Migração idempotente para bancos SQLite legados sem community_challenges.group_id
+  const challengeCols = (
+    db.prepare('PRAGMA table_info(community_challenges)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!challengeCols.includes('group_id')) {
+    db.exec('ALTER TABLE community_challenges ADD COLUMN group_id TEXT REFERENCES accountability_groups(id) ON DELETE CASCADE;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id ON community_challenges(group_id);');
+
   ensureSeedGenderAndUuidConsistency();
+  seedCommunityIfEmpty();
   seedSocialChallengesIfEmpty();
 }
 
@@ -3299,11 +3305,38 @@ export function getAdminUserFullDetail(userId: string): AdminUserFullDetail | nu
     last_sent_date: string | null;
     updated_at: string;
   }>;
+  const redactText = (val?: string | null): string =>
+    val && val.trim()
+      ? `[Confidencial · ${val.length} caracteres protegidos — visível apenas ao usuário]`
+      : '';
   const redactedJournals = fullHistory.journals.map((j) => ({
     ...j,
-    privateDiaryText: j.privateDiaryText
-      ? `[Privado · ${j.privateDiaryText.length} caracteres protegidos — visível apenas ao usuário]`
-      : '',
+    gratitude: redactText(j.gratitude),
+    accomplishments: redactText(j.accomplishments),
+    improvements: redactText(j.improvements),
+    commitments: redactText(j.commitments),
+    dailySynopsis: redactText(j.dailySynopsis),
+    dominantFeeling: redactText(j.dominantFeeling),
+    whatIDid: redactText(j.whatIDid),
+    likedMost: redactText(j.likedMost),
+    dislikedMost: redactText(j.dislikedMost),
+    feelingsNotes: redactText(j.feelingsNotes),
+    readingInsights: j.readingInsights ? redactText(j.readingInsights) : undefined,
+    privateDiaryText: redactText(j.privateDiaryText),
+    morningCheckIn: j.morningCheckIn
+      ? {
+          ...j.morningCheckIn,
+          dominantFeeling: j.morningCheckIn.dominantFeeling
+            ? redactText(j.morningCheckIn.dominantFeeling)
+            : undefined,
+          sleepNotes: j.morningCheckIn.sleepNotes
+            ? redactText(j.morningCheckIn.sleepNotes)
+            : undefined,
+          morningNote: j.morningCheckIn.morningNote
+            ? redactText(j.morningCheckIn.morningNote)
+            : undefined,
+        }
+      : undefined,
   }));
   return {
     user: ws.user,
@@ -3519,6 +3552,20 @@ export function addWeeklyLeagueXp(userId: string, xpDelta: number, now: Date = n
   return db.prepare('SELECT * FROM weekly_league_members WHERE id = ?').get(row.id) as WeeklyLeagueRow;
 }
 
+export function getLeagueBucketPeerUserIds(userId: string, now: Date = new Date()): string[] {
+  const weekKey = getIsoWeekKey(now);
+  const myRow = db
+    .prepare('SELECT week_key, tier, bucket_index FROM weekly_league_members WHERE week_key = ? AND user_id = ?')
+    .get(weekKey, userId) as { week_key: string; tier: string; bucket_index: number } | undefined;
+  if (!myRow) return [];
+  const peers = db
+    .prepare(
+      'SELECT user_id FROM weekly_league_members WHERE week_key = ? AND tier = ? AND bucket_index = ?'
+    )
+    .all(myRow.week_key, myRow.tier, myRow.bucket_index) as Array<{ user_id: string }>;
+  return peers.map((p) => String(p.user_id));
+}
+
 export function getWeeklyLeagueBoardForUser(userId: string, now: Date = new Date()): WeeklyLeagueBoard {
   const myRow = ensureUserInWeeklyLeague(userId, now);
   const weekKey = myRow.week_key;
@@ -3538,8 +3585,9 @@ export function getWeeklyLeagueBoardForUser(userId: string, now: Date = new Date
       .prepare(
         `SELECT id, xp FROM users
          WHERE id != ?
+           AND id NOT LIKE 'seed-%'
            AND id NOT IN (SELECT user_id FROM weekly_league_members WHERE week_key = ?)
-         ORDER BY COALESCE(last_active_at, created_at) DESC, xp DESC
+         ORDER BY COALESCE(json_extract(preferences_json, '$.careProfile.lastActiveAt'), created_at) DESC, xp DESC
          LIMIT ?`
       )
       .all(userId, weekKey, spotsLeft) as Array<{ id: string; xp: number }>;
@@ -3557,7 +3605,7 @@ export function getWeeklyLeagueBoardForUser(userId: string, now: Date = new Date
 
   const members = db
     .prepare(
-      `SELECT m.user_id, m.weekly_xp, m.joined_at, u.name, u.avatar_json, u.level, u.streak_days
+      `SELECT m.user_id, m.weekly_xp, m.joined_at, u.full_name, u.avatar_json, u.xp, u.streak
        FROM weekly_league_members m
        JOIN users u ON u.id = m.user_id
        WHERE m.week_key = ? AND m.tier = ? AND m.bucket_index = ?`
@@ -3566,10 +3614,10 @@ export function getWeeklyLeagueBoardForUser(userId: string, now: Date = new Date
     user_id: string;
     weekly_xp: number;
     joined_at: string;
-    name: string;
+    full_name: string;
     avatar_json: string;
-    level: number;
-    streak_days: number;
+    xp: number;
+    streak: number;
   }>;
 
   const standingsResult = computeLeagueStandings(
@@ -3577,10 +3625,10 @@ export function getWeeklyLeagueBoardForUser(userId: string, now: Date = new Date
       userId: m.user_id,
       weeklyXp: Number(m.weekly_xp ?? 0),
       joinedAt: m.joined_at,
-      name: m.name,
+      name: m.full_name || 'Praticante',
       avatar: normalizeAvatarConfig(safeJsonParse(m.avatar_json, DEFAULT_AVATAR)),
-      level: Number(m.level ?? 1),
-      streakDays: Number(m.streak_days ?? 0),
+      level: computeLevelFromXp(Number(m.xp ?? 0)).level,
+      streakDays: Number(m.streak ?? 0),
     })),
     tier,
     userId
@@ -3742,17 +3790,17 @@ export function getMorningPactsForUser(userId: string, todayIso: string): Mornin
 
     if (partnerId) {
       const pRow = db
-        .prepare('SELECT id, name, avatar_json, level, streak_days FROM users WHERE id = ?')
+        .prepare('SELECT id, full_name, avatar_json, xp, streak FROM users WHERE id = ?')
         .get(partnerId) as
-        | { id: string; name: string; avatar_json: string; level: number; streak_days: number }
+        | { id: string; full_name: string; avatar_json: string; xp: number; streak: number }
         | undefined;
       if (pRow) {
         partner = {
           id: pRow.id,
-          name: pRow.name,
+          name: pRow.full_name || 'Parceiro',
           avatar: normalizeAvatarConfig(safeJsonParse(pRow.avatar_json, DEFAULT_AVATAR)),
-          level: Number(pRow.level ?? 1),
-          streakDays: Number(pRow.streak_days ?? 0),
+          level: computeLevelFromXp(Number(pRow.xp ?? 0)).level,
+          streakDays: Number(pRow.streak ?? 0),
           completedToday: hasUserCompletedRoutineOnDate(pRow.id, todayIso),
         };
       }

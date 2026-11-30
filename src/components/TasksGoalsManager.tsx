@@ -80,6 +80,7 @@ export function TasksGoalsManager({
     return saved === 'goals' || saved === 'affirmations' ? saved : 'tasks';
   });
   const [sharingKey, setSharingKey] = useState<string | null>(null);
+  const [updatingGoalId, setUpdatingGoalId] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
 
   async function handleShareItem(key: string) {
@@ -1196,13 +1197,24 @@ export function TasksGoalsManager({
                     <span className="font-mono-tabular text-xs font-semibold text-accent">{g.progressPct}%</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateGoal(g.id, { progressPct: Math.min(100, g.progressPct + 10) })
-                      }
-                      className="rounded-lg border px-2 py-1 text-[11px] font-semibold hover:bg-white/5"
+                      disabled={updatingGoalId === g.id || g.progressPct >= 100}
+                      onClick={async () => {
+                        if (updatingGoalId) return;
+                        setUpdatingGoalId(g.id);
+                        try {
+                          await onUpdateGoal(g.id, { progressPct: Math.min(100, g.progressPct + 10) });
+                        } catch (err) {
+                          setShareNotice(
+                            err instanceof Error ? err.message : 'Erro ao atualizar progresso da meta.'
+                          );
+                        } finally {
+                          setUpdatingGoalId(null);
+                        }
+                      }}
+                      className="rounded-lg border px-2 py-1 text-[11px] font-semibold hover:bg-white/5 disabled:opacity-45"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
-                      +10%
+                      {updatingGoalId === g.id ? '...' : '+10%'}
                     </button>
                   </div>
 

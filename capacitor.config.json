@@ -9,12 +9,7 @@
     "androidScheme": "https",
     "iosScheme": "https",
     "allowNavigation": [
-      "ruptura-app.onrender.com",
-      "*.supabase.co",
-      "www.youtube.com",
-      "youtube.com",
-      "*.youtube.com",
-      "*.ytimg.com"
+      "ruptura-app.onrender.com"
     ]
   },
   "plugins": {

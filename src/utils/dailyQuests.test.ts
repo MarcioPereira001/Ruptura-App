@@ -89,3 +89,20 @@ test('evaluateDailyQuests computes real progress, claim state, and unlocks daily
   });
   assert.equal(chestDone.chestClaimed, true);
 });
+
+test('evaluateDailyQuests ignores tasks not scheduled for the weekday', async () => {
+  const { isTaskScheduledForDate } = await import('./miracleRules');
+  assert.equal(isTaskScheduledForDate([6], '2026-11-28'), true);
+  assert.equal(isTaskScheduledForDate([6], '2026-11-30'), false);
+  assert.equal(isTaskScheduledForDate([], '2026-11-30'), true);
+  const snap = evaluateDailyQuests({
+    dateIso: '2026-11-30',
+    tasks: [
+      { id: 'a', active: true, daysOfWeek: [1] },
+      { id: 'b', active: true, daysOfWeek: [6] },
+    ],
+    todayLog: { completedTaskIds: ['a'], wakeStepsCompleted: [], routineCompleted: false },
+    rewardedKeys: [],
+  });
+  assert.equal(snap.quests.find((q) => q.id === 'full_protocol')?.completed, true);
+});

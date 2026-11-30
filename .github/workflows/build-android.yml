@@ -43,15 +43,16 @@ jobs:
 
       - name: Build web assets and sync Capacitor Android
         run: |
-          npm run build
+          npx vite build --mode capacitor
           npx cap sync android
-          rm -rf android/app/src/main/assets/public/downloads
 
       - name: Prepare release signing keystore (if configured) or debug fallback
         id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/release-keystore.jks
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/release-keystore.jks
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
@@ -59,45 +60,53 @@ jobs:
 
       - name: Build Android APK & AAB
         working-directory: android
+        env:
+          SIGN_STORE_FILE: ${{ github.workspace }}/android/app/release-keystore.jks
+          SIGN_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x gradlew
-          VERSION_CODE="$((100 + ${{ github.run_number }}))"
-          VERSION_NAME="1.3.${{ github.run_number }}"
+          VERSION_CODE="$((100 + RUN_NUMBER))"
+          VERSION_NAME="1.3.${RUN_NUMBER}"
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
             ./gradlew assembleRelease bundleRelease \
               -PrupturaVersionCode="${VERSION_CODE}" \
               -PrupturaVersionName="${VERSION_NAME}" \
-              -Pandroid.injected.signing.store.file="${{ github.workspace }}/android/app/release-keystore.jks" \
-              -Pandroid.injected.signing.store.password="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" \
-              -Pandroid.injected.signing.key.alias="${{ secrets.ANDROID_KEY_ALIAS }}" \
-              -Pandroid.injected.signing.key.password="${{ secrets.ANDROID_KEY_PASSWORD }}"
+              -Pandroid.injected.signing.store.file="${SIGN_STORE_FILE}" \
+              -Pandroid.injected.signing.store.password="${SIGN_STORE_PASSWORD}" \
+              -Pandroid.injected.signing.key.alias="${SIGN_KEY_ALIAS}" \
+              -Pandroid.injected.signing.key.password="${SIGN_KEY_PASSWORD}"
             cp app/build/outputs/apk/release/app-release.apk ../Ruptura-Android.apk
             cp app/build/outputs/bundle/release/app-release.aab ../Ruptura-Android.aab
           else
-            ./gradlew assembleDebug bundleRelease \
+            echo "::warning::ANDROID_KEYSTORE_BASE64 ausente — gerando apenas APK de debug para testes (AAB de Play Store requer assinatura release)."
+            ./gradlew assembleDebug \
               -PrupturaVersionCode="${VERSION_CODE}" \
               -PrupturaVersionName="${VERSION_NAME}"
             cp app/build/outputs/apk/debug/app-debug.apk ../Ruptura-Android.apk
-            cp app/build/outputs/bundle/release/app-release.aab ../Ruptura-Android.aab
           fi
 
       - name: Upload APK & AAB as Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ruptura-android-builds
+          if-no-files-found: warn
           path: |
             Ruptura-Android.apk
             Ruptura-Android.aab
 
       - name: Publish direct download release (latest)
+        if: steps.signing.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
           name: Ruptura Android (APK & AAB)
           body: |
-            Build oficial automático do **Ruptura Android** (commit `${{ github.sha }}`):
+            Build oficial automático assinado do **Ruptura Android** (commit `${{ github.sha }}`):
             - **Ruptura-Android.apk**: instalação direta no celular Android (com Alarme Exato, Tela Cheia sobre bloqueio e Segundo Plano).
-            - **Ruptura-Android.aab**: pacote Android App Bundle pronto para upload na Google Play Store.
+            - **Ruptura-Android.aab**: pacote Android App Bundle assinado pronto para upload na Google Play Store.
           make_latest: true
           files: |
             Ruptura-Android.apk

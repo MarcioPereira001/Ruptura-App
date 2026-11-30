@@ -330,8 +330,22 @@ function buildStereoMasterBus(ctx: AudioContext): GainNode {
   return input;
 }
 
+function configurePlaybackAudioSession(): void {
+  if (typeof navigator === 'undefined') return;
+  try {
+    const navWithSession = navigator as unknown as { audioSession?: { type: string } };
+    if (navWithSession.audioSession && navWithSession.audioSession.type !== 'playback') {
+      // No iOS 17+ WebKit, 'playback' permite que o alarme/áudio toque mesmo com a chave física de silencioso ativa
+      navWithSession.audioSession.type = 'playback';
+    }
+  } catch {
+    // ignore unsupported browsers
+  }
+}
+
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
+  configurePlaybackAudioSession();
   const Ctx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -1189,6 +1203,7 @@ export function stopActiveAlarmSound(): void {
       // ignore vibration API restrictions
     }
   }
+  scheduleAudioIdleSuspend();
 }
 
 export function startAlarmLoop(preset: AlarmSoundPreset = 'despertar_suave'): () => void {
@@ -1223,34 +1238,62 @@ export function startAlarmLoop(preset: AlarmSoundPreset = 'despertar_suave'): ()
 
 export function playStreakVictorySound(): boolean {
   const ctx = getAudioContext();
-  if (!ctx || ctx.state !== 'running') return false;
-  stopNotificationSound();
-  // Fanfarra estéreo cinematográfica estilo vitória de jogo
-  scheduleStereoVoice(ctx, { freq: 523.25, startOffset: 0.0, duration: 0.18, gainPeak: 0.16, type: 'triangle', pan: -0.45, harmonicRatio: 2, harmonicGain: 0.25, attack: 0.008 });
-  scheduleStereoVoice(ctx, { freq: 659.25, startOffset: 0.12, duration: 0.18, gainPeak: 0.17, type: 'triangle', pan: -0.15, harmonicRatio: 2, harmonicGain: 0.25, attack: 0.008 });
-  scheduleStereoVoice(ctx, { freq: 783.99, startOffset: 0.24, duration: 0.2, gainPeak: 0.18, type: 'triangle', pan: 0.25, harmonicRatio: 2, harmonicGain: 0.28, attack: 0.008 });
-  scheduleStereoChord(ctx, [261.63, 523.25, 659.25, 783.99, 1046.5], {
-    startOffset: 0.38,
-    strum: 0.02,
-    duration: 0.85,
-    gainPeak: 0.17,
-    type: 'triangle',
-    panStart: -0.65,
-    panEnd: 0.65,
-    spread: 10,
-    attack: 0.01,
-  });
+  if (!ctx) return false;
+  const triggerFanfare = () => {
+    stopNotificationSound();
+    // Fanfarra estéreo cinematográfica estilo vitória de jogo
+    scheduleStereoVoice(ctx, { freq: 523.25, startOffset: 0.0, duration: 0.18, gainPeak: 0.16, type: 'triangle', pan: -0.45, harmonicRatio: 2, harmonicGain: 0.25, attack: 0.008 });
+    scheduleStereoVoice(ctx, { freq: 659.25, startOffset: 0.12, duration: 0.18, gainPeak: 0.17, type: 'triangle', pan: -0.15, harmonicRatio: 2, harmonicGain: 0.25, attack: 0.008 });
+    scheduleStereoVoice(ctx, { freq: 783.99, startOffset: 0.24, duration: 0.2, gainPeak: 0.18, type: 'triangle', pan: 0.25, harmonicRatio: 2, harmonicGain: 0.28, attack: 0.008 });
+    scheduleStereoChord(ctx, [261.63, 523.25, 659.25, 783.99, 1046.5], {
+      startOffset: 0.38,
+      strum: 0.02,
+      duration: 0.85,
+      gainPeak: 0.17,
+      type: 'triangle',
+      panStart: -0.65,
+      panEnd: 0.65,
+      spread: 10,
+      attack: 0.01,
+    });
+    scheduleAudioIdleSuspend();
+  };
+  if (ctx.state === 'running') {
+    triggerFanfare();
+    return true;
+  }
+  playSilentUnlockSample(ctx);
+  void ctx
+    .resume()
+    .then(() => {
+      if (ctx.state === 'running') triggerFanfare();
+    })
+    .catch(() => {});
   return true;
 }
 
 export function playStreakDefeatSound(): boolean {
   const ctx = getAudioContext();
-  if (!ctx || ctx.state !== 'running') return false;
-  stopNotificationSound();
-  // Acorde descendente estéreo melancólico estilo "chama apagou"
-  scheduleStereoChord(ctx, [164.81, 329.63], { startOffset: 0.0, duration: 0.3, gainPeak: 0.15, type: 'triangle', panStart: -0.4, panEnd: 0.4 });
-  scheduleStereoChord(ctx, [155.56, 311.13], { startOffset: 0.28, duration: 0.3, gainPeak: 0.14, type: 'triangle', panStart: -0.3, panEnd: 0.3 });
-  scheduleStereoChord(ctx, [146.83, 293.66], { startOffset: 0.56, duration: 0.32, gainPeak: 0.14, type: 'triangle', panStart: -0.2, panEnd: 0.2 });
-  scheduleStereoVoice(ctx, { freq: 261.63, endFreq: 185.0, startOffset: 0.86, duration: 0.82, gainPeak: 0.16, type: 'sine', spread: 12, harmonicRatio: 0.5, harmonicGain: 0.4 });
+  if (!ctx) return false;
+  const triggerDefeat = () => {
+    stopNotificationSound();
+    // Acorde descendente estéreo melancólico estilo "chama apagou"
+    scheduleStereoChord(ctx, [164.81, 329.63], { startOffset: 0.0, duration: 0.3, gainPeak: 0.15, type: 'triangle', panStart: -0.4, panEnd: 0.4 });
+    scheduleStereoChord(ctx, [155.56, 311.13], { startOffset: 0.28, duration: 0.3, gainPeak: 0.14, type: 'triangle', panStart: -0.3, panEnd: 0.3 });
+    scheduleStereoChord(ctx, [146.83, 293.66], { startOffset: 0.56, duration: 0.32, gainPeak: 0.14, type: 'triangle', panStart: -0.2, panEnd: 0.2 });
+    scheduleStereoVoice(ctx, { freq: 261.63, endFreq: 185.0, startOffset: 0.86, duration: 0.82, gainPeak: 0.16, type: 'sine', spread: 12, harmonicRatio: 0.5, harmonicGain: 0.4 });
+    scheduleAudioIdleSuspend();
+  };
+  if (ctx.state === 'running') {
+    triggerDefeat();
+    return true;
+  }
+  playSilentUnlockSample(ctx);
+  void ctx
+    .resume()
+    .then(() => {
+      if (ctx.state === 'running') triggerDefeat();
+    })
+    .catch(() => {});
   return true;
 }

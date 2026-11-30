@@ -33,6 +33,7 @@ import {
   deletePushSubscriptionByEndpoint,
   deleteUserAccountLocal,
   endMorningPact,
+  ensureUserInWeeklyLeague,
   exportUserArchive,
   findUsersByEmails,
   generateGroupInviteCode,
@@ -49,6 +50,7 @@ import {
   getGroupVisibilityAndMembers,
   getLastCareNotificationIso,
   getLeaderboard,
+  getLeagueBucketPeerUserIds,
   getMorningPactById,
   getMorningPactsForUser,
   getOrCreateAppSetting,
@@ -116,6 +118,8 @@ import {
   deactivateOtherReleasesInSupabase,
   deleteAuthUserFromSupabase,
   deleteRecordFromSupabase,
+  deleteVisionBoardObjectsFromSupabase,
+  extractVisionBoardStoragePath,
   fetchCommunitySnapshotFromSupabase,
   fetchLeaguesAndPactsFromSupabase,
   fetchMoreCommunityPostsFromSupabase,
@@ -126,6 +130,7 @@ import {
   hydrateUserFromSupabaseLogin,
   isSupabaseConfigured,
   pruneOperationalLogsInSupabase,
+  sendSupabasePasswordRecoveryEmail,
   subscribeToSupabaseCommunityRealtime,
   syncRecordToSupabase,
   syncRegisterToSupabase,
@@ -135,6 +140,7 @@ import {
   syncStarterDataToSupabase,
   updateAuthUserCredentialsInSupabase,
   uploadVisionBoardImageToSupabase,
+  verifySupabaseRecoveryAccessToken,
   verifySupabaseUserPassword,
 } from './src/server/supabaseAdapter';
 import type { FeedbackCategory, FeedbackStatus, SystemLogLevel } from './src/types/miracle';
@@ -147,6 +153,7 @@ import {
   deterministicAchievementUuid,
   evaluateContextualReminder,
   getLocalIsoDate,
+  getScheduledActiveTasksForDate,
   normalizeCareProfile,
   normalizeVisionBoard,
   shouldFireScheduledReminder,
@@ -391,9 +398,28 @@ const inviteCodeLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxReque
 const feedbackRateLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxRequests: 5 });
 const challengeProgressLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxRequests: 25 });
 
-const SERVER_BUILD_ID =
-  process.env.RENDER_GIT_COMMIT?.slice(0, 7) ||
-  `v10-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
+function resolveServerBuildId(): string {
+  if (process.env.RENDER_GIT_COMMIT) {
+    return process.env.RENDER_GIT_COMMIT.slice(0, 7);
+  }
+  if (process.env.APP_BUILD_ID) {
+    return process.env.APP_BUILD_ID.trim().slice(0, 32);
+  }
+  try {
+    const metaPath = path.resolve(process.cwd(), 'dist', 'build-meta.json');
+    if (fs.existsSync(metaPath)) {
+      const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as { buildId?: string };
+      if (parsed.buildId && typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
+        return parsed.buildId.trim().slice(0, 32);
+      }
+    }
+  } catch {
+    // Ignora falha de leitura e usa identificador estável
+  }
+  return 'v10-stable';
+}
+
+const SERVER_BUILD_ID = resolveServerBuildId();
 
 const latencyWindow: number[] = [];
 let totalHttpRequests = 0;
@@ -1389,6 +1415,7 @@ function autoAdvanceUserChallenges(
 
 // Health check & Cron-Job Keep-Alive endpoints (prevents Render free/MVP spin-down)
 function handleKeepAlive(_req: Request, res: Response): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -1468,8 +1495,14 @@ app.get('/api/downloads/android-apk', async (_req, res) => {
   res.redirect(302, remoteUrl);
 });
 
+app.options(['/api/health', '/api/ping'], (_req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.status(204).end();
+});
 app.get(['/api/health', '/api/cron/keep-alive', '/api/ping'], handleKeepAlive);
 app.head(['/api/health', '/api/cron/keep-alive', '/api/ping'], (_req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.status(200).end();
 });
@@ -1849,6 +1882,147 @@ app.patch('/api/auth/password', requireAuth, async (req: AuthedRequest, res) => 
   res.json({ ok: true, token: freshToken });
 });
 
+const passwordRecoveryLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 6 });
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  const rl = passwordRecoveryLimiter.check(`forgot:${clientIp}`);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos antes de solicitar novamente.' });
+    return;
+  }
+
+  const rawIdentifier = String((req.body as { identifier?: unknown })?.identifier ?? '')
+    .trim()
+    .toLowerCase();
+  if (!rawIdentifier || rawIdentifier.length < 3 || rawIdentifier.length > 120) {
+    res.status(400).json({ error: 'Informe seu e-mail ou nome de usuário cadastrado.' });
+    return;
+  }
+
+  if (!isSupabaseConfigured()) {
+    res.status(503).json({
+      error: 'Recuperação automática por e-mail indisponível neste ambiente. Entre em contato com o administrador.',
+    });
+    return;
+  }
+
+  const publicBaseUrl = (process.env.PUBLIC_APP_URL || 'https://ruptura-app.onrender.com').replace(/\/+$/, '');
+  await sendSupabasePasswordRecoveryEmail(rawIdentifier, `${publicBaseUrl}/`);
+
+  res.status(200).json({
+    ok: true,
+    message: 'Se a conta estiver cadastrada, enviamos um link seguro de redefinição para o e-mail vinculado.',
+  });
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  const rl = passwordRecoveryLimiter.check(`reset:${clientIp}`);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    res.status(429).json({ error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' });
+    return;
+  }
+
+  const { accessToken, newPassword, confirmPassword } = (req.body || {}) as {
+    accessToken?: string;
+    newPassword?: string;
+    confirmPassword?: string;
+  };
+  const tokenStr = typeof accessToken === 'string' ? accessToken.trim() : '';
+  const nextPass = typeof newPassword === 'string' ? newPassword : '';
+
+  if (!tokenStr) {
+    res.status(400).json({ error: 'Token de recuperação ausente ou expirado. Solicite um novo link.' });
+    return;
+  }
+  if (!nextPass) {
+    res.status(400).json({ error: 'Informe a nova senha.' });
+    return;
+  }
+  if (confirmPassword !== undefined && nextPass !== confirmPassword) {
+    res.status(400).json({ error: 'A confirmação da nova senha não coincide.' });
+    return;
+  }
+
+  const verified = await verifySupabaseRecoveryAccessToken(tokenStr);
+  if (!verified) {
+    res.status(401).json({ error: 'Link de recuperação inválido ou expirado. Solicite um novo e-mail.' });
+    return;
+  }
+
+  let localRow = db
+    .prepare('SELECT id, username, email, full_name FROM users WHERE id = ?')
+    .get(verified.uid) as
+    | { id: string; username: string; email: string; full_name: string }
+    | undefined;
+
+  if (!localRow) {
+    const hydrated = await hydrateUserFromSupabaseById(verified.uid);
+    if (hydrated) {
+      upsertHydratedUserFromSupabase(hydrated);
+      localRow = db
+        .prepare('SELECT id, username, email, full_name FROM users WHERE id = ?')
+        .get(verified.uid) as
+        | { id: string; username: string; email: string; full_name: string }
+        | undefined;
+    }
+  }
+
+  if (!localRow) {
+    res.status(404).json({ error: 'Conta associada não encontrada.' });
+    return;
+  }
+
+  const policy = evaluatePasswordPolicy(nextPass, {
+    email: localRow.email,
+    username: localRow.username,
+    fullName: localRow.full_name,
+  });
+  if (!policy.isValid) {
+    res.status(400).json({ error: policy.firstError || 'Escolha uma senha forte.' });
+    return;
+  }
+
+  const supaUpdate = await updateAuthUserCredentialsInSupabase(verified.uid, { password: nextPass });
+  if (!supaUpdate.ok) {
+    res.status(502).json({ error: supaUpdate.error || 'Falha ao redefinir senha na nuvem.' });
+    return;
+  }
+
+  const nextHash = hashPassword(nextPass);
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, verified.uid);
+
+  const { nextVersion, updatedPreferences } = bumpUserTokenVersion(verified.uid);
+  if (updatedPreferences) {
+    void syncRecordToSupabase('profiles', {
+      id: verified.uid,
+      preferences: updatedPreferences,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  const freshSessionToken = signSessionToken(verified.uid, localRow.username, nextVersion);
+  setAuthCookie(res, freshSessionToken);
+
+  logSystemEvent({
+    level: 'AUTH',
+    method: 'POST',
+    path: '/api/auth/reset-password',
+    statusCode: 200,
+    userId: verified.uid,
+    message: 'Senha redefinida via link seguro de recuperação (sessões antigas revogadas).',
+    meta: { tokenVersion: nextVersion },
+    persistRemote: true,
+  });
+
+  refreshUserStreakIfStale(verified.uid);
+  const workspace = buildFullWorkspace(verified.uid);
+  res.status(200).json({ ok: true, token: freshSessionToken, workspace });
+});
+
 // Full authenticated workspace snapshot
 app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
@@ -1943,7 +2117,20 @@ app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
       merged.careProfile = normalizedCare;
     }
     if (p.visionBoard && typeof p.visionBoard === 'object') {
-      merged.visionBoard = normalizeVisionBoard(p.visionBoard as typeof merged.visionBoard);
+      const normalizedVb = normalizeVisionBoard(p.visionBoard as typeof merged.visionBoard);
+      const prevItems = current.preferences.visionBoard?.items ?? [];
+      const nextPaths = new Set(
+        normalizedVb.items
+          .map((it) => extractVisionBoardStoragePath(userId, it))
+          .filter((sp): sp is string => Boolean(sp))
+      );
+      const removedPaths = prevItems
+        .map((it) => extractVisionBoardStoragePath(userId, it))
+        .filter((sp): sp is string => typeof sp === 'string' && !nextPaths.has(sp));
+      if (removedPaths.length > 0) {
+        void deleteVisionBoardObjectsFromSupabase(userId, removedPaths);
+      }
+      merged.visionBoard = normalizedVb;
     }
     if (p.goldWallet && typeof p.goldWallet === 'object') {
       const gw = p.goldWallet as { equippedCelebration?: string };
@@ -2273,6 +2460,7 @@ app.post('/api/goals', requireAuth, (req: AuthedRequest, res) => {
     target_date: targetDate,
     progress_pct: progressPct,
     status,
+    created_at: createdAt,
   });
 
   const workspace = getUserWorkspace(userId);
@@ -2544,10 +2732,18 @@ app.post('/api/daily-logs/toggle-task', requireAuth, (req: AuthedRequest, res) =
     prevIds.delete(taskId);
   }
 
-  const activeTasks = db
-    .prepare('SELECT id FROM morning_tasks WHERE user_id = ? AND active = 1')
-    .all(userId) as Array<{ id: string }>;
-  const activeSet = new Set(activeTasks.map((t) => t.id));
+  const activeTasksRaw = db
+    .prepare('SELECT id, days_of_week_json FROM morning_tasks WHERE user_id = ? AND active = 1')
+    .all(userId) as Array<{ id: string; days_of_week_json?: string }>;
+  const scheduledTasks = getScheduledActiveTasksForDate(
+    activeTasksRaw.map((t) => ({
+      id: t.id,
+      active: true,
+      daysOfWeek: safeJsonParse<number[]>(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6]),
+    })),
+    targetDate
+  );
+  const activeSet = new Set(scheduledTasks.map((t) => t.id));
   const completedActiveCount = Array.from(prevIds).filter((id) => activeSet.has(id)).length;
   const wasRoutineDone = Boolean(logRow.routine_completed);
   const isRoutineDoneNow = activeSet.size > 0 && completedActiveCount >= activeSet.size;
@@ -2920,6 +3116,7 @@ app.post('/api/journal', requireAuth, (req: AuthedRequest, res) => {
     );
     if (isWithinRewardDateWindow(targetDate)) {
       db.prepare('UPDATE users SET xp = xp + 25 WHERE id = ?').run(userId);
+      creditWeeklyLeagueXp(userId, 25);
     }
   }
 
@@ -3840,6 +4037,7 @@ app.post('/api/community/challenges/:id/progress', requireAuth, (req: AuthedRequ
   let goldGain = 0;
   if (!alreadyAwardedXpToday) {
     db.prepare('UPDATE users SET xp = xp + 10 WHERE id = ?').run(userId);
+    creditWeeklyLeagueXp(userId, 10);
     goldGain = grantUserGold(userId, [
       { key: xpEventKey, amount: GOLD_REWARDS.CHALLENGE_CONTRIBUTION },
     ]);
@@ -4135,9 +4333,18 @@ function buildUserAiCareContext(
   const logRow = db
     .prepare('SELECT completed_task_ids_json FROM daily_logs WHERE user_id = ? AND log_date = ?')
     .get(userId, isoDate) as { completed_task_ids_json?: string } | undefined;
-  const activeTasks = db
-    .prepare('SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC')
-    .all(userId) as Array<{ id: string; title: string }>;
+  const activeTasksRaw = db
+    .prepare('SELECT id, title, days_of_week_json FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC')
+    .all(userId) as Array<{ id: string; title: string; days_of_week_json?: string }>;
+  const activeTasks = getScheduledActiveTasksForDate(
+    activeTasksRaw.map((t) => ({
+      id: t.id,
+      title: t.title,
+      active: true,
+      daysOfWeek: safeJsonParse<number[]>(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6]),
+    })),
+    isoDate
+  );
   const completedIds = new Set<string>(
     logRow?.completed_task_ids_json ? (JSON.parse(logRow.completed_task_ids_json) as string[]) : []
   );
@@ -4432,6 +4639,9 @@ app.post('/api/care/alarm-complete', requireAuth, (req: AuthedRequest, res) => {
   const xpGain = alreadyRewarded ? 0 : 15;
 
   const result = xpGain > 0 ? grantAlarmAntiSabotageXp(userId, xpGain) : null;
+  if (xpGain > 0 && result) {
+    creditWeeklyLeagueXp(userId, xpGain);
+  }
   const goldGain = alreadyRewarded
     ? 0
     : grantUserGold(userId, [
@@ -4845,6 +5055,12 @@ function creditWeeklyLeagueXp(userId: string, xpDelta: number): void {
     const updated = addWeeklyLeagueXp(userId, xpDelta);
     if (updated) {
       syncLeagueRowToSupabase(updated);
+      const peers = getLeagueBucketPeerUserIds(userId);
+      for (const peerId of peers) {
+        if (peerId !== userId && isValidUuid(peerId)) {
+          broadcastToUser(peerId, { type: 'pact:updated' });
+        }
+      }
     }
   } catch (err) {
     console.warn('[Leagues] Failed to credit weekly XP:', err instanceof Error ? err.message : String(err));
@@ -4919,6 +5135,10 @@ function advanceAndSyncMorningPacts(userId: string, todayIso: string): void {
 app.get('/api/leagues/current', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
   await syncCommunityFromSupabase(false);
+  const myLeagueRow = ensureUserInWeeklyLeague(userId);
+  if (myLeagueRow) {
+    syncLeagueRowToSupabase(myLeagueRow);
+  }
   const board = getWeeklyLeagueBoardForUser(userId);
   res.json(board);
 });
@@ -5045,10 +5265,10 @@ app.post('/api/pacts/join', requireAuth, (req: AuthedRequest, res) => {
 
   if (result.pact && result.status === 'joined') {
     syncPactRowToSupabase(result.pact);
-    const joinerRow = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as
-      | { name?: string }
+    const joinerRow = db.prepare('SELECT full_name FROM users WHERE id = ?').get(userId) as
+      | { full_name?: string }
       | undefined;
-    const joinerName = joinerRow?.name || 'Seu parceiro';
+    const joinerName = joinerRow?.full_name || 'Seu parceiro';
 
     broadcastToUser(result.pact.creator_id, {
       type: 'pact:updated',
@@ -5112,10 +5332,10 @@ app.post('/api/pacts/:id/nudge', requireAuth, async (req: AuthedRequest, res) =>
     syncPactRowToSupabase(updated);
   }
 
-  const senderRow = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as
-    | { name?: string }
+  const senderRow = db.prepare('SELECT full_name FROM users WHERE id = ?').get(userId) as
+    | { full_name?: string }
     | undefined;
-  const senderName = senderRow?.name || 'Sua dupla';
+  const senderName = senderRow?.full_name || 'Sua dupla';
   const streakLabel =
     pact.duo_streak > 0
       ? `para manter nossa ofensiva de ${pact.duo_streak} ${pact.duo_streak === 1 ? 'dia' : 'dias'} juntos!`
@@ -5277,7 +5497,9 @@ app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) 
     // segue para geração normal caso cache persistido esteja inválido
   }
 
-  if (!aiCoachRateLimiter.check(`weekly:${userId}`)) {
+  const weeklyRl = aiCoachRateLimiter.check(`weekly:${userId}`);
+  if (!weeklyRl.allowed) {
+    res.setHeader('Retry-After', String(weeklyRl.retryAfterSeconds));
     res.status(429).json({ error: 'Aguarde alguns segundos antes de carregar seus insights.' });
     return;
   }
@@ -5332,7 +5554,9 @@ app.get('/api/ai/weekly-insights', requireAuth, async (req: AuthedRequest, res) 
 
 app.post('/api/ai/generate-affirmation', requireAuth, async (req: AuthedRequest, res) => {
   const userId = req.userId as string;
-  if (!aiCoachRateLimiter.check(userId)) {
+  const affRl = aiCoachRateLimiter.check(userId);
+  if (!affRl.allowed) {
+    res.setHeader('Retry-After', String(affRl.retryAfterSeconds));
     res.status(429).json({ error: 'Muitas gerações em sequência. Aguarde alguns segundos.' });
     return;
   }
@@ -5461,7 +5685,9 @@ app.post(
   requireAuth,
   async (req: AuthedRequest, res) => {
     const userId = req.userId as string;
-    if (!aiCoachRateLimiter.check(`vb:${userId}`)) {
+    const uploadRl = aiCoachRateLimiter.check(`vb:${userId}`);
+    if (!uploadRl.allowed) {
+      res.setHeader('Retry-After', String(uploadRl.retryAfterSeconds));
       res.status(429).json({ error: 'Muitos uploads em sequência. Aguarde alguns segundos.' });
       return;
     }
@@ -5495,6 +5721,21 @@ app.post(
     });
   }
 );
+
+app.delete('/api/vision-board/upload', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const rawPath = String(
+    (req.body as { storagePath?: unknown } | undefined)?.storagePath ??
+      (typeof req.query.storagePath === 'string' ? req.query.storagePath : '')
+  ).trim();
+  const safePath = extractVisionBoardStoragePath(userId, { storagePath: rawPath });
+  if (!safePath) {
+    res.status(400).json({ error: 'Caminho de arquivo inválido.' });
+    return;
+  }
+  const deleted = await deleteVisionBoardObjectsFromSupabase(userId, [safePath]);
+  res.status(200).json({ ok: true, deleted });
+});
 
 // ============================================================================
 // STREAK CALENDAR (14 DAYS) — MANUAL REWARD CLAIM ("Receber Recompensa")
@@ -7387,7 +7628,12 @@ async function startServer(): Promise<void> {
             if (isValidUuid(partnerId)) broadcastToUser(partnerId, { type: 'pact:updated' });
           } else if (change.table === 'weekly_league_members') {
             const memberId = String(change.newRow?.user_id || change.oldRow?.user_id || '');
-            if (isValidUuid(memberId)) broadcastToUser(memberId, { type: 'pact:updated' });
+            if (isValidUuid(memberId)) {
+              const notifyIds = new Set<string>([memberId, ...getLeagueBucketPeerUserIds(memberId)]);
+              for (const uid of notifyIds) {
+                if (isValidUuid(uid)) broadcastToUser(uid, { type: 'pact:updated' });
+              }
+            }
           } else {
             broadcastWs({ type: 'group:updated' });
           }

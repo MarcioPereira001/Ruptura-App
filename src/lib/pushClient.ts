@@ -1,4 +1,5 @@
 import { apiFetch } from './api';
+import { isNativePlatformApp } from './nativeAlarmBridge';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -52,6 +53,7 @@ async function getReadyServiceWorkerWithTimeout(timeoutMs = 6000): Promise<Servi
 }
 
 export function isWebPushSupported(): boolean {
+  if (isNativePlatformApp()) return false;
   return (
     typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
@@ -98,6 +100,8 @@ export async function showNativeNotification(
         window.focus();
         if (targetUrl.includes('openRunner=1')) {
           window.dispatchEvent(new CustomEvent('ruptura:open-morning-guide'));
+        } else if (targetUrl.includes('openJournal=1')) {
+          window.dispatchEvent(new CustomEvent('ruptura:open-journal'));
         }
       };
     }

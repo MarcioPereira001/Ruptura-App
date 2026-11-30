@@ -14,6 +14,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isAudioContextRunning, playNotificationSound, unlockAudioContext } from '../utils/soundEngine';
 import { isNativePlatformApp } from '../lib/nativeAlarmBridge';
 import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 export const ALARM_PERMS_ACK_KEY = 'ruptura_alarm_perms_configured_v1';
 
@@ -57,8 +58,7 @@ export function AlarmPermissionsModal({
       .then((sub) => setPushSubscribed(Boolean(sub)))
       .catch(() => setPushSubscribed(false));
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -69,7 +69,7 @@ export function AlarmPermissionsModal({
     window.addEventListener('keydown', onKey);
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };

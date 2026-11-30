@@ -17,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import type { VisionBoardConfig, VisionBoardItem } from '../types/miracle';
-import { fetchDailyVisionPhrase, searchVisionBoardLibrary, uploadVisionBoardImage } from '../lib/api';
+import {
+  deleteVisionBoardUpload,
+  fetchDailyVisionPhrase,
+  searchVisionBoardLibrary,
+  uploadVisionBoardImage,
+} from '../lib/api';
 import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { getLocalIsoDate } from '../utils/miracleRules';
 import {
@@ -90,7 +95,10 @@ export function VisionBoardModal({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
-  const pendingUploadsRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const pendingUploadsRef = useRef<
+    Map<string, Promise<{ url: string; storagePath: string | null } | null>>
+  >(new Map());
+  const draftUploadedPathsRef = useRef<Set<string>>(new Set());
 
   // Daily AI motivational phrase
   const [dailyPhrase, setDailyPhrase] = useState<string | null>(null);
@@ -142,6 +150,13 @@ export function VisionBoardModal({
 
   useEffect(() => {
     if (open) return;
+    if (draftUploadedPathsRef.current.size > 0) {
+      const orphans = Array.from(draftUploadedPathsRef.current);
+      draftUploadedPathsRef.current.clear();
+      for (const sp of orphans) {
+        void deleteVisionBoardUpload(sp).catch(() => {});
+      }
+    }
     setFullscreenMode(false);
     enteredNativeFsRef.current = false;
     try {
@@ -279,8 +294,7 @@ export function VisionBoardModal({
   // Body scroll lock & Escape key (capture phase para não fechar modal pai abaixo)
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopImmediatePropagation();
@@ -309,7 +323,7 @@ export function VisionBoardModal({
     window.addEventListener('keydown', onKey, { capture: true });
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKey, { capture: true });
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
@@ -407,14 +421,26 @@ export function VisionBoardModal({
         setReplacingSlotIdx(null);
 
         // Fase 4: Envia para o bucket privado 'vision-board' no Supabase Storage e rastreia a promise
-        // para que handleSave aguarde a Signed URL antes de gravar no perfil
+        // para que handleSave aguarde a Signed URL + storagePath antes de gravar no perfil
         const uploadPromise = uploadVisionBoardImage(compressed)
           .then((uploaded) => {
             if (uploaded.storedInCloud && uploaded.url) {
+              if (uploaded.storagePath) {
+                draftUploadedPathsRef.current.add(uploaded.storagePath);
+              }
               setItems((prev) =>
-                prev.map((it) => (it.id === newItemId ? { ...it, url: uploaded.url } : it))
+                prev.map((it) =>
+                  it.id === newItemId
+                    ? {
+                        ...it,
+                        url: uploaded.url,
+                        thumbUrl: uploaded.url,
+                        storagePath: uploaded.storagePath ?? it.storagePath,
+                      }
+                    : it
+                )
               );
-              return uploaded.url;
+              return { url: uploaded.url, storagePath: uploaded.storagePath };
             }
             return null;
           })
@@ -437,6 +463,11 @@ export function VisionBoardModal({
   }
 
   function handleRemoveItem(idx: number) {
+    const target = items[idx];
+    if (target?.storagePath && draftUploadedPathsRef.current.has(target.storagePath)) {
+      draftUploadedPathsRef.current.delete(target.storagePath);
+      void deleteVisionBoardUpload(target.storagePath).catch(() => {});
+    }
     setItems((prev) => prev.filter((_, i) => i !== idx));
   }
 
@@ -450,28 +481,40 @@ export function VisionBoardModal({
     setSaveError(null);
     setSaveNotice(null);
     try {
-      // Aguarda eventuais uploads em andamento para salvar Signed URLs (não Base64)
-      const resolvedUrls = new Map<string, string>();
+      // Aguarda eventuais uploads em andamento para salvar Signed URLs + storagePath (não Base64)
+      const resolvedUploads = new Map<string, { url: string; storagePath: string | null }>();
       const pendingEntries = Array.from(pendingUploadsRef.current.entries());
       if (pendingEntries.length > 0) {
         const results = await Promise.allSettled(
-          pendingEntries.map(async ([id, p]) => ({ id, url: await p }))
+          pendingEntries.map(async ([id, p]) => ({ id, data: await p }))
         );
         for (const r of results) {
-          if (r.status === 'fulfilled' && r.value.url) {
-            resolvedUrls.set(r.value.id, r.value.url);
+          if (r.status === 'fulfilled' && r.value.data) {
+            resolvedUploads.set(r.value.id, r.value.data);
           }
         }
       }
       const finalItems = items.slice(0, 10).map((it) => {
-        const cloudUrl = resolvedUrls.get(it.id);
-        return cloudUrl ? { ...it, url: cloudUrl } : it;
+        const cloud = resolvedUploads.get(it.id);
+        return cloud
+          ? { ...it, url: cloud.url, thumbUrl: cloud.url, storagePath: cloud.storagePath ?? it.storagePath }
+          : it;
       });
       await onSaveVisionBoard({
         configured: finalItems.length > 0,
         title: boardTitle.trim() || 'Meu Quadro dos Sonhos',
         items: finalItems,
       });
+      // Limpa quaisquer uploads de rascunho que foram substituídos ou removidos antes de salvar
+      const keptPaths = new Set(
+        finalItems.map((it) => it.storagePath).filter((sp): sp is string => typeof sp === 'string' && sp.length > 0)
+      );
+      for (const sp of Array.from(draftUploadedPathsRef.current)) {
+        if (!keptPaths.has(sp)) {
+          void deleteVisionBoardUpload(sp).catch(() => {});
+        }
+      }
+      draftUploadedPathsRef.current.clear();
       setSaveNotice('Quadro dos Sonhos salvo e sincronizado na nuvem!');
       setEditMode(false);
     } catch (err) {

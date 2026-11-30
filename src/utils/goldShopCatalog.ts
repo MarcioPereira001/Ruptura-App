@@ -894,7 +894,16 @@ export function computeGoalGoldReward(
   return { gold: GOLD_REWARDS.GOAL_BASE_PER_MONTH, months: 1 };
 }
 
-const PERMANENT_REWARD_KEY_PREFIXES = ['medal:', 'goal:', 'share:', 'calendar_claim:', 'streak_item:'];
+const PERMANENT_REWARD_KEY_PREFIXES = [
+  'medal:',
+  'goal:',
+  'share:',
+  'calendar_claim:',
+  'streak_item:',
+  'pact_milestone_7:',
+  'league_reward:',
+  'onboarding_ftue',
+];
 
 function compactRewardedKeys(keys: string[]): string[] {
   const unique = Array.from(new Set(keys.filter((k): k is string => typeof k === 'string')));
@@ -1017,7 +1026,7 @@ export function mergeGoldWallets(
     ownedItemIds: mergedOwned,
     rewardedKeys: mergedKeys,
     equippedCelebration: primary.equippedCelebration,
-    streakFreezeCount: Math.min(primary.streakFreezeCount ?? 0, secondary.streakFreezeCount ?? primary.streakFreezeCount ?? 0),
+    streakFreezeCount: primary.streakFreezeCount ?? 0,
     streakFreezeUsedDates: mergedFreezeDates,
   };
 }

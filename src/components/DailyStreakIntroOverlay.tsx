@@ -9,6 +9,7 @@ import {
   stopNotificationSound,
   unlockAudioContext,
 } from '../utils/soundEngine';
+import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 interface DailyStreakIntroOverlayProps {
   open: boolean;
@@ -45,8 +46,7 @@ export function DailyStreakIntroOverlay({
     setSoundPlayed(false);
     soundPlayedRef.current = false;
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
 
     let fadeTimer: number | null = null;
     let poseTimer: number | null = null;
@@ -80,7 +80,7 @@ export function DailyStreakIntroOverlay({
 
     return () => {
       window.removeEventListener('ruptura:close-top-modal', handleCloseTopModal);
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       stopNotificationSound();
       if (fadeTimer !== null) window.clearTimeout(fadeTimer);
       if (poseTimer !== null) window.clearInterval(poseTimer);
@@ -103,7 +103,7 @@ export function DailyStreakIntroOverlay({
   const isPowerActive = !lostStreak || !lightFaded;
   const activePose = lostStreak ? (lightFaded ? 'idle' : 'flex') : poseTick % 2 === 0 ? 'flex' : 'victory';
   const activeMood = lostStreak && lightFaded ? 'sad' : undefined;
-  const speechText = lostStreak ? (lightFaded ? 'Help' : '...') : 'Vamoos!';
+  const speechText = lostStreak ? (lightFaded ? 'Ajuda' : '...') : 'Vamoos!';
 
   return (
     <div
