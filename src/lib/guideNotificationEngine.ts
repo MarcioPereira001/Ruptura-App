@@ -3,13 +3,47 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import type { MorningTask, TaskFormat } from '../types/miracle';
 
 const LIVE_GUIDE_NOTIF_ID = 880100;
+const LIVE_GUIDE_CHANNEL_ID = 'ruptura_guide_live_sticky';
+const LIVE_GUIDE_WEB_TAG = 'ruptura-guide-live-sticky';
 const LIVE_GUIDE_ACTION_TYPE_ID = 'RUPTURA_GUIDE_LIVE';
+const PAUSED_AUTO_DISMISS_MS = 10 * 60 * 1000; // 10 minutos pausado -> fecha notificação fixa
 const TASK_REMINDER_ID_BASE = 870000;
 const TASK_REMINDER_ID_MAX = 879999;
 
-let nativeGuideActionRegistered = false;
-let nativeGuideListenerAttached = false;
+let nativeGuideInitPromise: Promise<void> | null = null;
+let sharedGuideAudioCtx: AudioContext | null = null;
+let taskReminderSyncSeq = 0;
 let lastWebTickUpdateMs = 0;
+let pausedAutoCloseTimer: number | null = null;
+let pausedSinceMs: number | null = null;
+
+function cancelPausedAutoCloseTimer(): void {
+  if (pausedAutoCloseTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(pausedAutoCloseTimer);
+  }
+  pausedAutoCloseTimer = null;
+  pausedSinceMs = null;
+}
+
+function armPausedAutoCloseTimer(): void {
+  if (typeof window === 'undefined') return;
+  if (pausedSinceMs === null) {
+    pausedSinceMs = Date.now();
+  }
+  const remaining = PAUSED_AUTO_DISMISS_MS - (Date.now() - pausedSinceMs);
+  if (remaining <= 0) {
+    void clearLiveGuideNotification();
+    return;
+  }
+  if (pausedAutoCloseTimer !== null) {
+    window.clearTimeout(pausedAutoCloseTimer);
+  }
+  pausedAutoCloseTimer = window.setTimeout(() => {
+    pausedAutoCloseTimer = null;
+    pausedSinceMs = null;
+    void clearLiveGuideNotification();
+  }, remaining);
+}
 
 export interface LiveGuideNotificationState {
   guideScope: 'morning' | 'daily';
@@ -24,6 +58,8 @@ export interface LiveGuideNotificationState {
   isYoutubeAudio: boolean;
   /** Force immediate alert/sound (e.g. stage start or finish) */
   forceAlert?: boolean;
+  /** Force immediate silent update (e.g. when pausing) */
+  forceSilentUpdate?: boolean;
 }
 
 const FORMAT_BADGE_LABEL: Record<TaskFormat, string> = {
@@ -43,22 +79,37 @@ function formatMMSS(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function getSharedGuideAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  try {
+    if (!sharedGuideAudioCtx || sharedGuideAudioCtx.state === 'closed') {
+      sharedGuideAudioCtx = new AudioCtx();
+    }
+    if (sharedGuideAudioCtx.state === 'suspended') {
+      void sharedGuideAudioCtx.resume().catch(() => {});
+    }
+    return sharedGuideAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Sons personalizados via Web Audio API de acordo com o tipo de tarefa e evento
- * (início da etapa, aviso de fim, conclusão ou lembrete estilo alarme suave).
+ * Sons personalizados via Web Audio API (com AudioContext singleton) de acordo com o tipo de tarefa
+ * e evento (início da etapa, aviso de fim, conclusão ou lembrete estilo alarme suave).
  */
 export function playGuideTaskSound(
   taskFormat: TaskFormat | undefined,
   event: 'start' | 'finish' | 'complete' | 'reminder'
 ): void {
-  if (typeof window === 'undefined') return;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
+  const ctx = getSharedGuideAudioContext();
+  if (!ctx) return;
 
   try {
-    const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
     const scheduleTone = (
@@ -82,44 +133,36 @@ export function playGuideTaskSound(
     };
 
     if (event === 'reminder') {
-      // Toque parecido com alarme leve (3 pulsos melódicos claros)
       scheduleTone(659.25, 0, 0.22, 'triangle', 0.18);
       scheduleTone(880, 0.24, 0.22, 'triangle', 0.18);
       scheduleTone(1046.5, 0.48, 0.36, 'sine', 0.2);
       scheduleTone(880, 0.9, 0.24, 'triangle', 0.16);
       scheduleTone(1046.5, 1.16, 0.4, 'sine', 0.2);
-      window.setTimeout(() => void ctx.close().catch(() => {}), 2000);
       return;
     }
 
     if (event === 'complete') {
-      // Acorde vitorioso rápido
       scheduleTone(523.25, 0, 0.16, 'sine', 0.14);
       scheduleTone(659.25, 0.12, 0.18, 'sine', 0.15);
       scheduleTone(783.99, 0.24, 0.3, 'sine', 0.16);
-      window.setTimeout(() => void ctx.close().catch(() => {}), 900);
       return;
     }
 
     if (event === 'finish') {
-      // Sino de encerramento de cronômetro por formato
       if (taskFormat === 'timer_exercise') {
         scheduleTone(880, 0, 0.14, 'square', 0.1);
         scheduleTone(880, 0.18, 0.14, 'square', 0.1);
         scheduleTone(1174.66, 0.36, 0.32, 'triangle', 0.16);
       } else if (taskFormat === 'video_youtube') {
-        // Sino tibetano suave
         scheduleTone(432, 0, 0.75, 'sine', 0.14);
         scheduleTone(648, 0.1, 0.65, 'sine', 0.08);
       } else {
         scheduleTone(587.33, 0, 0.24, 'sine', 0.14);
         scheduleTone(880, 0.22, 0.42, 'sine', 0.16);
       }
-      window.setTimeout(() => void ctx.close().catch(() => {}), 1200);
       return;
     }
 
-    // event === 'start'
     if (taskFormat === 'timer_exercise') {
       scheduleTone(440, 0, 0.1, 'triangle', 0.12);
       scheduleTone(659.25, 0.12, 0.18, 'triangle', 0.14);
@@ -129,7 +172,6 @@ export function playGuideTaskSound(
       scheduleTone(523.25, 0, 0.16, 'sine', 0.11);
       scheduleTone(659.25, 0.14, 0.2, 'sine', 0.11);
     }
-    window.setTimeout(() => void ctx.close().catch(() => {}), 800);
   } catch {
     // autoplay blocked or unsupported
   }
@@ -137,56 +179,79 @@ export function playGuideTaskSound(
 
 async function ensureNativeGuideActionTypes(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
-  try {
-    if (!nativeGuideActionRegistered) {
-      await LocalNotifications.registerActionTypes({
-        types: [
-          {
-            id: LIVE_GUIDE_ACTION_TYPE_ID,
-            actions: [
-              { id: 'guide-complete', title: '✅ Concluir', foreground: false },
-              { id: 'guide-skip', title: '⏭️ Não farei', foreground: false, destructive: true },
-            ],
-          },
-        ],
-      });
-      nativeGuideActionRegistered = true;
+  if (nativeGuideInitPromise) return nativeGuideInitPromise;
+  nativeGuideInitPromise = (async () => {
+    // Canal Android 100% isolado exclusivo para as notificações fixas do Guia (nunca misturado com alarmes ou push)
+    if (Capacitor.getPlatform() === 'android') {
+      try {
+        await LocalNotifications.createChannel({
+          id: LIVE_GUIDE_CHANNEL_ID,
+          name: 'Guia Matinal & Diário (Ao Vivo)',
+          description: 'Notificação fixa com cronômetro em tempo real exclusivamente enquanto o Guia estiver aberto.',
+          importance: 3,
+          visibility: 1,
+          lights: false,
+          vibration: false,
+        });
+      } catch {
+        // noop
+      }
     }
-    if (!nativeGuideListenerAttached) {
-      await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
-        const actionId = event.actionId;
-        const extra = (event.notification?.extra || {}) as {
-          kind?: string;
-          taskId?: string;
-          guideScope?: 'morning' | 'daily';
-        };
-        if (extra.kind === 'live_guide') {
-          if (actionId === 'guide-complete' || actionId === 'guide-skip') {
-            window.dispatchEvent(
-              new CustomEvent('ruptura:guide-notification-action', {
-                detail: {
-                  action: actionId === 'guide-complete' ? 'complete' : 'skip',
-                  taskId: extra.taskId,
-                },
-              })
-            );
+
+    await LocalNotifications.registerActionTypes({
+      types: [
+        {
+          id: LIVE_GUIDE_ACTION_TYPE_ID,
+          actions: [
+            { id: 'guide-complete', title: '✅ Concluir', foreground: false },
+            { id: 'guide-skip', title: '⏭️ Não farei', foreground: false },
+            { id: 'guide-stop', title: '⏹️ Parar Guia', foreground: false, destructive: true },
+          ],
+        },
+      ],
+    });
+    await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+      const actionId = event.actionId;
+      const extra = (event.notification?.extra || {}) as {
+        kind?: string;
+        taskId?: string;
+        guideScope?: 'morning' | 'daily';
+      };
+      if (extra.kind === 'live_guide') {
+        if (actionId === 'guide-complete' || actionId === 'guide-skip' || actionId === 'guide-stop') {
+          const mappedAction =
+            actionId === 'guide-complete'
+              ? 'complete'
+              : actionId === 'guide-skip'
+                ? 'skip'
+                : 'stop';
+          if (mappedAction === 'stop') {
+            void clearLiveGuideNotification();
           }
-        } else if (extra.kind === 'task_reminder' && extra.taskId) {
           window.dispatchEvent(
-            new CustomEvent('ruptura:task-reminder-open', {
+            new CustomEvent('ruptura:guide-notification-action', {
               detail: {
+                action: mappedAction,
                 taskId: extra.taskId,
-                guideScope: extra.guideScope || 'daily',
               },
             })
           );
         }
-      });
-      nativeGuideListenerAttached = true;
-    }
-  } catch {
-    // noop
-  }
+      } else if (extra.kind === 'task_reminder' && extra.taskId) {
+        window.dispatchEvent(
+          new CustomEvent('ruptura:task-reminder-open', {
+            detail: {
+              taskId: extra.taskId,
+              guideScope: extra.guideScope || 'daily',
+            },
+          })
+        );
+      }
+    });
+  })().catch(() => {
+    nativeGuideInitPromise = null;
+  });
+  return nativeGuideInitPromise;
 }
 
 /**
@@ -210,8 +275,8 @@ export function syncGuideMediaSession(
       artist: `Ruptura · ${guideLabel} (${state.stepIndex + 1}/${state.totalSteps})`,
       album: FORMAT_BADGE_LABEL[state.taskFormat] || 'Rotina Guiada',
       artwork: [
-        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
       ],
     });
     ms.playbackState = state.running ? 'playing' : 'paused';
@@ -246,12 +311,26 @@ export function clearGuideMediaSession(): void {
 
 /**
  * Atualiza a notificação fixa dinâmica do Guia (Matinal ou Diário) com cronômetro em tempo real
- * e botões de ação ("Concluir" / "Não farei").
+ * em canal/tag 100% isolado das demais notificações do app.
+ * - Permanece fixa (não descartável) enquanto o Guia estiver aberto.
+ * - Se pausado por 10 minutos consecutivos, fecha automaticamente.
+ * - Ao dar Stop ou fechar o Guia, é removida imediatamente via clearLiveGuideNotification().
  */
 export async function syncLiveGuideNotification(state: LiveGuideNotificationState): Promise<void> {
+  if (state.running) {
+    cancelPausedAutoCloseTimer();
+  } else {
+    armPausedAutoCloseTimer();
+    // Se já estourou 10 minutos pausado, não republica a notificação
+    if (pausedSinceMs !== null && Date.now() - pausedSinceMs >= PAUSED_AUTO_DISMISS_MS) {
+      await clearLiveGuideNotification();
+      return;
+    }
+  }
+
   const now = Date.now();
-  // Evita spam excessivo no OS: atualiza a cada 5s durante ticks normais, ou imediatamente em transições/forceAlert
-  if (!state.forceAlert && now - lastWebTickUpdateMs < 4800) {
+  // Evita spam excessivo no OS: atualiza a cada 5s durante ticks normais, ou imediatamente em transições/forceAlert/pausa
+  if (!state.forceAlert && !state.forceSilentUpdate && now - lastWebTickUpdateMs < 4800) {
     return;
   }
   lastWebTickUpdateMs = now;
@@ -259,13 +338,15 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
   const timerText = formatMMSS(state.secondsLeft);
   const guideLabel = state.guideScope === 'daily' ? 'Guia Diário' : 'Guia Matinal';
   const formatLabel = FORMAT_BADGE_LABEL[state.taskFormat] || 'Tarefa';
-  const statusTag = state.running ? 'Em andamento' : 'Pausado';
+  const statusTag = state.running
+    ? 'Em andamento'
+    : 'Pausado (some em 10 min se não retomar)';
   const title = `⏱️ ${timerText} · ${state.taskTitle}`;
   const body = `${guideLabel} (${state.stepIndex + 1}/${state.totalSteps}) · ${formatLabel} · ${statusTag}${
     state.isYoutubeAudio ? ' · 🎧 Áudio contínuo' : ''
   }`;
 
-  // 1. Nativo Android / iOS via Capacitor LocalNotifications (notificação fixa ongoing)
+  // 1. Nativo Android / iOS via Capacitor LocalNotifications (canal isolado + fixa ongoing)
   if (Capacitor.isNativePlatform()) {
     try {
       await ensureNativeGuideActionTypes();
@@ -275,14 +356,16 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
         notifications: [
           {
             id: LIVE_GUIDE_NOTIF_ID,
+            channelId: Capacitor.getPlatform() === 'android' ? LIVE_GUIDE_CHANNEL_ID : undefined,
             title,
             body,
-            ongoing: state.running,
+            ongoing: true,
             autoCancel: false,
             silent: !state.forceAlert,
             actionTypeId: LIVE_GUIDE_ACTION_TYPE_ID,
             extra: {
               kind: 'live_guide',
+              channel: LIVE_GUIDE_CHANNEL_ID,
               taskId: state.taskId,
               guideScope: state.guideScope,
             },
@@ -295,7 +378,7 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
     return;
   }
 
-  // 2. Web / PWA via Service Worker (suporta botões de ação) ou Notification API
+  // 2. Web / PWA via Service Worker (tag isolada + fixa requireInteraction + botões de ação)
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
@@ -308,14 +391,15 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
           renotify?: boolean;
         } = {
           body,
-          icon: '/icons/icon-192.png',
-          badge: '/icons/icon-192.png',
-          tag: 'ruptura-live-guide',
-          requireInteraction: state.running,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: LIVE_GUIDE_WEB_TAG,
+          requireInteraction: true,
           silent: !state.forceAlert,
           renotify: Boolean(state.forceAlert),
           data: {
             kind: 'live_guide',
+            channel: LIVE_GUIDE_CHANNEL_ID,
             taskId: state.taskId,
             guideScope: state.guideScope,
           },
@@ -335,8 +419,9 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
   try {
     new Notification(title, {
       body,
-      icon: '/icons/icon-192.png',
-      tag: 'ruptura-live-guide',
+      icon: '/pwa-192x192.png',
+      tag: LIVE_GUIDE_WEB_TAG,
+      requireInteraction: true,
       silent: !state.forceAlert,
     });
   } catch {
@@ -345,6 +430,7 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
 }
 
 export async function clearLiveGuideNotification(): Promise<void> {
+  cancelPausedAutoCloseTimer();
   lastWebTickUpdateMs = 0;
   clearGuideMediaSession();
 
@@ -360,7 +446,7 @@ export async function clearLiveGuideNotification(): Promise<void> {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
       const reg = await navigator.serviceWorker.ready;
-      const list = await reg.getNotifications({ tag: 'ruptura-live-guide' });
+      const list = await reg.getNotifications({ tag: LIVE_GUIDE_WEB_TAG });
       for (const n of list) n.close();
     } catch {
       // noop
@@ -374,19 +460,25 @@ export async function clearLiveGuideNotification(): Promise<void> {
  */
 export async function syncNativeTaskReminders(tasks: MorningTask[]): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
+  const seqToken = ++taskReminderSyncSeq;
   try {
     await ensureNativeGuideActionTypes();
+    if (seqToken !== taskReminderSyncSeq) return;
     const perm = await LocalNotifications.checkPermissions();
-    if (perm.display !== 'granted') return;
+    if (perm.display !== 'granted' || seqToken !== taskReminderSyncSeq) return;
 
     const pending = await LocalNotifications.getPending();
+    if (seqToken !== taskReminderSyncSeq) return;
     const toCancel = pending.notifications
       .filter((n) => n.id >= TASK_REMINDER_ID_BASE && n.id <= TASK_REMINDER_ID_MAX)
       .map((n) => ({ id: n.id }));
     if (toCancel.length > 0) {
       await LocalNotifications.cancel({ notifications: toCancel });
     }
+    if (seqToken !== taskReminderSyncSeq) return;
 
+    // Respeita teto coordenado de 64 notificações no iOS (32 alarmes + 16 lembretes de tarefas + 16 reservados)
+    const maxSlots = Capacitor.getPlatform() === 'ios' ? 16 : 60;
     const toSchedule: Parameters<typeof LocalNotifications.schedule>[0]['notifications'] = [];
     let seq = 0;
 
@@ -397,13 +489,20 @@ export async function syncNativeTaskReminders(tasks: MorningTask[]): Promise<voi
       if (!m) continue;
       const hour = Number(m[1]);
       const minute = Number(m[2]);
-      const days =
+      const rawDays =
         Array.isArray(task.daysOfWeek) && task.daysOfWeek.length > 0
-          ? task.daysOfWeek
+          ? Array.from(
+              new Set(
+                task.daysOfWeek
+                  .map((d) => Math.round(Number(d)))
+                  .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+              )
+            )
           : [0, 1, 2, 3, 4, 5, 6];
+      const days = rawDays.length > 0 ? rawDays : [0, 1, 2, 3, 4, 5, 6];
 
       for (const day of days) {
-        if (seq >= 60) break; // respeita limite de 64 notificações agendadas no iOS
+        if (seq >= maxSlots) break;
         const notifId = TASK_REMINDER_ID_BASE + seq++;
         toSchedule.push({
           id: notifId,
@@ -429,7 +528,7 @@ export async function syncNativeTaskReminders(tasks: MorningTask[]): Promise<voi
       }
     }
 
-    if (toSchedule.length > 0) {
+    if (toSchedule.length > 0 && seqToken === taskReminderSyncSeq) {
       await LocalNotifications.schedule({ notifications: toSchedule });
     }
   } catch {

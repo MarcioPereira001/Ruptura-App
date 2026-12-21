@@ -385,8 +385,8 @@ export function BulkTaskWizardModal({
           ...existingDraft,
           title: parsed.title,
           description: existingDraft.description || parsed.description,
-          mergeTargetTaskId: mergeTask?.id ?? existingDraft.mergeTargetTaskId,
-          mergeTargetTitle: mergeTask?.title ?? existingDraft.mergeTargetTitle,
+          mergeTargetTaskId: mergeTask?.id,
+          mergeTargetTitle: mergeTask?.title,
         };
       }
 
@@ -949,19 +949,19 @@ export function BulkTaskWizardModal({
                       </div>
                     </div>
 
-                    {similar && (
+                    {(similar || isMerging) && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px]">
                         <span className="text-amber-200">
                           {isMerging
-                            ? `Reconfigurando tarefa existente: "${it.mergeTargetTitle || similar.task.title}"`
-                            : `Tarefa parecida encontrada: "${similar.task.title}"`}
+                            ? `Reconfigurando tarefa existente: "${it.mergeTargetTitle || similar?.task.title || 'Tarefa atual'}"`
+                            : `Tarefa parecida encontrada: "${similar?.task.title}"`}
                         </span>
                         <button
                           type="button"
                           onClick={() =>
                             updateItem(it.key, {
-                              mergeTargetTaskId: isMerging ? undefined : similar.task.id,
-                              mergeTargetTitle: isMerging ? undefined : similar.task.title,
+                              mergeTargetTaskId: isMerging ? undefined : similar?.task.id,
+                              mergeTargetTitle: isMerging ? undefined : similar?.task.title,
                             })
                           }
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold transition ${

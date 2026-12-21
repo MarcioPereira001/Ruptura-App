@@ -1091,6 +1091,31 @@ async function executeUpsert(
 
   if (
     res.error &&
+    table === 'morning_tasks' &&
+    (res.error.code === '42703' || /PGRST204|column|schema cache/i.test(res.error.message || ''))
+  ) {
+    console.warn(
+      '[SupabaseSync] Fallback morning_tasks por coluna da Fase 5 ausente no schema:',
+      res.error.message
+    );
+    const {
+      routine_scope: _rs,
+      task_format: _tf,
+      youtube_url: _yu,
+      youtube_video_id: _yv,
+      reminder_enabled: _re,
+      reminder_time: _rt,
+      ...legacyTaskPayload
+    } = payload;
+    const fallback = onConflict
+      ? await client.from(table).upsert(legacyTaskPayload, { onConflict })
+      : await client.from(table).upsert(legacyTaskPayload);
+    if (!fallback.error) return { ok: true };
+    return { ok: false, errorMessage: fallback.error.message };
+  }
+
+  if (
+    res.error &&
     table === 'journal_entries' &&
     (res.error.code === '42703' || /PGRST204|column|schema cache/i.test(res.error.message || ''))
   ) {
@@ -1904,20 +1929,20 @@ export async function verifySupabaseRecoveryAccessToken(
   if (!admin || !accessToken || accessToken.length < 20) return null;
   try {
     const parts = accessToken.split('.');
-    if (parts.length === 3) {
-      const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-      const payload = JSON.parse(payloadJson) as {
-        amr?: Array<{ method?: string } | string>;
-      };
-      if (Array.isArray(payload.amr) && payload.amr.length > 0) {
-        const hasRecoveryMethod = payload.amr.some((entry) => {
-          const m = typeof entry === 'string' ? entry : entry?.method;
-          return m === 'recovery' || m === 'otp';
-        });
-        if (!hasRecoveryMethod) {
-          return null;
-        }
-      }
+    if (parts.length !== 3) return null;
+    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const payload = JSON.parse(payloadJson) as {
+      amr?: Array<{ method?: string } | string>;
+    };
+    if (!Array.isArray(payload.amr) || payload.amr.length === 0) {
+      return null;
+    }
+    const hasRecoveryMethod = payload.amr.some((entry) => {
+      const m = typeof entry === 'string' ? entry : entry?.method;
+      return m === 'recovery' || m === 'otp';
+    });
+    if (!hasRecoveryMethod) {
+      return null;
     }
     const { data, error } = await admin.auth.getUser(accessToken);
     if (error || !data?.user?.id || !isValidUuid(data.user.id)) {

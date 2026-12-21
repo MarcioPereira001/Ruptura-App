@@ -1031,6 +1031,8 @@ export default function App() {
         alarmId?: string;
         fromSnooze?: boolean;
         angryPhrase?: string;
+        action?: 'complete' | 'skip' | 'stop';
+        taskId?: string | null;
       };
       if (data?.type === 'RUPTURA_TRIGGER_ALARM' && data.alarmId) {
         const care = normalizeCareProfile(careProfileRef.current);
@@ -1046,6 +1048,12 @@ export default function App() {
         openMorningGuideDirect();
       } else if (data?.type === 'RUPTURA_OPEN_JOURNAL') {
         openJournalDirect();
+      } else if (data?.type === 'RUPTURA_GUIDE_ACTION' && data.action) {
+        window.dispatchEvent(
+          new CustomEvent('ruptura:guide-notification-action', {
+            detail: { action: data.action, taskId: data.taskId || undefined },
+          })
+        );
       }
     };
     navigator.serviceWorker?.addEventListener('message', onSwMessage);
@@ -1601,6 +1609,7 @@ export default function App() {
     // Cancela alarmes e lembretes nativos no dispositivo ao encerrar sessão (evita vazamento entre contas)
     void syncAlarmsWithNativeDevice([], '');
     void syncNativeEveningJournalReminders(true, '', true);
+    void syncNativeTaskReminders([]);
     setActiveTab('today');
   }, [clearUiTimers, persistOfflineWorkspace]);
 
@@ -2289,10 +2298,9 @@ export default function App() {
 
   // Sincroniza lembretes sonoros de tarefas no dispositivo nativo (Android/iOS)
   useEffect(() => {
-    const taskList = workspace?.tasks;
-    if (!taskList || taskList.length === 0) return;
-    void syncNativeTaskReminders(taskList);
-  }, [workspace?.tasks]);
+    if (!workspace?.user?.id) return;
+    void syncNativeTaskReminders(workspace.tasks ?? []);
+  }, [workspace?.user?.id, workspace?.tasks]);
 
   // Motor de Lembretes Sonoros das Tarefas (estilo alarme leve com notificação + som no horário)
   useEffect(() => {
@@ -2327,12 +2335,14 @@ export default function App() {
         playGuideTaskSound(task.taskFormat, 'reminder');
         triggerHaptic('combo');
         setActiveTaskReminder(task);
-        void showNativeNotification(
-          `🔔 Hora da tarefa: ${task.title}`,
-          `${task.durationMinutes} min · Toque para iniciar agora no ${
-            task.routineScope === 'morning' ? 'Guia Matinal' : 'Guia Diário'
-          }.`
-        );
+        if (!isNativePlatformApp()) {
+          void showNativeNotification(
+            `🔔 Hora da tarefa: ${task.title}`,
+            `${task.durationMinutes} min · Toque para iniciar agora no ${
+              task.routineScope === 'morning' ? 'Guia Matinal' : 'Guia Diário'
+            }.`
+          );
+        }
         break;
       }
     };

@@ -21,7 +21,11 @@ const ITEM_MARKER_REGEX =
 
 const PURE_URL_REGEX = /^https?:\/\/\S+$/i;
 const INLINE_YOUTUBE_REGEX =
-  /(https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]+|shorts\/[^\s]+|embed\/[^\s]+|live\/[^\s]+)|youtu\.be\/[^\s]+))/i;
+  /(https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s)\],.;!?]+|shorts\/[^\s)\],.;!?]+|embed\/[^\s)\],.;!?]+|live\/[^\s)\],.;!?]+)|youtu\.be\/[^\s)\],.;!?]+))/i;
+
+function stripDiacritics(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
 
 function stripMarker(line: string): string {
   return line.replace(ITEM_MARKER_REGEX, '').trim();
@@ -31,10 +35,15 @@ function isMarkerLine(line: string): boolean {
   return ITEM_MARKER_REGEX.test(line);
 }
 
-function extractTimeRange(text: string): { scheduledTime?: string; rangeDurationMinutes?: number } {
-  // Matches "07:00 - 07:30", "07:00 às 07:45", "7h00 a 7h30"
-  const rangeMatch = text.match(
-    /\b([01]?\d|2[0-3])[:h]([0-5]\d)?\s*(?:-|–|—|às|as|a|até|ate)\s*([01]?\d|2[0-3])[:h]([0-5]\d)?\b/i
+function extractTimeRange(text: string): {
+  scheduledTime?: string;
+  rangeDurationMinutes?: number;
+  matchedFragment?: string;
+} {
+  const ascii = stripDiacritics(text);
+  // Matches "07:00 - 07:30", "07:00 as 07:45", "7h00 a 7h30", inclusive virada de meia-noite "23:30 - 00:15"
+  const rangeMatch = ascii.match(
+    /\b([01]?\d|2[0-3])[:h]([0-5]\d)?\s*(?:-|–|—|as|a|ate)\s*([01]?\d|2[0-3])[:h]([0-5]\d)?\b/i
   );
   if (rangeMatch) {
     const sh = Number(rangeMatch[1]);
@@ -43,41 +52,43 @@ function extractTimeRange(text: string): { scheduledTime?: string; rangeDuration
     const em = rangeMatch[4] ? Number(rangeMatch[4]) : 0;
     const startTotal = sh * 60 + sm;
     const endTotal = eh * 60 + em;
-    const diff = endTotal > startTotal ? endTotal - startTotal : undefined;
+    const rawDiff = endTotal > startTotal ? endTotal - startTotal : endTotal + 1440 - startTotal;
     return {
       scheduledTime: `${String(sh).padStart(2, '0')}:${String(sm).padStart(2, '0')}`,
-      rangeDurationMinutes: diff && diff >= 1 && diff <= 180 ? diff : undefined,
+      rangeDurationMinutes: rawDiff >= 1 && rawDiff <= 180 ? rawDiff : undefined,
+      matchedFragment: rangeMatch[0],
     };
   }
 
-  // Matches "07:30", "7:30", "às 07:30", "14h30", "às 7h"
-  const hhmm = text.match(/(?:\b(?:às|as)\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b/i);
+  // Matches "07:30", "7:30", "as 07:30"
+  const hhmm = ascii.match(/(?:\bas\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b/i);
   if (hhmm) {
     const h = String(Number(hhmm[1])).padStart(2, '0');
     const m = hhmm[2];
-    return { scheduledTime: `${h}:${m}` };
+    return { scheduledTime: `${h}:${m}`, matchedFragment: hhmm[0] };
   }
-  const hFormat = text.match(/\b(?:às|as)?\s*([01]?\d|2[0-3])h([0-5]\d)?\b/i);
-  if (hFormat && (hFormat[2] || /\b(?:às|as)\s+/i.test(hFormat[0]))) {
+  const hFormat = ascii.match(/\b(?:as\s+)?([01]?\d|2[0-3])h([0-5]\d)?\b/i);
+  if (hFormat && (hFormat[2] || /^as\s+/i.test(hFormat[0]))) {
     const h = String(Number(hFormat[1])).padStart(2, '0');
     const m = hFormat[2] ? hFormat[2] : '00';
-    return { scheduledTime: `${h}:${m}` };
+    return { scheduledTime: `${h}:${m}`, matchedFragment: hFormat[0] };
   }
   return {};
 }
 
 function extractDurationMinutes(text: string): number | undefined {
-  // Matches "1h30", "1h 30m", "2 horas", "20 min", "15 minutos", "10m"
-  const hm = text.match(/\b(\d)\s*h(?:oras?)?\s*(?:e\s*)?([0-5]?\d)\s*(?:m|min(?:utos?)?)?\b/i);
+  const ascii = stripDiacritics(text);
+  // Matches "1h30m", "1h30min", "1h 30 minutos", "1 hora e 30"
+  const hm = ascii.match(/\b([1-3])\s*(?:horas?|h)\s*(?:e\s*)?([0-5]?\d)\s*(?:minutos?|mins?|min|m)\b/i);
   if (hm) {
     const total = Number(hm[1]) * 60 + Number(hm[2]);
     if (total >= 1 && total <= 180) return total;
   }
-  const hoursOnly = text.match(/\b([1-3])\s*(?:hora|horas|hr|hrs)\b/i);
+  const hoursOnly = ascii.match(/\b([1-3])\s*(?:hora|horas|hr|hrs)\b/i);
   if (hoursOnly) {
     return Math.min(180, Number(hoursOnly[1]) * 60);
   }
-  const mins = text.match(/\b(\d{1,3})\s*(?:minutos|minuto|mins|min|m)\b/i);
+  const mins = ascii.match(/\b(\d{1,3})\s*(?:minutos|minuto|mins|min)\b/i);
   if (mins) {
     const val = Number(mins[1]);
     if (val >= 1 && val <= 180) return val;
@@ -95,7 +106,7 @@ function inferFormatAndMeta(
   targetMetricLabel: string;
   lifeArea: LifeArea;
 } {
-  const combined = `${title} ${description}`.toLowerCase();
+  const combined = stripDiacritics(`${title} ${description}`).toLowerCase();
 
   if (hasYoutube) {
     return {
@@ -106,7 +117,7 @@ function inferFormatAndMeta(
     };
   }
 
-  if (/\b(ler|leitura|livro|páginas|paginas|estudar|estudo|capítulo|capitulo)\b/i.test(combined)) {
+  if (/\b(ler|leitura|livro|paginas|estudar|estudo|capitulo)\b/i.test(combined)) {
     return {
       taskFormat: 'reading',
       defaultMinutes: 20,
@@ -115,7 +126,7 @@ function inferFormatAndMeta(
     };
   }
 
-  if (/\b(escrever|diário|diario|anotar|planejar|planejamento|reflexão|reflexao|gratidão|gratidao|journaling)\b/i.test(combined)) {
+  if (/\b(escrever|diario|anotar|planejar|planejamento|reflexao|gratidao|journaling)\b/i.test(combined)) {
     return {
       taskFormat: 'writing',
       defaultMinutes: 10,
@@ -124,7 +135,7 @@ function inferFormatAndMeta(
     };
   }
 
-  if (/\b(afirmação|afirmacao|afirmações|afirmacoes|declaração|declaracao|mantra)\b/i.test(combined)) {
+  if (/\b(afirmacao|afirmacoes|declaracao|mantra)\b/i.test(combined)) {
     return {
       taskFormat: 'affirmation',
       defaultMinutes: 5,
@@ -134,7 +145,7 @@ function inferFormatAndMeta(
   }
 
   if (
-    /\b(treino|exercício|exercicio|corrida|correr|caminhada|caminhar|academia|flexão|flexao|abdominal|alongamento|yoga|pilates|hiit|musculação|musculacao|cardio|meditação|meditacao|respiração|respiracao)\b/i.test(
+    /\b(treino|exercicio|corrida|correr|caminhada|caminhar|academia|flexao|abdominal|alongamento|yoga|pilates|hiit|musculacao|cardio|meditacao|respiracao)\b/i.test(
       combined
     )
   ) {
@@ -147,7 +158,7 @@ function inferFormatAndMeta(
   }
 
   if (
-    /\b(água|agua|vitamina|remédio|remedio|suplemento|café|cafe|organizar|arrumar|revisar|pagar|enviar|ligar|limpar|banho|skincare|escovar)\b/i.test(
+    /\b(agua|vitamina|remedio|suplemento|cafe|organizar|arrumar|revisar|pagar|enviar|ligar|limpar|banho|skincare|escovar)\b/i.test(
       combined
     )
   ) {
@@ -155,7 +166,7 @@ function inferFormatAndMeta(
       taskFormat: 'checklist',
       defaultMinutes: 5,
       targetMetricLabel: 'conclusões',
-      lifeArea: /água|agua|vitamina|remédio|remedio|suplemento|banho|skincare/i.test(combined)
+      lifeArea: /agua|vitamina|remedio|suplemento|banho|skincare/i.test(combined)
         ? 'SAUDE'
         : /pagar|financ|invest/i.test(combined)
           ? 'FINANCAS'
@@ -169,9 +180,9 @@ function inferFormatAndMeta(
     targetMetricLabel: 'minutos',
     lifeArea: /financ|dinheiro|invest|conta/i.test(combined)
       ? 'FINANCAS'
-      : /família|familia|esposa|marido|filho|amigo/i.test(combined)
+      : /familia|esposa|marido|filho|amigo/i.test(combined)
         ? 'RELACIONAMENTOS'
-        : /trabalho|projeto|cliente|reunião|reuniao/i.test(combined)
+        : /trabalho|projeto|cliente|reuniao/i.test(combined)
           ? 'CARREIRA'
           : 'MENTALIDADE',
   };
@@ -193,12 +204,12 @@ function finalizeBlock(rawLines: string[]): ParsedBulkTask | null {
       if (vid) {
         youtubeUrl = candidateUrl;
         youtubeVideoId = vid;
+        const withoutUrl = line.replace(candidateUrl, '').replace(/[-–—:|()]+$/, '').trim();
+        if (withoutUrl) {
+          nonUrlLines.push(withoutUrl);
+        }
+        continue;
       }
-      const withoutUrl = line.replace(candidateUrl, '').replace(/[-–—:|]+$/, '').trim();
-      if (withoutUrl) {
-        nonUrlLines.push(withoutUrl);
-      }
-      continue;
     }
     if (PURE_URL_REGEX.test(line)) {
       const vid = extractYouTubeVideoId(line);
@@ -230,8 +241,11 @@ function finalizeBlock(rawLines: string[]): ParsedBulkTask | null {
     .slice(0, 600);
 
   const combinedText = `${rawTitle} ${description}`;
-  const { scheduledTime, rangeDurationMinutes } = extractTimeRange(combinedText);
-  const extractedMinutes = extractDurationMinutes(combinedText) ?? rangeDurationMinutes;
+  const { scheduledTime, rangeDurationMinutes, matchedFragment } = extractTimeRange(combinedText);
+  const textWithoutTimeFragment = matchedFragment
+    ? stripDiacritics(combinedText).replace(matchedFragment, ' ')
+    : combinedText;
+  const extractedMinutes = rangeDurationMinutes ?? extractDurationMinutes(textWithoutTimeFragment);
   const inferred = inferFormatAndMeta(rawTitle, description, Boolean(youtubeVideoId));
   const durationMinutes = extractedMinutes ?? inferred.defaultMinutes;
 
@@ -420,9 +434,9 @@ export function findSimilarExistingTask(
 ): { task: MorningTask; score: number } | null {
   const normCandidate = normalizeForSimilarity(candidateTitle);
   if (normCandidate.length < 3) return null;
-  const candTokens = normCandidate
-    .split(' ')
-    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+  const candTokens = Array.from(
+    new Set(normCandidate.split(' ').filter((w) => w.length >= 2 && !STOP_WORDS.has(w)))
+  );
   if (candTokens.length === 0) return null;
 
   let best: { task: MorningTask; score: number } | null = null;
@@ -454,7 +468,7 @@ export function findSimilarExistingTask(
           } else {
             // Prefix match for stems like "leitura" / "ler", "meditar" / "meditacao"
             for (const et of exTokens) {
-              if (t.length >= 4 && et.length >= 4 && (t.startsWith(et.slice(0, 4)) || et.startsWith(t.slice(0, 4)))) {
+              if (t.length >= 5 && et.length >= 5 && (t.startsWith(et.slice(0, 5)) || et.startsWith(t.slice(0, 5)))) {
                 overlap += 0.75;
                 break;
               }

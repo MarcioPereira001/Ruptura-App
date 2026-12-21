@@ -357,8 +357,15 @@ export function MorningGameArena({
     () => new Set(todayLog.completedTaskIds),
     [todayLog.completedTaskIds]
   );
+  const morningStreakTasks = useMemo(
+    () => tasks.filter((t) => t.active && isMorningStreakTask(t)),
+    [tasks]
+  );
   const completedCount = activeTasks.filter((t) => completedSet.has(t.id)).length;
   const allTasksDone = activeTasks.length > 0 && completedCount >= activeTasks.length;
+  const allMorningTasksDone =
+    morningStreakTasks.length > 0 &&
+    morningStreakTasks.every((t) => completedSet.has(t.id));
   const completionPct =
     activeTasks.length > 0 ? Math.round((completedCount / activeTasks.length) * 100) : 0;
   const totalFullMinutes = useMemo(
@@ -1374,7 +1381,7 @@ export function MorningGameArena({
       {/* 2. Centralized Game-Style Climbing Timeline + Corner Filter + Action Buttons */}
       <section aria-label="Linha do tempo interativa da escalada" className="relative mx-auto w-full">
         {/* Status summary above climb */}
-        <div className="mb-1 px-2 text-center">
+        <div className="mb-1.5 px-2 text-center">
           <p className="font-mono-tabular text-[11px] opacity-75">
             {horizon === 'day'
               ? `Hoje · ${completedCount}/${activeTasks.length} concluídas · segure o avatar pela camisa para mover`
@@ -1382,6 +1389,65 @@ export function MorningGameArena({
                 ? 'Semana atual · arraste o mapa ou segure o avatar'
                 : `${currentMonthLabel} · mês atual · segure o avatar`}
           </p>
+        </div>
+
+        {/* Mobile (<640px): barra compacta D/S/M + Matinal/Diária fora do overlay para evitar colisão em 360px */}
+        <div className="mb-2 flex flex-wrap items-center justify-center gap-2 px-2 sm:hidden">
+          <div className="flex items-center gap-1" role="group" aria-label="Horizonte da escalada (mobile)">
+            {(
+              [
+                { id: 'day', short: 'D', title: 'Dia' },
+                { id: 'week', short: 'S', title: 'Semana' },
+                { id: 'month', short: 'M', title: 'Mês' },
+              ] as const
+            ).map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => setHorizon(h.id)}
+                aria-pressed={horizon === h.id}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-xl border font-mono-tabular text-[11px] font-black shadow-sm transition active:scale-95 ${
+                  horizon === h.id ? 'accent-glow-btn border-transparent' : 'opacity-80'
+                }`}
+                style={
+                  horizon !== h.id
+                    ? { borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }
+                    : undefined
+                }
+              >
+                {h.short}
+              </button>
+            ))}
+          </div>
+          <div
+            className="grid grid-cols-2 gap-1 rounded-xl border p-0.5 shadow-sm"
+            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
+            role="group"
+            aria-label="Escopo da escalada (mobile)"
+          >
+            <button
+              type="button"
+              onClick={() => setClimbScope('morning')}
+              aria-pressed={climbScope === 'morning'}
+              className={`inline-flex min-h-[24px] items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                climbScope === 'morning' ? 'accent-glow-btn' : 'opacity-70'
+              }`}
+            >
+              <Sunrise className="h-3 w-3 shrink-0" />
+              Matinal
+            </button>
+            <button
+              type="button"
+              onClick={() => setClimbScope('daily')}
+              aria-pressed={climbScope === 'daily'}
+              className={`inline-flex min-h-[24px] items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                climbScope === 'daily' ? 'accent-glow-btn' : 'opacity-70'
+              }`}
+            >
+              <ListChecks className="h-3 w-3 shrink-0" />
+              Diária
+            </button>
+          </div>
         </div>
 
         {/* Wrapper exclusivo da área da escalada: Topo Esquerdo [Mini Calendário de Ofensiva & Gold] + Topo Direito [Botão Filtrar] + [Mini Quadro Visual 3D] */}
@@ -1399,7 +1465,7 @@ export function MorningGameArena({
               totalCompletedDays: user.totalCompletedDays,
               rewardedKeys: walletMini.rewardedKeys,
             });
-            const activeTargetDay = allTasksDone
+            const activeTargetDay = allMorningTasksDone
               ? Math.max(1, cycleStateMini.completedInCycle || 1)
               : Math.min(14, cycleStateMini.completedInCycle + 1);
             const activeSpec = getStreakCalendarRewardForDay(activeTargetDay);
@@ -1550,7 +1616,7 @@ export function MorningGameArena({
           >
             {/* Floating Loose D / S / M Buttons + Mini Frame (Matinal | Diária) + Options Popover */}
             <div ref={filterRef} className="pointer-events-auto relative flex shrink-0 flex-col items-end gap-1.5">
-              {/* Row 1: 3 loose floating buttons D, S, M + compact settings button */}
+              {/* Row 1: 3 loose floating buttons D, S, M (sm+) + compact settings button */}
               <div className="flex items-center gap-1" role="group" aria-label="Horizonte da escalada">
                 {(
                   [
@@ -1568,7 +1634,7 @@ export function MorningGameArena({
                       title={h.title}
                       aria-label={h.title}
                       aria-pressed={active}
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-xl border font-mono-tabular text-[11px] font-black shadow-md backdrop-blur-md transition active:scale-95 sm:h-8 sm:w-8 sm:text-xs ${
+                      className={`hidden h-7 w-7 items-center justify-center rounded-xl border font-mono-tabular text-[11px] font-black shadow-md backdrop-blur-md transition active:scale-95 sm:inline-flex sm:h-8 sm:w-8 sm:text-xs ${
                         active
                           ? 'accent-glow-btn border-transparent'
                           : 'hover:border-[var(--accent)] hover:bg-white/10'
@@ -1611,9 +1677,9 @@ export function MorningGameArena({
                 </button>
               </div>
 
-              {/* Row 2: Mini floating frame with 2 escalation view buttons: Matinal (left) | Diária (right) */}
+              {/* Row 2: Mini floating frame with 2 escalation view buttons: Matinal (left) | Diária (right) — visible on sm+ */}
               <div
-                className="grid grid-cols-2 gap-1 rounded-xl border p-0.5 shadow-lg backdrop-blur-md"
+                className="hidden grid-cols-2 gap-1 rounded-xl border p-0.5 shadow-lg backdrop-blur-md sm:grid"
                 style={{
                   borderColor: 'var(--border-strong)',
                   backgroundColor: 'var(--bg-surface)',

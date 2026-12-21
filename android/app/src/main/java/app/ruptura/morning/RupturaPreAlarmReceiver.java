@@ -15,6 +15,7 @@ public class RupturaPreAlarmReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (intent == null) return;
         String label = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_LABEL);
         String time = intent.getStringExtra(RupturaAlarmScheduler.EXTRA_ALARM_TIME);
         if (label == null || label.isEmpty()) label = "Despertar Matinal";

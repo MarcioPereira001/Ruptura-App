@@ -277,7 +277,7 @@ export async function syncAlarmsWithNativeDevice(
       const perm = await LocalNotifications.checkPermissions();
       if (perm.display !== 'granted') return 0;
 
-      // Cancela apenas agendamentos regulares de alarmes do Ruptura (preserva soneca 9900001, 8 avisos pós-despertar, lembretes 19h/21h do Diário e update)
+      // Cancela apenas agendamentos regulares de alarmes do Ruptura (preserva soneca 9900001, 8 avisos pós-despertar, lembretes 19h/21h do Diário, update, lembretes de tarefas 870000..879999 e Guia ao vivo 880100)
       const pending = await LocalNotifications.getPending();
       const regularAlarmNotifs = pending.notifications.filter(
         (n) =>
@@ -287,6 +287,8 @@ export async function syncAlarmsWithNativeDevice(
           n.id !== 72119 &&
           n.id !== 72121 &&
           n.id !== 8899001 &&
+          n.id !== 880100 &&
+          !(n.id >= 870000 && n.id <= 879999) &&
           !(n.id >= NATIVE_MORNING_GUIDE_ID_BASE && n.id <= NATIVE_MORNING_GUIDE_ID_BASE + 8)
       );
       if (regularAlarmNotifs.length > 0) {
@@ -296,9 +298,9 @@ export async function syncAlarmsWithNativeDevice(
       }
 
       // iOS UNUserNotificationCenter possui teto rígido de 64 notificações locais pendentes.
-      // Reservamos 16 slots para pós-despertar (8), diário (4), soneca (1) e update (1),
-      // limitando alarmes regulares a 48 slots e priorizando sempre os disparos principais sobre os pré-avisos de 12h.
-      const IOS_MAX_ALARM_SLOTS = 48;
+      // Reservamos 16 slots para pós-despertar/diário/soneca/update + 16 para lembretes de tarefas,
+      // limitando alarmes regulares a 32 slots e priorizando sempre os disparos principais sobre os pré-avisos de 12h.
+      const IOS_MAX_ALARM_SLOTS = 32;
       const primarySchedules: Array<{
         id: number;
         title: string;
@@ -345,7 +347,7 @@ export async function syncAlarmsWithNativeDevice(
           pre12hSchedules.push({
             id: hashAlarmNotificationId(`${alarm.id}:pre12h`, d),
             title: `⏰ Despertador às ${alarm.time}`,
-            body: `${alarm.label} · programado para amanhã`,
+            body: `${alarm.label} · ${prevDayShift === -1 ? 'programado para amanhã' : 'programado para hoje'}`,
             schedule: {
               on: { weekday: preCapWeekday, hour: preHour, minute: preMinute },
               allowWhileIdle: true,

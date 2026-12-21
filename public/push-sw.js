@@ -70,6 +70,33 @@ self.addEventListener('message', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
+
+  // Ações rápidas da notificação fixa do Guia Matinal / Diário ("Concluir", "Não farei" ou "Parar Guia")
+  if (
+    data.kind === 'live_guide' &&
+    (event.action === 'guide-complete' || event.action === 'guide-skip' || event.action === 'guide-stop')
+  ) {
+    const mappedAction =
+      event.action === 'guide-complete'
+        ? 'complete'
+        : event.action === 'guide-skip'
+          ? 'skip'
+          : 'stop';
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          client.postMessage({
+            type: 'RUPTURA_GUIDE_ACTION',
+            action: mappedAction,
+            taskId: data.taskId || null,
+            guideScope: data.guideScope || 'morning',
+          });
+        }
+      })
+    );
+    return;
+  }
+
   // No iOS Safari Web Push não existem action buttons (event.action === '');
   // só ativa modo "soneca/bravo" se o usuário clicou explicitamente em 'snooze'.
   const isSnoozeTrap = Boolean(data.alarmId) && event.action === 'snooze';

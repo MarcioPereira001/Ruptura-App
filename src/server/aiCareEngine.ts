@@ -306,6 +306,9 @@ function buildFallbackNotification(
   }
 
   // scheduled_reminder or pre_alarm_morning (uses today's active theme from the user's messagePreferences)
+  const freshFallbackJournal = ctx.recentJournals.find(
+    (j) => j.date && isoDaysBetween(j.date, ctx.localIsoDate) >= 0 && isoDaysBetween(j.date, ctx.localIsoDate) <= 1
+  );
   const dailyWelcome = buildLocalDailyWelcomeMessage({
     firstName: callUser,
     birthday: ctx.careProfile.userBirthday,
@@ -314,9 +317,9 @@ function buildFallbackNotification(
     customBeliefTopic: ctx.careProfile.customBeliefTopic,
     affirmationText: ctx.topAffirmationText,
     topGoalTitle: ctx.topGoalTitle,
-    recentGratitude: ctx.recentJournals[0]?.gratitude,
-    recentFeeling: ctx.recentJournals[0]?.dominantFeeling,
-    recentMoodScore: ctx.recentJournals[0]?.moodScore,
+    recentGratitude: freshFallbackJournal?.gratitude,
+    recentFeeling: freshFallbackJournal?.dominantFeeling,
+    recentMoodScore: freshFallbackJournal?.moodScore,
     lovedOneName: randomLoved ? randomLoved.nickname || randomLoved.name : undefined,
     streak: ctx.streak,
   });

@@ -122,10 +122,11 @@ export function RewardCelebrationOverlay({ payload, onClose }: RewardCelebration
     return 2800;
   }, [payload, prefersReducedMotion]);
 
+  const isOpen = Boolean(payload);
   useEffect(() => {
-    if (!payload) return;
+    if (!isOpen) return;
     return acquireBodyScrollLock();
-  }, [payload]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!payload) return;
@@ -183,7 +184,7 @@ export function RewardCelebrationOverlay({ payload, onClose }: RewardCelebration
     };
   }, [payload, animationDone, prefersReducedMotion]);
 
-  // Close with Escape / Android hardware back
+  // Close with Escape / Android hardware back (capture phase so underlying modals never close together)
   useEffect(() => {
     if (!payload) return;
     const handleBackOrEsc = () => {
@@ -196,34 +197,40 @@ export function RewardCelebrationOverlay({ payload, onClose }: RewardCelebration
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleBackOrEsc();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handleBackOrEsc();
+      }
     };
     const onHardwareBack = (e: Event) => {
       e.preventDefault();
+      e.stopImmediatePropagation();
       handleBackOrEsc();
     };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('ruptura:close-top-modal', onHardwareBack);
+    window.addEventListener('keydown', onKey, { capture: true });
+    window.addEventListener('ruptura:close-top-modal', onHardwareBack, { capture: true });
     return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('ruptura:close-top-modal', onHardwareBack);
+      window.removeEventListener('keydown', onKey, { capture: true });
+      window.removeEventListener('ruptura:close-top-modal', onHardwareBack, { capture: true });
     };
   }, [payload, animationDone, onClose]);
 
-  if (!payload || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
 
   const handleSkip = () => {
     setChestOpened(true);
-    if (payload.goldAmount) setDisplayedGold(payload.goldAmount);
+    if (payload?.goldAmount) setDisplayedGold(payload.goldAmount);
     setAnimationDone(true);
   };
 
-  const isGoldCatch = payload.kind === 'gold' || payload.kind === 'calendar_gold';
-  const isChest = payload.kind === 'chest';
-  const isCalendarItem = payload.kind === 'calendar_item';
+  const isGoldCatch = payload?.kind === 'gold' || payload?.kind === 'calendar_gold';
+  const isChest = payload?.kind === 'chest';
+  const isCalendarItem = payload?.kind === 'calendar_item';
 
   return createPortal(
     <AnimatePresence>
+      {payload && (
       <motion.div
         key={payload.id}
         initial={{ opacity: 0 }}
@@ -250,7 +257,7 @@ export function RewardCelebrationOverlay({ payload, onClose }: RewardCelebration
             <button
               type="button"
               onClick={handleSkip}
-              className="rounded-full border px-3 py-1.5 text-[11px] font-semibold tracking-wide opacity-55 transition hover:opacity-95"
+              className="rounded-full border px-3 py-1.5 text-[11px] font-semibold tracking-wide opacity-80 transition hover:opacity-100"
               style={{
                 borderColor: 'var(--border-subtle)',
                 backgroundColor: 'color-mix(in srgb, var(--bg-surface) 75%, transparent)',
@@ -330,8 +337,8 @@ export function RewardCelebrationOverlay({ payload, onClose }: RewardCelebration
                           }
                     }
                     transition={{
-                      delay: coin.delay,
-                      duration: coin.duration,
+                      delay: animationDone ? 0 : coin.delay,
+                      duration: animationDone ? 0.15 : coin.duration,
                       ease: 'easeIn',
                     }}
                     className="pointer-events-none absolute bottom-20 z-20"
@@ -532,6 +539,7 @@ export function RewardCelebrationOverlay({ payload, onClose }: RewardCelebration
           )}
         </div>
       </motion.div>
+      )}
     </AnimatePresence>,
     document.body
   );

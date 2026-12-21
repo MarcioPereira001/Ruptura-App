@@ -1069,10 +1069,24 @@ function recomputeUserConsistencyStats(userId: string, referenceDate?: string): 
   const completedSet = new Set(completedRows.map((r) => r.log_date));
   const totalCompletedDays = completedSet.size;
 
-  const validRef =
-    typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)
-      ? referenceDate
-      : getLocalIsoDate(new Date());
+  // Sempre ancora o streak e o consumo de Escudo de Gelo na data ATUAL real do usuário
+  // (só aceita referenceDate se estiver dentro de ±1 dia de hoje para respeitar fuso local do cliente)
+  const subRow = db
+    .prepare('SELECT timezone_offset_minutes FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1')
+    .get(userId) as { timezone_offset_minutes?: number } | undefined;
+  const tzOffset = Number.isFinite(Number(subRow?.timezone_offset_minutes))
+    ? Number(subRow?.timezone_offset_minutes)
+    : 180;
+  const serverLocalToday = computeLocalTimeAtOffset(new Date(), tzOffset).isoDate;
+  let validRef = serverLocalToday;
+  if (typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)) {
+    const diffDays = Math.abs(
+      (Date.parse(`${referenceDate}T12:00:00Z`) - Date.parse(`${serverLocalToday}T12:00:00Z`)) / 86_400_000
+    );
+    if (Number.isFinite(diffDays) && diffDays <= 1) {
+      validRef = referenceDate;
+    }
+  }
   const anchorDate = new Date(`${validRef}T12:00:00`);
   const today = getLocalIsoDate(anchorDate);
   const yesterdayDt = new Date(anchorDate);
@@ -2428,8 +2442,14 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
   const alarmsToCreate: Array<{ label: string; time: string; daysOfWeek: number[] }> = [];
 
   const existingTaskRows = db
-    .prepare('SELECT id, is_default_book_task, sort_order FROM morning_tasks WHERE user_id = ?')
-    .all(userId) as Array<{ id: string; is_default_book_task: number; sort_order: number }>;
+    .prepare('SELECT id, goal_id, subtasks_json, is_default_book_task, sort_order FROM morning_tasks WHERE user_id = ?')
+    .all(userId) as Array<{
+    id: string;
+    goal_id: string | null;
+    subtasks_json: string;
+    is_default_book_task: number;
+    sort_order: number;
+  }>;
   const existingTaskMap = new Map(existingTaskRows.map((r) => [r.id, r]));
 
   const insertStmt = db.prepare(`
@@ -2493,7 +2513,7 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
       const fiee = ALLOWED_FIEE.has(String(b.fiee))
         ? String(b.fiee)
         : saverType === 'EXERCISE'
-          ? 'FISICO'
+          ? 'FISICA'
           : saverType === 'SILENCE'
             ? 'ESPIRITUAL'
             : 'INTELECTUAL';
@@ -2520,9 +2540,10 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
           ? b.scheduledTime.trim()
           : '08:00';
       const youtubeUrl = typeof b.youtubeUrl === 'string' ? b.youtubeUrl.trim().slice(0, 300) : '';
+      const rawYtId = typeof b.youtubeVideoId === 'string' ? b.youtubeVideoId.trim() : '';
       const youtubeVideoId =
-        taskFormat === 'video_youtube' || youtubeUrl
-          ? extractYouTubeVideoId(youtubeUrl)
+        taskFormat === 'video_youtube' || youtubeUrl || rawYtId
+          ? extractYouTubeVideoId(youtubeUrl || rawYtId)
           : '';
       const reminderEnabled = Boolean(b.reminderEnabled);
       const reminderTime =
@@ -2567,6 +2588,7 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
         createdRecords.push({
           id: mergeTargetId,
           user_id: userId,
+          goal_id: existingTarget.goal_id ?? null,
           title,
           description,
           saver_type: saverType,
@@ -2579,6 +2601,7 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
           target_metric_label: targetLbl,
           target_metric_value: targetVal,
           days_of_week: daysOfWeek,
+          subtasks: safeJsonParse(existingTarget.subtasks_json, []),
           sort_order: existingTarget.sort_order,
           is_default_book_task: Boolean(existingTarget.is_default_book_task),
           active: true,
@@ -2653,11 +2676,16 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
   });
   runBulk();
 
+  const dedupedRecordsById = new Map<string, Record<string, unknown>>();
   for (const rec of createdRecords) {
+    dedupedRecordsById.set(String(rec.id), rec);
+  }
+  for (const rec of dedupedRecordsById.values()) {
     void syncRecordToSupabase('morning_tasks', rec);
   }
 
   let updatedUser = null;
+  let actualCreatedAlarmsCount = 0;
   if (alarmsToCreate.length > 0) {
     const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
     if (userRow) {
@@ -2681,41 +2709,68 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
           category: 'routine',
           antiSnoozeEnabled: true,
         });
+        actualCreatedAlarmsCount += 1;
       }
-      const nextPrefs = {
-        ...current.preferences,
-        careProfile: { ...care, alarms: nextAlarms },
-      };
-      db.prepare('UPDATE users SET preferences_json = ? WHERE id = ?').run(JSON.stringify(nextPrefs), userId);
-      await syncRecordToSupabase('profiles', {
-        id: userId,
-        preferences: nextPrefs,
-        updated_at: new Date().toISOString(),
-      });
-      const refreshed = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
-      if (refreshed) updatedUser = mapUserRow(refreshed);
+      if (actualCreatedAlarmsCount > 0) {
+        const nextPrefs = {
+          ...current.preferences,
+          careProfile: { ...care, alarms: nextAlarms },
+        };
+        db.prepare('UPDATE users SET preferences_json = ? WHERE id = ?').run(JSON.stringify(nextPrefs), userId);
+        await syncRecordToSupabase('profiles', {
+          id: userId,
+          preferences: nextPrefs,
+          updated_at: new Date().toISOString(),
+        });
+        const refreshed = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+        if (refreshed) updatedUser = mapUserRow(refreshed);
+      }
     }
   }
 
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: 'workspace:sync', table: 'morning_tasks' });
+  if (actualCreatedAlarmsCount > 0) {
+    broadcastToUser(userId, { type: 'workspace:sync', table: 'profiles' });
+  }
   res.status(201).json({
-    createdCount: Math.max(0, createdRecords.length - updatedCount),
+    createdCount: Math.max(0, dedupedRecordsById.size - updatedCount),
     updatedCount,
-    createdAlarmsCount: alarmsToCreate.length,
+    createdAlarmsCount: actualCreatedAlarmsCount,
     tasks: workspace?.tasks ?? [],
     ...(updatedUser ? { user: updatedUser } : {}),
   });
 });
 
+const youtubeMetaRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 25,
+});
+const youtubeMetaCache = new Map<
+  string,
+  { expiresAt: number; payload: { videoId: string; title: string; authorName: string; thumbnailUrl: string } }
+>();
+
 app.get('/api/youtube/meta', requireAuth, async (req: AuthedRequest, res) => {
+  const userId = req.userId as string;
+  const rl = youtubeMetaRateLimiter.check(`yt-meta:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({ error: 'Muitas consultas de vídeo em sequência. Aguarde alguns segundos.' });
+    return;
+  }
   const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
   const videoId = extractYouTubeVideoId(rawUrl);
   if (!videoId) {
     res.status(400).json({ error: 'Link do YouTube inválido.' });
     return;
   }
+  const cached = youtubeMetaCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.json(cached.payload);
+    return;
+  }
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const fallbackThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
@@ -2726,12 +2781,22 @@ app.get('/api/youtube/meta', requireAuth, async (req: AuthedRequest, res) => {
     clearTimeout(timer);
     if (resp.ok) {
       const data = (await resp.json()) as { title?: string; author_name?: string; thumbnail_url?: string };
-      res.json({
+      const safeThumb =
+        typeof data.thumbnail_url === 'string' && /^https:\/\//i.test(data.thumbnail_url)
+          ? data.thumbnail_url.slice(0, 300)
+          : fallbackThumb;
+      const payload = {
         videoId,
         title: String(data.title || '').slice(0, 120),
         authorName: String(data.author_name || '').slice(0, 80),
-        thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      });
+        thumbnailUrl: safeThumb,
+      };
+      if (youtubeMetaCache.size >= 200) {
+        const firstKey = youtubeMetaCache.keys().next().value;
+        if (firstKey) youtubeMetaCache.delete(firstKey);
+      }
+      youtubeMetaCache.set(videoId, { expiresAt: Date.now() + 30 * 60 * 1000, payload });
+      res.json(payload);
       return;
     }
   } catch {
@@ -2741,7 +2806,7 @@ app.get('/api/youtube/meta', requireAuth, async (req: AuthedRequest, res) => {
     videoId,
     title: '',
     authorName: '',
-    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    thumbnailUrl: fallbackThumb,
   });
 });
 
@@ -2768,7 +2833,8 @@ app.patch('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
     }
   }
   markLocalUserWrite(userId);
-  const updatedTitle = b.title !== undefined ? String(b.title).trim().slice(0, 140) : String(existing.title);
+  const rawPatchedTitle = b.title !== undefined ? String(b.title).trim().slice(0, 140) : '';
+  const updatedTitle = rawPatchedTitle || String(existing.title);
   const updatedDesc = b.description !== undefined ? String(b.description).slice(0, 1000) : String(existing.description);
   const updatedSaver = b.saverType !== undefined && ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : String(existing.saver_type);
   const updatedFiee = b.fiee !== undefined && ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : String(existing.fiee);
@@ -2779,12 +2845,30 @@ app.patch('/api/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
   const updatedPrio = b.priority !== undefined && ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : String(existing.priority);
   const updatedMetricLbl = b.targetMetricLabel !== undefined ? String(b.targetMetricLabel).slice(0, 40) : String(existing.target_metric_label);
   const updatedMetricVal = b.targetMetricValue !== undefined ? clampInt(b.targetMetricValue, 1, 10000, Number(existing.target_metric_value) || 10) : clampInt(existing.target_metric_value, 1, 10000, 10);
-  const updatedDays = Array.isArray(b.daysOfWeek)
-    ? b.daysOfWeek.filter((d) => Number.isInteger(d) && Number(d) >= 0 && Number(d) <= 6)
-    : JSON.parse(String(existing.days_of_week_json || '[0,1,2,3,4,5,6]'));
+  const rawUpdatedDays = Array.isArray(b.daysOfWeek)
+    ? Array.from(
+        new Set(
+          b.daysOfWeek
+            .map((d) => Math.round(Number(d)))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      )
+    : safeJsonParse<number[]>(String(existing.days_of_week_json || '[0,1,2,3,4,5,6]'), [0, 1, 2, 3, 4, 5, 6]);
+  const updatedDays = rawUpdatedDays.length > 0 ? rawUpdatedDays : [0, 1, 2, 3, 4, 5, 6];
   const updatedSubs = Array.isArray(b.subtasks)
-    ? b.subtasks.slice(0, 30)
-    : JSON.parse(String(existing.subtasks_json || '[]'));
+    ? b.subtasks
+        .filter((s) => s && typeof s === 'object')
+        .slice(0, 30)
+        .map((s, idx) => {
+          const obj = s as Record<string, unknown>;
+          return {
+            id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `sub-${idx + 1}`,
+            label: String(obj.label || '').trim().slice(0, 140),
+            done: Boolean(obj.done),
+          };
+        })
+        .filter((s) => s.label.length > 0)
+    : safeJsonParse(String(existing.subtasks_json || '[]'), []);
   const updatedOrder = b.sortOrder !== undefined ? clampInt(b.sortOrder, 0, 1000, Number(existing.sort_order) || 0) : Number(existing.sort_order);
   const updatedActive = b.active !== undefined ? Boolean(b.active) : Boolean(existing.active);
   const ALLOWED_TASK_FORMATS_PATCH = new Set([
@@ -7695,13 +7779,31 @@ function startPushReminderScheduler(): void {
               });
             }
           } else {
-            const activeTasks = db
+            const rawTaskRows = db
               .prepare(
-                'SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC'
+                'SELECT id, title, days_of_week_json, routine_scope, is_default_book_task FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC'
               )
-              .all(targetUserId) as Array<{ id: string; title: string }>;
+              .all(targetUserId) as Array<{
+              id: string;
+              title: string;
+              days_of_week_json: string;
+              routine_scope?: string;
+              is_default_book_task?: number;
+            }>;
+            const activeTasks = getScheduledActiveTasksForDate(
+              rawTaskRows.map((r) => ({
+                id: r.id,
+                title: r.title,
+                active: true,
+                daysOfWeek: safeJsonParse<number[]>(r.days_of_week_json, [0, 1, 2, 3, 4, 5, 6]),
+                routineScope: r.routine_scope === 'daily' ? 'daily' : 'morning',
+                isDefaultBookTask: Boolean(r.is_default_book_task),
+              })),
+              isoDate,
+              'morning'
+            );
             const completedIds = new Set<string>(
-              logRow?.completed_task_ids_json ? (JSON.parse(logRow.completed_task_ids_json) as string[]) : []
+              safeJsonParse<string[]>(logRow?.completed_task_ids_json || '[]', [])
             );
             const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
             const nextPending = activeTasks.find((t) => !completedIds.has(t.id));

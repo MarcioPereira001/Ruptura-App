@@ -90,6 +90,7 @@ public class MainActivity extends BridgeActivity {
                 webView.setVerticalScrollBarEnabled(false);
                 webView.setHorizontalScrollBarEnabled(false);
                 webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
                 if (!emergencyBridgeAttached) {
                     webView.addJavascriptInterface(new OfflineEmergencyBridge(), "RupturaOfflineEmergency");
                     emergencyBridgeAttached = true;

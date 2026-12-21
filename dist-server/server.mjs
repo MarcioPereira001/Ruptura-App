@@ -6442,6 +6442,9 @@ function buildFallbackNotification(ctx, trigger) {
       eventTag: chosen.tag
     };
   }
+  const freshFallbackJournal = ctx.recentJournals.find(
+    (j) => j.date && isoDaysBetween(j.date, ctx.localIsoDate) >= 0 && isoDaysBetween(j.date, ctx.localIsoDate) <= 1
+  );
   const dailyWelcome = buildLocalDailyWelcomeMessage({
     firstName: callUser,
     birthday: ctx.careProfile.userBirthday,
@@ -6450,9 +6453,9 @@ function buildFallbackNotification(ctx, trigger) {
     customBeliefTopic: ctx.careProfile.customBeliefTopic,
     affirmationText: ctx.topAffirmationText,
     topGoalTitle: ctx.topGoalTitle,
-    recentGratitude: ctx.recentJournals[0]?.gratitude,
-    recentFeeling: ctx.recentJournals[0]?.dominantFeeling,
-    recentMoodScore: ctx.recentJournals[0]?.moodScore,
+    recentGratitude: freshFallbackJournal?.gratitude,
+    recentFeeling: freshFallbackJournal?.dominantFeeling,
+    recentMoodScore: freshFallbackJournal?.moodScore,
     lovedOneName: randomLoved ? randomLoved.nickname || randomLoved.name : void 0,
     streak: ctx.streak
   });
@@ -7648,6 +7651,24 @@ async function executeUpsert(client, table, payload, onConflict) {
     return { ok: true };
   }
   const res = onConflict ? await client.from(table).upsert(payload, { onConflict }) : await client.from(table).upsert(payload);
+  if (res.error && table === "morning_tasks" && (res.error.code === "42703" || /PGRST204|column|schema cache/i.test(res.error.message || ""))) {
+    console.warn(
+      "[SupabaseSync] Fallback morning_tasks por coluna da Fase 5 ausente no schema:",
+      res.error.message
+    );
+    const {
+      routine_scope: _rs,
+      task_format: _tf,
+      youtube_url: _yu,
+      youtube_video_id: _yv,
+      reminder_enabled: _re,
+      reminder_time: _rt,
+      ...legacyTaskPayload
+    } = payload;
+    const fallback = onConflict ? await client.from(table).upsert(legacyTaskPayload, { onConflict }) : await client.from(table).upsert(legacyTaskPayload);
+    if (!fallback.error) return { ok: true };
+    return { ok: false, errorMessage: fallback.error.message };
+  }
   if (res.error && table === "journal_entries" && (res.error.code === "42703" || /PGRST204|column|schema cache/i.test(res.error.message || ""))) {
     console.warn(
       "[SupabaseSync] Fallback journal_entries por coluna ausente no schema:",
@@ -8256,18 +8277,18 @@ async function verifySupabaseRecoveryAccessToken(accessToken) {
   if (!admin || !accessToken || accessToken.length < 20) return null;
   try {
     const parts = accessToken.split(".");
-    if (parts.length === 3) {
-      const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
-      const payload = JSON.parse(payloadJson);
-      if (Array.isArray(payload.amr) && payload.amr.length > 0) {
-        const hasRecoveryMethod = payload.amr.some((entry) => {
-          const m = typeof entry === "string" ? entry : entry?.method;
-          return m === "recovery" || m === "otp";
-        });
-        if (!hasRecoveryMethod) {
-          return null;
-        }
-      }
+    if (parts.length !== 3) return null;
+    const payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+    const payload = JSON.parse(payloadJson);
+    if (!Array.isArray(payload.amr) || payload.amr.length === 0) {
+      return null;
+    }
+    const hasRecoveryMethod = payload.amr.some((entry) => {
+      const m = typeof entry === "string" ? entry : entry?.method;
+      return m === "recovery" || m === "otp";
+    });
+    if (!hasRecoveryMethod) {
+      return null;
     }
     const { data, error } = await admin.auth.getUser(accessToken);
     if (error || !data?.user?.id || !isValidUuid(data.user.id)) {
@@ -8614,7 +8635,9 @@ function evaluateDailyQuests(params) {
   const activeTasks = getScheduledActiveTasksForDate(tasks, dateIso);
   const completedIds = new Set(todayLog?.completedTaskIds ?? []);
   const completedTaskCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
-  const wakeStepsCount = (todayLog?.wakeStepsCompleted ?? []).length;
+  const wakeStepsCount = new Set(
+    (todayLog?.wakeStepsCompleted ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= 5)
+  ).size;
   const routineDone = Boolean(todayLog?.routineCompleted) || activeTasks.length > 0 && completedTaskCount >= activeTasks.length;
   const stepTarget = Math.max(1, Math.min(2, activeTasks.length || 2));
   const stepProgress = Math.min(stepTarget, completedTaskCount);
@@ -9558,7 +9581,18 @@ function recomputeUserConsistencyStats(userId, referenceDate) {
   const completedRows = db.prepare("SELECT log_date FROM daily_logs WHERE user_id = ? AND routine_completed = 1 ORDER BY log_date DESC").all(userId);
   const completedSet = new Set(completedRows.map((r) => r.log_date));
   const totalCompletedDays = completedSet.size;
-  const validRef = typeof referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate) ? referenceDate : getLocalIsoDate(/* @__PURE__ */ new Date());
+  const subRow = db.prepare("SELECT timezone_offset_minutes FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1").get(userId);
+  const tzOffset = Number.isFinite(Number(subRow?.timezone_offset_minutes)) ? Number(subRow?.timezone_offset_minutes) : 180;
+  const serverLocalToday = computeLocalTimeAtOffset(/* @__PURE__ */ new Date(), tzOffset).isoDate;
+  let validRef = serverLocalToday;
+  if (typeof referenceDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)) {
+    const diffDays = Math.abs(
+      (Date.parse(`${referenceDate}T12:00:00Z`) - Date.parse(`${serverLocalToday}T12:00:00Z`)) / 864e5
+    );
+    if (Number.isFinite(diffDays) && diffDays <= 1) {
+      validRef = referenceDate;
+    }
+  }
   const anchorDate = /* @__PURE__ */ new Date(`${validRef}T12:00:00`);
   const today = getLocalIsoDate(anchorDate);
   const yesterdayDt = new Date(anchorDate);
@@ -10641,7 +10675,7 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
   const createdRecords = [];
   let updatedCount = 0;
   const alarmsToCreate = [];
-  const existingTaskRows = db.prepare("SELECT id, is_default_book_task, sort_order FROM morning_tasks WHERE user_id = ?").all(userId);
+  const existingTaskRows = db.prepare("SELECT id, goal_id, subtasks_json, is_default_book_task, sort_order FROM morning_tasks WHERE user_id = ?").all(userId);
   const existingTaskMap = new Map(existingTaskRows.map((r) => [r.id, r]));
   const insertStmt = db.prepare(`
     INSERT INTO morning_tasks (
@@ -10694,7 +10728,7 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
         standard: "CUSTOM"
       };
       const saverType = ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : defaultSaverByFormat[taskFormat] || "CUSTOM";
-      const fiee = ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : saverType === "EXERCISE" ? "FISICO" : saverType === "SILENCE" ? "ESPIRITUAL" : "INTELECTUAL";
+      const fiee = ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : saverType === "EXERCISE" ? "FISICA" : saverType === "SILENCE" ? "ESPIRITUAL" : "INTELECTUAL";
       const lifeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : "MENTALIDADE";
       const priority = ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : "media";
       const durMinutes = clampInt(b.durationMinutes, 1, 180, taskFormat === "checklist" ? 5 : 10);
@@ -10711,7 +10745,8 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
       const daysOfWeek = rawDays.length > 0 ? rawDays : [0, 1, 2, 3, 4, 5, 6];
       const scheduledTime = typeof b.scheduledTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.scheduledTime.trim()) ? b.scheduledTime.trim() : "08:00";
       const youtubeUrl = typeof b.youtubeUrl === "string" ? b.youtubeUrl.trim().slice(0, 300) : "";
-      const youtubeVideoId = taskFormat === "video_youtube" || youtubeUrl ? extractYouTubeVideoId(youtubeUrl) : "";
+      const rawYtId = typeof b.youtubeVideoId === "string" ? b.youtubeVideoId.trim() : "";
+      const youtubeVideoId = taskFormat === "video_youtube" || youtubeUrl || rawYtId ? extractYouTubeVideoId(youtubeUrl || rawYtId) : "";
       const reminderEnabled = Boolean(b.reminderEnabled);
       const reminderTime = typeof b.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.reminderTime.trim()) ? b.reminderTime.trim() : reminderEnabled ? scheduledTime : "";
       const mergeTargetId = typeof b.mergeTargetTaskId === "string" && existingTaskMap.has(b.mergeTargetTaskId.trim()) ? b.mergeTargetTaskId.trim() : null;
@@ -10745,6 +10780,7 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
         createdRecords.push({
           id: mergeTargetId,
           user_id: userId,
+          goal_id: existingTarget.goal_id ?? null,
           title,
           description,
           saver_type: saverType,
@@ -10757,6 +10793,7 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
           target_metric_label: targetLbl,
           target_metric_value: targetVal,
           days_of_week: daysOfWeek,
+          subtasks: safeJsonParse(existingTarget.subtasks_json, []),
           sort_order: existingTarget.sort_order,
           is_default_book_task: Boolean(existingTarget.is_default_book_task),
           active: true,
@@ -10827,10 +10864,15 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
     }
   });
   runBulk();
+  const dedupedRecordsById = /* @__PURE__ */ new Map();
   for (const rec of createdRecords) {
+    dedupedRecordsById.set(String(rec.id), rec);
+  }
+  for (const rec of dedupedRecordsById.values()) {
     void syncRecordToSupabase("morning_tasks", rec);
   }
   let updatedUser = null;
+  let actualCreatedAlarmsCount = 0;
   if (alarmsToCreate.length > 0) {
     const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
     if (userRow) {
@@ -10854,39 +10896,62 @@ app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
           category: "routine",
           antiSnoozeEnabled: true
         });
+        actualCreatedAlarmsCount += 1;
       }
-      const nextPrefs = {
-        ...current.preferences,
-        careProfile: { ...care, alarms: nextAlarms }
-      };
-      db.prepare("UPDATE users SET preferences_json = ? WHERE id = ?").run(JSON.stringify(nextPrefs), userId);
-      await syncRecordToSupabase("profiles", {
-        id: userId,
-        preferences: nextPrefs,
-        updated_at: (/* @__PURE__ */ new Date()).toISOString()
-      });
-      const refreshed = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
-      if (refreshed) updatedUser = mapUserRow(refreshed);
+      if (actualCreatedAlarmsCount > 0) {
+        const nextPrefs = {
+          ...current.preferences,
+          careProfile: { ...care, alarms: nextAlarms }
+        };
+        db.prepare("UPDATE users SET preferences_json = ? WHERE id = ?").run(JSON.stringify(nextPrefs), userId);
+        await syncRecordToSupabase("profiles", {
+          id: userId,
+          preferences: nextPrefs,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        const refreshed = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+        if (refreshed) updatedUser = mapUserRow(refreshed);
+      }
     }
   }
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
+  if (actualCreatedAlarmsCount > 0) {
+    broadcastToUser(userId, { type: "workspace:sync", table: "profiles" });
+  }
   res.status(201).json({
-    createdCount: Math.max(0, createdRecords.length - updatedCount),
+    createdCount: Math.max(0, dedupedRecordsById.size - updatedCount),
     updatedCount,
-    createdAlarmsCount: alarmsToCreate.length,
+    createdAlarmsCount: actualCreatedAlarmsCount,
     tasks: workspace?.tasks ?? [],
     ...updatedUser ? { user: updatedUser } : {}
   });
 });
+var youtubeMetaRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1e3,
+  maxRequests: 25
+});
+var youtubeMetaCache = /* @__PURE__ */ new Map();
 app.get("/api/youtube/meta", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const rl = youtubeMetaRateLimiter.check(`yt-meta:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({ error: "Muitas consultas de v\xEDdeo em sequ\xEAncia. Aguarde alguns segundos." });
+    return;
+  }
   const rawUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
   const videoId = extractYouTubeVideoId(rawUrl);
   if (!videoId) {
     res.status(400).json({ error: "Link do YouTube inv\xE1lido." });
     return;
   }
+  const cached = youtubeMetaCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.json(cached.payload);
+    return;
+  }
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const fallbackThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
@@ -10897,12 +10962,19 @@ app.get("/api/youtube/meta", requireAuth, async (req, res) => {
     clearTimeout(timer);
     if (resp.ok) {
       const data = await resp.json();
-      res.json({
+      const safeThumb = typeof data.thumbnail_url === "string" && /^https:\/\//i.test(data.thumbnail_url) ? data.thumbnail_url.slice(0, 300) : fallbackThumb;
+      const payload = {
         videoId,
         title: String(data.title || "").slice(0, 120),
         authorName: String(data.author_name || "").slice(0, 80),
-        thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
-      });
+        thumbnailUrl: safeThumb
+      };
+      if (youtubeMetaCache.size >= 200) {
+        const firstKey = youtubeMetaCache.keys().next().value;
+        if (firstKey) youtubeMetaCache.delete(firstKey);
+      }
+      youtubeMetaCache.set(videoId, { expiresAt: Date.now() + 30 * 60 * 1e3, payload });
+      res.json(payload);
       return;
     }
   } catch {
@@ -10911,7 +10983,7 @@ app.get("/api/youtube/meta", requireAuth, async (req, res) => {
     videoId,
     title: "",
     authorName: "",
-    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+    thumbnailUrl: fallbackThumb
   });
 });
 app.patch("/api/tasks/:id", requireAuth, (req, res) => {
@@ -10933,7 +11005,8 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
     }
   }
   markLocalUserWrite(userId);
-  const updatedTitle = b.title !== void 0 ? String(b.title).trim().slice(0, 140) : String(existing.title);
+  const rawPatchedTitle = b.title !== void 0 ? String(b.title).trim().slice(0, 140) : "";
+  const updatedTitle = rawPatchedTitle || String(existing.title);
   const updatedDesc = b.description !== void 0 ? String(b.description).slice(0, 1e3) : String(existing.description);
   const updatedSaver = b.saverType !== void 0 && ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : String(existing.saver_type);
   const updatedFiee = b.fiee !== void 0 && ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : String(existing.fiee);
@@ -10944,8 +11017,20 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const updatedPrio = b.priority !== void 0 && ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : String(existing.priority);
   const updatedMetricLbl = b.targetMetricLabel !== void 0 ? String(b.targetMetricLabel).slice(0, 40) : String(existing.target_metric_label);
   const updatedMetricVal = b.targetMetricValue !== void 0 ? clampInt(b.targetMetricValue, 1, 1e4, Number(existing.target_metric_value) || 10) : clampInt(existing.target_metric_value, 1, 1e4, 10);
-  const updatedDays = Array.isArray(b.daysOfWeek) ? b.daysOfWeek.filter((d) => Number.isInteger(d) && Number(d) >= 0 && Number(d) <= 6) : JSON.parse(String(existing.days_of_week_json || "[0,1,2,3,4,5,6]"));
-  const updatedSubs = Array.isArray(b.subtasks) ? b.subtasks.slice(0, 30) : JSON.parse(String(existing.subtasks_json || "[]"));
+  const rawUpdatedDays = Array.isArray(b.daysOfWeek) ? Array.from(
+    new Set(
+      b.daysOfWeek.map((d) => Math.round(Number(d))).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )
+  ) : safeJsonParse(String(existing.days_of_week_json || "[0,1,2,3,4,5,6]"), [0, 1, 2, 3, 4, 5, 6]);
+  const updatedDays = rawUpdatedDays.length > 0 ? rawUpdatedDays : [0, 1, 2, 3, 4, 5, 6];
+  const updatedSubs = Array.isArray(b.subtasks) ? b.subtasks.filter((s) => s && typeof s === "object").slice(0, 30).map((s, idx) => {
+    const obj = s;
+    return {
+      id: typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 64) : `sub-${idx + 1}`,
+      label: String(obj.label || "").trim().slice(0, 140),
+      done: Boolean(obj.done)
+    };
+  }).filter((s) => s.label.length > 0) : safeJsonParse(String(existing.subtasks_json || "[]"), []);
   const updatedOrder = b.sortOrder !== void 0 ? clampInt(b.sortOrder, 0, 1e3, Number(existing.sort_order) || 0) : Number(existing.sort_order);
   const updatedActive = b.active !== void 0 ? Boolean(b.active) : Boolean(existing.active);
   const ALLOWED_TASK_FORMATS_PATCH = /* @__PURE__ */ new Set([
@@ -14891,11 +14976,23 @@ function startPushReminderScheduler() {
               });
             }
           } else {
-            const activeTasks = db.prepare(
-              "SELECT id, title FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC"
+            const rawTaskRows = db.prepare(
+              "SELECT id, title, days_of_week_json, routine_scope, is_default_book_task FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC"
             ).all(targetUserId);
+            const activeTasks = getScheduledActiveTasksForDate(
+              rawTaskRows.map((r) => ({
+                id: r.id,
+                title: r.title,
+                active: true,
+                daysOfWeek: safeJsonParse(r.days_of_week_json, [0, 1, 2, 3, 4, 5, 6]),
+                routineScope: r.routine_scope === "daily" ? "daily" : "morning",
+                isDefaultBookTask: Boolean(r.is_default_book_task)
+              })),
+              isoDate,
+              "morning"
+            );
             const completedIds = new Set(
-              logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
+              safeJsonParse(logRow?.completed_task_ids_json || "[]", [])
             );
             const completedCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
             const nextPending = activeTasks.find((t) => !completedIds.has(t.id));

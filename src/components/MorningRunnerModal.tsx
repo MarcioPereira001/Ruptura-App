@@ -129,6 +129,10 @@ export function MorningRunnerModal({
   const [audioOnlyMode, setAudioOnlyMode] = useState(false);
   const [hasStartedStep, setHasStartedStep] = useState(false);
   const finishSoundPlayedRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  const finishStepRef = useRef<() => Promise<void>>(async () => {});
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [timerResetKey, setTimerResetKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [subtaskBusyId, setSubtaskBusyId] = useState<string | null>(null);
@@ -450,9 +454,19 @@ export function MorningRunnerModal({
     displayGoals.length > 0 ? displayGoals[goalIdx % displayGoals.length] : null;
 
   function handleTogglePlayPause() {
-    setRunning((prev) => {
-      const next = !prev;
-      if (next && currentTask) {
+    const next = !running;
+    setRunning(next);
+
+    if (next) {
+      let effectiveSeconds = secondsLeft;
+      if (secondsLeft <= 0) {
+        effectiveSeconds = totalSeconds;
+        setSecondsLeft(totalSeconds);
+        endAtRef.current = Date.now() + totalSeconds * 1000;
+        setTimerResetKey((k) => k + 1);
+      }
+      setHasStartedStep(true);
+      if (currentTask) {
         playGuideTaskSound(currentTask.taskFormat, 'start');
         void syncLiveGuideNotification({
           guideScope,
@@ -461,22 +475,28 @@ export function MorningRunnerModal({
           taskFormat: currentTask.taskFormat || 'standard',
           stepIndex: safeStepIndex,
           totalSteps: activeTasks.length,
-          secondsLeft,
+          secondsLeft: effectiveSeconds,
           totalSeconds,
           running: true,
           isYoutubeAudio: anyYoutubeVideoActive,
           forceAlert: true,
         });
       }
-      if (next) {
-        if (secondsLeft <= 0) {
-          setSecondsLeft(totalSeconds);
-          endAtRef.current = Date.now() + totalSeconds * 1000;
-        }
-        setHasStartedStep(true);
-      }
-      return next;
-    });
+    } else if (currentTask && hasStartedStep) {
+      void syncLiveGuideNotification({
+        guideScope,
+        taskId: currentTask.id,
+        taskTitle: currentTask.title,
+        taskFormat: currentTask.taskFormat || 'standard',
+        stepIndex: safeStepIndex,
+        totalSteps: activeTasks.length,
+        secondsLeft,
+        totalSeconds,
+        running: false,
+        isYoutubeAudio: anyYoutubeVideoActive,
+        forceSilentUpdate: true,
+      });
+    }
   }
 
   function handleResetTimer() {
@@ -520,7 +540,7 @@ export function MorningRunnerModal({
         JSON.stringify({
           event: 'command',
           func: running ? 'playVideo' : 'pauseVideo',
-          args: '',
+          args: [],
         }),
         '*'
       );
@@ -557,7 +577,8 @@ export function MorningRunnerModal({
         isYoutubeAudio: anyYoutubeVideoActive,
         forceAlert: true,
       });
-    } else if (hasStartedStep || running) {
+    } else {
+      // Notificação fixa ativa exclusivamente enquanto o Guia estiver aberto (rodando ou pausado por até 10 min)
       void syncLiveGuideNotification({
         guideScope,
         taskId: currentTask.id,
@@ -592,14 +613,14 @@ export function MorningRunnerModal({
         },
         onPause: () => setRunning(false),
         onComplete: () => {
-          void handleFinishCurrentStep();
+          void finishStepRef.current();
         },
         onSkip: () => {
           setRunning(false);
           if (safeStepIndex < activeTasks.length - 1) {
             setStepIndex(safeStepIndex + 1);
           } else {
-            onClose();
+            onCloseRef.current();
           }
         },
       }
@@ -625,21 +646,28 @@ export function MorningRunnerModal({
     };
   }, []);
 
-  // Escuta botões "Concluir" e "Não farei" disparados pela notificação fixa (Android/iOS/SW)
+  // Escuta botões "Concluir", "Não farei" e "Parar Guia" disparados pela notificação fixa (Android/iOS/SW)
   useEffect(() => {
     if (!open || !currentTask) return;
     const onGuideNotifAction = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ action?: 'complete' | 'skip'; taskId?: string }>).detail;
+      const detail = (ev as CustomEvent<{ action?: 'complete' | 'skip' | 'stop'; taskId?: string }>).detail;
       if (!detail?.action) return;
+      if (detail.action === 'stop') {
+        setRunning(false);
+        void clearLiveGuideNotification();
+        onCloseRef.current();
+        return;
+      }
       if (detail.taskId && detail.taskId !== currentTask.id) return;
       if (detail.action === 'complete') {
-        void handleFinishCurrentStep();
+        void finishStepRef.current();
       } else if (detail.action === 'skip') {
         setRunning(false);
         if (safeStepIndex < activeTasks.length - 1) {
           setStepIndex(safeStepIndex + 1);
         } else {
-          onClose();
+          void clearLiveGuideNotification();
+          onCloseRef.current();
         }
       }
     };
@@ -816,7 +844,8 @@ export function MorningRunnerModal({
   }
 
   async function handleFinishCurrentStep() {
-    if (!currentTask) return;
+    if (!currentTask || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setStepError(null);
     try {
@@ -870,9 +899,11 @@ export function MorningRunnerModal({
     } catch (err) {
       setStepError(err instanceof Error ? err.message : 'Erro ao concluir etapa. Tente novamente.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
+  finishStepRef.current = handleFinishCurrentStep;
 
   if (!open || !currentTask) return null;
 
@@ -1216,7 +1247,11 @@ export function MorningRunnerModal({
                   <iframe
                     ref={youtubeIframeRef}
                     title={`${displayTaskTitle} — Vídeo Guiado`}
-                    src={`https://www.youtube.com/embed/${currentTask.youtubeVideoId}?autoplay=0&controls=0&disablekb=1&fs=0&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
+                    src={`https://www.youtube.com/embed/${currentTask.youtubeVideoId}?autoplay=0&controls=0&disablekb=1&fs=0&enablejsapi=1&rel=0&modestbranding=1&playsinline=1${
+                      typeof window !== 'undefined'
+                        ? `&origin=${encodeURIComponent(window.location.origin)}`
+                        : ''
+                    }`}
                     onLoad={() => {
                       if (!running) return;
                       try {

@@ -45,7 +45,13 @@ export function getDailyChestRewardKey(dateIso: string): string {
 
 export function evaluateDailyQuests(params: {
   dateIso: string;
-  tasks: Array<Pick<MorningTask, 'id' | 'active'> & { daysOfWeek?: readonly number[] | null }>;
+  tasks: Array<
+    Pick<MorningTask, 'id' | 'active'> & {
+      daysOfWeek?: readonly number[] | null;
+      routineScope?: MorningTask['routineScope'];
+      isDefaultBookTask?: boolean;
+    }
+  >;
   todayLog?: Pick<DailyLog, 'completedTaskIds' | 'wakeStepsCompleted' | 'routineCompleted'> | null;
   todayJournal?: Partial<
     Pick<
@@ -61,7 +67,9 @@ export function evaluateDailyQuests(params: {
   const activeTasks = getScheduledActiveTasksForDate(tasks, dateIso);
   const completedIds = new Set(todayLog?.completedTaskIds ?? []);
   const completedTaskCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
-  const wakeStepsCount = (todayLog?.wakeStepsCompleted ?? []).length;
+  const wakeStepsCount = new Set(
+    (todayLog?.wakeStepsCompleted ?? []).filter((n) => Number.isInteger(n) && n >= 1 && n <= 5)
+  ).size;
   const routineDone =
     Boolean(todayLog?.routineCompleted) ||
     (activeTasks.length > 0 && completedTaskCount >= activeTasks.length);
