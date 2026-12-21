@@ -30,7 +30,7 @@ import type {
   VictoryCelebrationStyle,
   WeeklyLeagueBoard,
 } from './types/miracle';
-import type { WorkspacePayload } from './lib/api';
+import type { BulkTaskDraftPayload, WorkspacePayload } from './lib/api';
 import {
   ApiError,
   apiFetch,
@@ -41,6 +41,7 @@ import {
   claimStreakCalendarReward,
   completeQuickOnboarding,
   createMorningPact,
+  createTasksBulk,
   endMorningPact,
   fetchActiveRelease,
   fetchCurrentLeague,
@@ -50,6 +51,7 @@ import {
   joinMorningPact,
   nudgeMorningPact,
   purchaseGoldShopItem,
+  reorderMorningTasks,
   setStoredToken,
 } from './lib/api';
 import {
@@ -113,6 +115,10 @@ import { AntiSabotageAlarmOverlay } from './components/AntiSabotageAlarmOverlay'
 import { Avatar2D3D } from './components/Avatar2D3D';
 import { AuthView } from './components/AuthView';
 import { CelebrationOverlay, GoldNuggetIcon } from './components/CelebrationOverlay';
+import {
+  RewardCelebrationOverlay,
+  type RewardCelebrationPayload,
+} from './components/RewardCelebrationOverlay';
 import { MorningGameArena } from './components/MorningGameArena';
 import { QuickOnboardingModal } from './components/QuickOnboardingModal';
 import { MorningGuideReminderBanner } from './components/MorningGuideReminderBanner';
@@ -222,6 +228,8 @@ export default function App() {
   );
   const [toastQueue, setToastQueue] = useState<InAppNotificationToast[]>([]);
   const [celebrations, setCelebrations] = useState<CelebrationEvent[]>([]);
+  const [rewardAnimation, setRewardAnimation] = useState<RewardCelebrationPayload | null>(null);
+  const [runnerGuideScope, setRunnerGuideScope] = useState<'morning' | 'daily'>('morning');
   const [pendingRelease, setPendingRelease] = useState<ValidatedReleaseInfo | null>(null);
   const [releaseCheckDone, setReleaseCheckDone] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
@@ -1591,12 +1599,13 @@ export default function App() {
   }
 
   async function handleToggleTask(taskId: string, date: string, addedMinutes?: number) {
-    const activeTasks = getScheduledActiveTasksForDate(workspace?.tasks ?? [], date);
+    const activeTasks = getScheduledActiveTasksForDate(workspace?.tasks ?? [], date, 'morning');
     const activeIds = new Set(activeTasks.map((t) => t.id));
     const prevLog = workspace?.logs.find((l) => l.date === date);
     const prevCompletedIds = new Set(prevLog?.completedTaskIds ?? []);
     const prevCompletedCount = Array.from(prevCompletedIds).filter((id) => activeIds.has(id)).length;
     const taskObj = activeTasks.find((t) => t.id === taskId) || workspace?.tasks.find((t) => t.id === taskId);
+    const isMorningTask = activeIds.has(taskId);
 
     const prevXp = workspace?.user.xp ?? 0;
     workspaceReqSeqRef.current += 1;
@@ -1614,9 +1623,14 @@ export default function App() {
     notifyNewMedals(updated.newlyUnlockedMedals, updated.user);
 
     const nextLog = updated.logs.find((l) => l.date === date);
+    const nextCompletedSet = new Set(nextLog?.completedTaskIds ?? []);
     const nextCompletedCount = (nextLog?.completedTaskIds ?? []).filter((id) => activeIds.has(id)).length;
-    const justCompletedThisTask = nextCompletedCount > prevCompletedCount;
-    const completedAllNow = activeIds.size > 0 && nextCompletedCount >= activeIds.size && prevCompletedCount < activeIds.size;
+    const justCompletedThisTask = nextCompletedSet.has(taskId) && !prevCompletedIds.has(taskId);
+    const completedAllNow =
+      isMorningTask &&
+      activeIds.size > 0 &&
+      nextCompletedCount >= activeIds.size &&
+      prevCompletedCount < activeIds.size;
 
     if (completedAllNow) {
       triggerCelebration({
@@ -1659,7 +1673,9 @@ export default function App() {
       triggerCelebration({
         kind: 'task_done',
         title: `Etapa Concluída: ${taskObj.title}`,
-        subtitle: `${nextCompletedCount}/${activeIds.size} práticas matinais finalizadas (${Math.round((nextCompletedCount / Math.max(1, activeIds.size)) * 100)}%).`,
+        subtitle: isMorningTask
+          ? `${nextCompletedCount}/${activeIds.size} práticas matinais finalizadas (${Math.round((nextCompletedCount / Math.max(1, activeIds.size)) * 100)}%).`
+          : 'Tarefa da Rotina Diária concluída (não altera sua ofensiva matinal).',
         xpReward: actualXpDelta > 0 ? actualXpDelta : undefined,
         goldReward:
           typeof updated.goldGain === 'number' && updated.goldGain > 0
@@ -1732,7 +1748,10 @@ export default function App() {
     setWorkspace((prev) => (prev ? { ...prev, tasks: res.tasks } : prev));
     triggerCelebration({
       kind: 'task_done',
-      title: 'Nova Tarefa Matinal Criada',
+      title:
+        payload.routineScope === 'morning'
+          ? 'Nova Tarefa Matinal Criada'
+          : 'Nova Tarefa Diária Criada',
       subtitle: payload.title ? `"${payload.title}" adicionada à sua escalada.` : 'Prática adicionada.',
     });
   }
@@ -2221,27 +2240,50 @@ export default function App() {
     </div>
   );
 
+  async function handleReorderTasks(orderedIds: string[]) {
+    const res = await reorderMorningTasks(orderedIds);
+    setWorkspace((prev) => (prev ? { ...prev, tasks: res.tasks } : prev));
+  }
+
+  async function handleBulkCreateTasks(items: BulkTaskDraftPayload[]) {
+    const res = await createTasksBulk(items);
+    setWorkspace((prev) =>
+      prev
+        ? {
+            ...prev,
+            tasks: res.tasks,
+            user: res.user ?? prev.user,
+          }
+        : prev
+    );
+    triggerCelebration({
+      kind: 'task_done',
+      title: `${res.createdCount} ${res.createdCount === 1 ? 'Tarefa Criada' : 'Tarefas Criadas'} em Massa`,
+      subtitle:
+        (res.createdAlarmsCount ?? 0) > 0
+          ? `Rotina atualizada + ${res.createdAlarmsCount} alarme(s) sincronizado(s) automaticamente.`
+          : 'Sua rotina foi atualizada e sincronizada na nuvem.',
+      badgeText: 'Rotina Atualizada',
+    });
+  }
+
   async function handleClaimDailyQuest(questId: DailyQuestId) {
     const today = getLocalIsoDate();
     const res = await claimDailyQuest(questId, today);
     setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
     triggerHaptic('success');
-    triggerCelebration({
-      kind: 'victory_day',
-      title: 'Missão Diária Resgatada! ⚡',
+    setRewardAnimation({
+      id: `quest-${questId}-${Date.now()}`,
+      kind: 'gold',
+      title: 'Missão Diária Resgatada!',
       subtitle: res.chestUnlocked
-        ? `Você ganhou +${res.goldGain} Gold e +${res.xpGain} XP! Seu Baú Diário (3/3) está pronto para abrir!`
-        : `Você ganhou +${res.goldGain} Gold e +${res.xpGain} XP pela sua consistência hoje.`,
-      badgeText: `+${res.xpGain} XP · +${res.goldGain} Gold`,
-      goldReward: res.goldGain > 0 ? res.goldGain : undefined,
-      confetti: true,
-      avatars: [
-        {
-          name: res.user.fullName.split(' ')[0],
-          avatar: res.user.avatar,
-          streak: res.user.streak,
-        },
-      ],
+        ? 'Seu Baú Diário (3/3) está desbloqueado e pronto para abrir!'
+        : 'Recompensa depositada na sua carteira de Gold.',
+      badgeText: 'Missão Diária',
+      goldAmount: res.goldGain > 0 ? res.goldGain : undefined,
+      xpAmount: res.xpGain > 0 ? res.xpGain : undefined,
+      avatar: res.user.avatar,
+      userName: res.user.fullName.split(' ')[0],
     });
   }
 
@@ -2250,20 +2292,16 @@ export default function App() {
     const res = await claimDailyQuestChest(today);
     setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
     triggerHaptic('chest');
-    triggerCelebration({
-      kind: 'victory_day',
-      title: 'Baú Diário Aberto! 🎁✨',
-      subtitle: `3/3 Missões concluídas! Você recebeu +${res.goldGain} Gold e +${res.xpGain} XP de bônus especial.`,
-      badgeText: `Baú 3/3 · +${res.goldGain} Gold`,
-      goldReward: res.goldGain > 0 ? res.goldGain : undefined,
-      confetti: true,
-      avatars: [
-        {
-          name: res.user.fullName.split(' ')[0],
-          avatar: res.user.avatar,
-          streak: res.user.streak,
-        },
-      ],
+    setRewardAnimation({
+      id: `chest-${today}-${Date.now()}`,
+      kind: 'chest',
+      title: 'Baú Diário Aberto!',
+      subtitle: '3/3 Missões concluídas — bônus especial conquistado com disciplina!',
+      badgeText: 'Baú Diário 3/3',
+      goldAmount: res.goldGain > 0 ? res.goldGain : undefined,
+      xpAmount: res.xpGain > 0 ? res.xpGain : undefined,
+      avatar: res.user.avatar,
+      userName: res.user.fullName.split(' ')[0],
     });
   }
 
@@ -2421,23 +2459,21 @@ export default function App() {
     try {
       const res = await claimStreakCalendarReward(cycleDay);
       setWorkspace((prev) => (prev ? { ...prev, user: res.user } : prev));
-      const itemLabel = res.unlockedItem?.name
-        ? ` + Item Exclusivo "${res.unlockedItem.name}"`
-        : '';
-      triggerCelebration({
-        kind: 'victory_day',
-        title: `Recompensa do Dia ${String(res.cycleDay).padStart(2, '0')} Sacada! 🎁`,
-        subtitle: `Você resgatou +${res.goldGain} Gold${itemLabel} no Calendário de 14 Dias.`,
+      triggerHaptic('success');
+      const hasItem = Boolean(res.unlockedItem?.name);
+      setRewardAnimation({
+        id: `calendar-day-${res.cycleDay}-${Date.now()}`,
+        kind: hasItem ? 'calendar_item' : 'calendar_gold',
+        title: `Bônus do Dia ${String(res.cycleDay).padStart(2, '0')} Resgatado!`,
+        subtitle: hasItem
+          ? `Item exclusivo desbloqueado no Calendário de 14 Dias.`
+          : `Recompensa de ofensiva do Dia ${res.cycleDay}/14 creditada.`,
         badgeText: `Calendário · Dia ${res.cycleDay}/14`,
-        goldReward: res.goldGain > 0 ? res.goldGain : undefined,
-        confetti: true,
-        avatars: [
-          {
-            name: res.user.fullName.split(' ')[0],
-            avatar: res.user.avatar,
-            streak: res.user.streak,
-          },
-        ],
+        goldAmount: res.goldGain > 0 ? res.goldGain : undefined,
+        itemName: res.unlockedItem?.name,
+        itemBadge: res.unlockedItem?.badge,
+        avatar: res.user.avatar,
+        userName: res.user.fullName.split(' ')[0],
       });
     } finally {
       claimingCalendarRef.current = false;
@@ -3181,7 +3217,14 @@ export default function App() {
                 onChangeRoutineMode={(mode) =>
                   handleSaveProfile({ preferences: { ...user.preferences, routineMode: mode } })
                 }
-                onStartRunner={() => setRunnerOpen(true)}
+                onStartRunner={() => {
+                  setRunnerGuideScope('morning');
+                  setRunnerOpen(true);
+                }}
+                onStartRunnerWithScope={(scope) => {
+                  setRunnerGuideScope(scope);
+                  setRunnerOpen(true);
+                }}
                 onOpenJournal={openJournalForDate}
                 onOpenTasksTab={() => {
                   setActiveTab('tasks');
@@ -3222,6 +3265,12 @@ export default function App() {
                 onCreateTask={handleCreateTask}
                 onUpdateTask={handleUpdateTask}
                 onDeleteTask={handleDeleteTask}
+                onReorderTasks={handleReorderTasks}
+                onBulkCreateTasks={handleBulkCreateTasks}
+                onOpenGuide={(scope) => {
+                  setRunnerGuideScope(scope);
+                  setRunnerOpen(true);
+                }}
                 onCreateGoal={handleCreateGoal}
                 onUpdateGoal={handleUpdateGoal}
                 onDeleteGoal={handleDeleteGoal}
@@ -3437,10 +3486,11 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Interactive Morning Guided Runner Modal */}
+      {/* Interactive Morning / Daily Guided Runner Modal */}
       <MorningRunnerModal
         open={runnerOpen}
         mode={user.preferences.routineMode}
+        guideScope={runnerGuideScope}
         tasks={tasks}
         completedTaskIds={todayLog?.completedTaskIds ?? []}
         affirmations={affirmations}
@@ -3564,6 +3614,12 @@ export default function App() {
         userAvatar={user.avatar}
         onStartGuide={openMorningGuideDirect}
         onDismiss={() => setActiveMorningGuideReminder(null)}
+      />
+
+      {/* Animação Fullscreen de Ganhos (Ouro, Baú Diário e Calendário de 14 Dias) */}
+      <RewardCelebrationOverlay
+        payload={rewardAnimation}
+        onClose={() => setRewardAnimation(null)}
       />
 
       {/* Toast discreto de duplo toque em Voltar para sair do app */}

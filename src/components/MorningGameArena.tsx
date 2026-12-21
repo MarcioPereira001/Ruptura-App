@@ -51,6 +51,7 @@ import {
   getChallengePhase,
   getLocalIsoDate,
   getRecentDates,
+  isMorningStreakTask,
 } from '../utils/miracleRules';
 import { SAVER_LABELS } from '../utils/themes';
 import {
@@ -125,6 +126,7 @@ interface MorningGameArenaProps {
   onToggleWakeStep: (step: number, date: string) => Promise<void>;
   onChangeRoutineMode: (mode: 'full' | 'six_min') => Promise<void>;
   onStartRunner: () => void;
+  onStartRunnerWithScope?: (scope: 'morning' | 'daily') => void;
   onOpenJournal: (date?: string) => void;
   onOpenTasksTab: () => void;
   onShareAchievement: (achievementKey: string) => Promise<void>;
@@ -170,6 +172,7 @@ export function MorningGameArena({
   onToggleWakeStep,
   onChangeRoutineMode,
   onStartRunner,
+  onStartRunnerWithScope,
   onOpenJournal,
   onOpenTasksTab,
   onShareAchievement,
@@ -206,6 +209,7 @@ export function MorningGameArena({
   const prefersReducedMotion = useReducedMotion();
 
   const [horizon, setHorizon] = useState<HorizonMode>('day');
+  const [climbScope, setClimbScope] = useState<'morning' | 'daily'>('morning');
   const [onlyPending, setOnlyPending] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -343,8 +347,11 @@ export function MorningGameArena({
   });
 
   const activeTasks = useMemo(
-    () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
-    [tasks]
+    () =>
+      [...tasks]
+        .filter((t) => t.active && (climbScope === 'daily' ? true : isMorningStreakTask(t)))
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [tasks, climbScope]
   );
   const completedSet = useMemo(
     () => new Set(todayLog.completedTaskIds),
@@ -360,7 +367,7 @@ export function MorningGameArena({
   );
 
   const levelInfo = computeLevelFromXp(user.xp);
-  const phaseInfo = getChallengePhase(user.totalCompletedDays);
+  const phaseInfo = getChallengePhase(user.streak);
   const firstName = user.fullName.split(' ')[0] || 'Praticante';
   const hasTodayJournal = useMemo(
     () => journals.some((j) => j.date === today),
@@ -394,8 +401,8 @@ export function MorningGameArena({
 
   const recent14 = useMemo(() => getRecentDates(14), [today]);
   const consistency14 = useMemo(
-    () => buildConsistencySeries(logs, tasks, recent14),
-    [logs, tasks, recent14]
+    () => buildConsistencySeries(logs, tasks, recent14, climbScope === 'daily' ? 'all' : 'morning'),
+    [logs, tasks, recent14, climbScope]
   );
   const completed14Count = consistency14.filter((d) => d.status === 'completed').length;
 
@@ -439,9 +446,12 @@ export function MorningGameArena({
         id: 'node-summit',
         kind: 'summit',
         shortLabel: 'Ápice',
-        title: `Ritual Concluído · Fase ${phaseInfo.phaseNumber}`,
+        title:
+          climbScope === 'daily'
+            ? `Dia Completo · Fase ${phaseInfo.phaseNumber}`
+            : `Ritual Concluído · Fase ${phaseInfo.phaseNumber}`,
         subtitle: allTasksDone
-          ? `${user.totalCompletedDays}/30 dias concluídos`
+          ? `${Math.min(30, user.streak)}/30 dias seguidos`
           : `${completedCount}/${activeTasks.length} práticas concluídas hoje`,
         completed: allTasksDone,
       };
@@ -454,6 +464,7 @@ export function MorningGameArena({
       logs,
       tasks,
       journalDates,
+      scope: climbScope === 'daily' ? 'all' : 'morning',
     });
 
     return horizonDays.map((day) => ({
@@ -471,6 +482,7 @@ export function MorningGameArena({
   }, [
     activeTasks,
     allTasksDone,
+    climbScope,
     completedCount,
     completedSet,
     horizon,
@@ -482,7 +494,7 @@ export function MorningGameArena({
     todayLog.nmaScore,
     todayLog.wakeStepsCompleted.length,
     user.preferences.routineMode,
-    user.totalCompletedDays,
+    user.streak,
   ]);
 
   // Avatar stands on next pending step (Day) or on Today (Week/Month)
@@ -501,7 +513,7 @@ export function MorningGameArena({
 
   useEffect(() => {
     setSelectedIndex(avatarNodeIndex);
-  }, [avatarNodeIndex, horizon, onlyPending]);
+  }, [avatarNodeIndex, horizon, onlyPending, climbScope]);
 
   const [containerWidth, setContainerWidth] = useState(() =>
     typeof window !== 'undefined' ? Math.max(320, Math.min(1152, window.innerWidth - 32)) : 960
@@ -1322,8 +1334,8 @@ export function MorningGameArena({
     {
       id: 'challenge_30d',
       label: 'Jornada 30 Dias',
-      metric: `${user.totalCompletedDays}/30`,
-      sub: `Fase ${phaseInfo.phaseNumber}`,
+      metric: `${Math.min(30, user.streak)}/30`,
+      sub: `Fase ${phaseInfo.phaseNumber} · Seguidos`,
       Icon: Trophy,
     },
     {
@@ -1536,30 +1548,108 @@ export function MorningGameArena({
               filterOpen ? 'z-40' : 'z-30'
             }`}
           >
-            {/* Compact Corner Filter Trigger + Popover (à esquerda do Mini Quadro) */}
-            <div ref={filterRef} className="pointer-events-auto relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setFilterOpen((prev) => !prev)}
-                aria-expanded={filterOpen}
-                aria-label="Filtrar visualização da escalada"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md transition ${
-                  filterOpen
-                    ? 'border-accent-glow bg-accent-soft text-accent'
-                    : 'hover:border-[var(--accent)] hover:bg-white/5'
-                }`}
-                style={
-                  !filterOpen
-                    ? {
-                        borderColor: 'var(--border-subtle)',
-                        backgroundColor: 'var(--bg-surface)',
+            {/* Floating Loose D / S / M Buttons + Mini Frame (Matinal | Diária) + Options Popover */}
+            <div ref={filterRef} className="pointer-events-auto relative flex shrink-0 flex-col items-end gap-1.5">
+              {/* Row 1: 3 loose floating buttons D, S, M + compact settings button */}
+              <div className="flex items-center gap-1" role="group" aria-label="Horizonte da escalada">
+                {(
+                  [
+                    { id: 'day', short: 'D', title: 'Visualização do Dia' },
+                    { id: 'week', short: 'S', title: 'Visualização da Semana' },
+                    { id: 'month', short: 'M', title: `Visualização do Mês (${currentMonthShort})` },
+                  ] as const
+                ).map((h) => {
+                  const active = horizon === h.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => setHorizon(h.id)}
+                      title={h.title}
+                      aria-label={h.title}
+                      aria-pressed={active}
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-xl border font-mono-tabular text-[11px] font-black shadow-md backdrop-blur-md transition active:scale-95 sm:h-8 sm:w-8 sm:text-xs ${
+                        active
+                          ? 'accent-glow-btn border-transparent'
+                          : 'hover:border-[var(--accent)] hover:bg-white/10'
+                      }`}
+                      style={
+                        !active
+                          ? {
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-surface)',
+                            }
+                          : undefined
                       }
-                    : undefined
-                }
+                    >
+                      {h.short}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen((prev) => !prev)}
+                  aria-expanded={filterOpen}
+                  aria-label="Mais opções da escalada"
+                  title={`Mais opções (${filterButtonSummary})`}
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-xl border shadow-md backdrop-blur-md transition active:scale-95 sm:h-8 sm:w-8 ${
+                    filterOpen
+                      ? 'border-accent-glow bg-accent-soft text-accent'
+                      : 'hover:border-[var(--accent)] hover:bg-white/10'
+                  }`}
+                  style={
+                    !filterOpen
+                      ? {
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }
+                      : undefined
+                  }
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+                </button>
+              </div>
+
+              {/* Row 2: Mini floating frame with 2 escalation view buttons: Matinal (left) | Diária (right) */}
+              <div
+                className="grid grid-cols-2 gap-1 rounded-xl border p-0.5 shadow-lg backdrop-blur-md"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+                role="group"
+                aria-label="Escopo da escalada"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
-                <span className="font-mono-tabular">{filterButtonSummary}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setClimbScope('morning')}
+                  aria-pressed={climbScope === 'morning'}
+                  title="Escalada Matinal (rituais da ofensiva)"
+                  className={`inline-flex min-h-[24px] items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition sm:min-h-[26px] sm:px-2.5 sm:text-[11px] ${
+                    climbScope === 'morning'
+                      ? 'accent-glow-btn'
+                      : 'opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <Sunrise className="h-3 w-3 shrink-0" />
+                  Matinal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClimbScope('daily')}
+                  aria-pressed={climbScope === 'daily'}
+                  title="Escalada Diária (todas as tarefas do dia)"
+                  className={`inline-flex min-h-[24px] items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold transition sm:min-h-[26px] sm:px-2.5 sm:text-[11px] ${
+                    climbScope === 'daily'
+                      ? 'accent-glow-btn'
+                      : 'opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <ListChecks className="h-3 w-3 shrink-0" />
+                  Diária
+                </button>
+              </div>
 
               <AnimatePresence>
                 {filterOpen && (
@@ -2263,12 +2353,12 @@ export function MorningGameArena({
             <div className="max-w-xl space-y-0.5 px-2">
               <p className="font-mono-tabular text-[11px] font-semibold text-accent uppercase">
                 {horizon === 'day'
-                  ? `Etapa ${selectedIndex + 1} de ${nodes.length} · ${
+                  ? `Etapa ${Math.min(selectedIndex, Math.max(0, nodes.length - 1)) + 1} de ${nodes.length} · ${
                       selectedNode.completed ? 'Concluída' : 'Etapa atual'
                     }`
                   : horizon === 'week'
-                    ? `Semana atual · Dia ${selectedIndex + 1} de ${nodes.length}`
-                    : `${currentMonthLabel} · Dia ${selectedIndex + 1} de ${nodes.length}`}
+                    ? `Semana atual · Dia ${Math.min(selectedIndex, Math.max(0, nodes.length - 1)) + 1} de ${nodes.length}`
+                    : `${currentMonthLabel} · Dia ${Math.min(selectedIndex, Math.max(0, nodes.length - 1)) + 1} de ${nodes.length}`}
               </p>
               <h2 className="font-display text-base font-semibold sm:text-lg">
                 {selectedNode.title}
@@ -2281,11 +2371,13 @@ export function MorningGameArena({
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={onStartRunner}
+              onClick={() =>
+                onStartRunnerWithScope ? onStartRunnerWithScope(climbScope) : onStartRunner()
+              }
               className="accent-glow-btn flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.98]"
             >
               <Play className="h-4 w-4 fill-current" />
-              Iniciar Guia Matinal
+              {climbScope === 'daily' ? 'Iniciar Guia Diário' : 'Iniciar Guia Matinal'}
             </button>
 
             <button
@@ -2967,7 +3059,7 @@ export function MorningGameArena({
                       {activePanel === 'weekly_consistency' &&
                         `${completed14Count} dias 100% completos nas últimas duas semanas`}
                       {activePanel === 'challenge_30d' &&
-                        `${user.totalCompletedDays}/30 dias concluídos · ${phaseInfo.phaseName}`}
+                        `${Math.min(30, user.streak)}/30 dias seguidos · ${phaseInfo.phaseName}`}
                       {activePanel === 'reading_pace' &&
                         `${user.totalPagesRead} páginas lidas acumuladas`}
                     </p>
@@ -3322,6 +3414,10 @@ export function MorningGameArena({
               {activePanel === 'challenge_30d' && (
                 <div className="mt-4 space-y-4">
                   <p className="text-sm leading-relaxed opacity-85">{phaseInfo.guidance}</p>
+                  <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                    Regra dos 30 Dias Seguidos: as fases acompanham sua ofensiva atual ({user.streak}{' '}
+                    {user.streak === 1 ? 'dia seguido' : 'dias seguidos'}). Se a ofensiva zerar, a jornada reinicia na Fase 1.
+                  </p>
                   <div className="grid grid-cols-3 gap-2.5 text-center">
                     {[
                       { num: 1, label: 'Dias 1–10', sub: 'Ruptura de Inércia' },

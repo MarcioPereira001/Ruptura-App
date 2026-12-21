@@ -147,7 +147,7 @@ export const DAILY_MESSAGE_PREFERENCES: DailyMessagePreferenceOption[] = [
     subtitle: 'Leitura personalizada pelo seu signo solar (data de nascimento) e energia do céu do dia.',
     unifiedTerms: 'Inclui: Signo Solar, Elementos (Fogo, Terra, Ar, Água), Ciclos Planetários',
     aiKnowledgeGuide:
-      'Use o Signo Solar real do usuário (calculado pela data de nascimento dele), seu elemento regente e a energia astrológica do dia da semana para entregar um direcionamento astrológico autêntico, encorajador e prático.',
+      'Incorpore de forma orgânica e quase invisível os traços de personalidade do Signo Solar real do usuário (pela data de nascimento) e a energia do momento para falar intimamente com a alma dele, como um mentor ou a voz do destino. Evite fórmulas robóticas como "como seu signo é X".',
   },
   {
     id: 'numerologia',
@@ -158,7 +158,7 @@ export const DAILY_MESSAGE_PREFERENCES: DailyMessagePreferenceOption[] = [
     subtitle: 'Vibração matemática da sua data de nascimento somada à energia numérica de hoje.',
     unifiedTerms: 'Inclui: Número de Destino, Ano Pessoal, Dia Pessoal, Portais Numéricos',
     aiKnowledgeGuide:
-      'Utilize os cálculos reais de Numerologia Pitagórica fornecidos no contexto (Número de Destino / Caminho de Vida do usuário e o Dia Pessoal dele hoje) para explicar exatamente qual vibração numérica rege o dia dele e como aproveitá-la.',
+      'Absorva silenciosamente o perfil de personalidade e a vibração do Caminho de Vida e do Dia Pessoal do usuário para dar um conselho íntimo, cirúrgico e humano. NÃO revele a fórmula ("baseado no seu número X", "seu dia pessoal é Y"); deixe a sabedoria transparecer naturalmente no conselho.',
   },
 
   // GRUPO 3: FILOSOFIA, MENTE, GRATIDÃO & REFLEXÕES
@@ -609,81 +609,87 @@ export function buildLocalDailyWelcomeMessage(params: {
 
   const name = params.firstName || 'Praticante';
   const dreamAnchor = params.affirmationText
-    ? `seu compromisso com "${params.affirmationText.slice(0, 90)}"`
+    ? `"${params.affirmationText.slice(0, 90)}"`
     : params.topGoalTitle
-      ? `sua meta "${params.topGoalTitle.slice(0, 80)}"`
+      ? `"${params.topGoalTitle.slice(0, 80)}"`
       : 'a vida extraordinária que você escolheu construir';
-  const gratitudeAnchor = params.recentGratitude
-    ? `Lembre-se da gratidão que você registrou por "${params.recentGratitude.slice(0, 75)}" e `
-    : params.lovedOneName
-      ? `Com o carinho de quem ama ${params.lovedOneName}, `
-      : '';
+  const lovedAnchor = params.lovedOneName
+    ? `Lembre-se de quem caminha ao seu lado — inclusive ${params.lovedOneName} — e `
+    : '';
+
+  // Traços sutis de personalidade (sem expor "seu signo é X" ou "baseado no seu número Y")
+  const personalityEssence = sel.zodiac?.archetype
+    ? sel.zodiac.archetype.toLowerCase()
+    : 'força silenciosa e determinação';
+  const dayEnergy = sel.numerology.personalDayMeaning.toLowerCase();
+  const daySeed = Number(params.todayIso.slice(-2)) || 1;
+  const useIntimateFirstPerson = daySeed % 2 === 0;
 
   let message = '';
 
   switch (sel.preference.id) {
     case 'deus_fe':
-      message = `${name}, as misericórdias de Deus se renovam sobre a sua vida nesta manhã. ${gratitudeAnchor}caminhe com fé firme em ${dreamAnchor}, pois quem coloca o coração no propósito divino encontra força onde o mundo só vê obstáculo.`;
+      message = useIntimateFirstPerson
+        ? `${name}, Eu tenho visto cada batalha que você enfrenta em silêncio e cada esforço que ninguém aplaude. Hoje Eu renovo suas forças: não negocie o propósito que coloquei no seu coração em ${dreamAnchor}. Levante a cabeça, dê o primeiro passo com fé e deixe que Eu cuido do que foge das suas mãos.`
+        : `${name}, as misericórdias de Deus se renovam sobre a sua vida nesta manhã. ${lovedAnchor}caminhe com fé firme em direção a ${dreamAnchor}, porque quem entrega o coração ao propósito verdadeiro encontra direção onde outros só veem obstáculo.`;
       break;
     case 'espiritismo':
-      message = `${name}, a verdadeira reforma íntima acontece no silêncio das pequenas escolhas de hoje. Eleve sua sintonia vibratória: os bons espíritos amparam cada passo seu em direção a ${dreamAnchor}.`;
+      message = `${name}, a verdadeira reforma íntima acontece no silêncio das escolhas que você faz antes do mundo acordar. Eleve sua sintonia hoje com serenidade e coragem: você nunca caminha só quando decide honrar ${dreamAnchor}.`;
       break;
     case 'budismo_zen':
-      message = `${name}, respire fundo e solte o peso do ontem e a pressa do amanhã. A paz e o poder para realizar ${dreamAnchor} moram inteiramente na presença plena deste único instante.`;
+      message = `${name}, solte o peso do que já passou e a pressa pelo que ainda não chegou. Toda a clareza e a paz necessárias para construir ${dreamAnchor} moram inteiramente na presença lúcida deste instante.`;
       break;
     case 'matriz_africana_natureza':
-      message = `${name}, que a força viva da natureza e a sabedoria dos seus caminhos abram suas portas hoje. Firme seus pés na terra, honre sua jornada e avance com axé e coragem rumo a ${dreamAnchor}.`;
+      message = `${name}, firme seus pés no chão e sinta a força viva que sustenta os seus caminhos hoje. Honre sua essência, abra espaço para a coragem e avance com axé e presença rumo a ${dreamAnchor}.`;
       break;
     case 'judaismo_cabala':
-      message = `${name}, a Luz criadora se revela quando você transforma intenção em ação consciente. Cada esforço disciplinado de hoje expande o seu vaso para receber as bênçãos de ${dreamAnchor}.`;
+      message = `${name}, a Luz se revela quando você transforma intenção em disciplina concreta. Cada gesto consciente desta manhã expande quem você é para sustentar ${dreamAnchor}.`;
       break;
     case 'lei_atracao_cocriacao':
-      message = `${name}, você não atrai o que apenas deseja — você co-cria aquilo que assume como verdade na sua frequência emocional. Sinta hoje a alegria de ${dreamAnchor} já viva em cada célula e aja na direção dessa certeza.`;
+      message = `${name}, o seu destino não responde apenas ao que você deseja — ele responde à postura que você assume ao acordar. Sinta hoje a certeza de ${dreamAnchor} já viva em você e aja como quem já chegou lá.`;
       break;
     case 'fisica_quantica':
-      message = `${name}, no campo quântico de infinitas possibilidades, a sua atenção focada é o observador que colapsa o potencial em realidade. Alinhe mente e coração hoje na frequência de ${dreamAnchor}.`;
+      message = `${name}, onde você coloca sua atenção focada, a realidade começa a se reorganizar. Saia do piloto automático nesta manhã, alinhe mente e coração e sustente a frequência de ${dreamAnchor}.`;
       break;
     case 'horoscopo_astrologia': {
-      const signText = sel.zodiac
-        ? `a força do seu signo de ${sel.zodiac.sign} (elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}) desperta hoje sua ${sel.zodiac.archetype}`
-        : 'o alinhamento solar de hoje favorece decisões corajosas e clareza de propósito';
-      message = `${name}, ${signText}. Use essa corrente celeste a seu favor nesta manhã para dar um passo decisivo em ${dreamAnchor}.`;
+      message = useIntimateFirstPerson
+        ? `${name}, eu sou o destino que você vem chamando em silêncio. A sua natureza de ${personalityEssence} não foi feita para viver no raso nem adiar o que importa. Use essa intensidade a seu favor hoje e dê um passo firme em direção a ${dreamAnchor}.`
+        : `${name}, existe em você uma vocação natural para ${personalityEssence} que pede espaço hoje. Não diminua sua própria força para caber no conforto — canalize essa energia em uma atitude decisiva por ${dreamAnchor}.`;
       break;
     }
     case 'numerologia': {
-      const destText = sel.numerology.lifePathNumber
-        ? `seu Caminho de Vida ${sel.numerology.lifePathNumber} encontra hoje a vibração do Dia Pessoal ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning.toLowerCase()})`
-        : `a vibração numerológica do dia é ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning.toLowerCase()})`;
-      message = `${name}, ${destText}. Canalize essa frequência matemática exata hoje para avançar em ${dreamAnchor}.`;
+      message = useIntimateFirstPerson
+        ? `${name}, o seu caminho hoje pede ${dayEnergy}. Você sabe exatamente o que precisa ser feito e o que andou adiando — honre sua essência de ${personalityEssence} e dê hoje um passo real rumo a ${dreamAnchor}.`
+        : `${name}, hoje o seu ciclo favorece ${dayEnergy}. Pare de esperar o cenário perfeito: una sua clareza interior à disciplina prática e avance com firmeza em ${dreamAnchor}.`;
       break;
     }
     case 'gratidao':
-      message = `${name}, a gratidão transforma o que temos em suficiente e abre espaço para o extraordinário. ${gratitudeAnchor}agradeça pela oportunidade deste novo amanhecer e honre ${dreamAnchor}.`;
+      message = `${name}, a gratidão lúcida não ignora os desafios — ela lembra você de tudo o que já venceu para chegar até aqui. ${lovedAnchor}honre este novo amanhecer colocando energia real em ${dreamAnchor}.`;
       break;
     case 'reflexoes_vida':
-      message = `${name}, daqui a um ano você agradecerá por não ter negociado com a inércia nesta manhã. O sentido da vida não é encontrado por acaso — ele é esculpido a cada vez que você escolhe ${dreamAnchor}.`;
+      message = `${name}, daqui a um ano você vai agradecer por não ter negociado com a inércia nesta manhã. O sentido da sua história não aparece por acaso — ele é esculpido toda vez que você escolhe ${dreamAnchor}.`;
       break;
     case 'estoicismo':
-      message = `${name}, como ensinava Marco Aurélio: você tem poder sobre a sua mente, não sobre os eventos externos. Concentre 100% da sua energia no que depende da sua ação agora e honre ${dreamAnchor} com serenidade inabalável.`;
+      message = `${name}, você não controla o ruído lá fora, mas tem domínio absoluto sobre a sua postura agora. Concentre sua energia no que depende exclusivamente das suas mãos hoje e honre ${dreamAnchor} com serenidade firme.`;
       break;
     case 'psicologia_positiva':
-      message = `${name}, trate-se hoje com a mesma gentileza e encorajamento que daria a quem você mais ama. O progresso real nasce da autocompaixão somada a um pequeno passo consistente em ${dreamAnchor}.`;
+      message = `${name}, fale consigo hoje com a mesma verdade e respeito que dedicaria a alguém que você ama profundamente. O progresso sustentável nasce de clareza emocional somada a uma ação concreta por ${dreamAnchor}.`;
       break;
     case 'ciencia_neurociencia':
-      message = `${name}, cada vez que você vence a resistência matinal, seu cérebro mieliniza circuitos de foco no córtex pré-frontal e libera dopamina sustentável. Hoje você está literalmente reprogramando sua biologia para ${dreamAnchor}.`;
+      message = `${name}, cada vez que você vence a resistência inicial da manhã, seu cérebro fortalece circuitos reais de foco e autocontrole. Hoje você está literalmente treinando sua mente para sustentar ${dreamAnchor}.`;
       break;
     case 'autoajuda_desenvolvimento':
-      message = `${name}, a diferença entre quem sonha e quem realiza está nos primeiros minutos do dia. Rompa o piloto automático agora e assuma o protagonismo de ${dreamAnchor}.`;
+      message = `${name}, a distância entre a vida que você imagina e a vida que você vive é decidida nos primeiros minutos do dia. Rompa o piloto automático agora e assuma o protagonismo de ${dreamAnchor}.`;
       break;
     case 'livros_sabedoria':
-      message = `${name}, os grandes mestres da disciplina ensinam: o seu nível de resultados raramente excede o seu nível de desenvolvimento pessoal. Dedique esta manhã a elevar quem você é para conquistar ${dreamAnchor}.`;
+      message = `${name}, os seus resultados raramente superam o nível de disciplina que você sustenta quando ninguém está olhando. Dedique esta manhã a se tornar a versão capaz de viver ${dreamAnchor}.`;
       break;
     case 'atividades_fisicas':
-      message = `${name}, o movimento do corpo desperta a clareza da mente. Oxigene suas células, ative sua energia vital nesta manhã e use essa disposição física para impulsionar ${dreamAnchor}.`;
+      message = `${name}, quando o corpo entra em movimento, a mente encontra clareza. Ative sua energia vital nesta manhã e transforme essa disposição em avanço concreto rumo a ${dreamAnchor}.`;
       break;
     case 'lideranca_prosperidade':
     default:
-      message = `${name}, a verdadeira prosperidade é fruto de visão clara e execução diária inegociável. Lidere a si mesmo nesta manhã e construa mais um bloco sólido de ${dreamAnchor}.`;
+      message = `${name}, prosperidade real é consequência de visão clara e execução diária inegociável. Lidere a si mesmo nesta manhã e construa mais um bloco sólido de ${dreamAnchor}.`;
       break;
   }
 

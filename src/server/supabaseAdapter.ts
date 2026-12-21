@@ -479,6 +479,14 @@ export async function fetchFullUserWorkspaceFromSupabase(
         sortOrder: Number(t.sort_order ?? 1),
         isDefaultBookTask: Boolean(t.is_default_book_task),
         active: Boolean(t.active),
+        routineScope: t.routine_scope === 'daily' ? ('daily' as const) : ('morning' as const),
+        taskFormat: (typeof t.task_format === 'string' && t.task_format
+          ? t.task_format
+          : 'standard') as MorningTask['taskFormat'],
+        youtubeUrl: String(t.youtube_url ?? ''),
+        youtubeVideoId: String(t.youtube_video_id ?? ''),
+        reminderEnabled: Boolean(t.reminder_enabled),
+        reminderTime: String(t.reminder_time ?? ''),
       })),
       affirmations: (affirmations || []).map((a) => ({
         id: String(a.id),

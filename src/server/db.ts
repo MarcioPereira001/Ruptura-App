@@ -149,7 +149,13 @@ export function initDatabase(): void {
       subtasks_json TEXT NOT NULL DEFAULT '[]',
       sort_order INTEGER NOT NULL DEFAULT 1,
       is_default_book_task INTEGER NOT NULL DEFAULT 0,
-      active INTEGER NOT NULL DEFAULT 1
+      active INTEGER NOT NULL DEFAULT 1,
+      routine_scope TEXT NOT NULL DEFAULT 'morning',
+      task_format TEXT NOT NULL DEFAULT 'standard',
+      youtube_url TEXT NOT NULL DEFAULT '',
+      youtube_video_id TEXT NOT NULL DEFAULT '',
+      reminder_enabled INTEGER NOT NULL DEFAULT 0,
+      reminder_time TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS affirmations (
@@ -419,6 +425,32 @@ export function initDatabase(): void {
     db.exec('ALTER TABLE community_challenges ADD COLUMN group_id TEXT REFERENCES accountability_groups(id) ON DELETE CASCADE;');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id ON community_challenges(group_id);');
+
+  // Migração idempotente Fase 5: routine_scope, task_format, YouTube e lembretes por tarefa
+  const taskCols = new Set(
+    (db.prepare('PRAGMA table_info(morning_tasks)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!taskCols.has('routine_scope')) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN routine_scope TEXT NOT NULL DEFAULT 'morning';");
+  }
+  if (!taskCols.has('task_format')) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN task_format TEXT NOT NULL DEFAULT 'standard';");
+  }
+  if (!taskCols.has('youtube_url')) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN youtube_url TEXT NOT NULL DEFAULT '';");
+  }
+  if (!taskCols.has('youtube_video_id')) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN youtube_video_id TEXT NOT NULL DEFAULT '';");
+  }
+  if (!taskCols.has('reminder_enabled')) {
+    db.exec('ALTER TABLE morning_tasks ADD COLUMN reminder_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!taskCols.has('reminder_time')) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN reminder_time TEXT NOT NULL DEFAULT '';");
+  }
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_tasks_user_scope_sort ON morning_tasks(user_id, routine_scope, active, sort_order);'
+  );
 
   ensureSeedGenderAndUuidConsistency();
   seedCommunityIfEmpty();
@@ -884,6 +916,12 @@ export function getUserWorkspace(userId: string): {
     sortOrder: Number(r.sort_order),
     isDefaultBookTask: Boolean(r.is_default_book_task),
     active: Boolean(r.active),
+    routineScope: r.routine_scope === 'daily' ? 'daily' : 'morning',
+    taskFormat: (typeof r.task_format === 'string' && r.task_format ? r.task_format : 'standard') as MorningTask['taskFormat'],
+    youtubeUrl: String(r.youtube_url ?? ''),
+    youtubeVideoId: String(r.youtube_video_id ?? ''),
+    reminderEnabled: Boolean(r.reminder_enabled),
+    reminderTime: String(r.reminder_time ?? ''),
   }));
 
   const goalRows = db
@@ -1936,8 +1974,14 @@ export function upsertHydratedUserFromSupabase(
     for (const t of hydrated.tasks) {
       const safeGoalId = t.goalId && goalIds.has(t.goalId) ? t.goalId : null;
       db.prepare(`
-        INSERT OR REPLACE INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO morning_tasks (
+          id, user_id, goal_id, title, description, saver_type, fiee, life_area,
+          duration_minutes, six_min_duration_seconds, scheduled_time, priority,
+          target_metric_label, target_metric_value, days_of_week_json, subtasks_json,
+          sort_order, is_default_book_task, active,
+          routine_scope, task_format, youtube_url, youtube_video_id, reminder_enabled, reminder_time
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         t.id,
         hydrated.uid,
@@ -1957,7 +2001,13 @@ export function upsertHydratedUserFromSupabase(
         JSON.stringify(t.subtasks),
         t.sortOrder,
         t.isDefaultBookTask ? 1 : 0,
-        t.active ? 1 : 0
+        t.active ? 1 : 0,
+        t.routineScope === 'daily' ? 'daily' : 'morning',
+        t.taskFormat || 'standard',
+        t.youtubeUrl || '',
+        t.youtubeVideoId || '',
+        t.reminderEnabled ? 1 : 0,
+        t.reminderTime || ''
       );
     }
 

@@ -29,7 +29,7 @@ import type {
   VisionBoardConfig,
 } from '../types/miracle';
 import { SAVER_LABELS } from '../utils/themes';
-import { getLocalIsoDate } from '../utils/miracleRules';
+import { getLocalIsoDate, isMorningStreakTask } from '../utils/miracleRules';
 import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { triggerHaptic } from '../utils/haptics';
 import { hasCompletedEveningJournal } from '../utils/eveningJournalReminder';
@@ -56,6 +56,7 @@ const BREATHING_INTRO_TOTAL_SECONDS = BREATHING_INTRO_CYCLES * BREATHING_CYCLE_S
 interface MorningRunnerModalProps {
   open: boolean;
   mode: 'full' | 'six_min';
+  guideScope?: 'morning' | 'daily';
   tasks: MorningTask[];
   completedTaskIds: string[];
   affirmations: AffirmationItem[];
@@ -87,6 +88,7 @@ interface MorningRunnerModalProps {
 export function MorningRunnerModal({
   open,
   mode,
+  guideScope = 'morning',
   tasks,
   completedTaskIds,
   affirmations,
@@ -105,10 +107,14 @@ export function MorningRunnerModal({
   onOpenJournal,
   onChangeMode,
 }: MorningRunnerModalProps) {
-  const activeTasks = useMemo(
-    () => [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder),
-    [tasks]
-  );
+  const activeTasks = useMemo(() => {
+    const enabled = [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder);
+    if (guideScope === 'morning') {
+      const morningOnly = enabled.filter((t) => isMorningStreakTask(t));
+      return morningOnly.length > 0 ? morningOnly : enabled;
+    }
+    return enabled;
+  }, [tasks, guideScope]);
   const [stepIndex, setStepIndex] = useState(0);
   const [sessionCombo, setSessionCombo] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
@@ -469,14 +475,19 @@ export function MorningRunnerModal({
     effectiveIntroCycles,
     Math.floor(elapsedSeconds / BREATHING_CYCLE_SECONDS) + 1
   );
+  const isCustomYoutubeTask = Boolean(
+    currentTask?.taskFormat === 'video_youtube' && currentTask?.youtubeVideoId
+  );
   const meditationVideoActive =
+    !isCustomYoutubeTask &&
     currentTask?.saverType === 'SILENCE' &&
     hasStartedStep &&
     elapsedSeconds >= effectiveIntroTotal;
+  const anyYoutubeVideoActive = isCustomYoutubeTask || meditationVideoActive;
 
   // Sincroniza Play/Pause do cronômetro com o player do YouTube via postMessage (enablejsapi=1)
   useEffect(() => {
-    if (!meditationVideoActive) return;
+    if (!anyYoutubeVideoActive) return;
     const iframe = youtubeIframeRef.current;
     if (!iframe?.contentWindow) return;
     try {
@@ -491,7 +502,7 @@ export function MorningRunnerModal({
     } catch {
       // ignore cross-origin postMessage errors
     }
-  }, [meditationVideoActive, running]);
+  }, [anyYoutubeVideoActive, running]);
 
   async function handleToggleSubtask(subId: string) {
     if (!onUpdateTask || !currentTask || subtaskBusyId) return;
@@ -863,74 +874,73 @@ export function MorningRunnerModal({
             firstName={userFirstName}
           />
 
-          {/* Título + Cronômetro integrados em barra compacta */}
+          {/* Título + Cronômetro integrados — Modo Foco Limpo centralizado durante o Play */}
           <div
-            className="surface-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 sm:px-4"
+            className={`surface-card rounded-2xl border transition-all ${
+              running
+                ? 'flex flex-col items-center justify-center gap-1 px-4 py-3 text-center'
+                : 'flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 sm:px-4'
+            }`}
             style={{ borderColor: 'var(--border-subtle)' }}
           >
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="font-mono-tabular text-2xl font-extrabold tracking-tight text-accent sm:text-3xl">
+            <div
+              className={`flex min-w-0 items-center ${
+                running ? 'flex-col gap-1 text-center' : 'gap-3'
+              }`}
+            >
+              <div
+                className={`font-mono-tabular font-extrabold tracking-tight text-accent transition-all ${
+                  running ? 'text-4xl sm:text-5xl' : 'text-2xl sm:text-3xl'
+                }`}
+              >
                 {mins}:{secs}
               </div>
               <div className="min-w-0">
                 <h2 className="font-display truncate text-sm font-extrabold sm:text-base">
+                  {guideScope === 'daily' ? '📋 ' : ''}
                   {SAVER_LABELS[currentTask.saverType].letter} — {displayTaskTitle}
                 </h2>
+                {!running && currentTask.description && (
+                  <p className="mt-0.5 line-clamp-2 text-[11px] opacity-70">
+                    {currentTask.description}
+                  </p>
+                )}
                 {stepError && (
                   <p className="text-[11px] font-semibold text-rose-400">{stepError}</p>
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={handleTogglePlayPause}
-                className={`flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition ${
-                  !running && !hasStartedStep
-                    ? 'accent-glow-btn shadow-md'
-                    : 'border hover:bg-white/5'
-                }`}
-                style={
-                  !running && !hasStartedStep
-                    ? undefined
-                    : { borderColor: 'var(--border-strong)' }
-                }
-              >
-                {running ? (
-                  <Pause className="h-3.5 w-3.5 text-accent" />
-                ) : (
-                  <Play className={`h-3.5 w-3.5 ${!hasStartedStep ? '' : 'text-accent'}`} />
-                )}
-                {running ? 'Pausar' : hasStartedStep ? 'Retomar' : 'Play'}
-              </button>
-              <button
-                type="button"
-                onClick={handleResetTimer}
-                aria-label="Reiniciar cronômetro"
-                title="Reiniciar cronômetro"
-                className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border transition hover:bg-white/5"
-                style={{ borderColor: 'var(--border-strong)' }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-              {sessionCombo >= 2 && (
-                <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10px] font-black text-amber-300">
-                  🔥 x{Math.min(2, 1 + (sessionCombo - 1) * 0.25).toFixed(2).replace(/\.00$/, '')}
-                </span>
-              )}
-              {onUpdateTask && (
+            {!running && (
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
-                  onClick={openInlineTaskEditor}
-                  title="Pausar e configurar esta etapa (salva no Supabase)"
-                  className="flex h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                  onClick={handleResetTimer}
+                  aria-label="Reiniciar cronômetro"
+                  title="Reiniciar cronômetro"
+                  className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border transition hover:bg-white/5"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
-                  <span className="hidden sm:inline">Ajustar</span>
+                  <RotateCcw className="h-3.5 w-3.5" />
                 </button>
-              )}
-            </div>
+                {sessionCombo >= 2 && (
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10px] font-black text-amber-300">
+                    🔥 x{Math.min(2, 1 + (sessionCombo - 1) * 0.25).toFixed(2).replace(/\.00$/, '')}
+                  </span>
+                )}
+                {onUpdateTask && (
+                  <button
+                    type="button"
+                    onClick={openInlineTaskEditor}
+                    title="Configurar esta etapa (salva no Supabase)"
+                    className="flex h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition hover:border-[var(--accent)] hover:bg-white/5"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />
+                    <span className="hidden sm:inline">Ajustar</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
         {/* Inline Task Configuration Drawer (Auto-pauses timer, saves to Supabase, resumes) */}
@@ -1036,8 +1046,62 @@ export function MorningRunnerModal({
 
         {/* Dynamic Interactive Pillar Guidance (Compacto e encaixado sem rolagem) */}
         <div className="space-y-3">
+          {/* 0. TAREFA PERSONALIZADA COM VÍDEO DO YOUTUBE BLOQUEADO CONTRA CLIQUES (ex.: Yoga, Treino, Meditação) */}
+          {isCustomYoutubeTask && currentTask.youtubeVideoId && (
+            <div
+              className="surface-card relative overflow-hidden rounded-3xl border p-4 sm:p-5"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              {!running && (
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold tracking-wider text-accent uppercase">
+                    Vídeo Guiado Sincronizado
+                  </p>
+                  <span className="rounded-full border border-accent-glow bg-accent-soft px-2.5 py-0.5 text-[10px] font-bold text-accent">
+                    Cliques bloqueados · Controle pelo Play
+                  </span>
+                </div>
+              )}
+              <div className="flex flex-col items-center space-y-2 text-center">
+                <div
+                  className="relative mx-auto aspect-video w-full max-w-md overflow-hidden rounded-2xl border bg-black shadow-2xl"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <iframe
+                    ref={youtubeIframeRef}
+                    title={`${displayTaskTitle} — Vídeo Guiado`}
+                    src={`https://www.youtube.com/embed/${currentTask.youtubeVideoId}?autoplay=0&controls=0&disablekb=1&fs=0&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
+                    onLoad={() => {
+                      if (!running) return;
+                      try {
+                        youtubeIframeRef.current?.contentWindow?.postMessage(
+                          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                          '*'
+                        );
+                      } catch {
+                        // noop
+                      }
+                    }}
+                    className="h-full w-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  />
+                  {/* Camada transparente que bloqueia cliques, pausa manual ou saída para o YouTube */}
+                  <div
+                    className="absolute inset-0 z-10 select-none bg-transparent"
+                    aria-hidden="true"
+                  />
+                </div>
+                {!running && (
+                  <p className="text-xs opacity-75">
+                    Aperte <strong>Play</strong> abaixo para iniciar o vídeo e o cronômetro juntos.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 1. SILENCE -> MEDITAÇÃO MATINAL (Direto na Prévia da Respiração 3-3-3 -> Vídeo YouTube automático) */}
-          {currentTask.saverType === 'SILENCE' && (
+          {!isCustomYoutubeTask && currentTask.saverType === 'SILENCE' && (
             <div
               className="surface-card relative overflow-hidden rounded-3xl border p-4 sm:p-5"
               style={{ borderColor: 'var(--border-strong)' }}
@@ -1077,24 +1141,26 @@ export function MorningRunnerModal({
                 /* Após os ciclos de respiração: vídeo do YouTube inicia automaticamente */
                 <div className="mt-3 flex flex-col items-center space-y-2 text-center">
                   <div
-                    className="mx-auto aspect-video w-full max-w-sm overflow-hidden rounded-2xl border bg-black shadow-2xl"
+                    className="relative mx-auto aspect-video w-full max-w-sm overflow-hidden rounded-2xl border bg-black shadow-2xl"
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     <iframe
                       ref={youtubeIframeRef}
                       title="Meditação Matinal — Vídeo Guiado"
-                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
+                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&controls=0&disablekb=1&fs=0&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
                       className="h-full w-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      allowFullScreen
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    />
+                    <div
+                      className="absolute inset-0 z-10 select-none bg-transparent"
+                      aria-hidden="true"
                     />
                   </div>
-                  <p className="text-xs leading-relaxed opacity-80">
-                    Feche os olhos ou acompanhe com serenidade enquanto o cronômetro segue rodando.
-                  </p>
-                  <p className="text-[11px] opacity-65">
-                    No iPhone/Safari ou em modo silencioso, toque no vídeo acima caso o autoplay seja pausado pelo sistema.
-                  </p>
+                  {!running && (
+                    <p className="text-xs leading-relaxed opacity-80">
+                      Feche os olhos ou acompanhe com serenidade enquanto o cronômetro segue rodando.
+                    </p>
+                  )}
                 </div>
               ) : (
                 /* Prévia direta da Respiração Guiada (3s Inspire, 3s Pausa, 3s Expire) antes do vídeo */
@@ -2069,8 +2135,8 @@ export function MorningRunnerModal({
             </div>
           )}
 
-          {/* Subtarefas — Posicionadas ABAIXO das interações dinâmicas */}
-          {currentTask.subtasks && currentTask.subtasks.length > 0 && (
+          {/* Subtarefas — Ocultadas durante o Play para tela limpa; visíveis ao pausar */}
+          {!running && currentTask.subtasks && currentTask.subtasks.length > 0 && (
             <div
               className="surface-card space-y-2 rounded-2xl border p-4"
               style={{ borderColor: 'var(--border-subtle)' }}
@@ -2114,59 +2180,100 @@ export function MorningRunnerModal({
         </div>
       </div>
 
-      {/* BOTTOM ACTION BAR FIXA NO RODAPÉ (Sempre ao alcance do polegar no mobile + safe-area) */}
+      {/* BOTTOM ACTION BAR FIXA NO RODAPÉ: Play 80% + Concluir/Avançar 20% */}
       <footer
-        className="relative z-20 shrink-0 border-t px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-6"
+        className="relative z-20 shrink-0 border-t px-3.5 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-6"
         style={{
           borderColor: 'var(--border-subtle)',
-          backgroundColor: 'color-mix(in srgb, var(--bg-canvas, #0b0e16) 88%, transparent)',
+          backgroundColor: 'color-mix(in srgb, var(--bg-canvas, #0b0e16) 90%, transparent)',
         }}
       >
-        <div className="mx-auto flex w-full max-w-3xl flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+        <div className="mx-auto w-full max-w-3xl space-y-2">
+          {/* Linha principal: Botão Play/Pausar (80%) + Botão Concluir/Avançar (20%) */}
+          <div className="flex w-full items-stretch gap-2">
             <button
               type="button"
-              disabled={safeStepIndex === 0}
-              onClick={() => {
-                setStepIndex(Math.max(0, safeStepIndex - 1));
-                setExerciseSubStage('stretch');
-                setExercisePhaseOriginSec(0);
-              }}
-              className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-40"
-              style={{ borderColor: 'var(--border-subtle)' }}
+              onClick={handleTogglePlayPause}
+              className={`flex min-h-[52px] flex-[4] items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-base font-extrabold shadow-xl transition active:scale-[0.98] ${
+                running
+                  ? 'border border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/25'
+                  : 'accent-glow-btn'
+              }`}
             >
-              <ChevronLeft className="h-4 w-4" /> Anterior
+              {running ? (
+                <>
+                  <Pause className="h-5 w-5 fill-current" />
+                  <span>Pausar Etapa</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-5 w-5 fill-current" />
+                  <span>{hasStartedStep ? 'Retomar Etapa' : 'Iniciar Etapa'}</span>
+                </>
+              )}
             </button>
+
             <button
               type="button"
-              disabled={safeStepIndex >= activeTasks.length - 1}
-              onClick={() => {
-                setStepIndex(Math.min(activeTasks.length - 1, safeStepIndex + 1));
-                setExerciseSubStage('stretch');
-                setExercisePhaseOriginSec(0);
-              }}
-              className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition hover:bg-white/5 disabled:opacity-40"
-              style={{ borderColor: 'var(--border-subtle)' }}
+              disabled={saving}
+              onClick={handleFinishCurrentStep}
+              title={
+                isCompleted
+                  ? safeStepIndex < activeTasks.length - 1
+                    ? 'Próxima Etapa'
+                    : 'Concluir Guia'
+                  : safeStepIndex < activeTasks.length - 1
+                    ? 'Concluir e Avançar'
+                    : guideScope === 'daily'
+                      ? 'Concluir Guia Diário'
+                      : 'Concluir Rotina Matinal'
+              }
+              className="flex min-h-[52px] flex-[1] flex-col items-center justify-center gap-0.5 rounded-2xl border border-emerald-400/50 bg-emerald-500/15 px-2 py-2 text-[11px] font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-[0.98] disabled:opacity-50"
             >
-              Pular <ChevronRight className="h-4 w-4" />
+              <Check className="h-4 w-4 stroke-[2.8]" />
+              <span className="truncate">
+                {isCompleted
+                  ? safeStepIndex < activeTasks.length - 1
+                    ? 'Próxima'
+                    : 'Fechar'
+                  : safeStepIndex < activeTasks.length - 1
+                    ? 'Avançar'
+                    : 'Concluir'}
+              </span>
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleFinishCurrentStep}
-            className="accent-glow-btn flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-6 py-2.5 text-sm font-extrabold shadow-xl transition active:scale-[0.98] sm:w-auto"
-          >
-            <Check className="h-4 w-4" />
-            {isCompleted
-              ? safeStepIndex < activeTasks.length - 1
-                ? 'Próxima Etapa'
-                : 'Concluir Guia'
-              : safeStepIndex < activeTasks.length - 1
-                ? 'Concluir Etapa e Avançar'
-                : 'Concluir Rotina Matinal 🏆'}
-          </button>
+          {/* Navegação discreta Anterior / Pular (visível quando pausado) */}
+          {!running && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={safeStepIndex === 0}
+                onClick={() => {
+                  setStepIndex(Math.max(0, safeStepIndex - 1));
+                  setExerciseSubStage('stretch');
+                  setExercisePhaseOriginSec(0);
+                }}
+                className="flex min-h-[36px] items-center justify-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:bg-white/5 hover:opacity-100 disabled:opacity-35"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <ChevronLeft className="h-4 w-4" /> Anterior
+              </button>
+              <button
+                type="button"
+                disabled={safeStepIndex >= activeTasks.length - 1}
+                onClick={() => {
+                  setStepIndex(Math.min(activeTasks.length - 1, safeStepIndex + 1));
+                  setExerciseSubStage('stretch');
+                  setExercisePhaseOriginSec(0);
+                }}
+                className="flex min-h-[36px] items-center justify-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold opacity-80 transition hover:bg-white/5 hover:opacity-100 disabled:opacity-35"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                Pular <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
       </footer>
     </div>

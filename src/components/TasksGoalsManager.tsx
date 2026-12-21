@@ -1,21 +1,40 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Check, CheckCircle2, Edit3, Plus, Share2, Sparkles, Target, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bell,
+  Check,
+  CheckCircle2,
+  Edit3,
+  Layers,
+  Play,
+  Plus,
+  Share2,
+  Sparkles,
+  Target,
+  Trash2,
+  X,
+  Youtube,
+} from 'lucide-react';
 import type {
   AffirmationItem,
   FieeDimension,
   GoalLevel10,
   LifeArea,
   MorningTask,
+  RoutineScope,
   SaverType,
   ShareableAchievement,
   SubtaskItem,
+  TaskFormat,
 } from '../types/miracle';
 import { FIEE_LABELS, LIFE_AREA_LABELS, SAVER_LABELS } from '../utils/themes';
-import { getLocalIsoDate } from '../utils/miracleRules';
+import { extractYouTubeVideoId, getLocalIsoDate, isMorningStreakTask } from '../utils/miracleRules';
 import { GOLD_REWARDS, computeGoalGoldReward } from '../utils/goldShopCatalog';
-import { generateAiAffirmation } from '../lib/api';
+import { generateAiAffirmation, type BulkTaskDraftPayload } from '../lib/api';
 import { triggerHaptic } from '../utils/haptics';
 import { GoldNuggetIcon } from './CelebrationOverlay';
+import { BulkTaskWizardModal } from './BulkTaskWizardModal';
 
 interface TasksGoalsManagerProps {
   userId?: string;
@@ -28,6 +47,9 @@ interface TasksGoalsManagerProps {
   onCreateTask: (payload: Partial<MorningTask>) => Promise<void>;
   onUpdateTask: (id: string, payload: Partial<MorningTask>) => Promise<void>;
   onDeleteTask: (id: string) => Promise<void>;
+  onReorderTasks?: (orderedIds: string[]) => Promise<void>;
+  onBulkCreateTasks?: (items: BulkTaskDraftPayload[]) => Promise<void>;
+  onOpenGuide?: (scope: 'morning' | 'daily') => void;
   onCreateGoal: (payload: Partial<GoalLevel10>) => Promise<void>;
   onUpdateGoal: (id: string, payload: Partial<GoalLevel10>) => Promise<void>;
   onDeleteGoal: (id: string) => Promise<void>;
@@ -57,6 +79,9 @@ export function TasksGoalsManager({
   onCreateTask,
   onUpdateTask,
   onDeleteTask,
+  onReorderTasks,
+  onBulkCreateTasks,
+  onOpenGuide,
   onCreateGoal,
   onUpdateGoal,
   onDeleteGoal,
@@ -82,6 +107,60 @@ export function TasksGoalsManager({
   const [sharingKey, setSharingKey] = useState<string | null>(null);
   const [updatingGoalId, setUpdatingGoalId] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [routineScopeFilter, setRoutineScopeFilter] = useState<'all' | 'morning' | 'daily'>('all');
+  const [bulkWizardOpen, setBulkWizardOpen] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [taskRoutineScope, setTaskRoutineScope] = useState<RoutineScope>('daily');
+  const [taskFormat, setTaskFormat] = useState<TaskFormat>('standard');
+  const [taskYoutubeUrl, setTaskYoutubeUrl] = useState('');
+  const [taskReminderEnabled, setTaskReminderEnabled] = useState(false);
+  const [taskReminderTime, setTaskReminderTime] = useState('');
+
+  const sortedTasks = useMemo(
+    () => [...tasks].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    [tasks]
+  );
+
+  const visibleRoutineTasks = useMemo(() => {
+    if (routineScopeFilter === 'morning') return sortedTasks.filter((t) => isMorningStreakTask(t));
+    if (routineScopeFilter === 'daily') return sortedTasks.filter((t) => t.routineScope === 'daily');
+    return sortedTasks;
+  }, [sortedTasks, routineScopeFilter]);
+
+  const morningCount = useMemo(
+    () => sortedTasks.filter((t) => isMorningStreakTask(t)).length,
+    [sortedTasks]
+  );
+  const dailyOnlyCount = useMemo(
+    () => sortedTasks.filter((t) => t.routineScope === 'daily').length,
+    [sortedTasks]
+  );
+
+  async function handleMoveTask(taskId: string, direction: -1 | 1) {
+    if (reordering || !onReorderTasks) return;
+    const list = visibleRoutineTasks;
+    const currentIdx = list.findIndex((t) => t.id === taskId);
+    const targetIdx = currentIdx + direction;
+    if (currentIdx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+
+    const fullIds = sortedTasks.map((t) => t.id);
+    const idA = list[currentIdx].id;
+    const idB = list[targetIdx].id;
+    const fullIdxA = fullIds.indexOf(idA);
+    const fullIdxB = fullIds.indexOf(idB);
+    if (fullIdxA < 0 || fullIdxB < 0) return;
+    [fullIds[fullIdxA], fullIds[fullIdxB]] = [fullIds[fullIdxB], fullIds[fullIdxA]];
+
+    setReordering(true);
+    try {
+      triggerHaptic('light');
+      await onReorderTasks(fullIds);
+    } catch (err) {
+      setShareNotice(err instanceof Error ? err.message : 'Erro ao reordenar tarefas.');
+    } finally {
+      setReordering(false);
+    }
+  }
 
   async function handleShareItem(key: string) {
     setSharingKey(key);
@@ -314,6 +393,11 @@ export function TasksGoalsManager({
     setTargetMetricValue(10);
     setDaysOfWeek([0, 1, 2, 3, 4, 5, 6]);
     setSubtasksText('');
+    setTaskRoutineScope('daily');
+    setTaskFormat('standard');
+    setTaskYoutubeUrl('');
+    setTaskReminderEnabled(false);
+    setTaskReminderTime('');
   }
 
   function loadTaskForEdit(task: MorningTask) {
@@ -332,6 +416,11 @@ export function TasksGoalsManager({
     setTargetMetricValue(task.targetMetricValue);
     setDaysOfWeek(task.daysOfWeek);
     setSubtasksText(task.subtasks.map((s) => s.label).join('\n'));
+    setTaskRoutineScope(task.isDefaultBookTask ? 'morning' : task.routineScope === 'daily' ? 'daily' : 'morning');
+    setTaskFormat(task.taskFormat || 'standard');
+    setTaskYoutubeUrl(task.youtubeUrl || '');
+    setTaskReminderEnabled(Boolean(task.reminderEnabled));
+    setTaskReminderTime(task.reminderTime || task.scheduledTime || '');
     setSubTab('tasks');
     setShowTaskForm(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -364,6 +453,12 @@ export function TasksGoalsManager({
         });
 
       const safeDays = daysOfWeek.length > 0 ? daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+      const ytId = taskFormat === 'video_youtube' ? extractYouTubeVideoId(taskYoutubeUrl) : '';
+      if (taskFormat === 'video_youtube' && !ytId) {
+        window.alert('Cole um link válido do YouTube para tarefas do tipo Vídeo Guiado.');
+        setSavingTask(false);
+        return;
+      }
       const payload: Partial<MorningTask> = {
         title: taskTitle.trim().slice(0, 140),
         description: taskDesc.trim().slice(0, 1000),
@@ -379,6 +474,12 @@ export function TasksGoalsManager({
         targetMetricValue: Math.max(1, Math.round(targetMetricValue || 1)),
         daysOfWeek: safeDays,
         subtasks,
+        routineScope: existingTask?.isDefaultBookTask ? 'morning' : taskRoutineScope,
+        taskFormat,
+        youtubeUrl: taskFormat === 'video_youtube' ? taskYoutubeUrl.trim() : '',
+        youtubeVideoId: ytId,
+        reminderEnabled: taskReminderEnabled,
+        reminderTime: taskReminderEnabled ? taskReminderTime || scheduledTime : '',
       };
       if (editingTaskId) {
         await onUpdateTask(editingTaskId, payload);
@@ -595,6 +696,63 @@ export function TasksGoalsManager({
                 style={{ borderColor: 'var(--border-strong)' }}
               />
             </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="task-scope" className="mb-1 block text-xs font-medium opacity-80">
+                  Tipo de Rotina
+                </label>
+                <select
+                  id="task-scope"
+                  value={taskRoutineScope}
+                  disabled={Boolean(editingTaskId && tasks.find((t) => t.id === editingTaskId)?.isDefaultBookTask)}
+                  onChange={(e) => setTaskRoutineScope(e.target.value as RoutineScope)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none disabled:opacity-60"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <option value="daily">Rotina Diária (não influencia na ofensiva)</option>
+                  <option value="morning">Guia Matinal (conta para a ofensiva)</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="task-format" className="mb-1 block text-xs font-medium opacity-80">
+                  Formato de Execução
+                </label>
+                <select
+                  id="task-format"
+                  value={taskFormat}
+                  onChange={(e) => setTaskFormat(e.target.value as TaskFormat)}
+                  className="w-full rounded-xl border bg-[var(--bg-elevated)] px-3 py-2 text-sm outline-none"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  <option value="standard">Padrão</option>
+                  <option value="timer_exercise">Exercício / Cronômetro</option>
+                  <option value="video_youtube">Vídeo YouTube Guiado (cliques bloqueados)</option>
+                  <option value="reading">Leitura</option>
+                  <option value="writing">Escrita / Reflexão</option>
+                  <option value="affirmation">Afirmação</option>
+                  <option value="checklist">Checklist Rápido</option>
+                </select>
+              </div>
+            </div>
+
+            {taskFormat === 'video_youtube' && (
+              <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-3">
+                <label htmlFor="task-yt-url" className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+                  <Youtube className="h-3.5 w-3.5" />
+                  Link do Vídeo do YouTube (Yoga, Meditação, etc.)
+                </label>
+                <input
+                  id="task-yt-url"
+                  type="url"
+                  value={taskYoutubeUrl}
+                  onChange={(e) => setTaskYoutubeUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=... ou https://youtu.be/..."
+                  className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -823,25 +981,93 @@ export function TasksGoalsManager({
           {/* Existing Tasks List */}
           <div className="surface-card min-w-0 space-y-3 rounded-3xl p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-lg font-semibold">Estrutura Atual da Rotina</h2>
-              {!showTaskForm && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetTaskForm();
-                    setShowTaskForm(true);
-                  }}
-                  className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95"
-                >
-                  <Plus className="h-4 w-4" />
-                  Nova Tarefa / Hábito
-                </button>
-              )}
+              <div>
+                <h2 className="font-display text-lg font-semibold">Estrutura Atual da Rotina</h2>
+                <p className="mt-0.5 text-[11px] opacity-70">
+                  Use as setas <strong>↑ / ↓</strong> para escolher a ordem do Guia Matinal e da Rotina Diária. Apenas tarefas <strong>Matinais</strong> contam para a ofensiva.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenGuide && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenGuide('morning')}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Guia Matinal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenGuide('daily')}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/10 px-3 py-1.5 text-xs font-bold text-sky-300 transition hover:bg-sky-500/20"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Guia Diário
+                    </button>
+                  </>
+                )}
+                {onBulkCreateTasks && (
+                  <button
+                    type="button"
+                    onClick={() => setBulkWizardOpen(true)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition hover:bg-white/5"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <Layers className="h-4 w-4 text-accent" />
+                    Adicionar em Massa
+                  </button>
+                )}
+                {!showTaskForm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetTaskForm();
+                      setShowTaskForm(true);
+                    }}
+                    className="accent-glow-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Nova Tarefa / Hábito
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Scope Filter Pills: Misturadas vs Separadas */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: `Todas (${sortedTasks.length})` },
+                  { id: 'morning', label: `☀️ Guia Matinal · Ofensiva (${morningCount})` },
+                  { id: 'daily', label: `📋 Rotina Diária · Livre (${dailyOnlyCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setRoutineScopeFilter(tab.id)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    routineScopeFilter === tab.id
+                      ? 'border-[var(--accent)] bg-accent-soft text-accent'
+                      : 'opacity-70 hover:opacity-100'
+                  }`}
+                  style={{
+                    borderColor:
+                      routineScopeFilter === tab.id ? 'var(--accent)' : 'var(--border-subtle)',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             {shareNotice && <p className="text-xs font-medium text-accent">{shareNotice}</p>}
             <div className="space-y-3">
-              {tasks.map((task) => {
+              {visibleRoutineTasks.map((task, idx) => {
                 const shareTask = shareableAchievements.find((a) => a.taskId === task.id);
+                const isMorning = isMorningStreakTask(task);
                 return (
                   <div
                     key={task.id}
@@ -851,10 +1077,34 @@ export function TasksGoalsManager({
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-tabular flex h-5 w-5 items-center justify-center rounded-md bg-white/10 text-[10px] font-extrabold opacity-80">
+                            {idx + 1}
+                          </span>
                           <span className="font-mono-tabular text-xs font-bold text-accent">
                             {SAVER_LABELS[task.saverType].letter}
                           </span>
                           <h3 className="text-sm font-semibold">{task.title}</h3>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              isMorning
+                                ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                                : 'border-sky-400/40 bg-sky-500/15 text-sky-300'
+                            }`}
+                          >
+                            {isMorning ? '☀️ Matinal · Ofensiva' : '📋 Diária · Livre'}
+                          </span>
+                          {task.taskFormat === 'video_youtube' && task.youtubeVideoId && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                              <Youtube className="h-3 w-3" />
+                              Vídeo Guiado
+                            </span>
+                          )}
+                          {task.reminderEnabled && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                              <Bell className="h-3 w-3" />
+                              {task.reminderTime || task.scheduledTime}
+                            </span>
+                          )}
                           <span className="font-mono-tabular inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-500 dark:text-amber-300">
                             <GoldNuggetIcon className="h-3 w-3" />
                             +{GOLD_REWARDS.TASK_COMPLETED} Gold
@@ -872,6 +1122,30 @@ export function TasksGoalsManager({
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        {onReorderTasks && (
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={reordering || idx === 0}
+                              onClick={() => void handleMoveTask(task.id, -1)}
+                              aria-label={`Mover ${task.title} para cima`}
+                              className="rounded-lg border p-1.5 transition hover:bg-white/5 disabled:opacity-30"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reordering || idx === visibleRoutineTasks.length - 1}
+                              onClick={() => void handleMoveTask(task.id, 1)}
+                              aria-label={`Mover ${task.title} para baixo`}
+                              className="rounded-lg border p-1.5 transition hover:bg-white/5 disabled:opacity-30"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => onUpdateTask(task.id, { active: !task.active })}
@@ -1513,6 +1787,14 @@ export function TasksGoalsManager({
             ))}
           </div>
         </div>
+      )}
+
+      {onBulkCreateTasks && (
+        <BulkTaskWizardModal
+          open={bulkWizardOpen}
+          onClose={() => setBulkWizardOpen(false)}
+          onSubmitBulk={onBulkCreateTasks}
+        />
       )}
     </div>
   );

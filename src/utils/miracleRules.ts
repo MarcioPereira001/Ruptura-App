@@ -530,6 +530,40 @@ export function computeDayStatus(
   return 'missed';
 }
 
+export function extractYouTubeVideoId(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : '';
+    }
+    if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      const v = parsed.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const match = /\/(?:embed|shorts|live|v)\/([a-zA-Z0-9_-]{11})/.exec(parsed.pathname);
+      if (match) return match[1];
+    }
+  } catch {
+    const fallback = /(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([a-zA-Z0-9_-]{11})/.exec(trimmed);
+    if (fallback) return fallback[1];
+  }
+  return '';
+}
+
+export function isMorningStreakTask(task: {
+  routineScope?: 'morning' | 'daily' | null;
+  isDefaultBookTask?: boolean;
+}): boolean {
+  if (task.routineScope === 'daily') return false;
+  if (task.routineScope === 'morning') return true;
+  return true;
+}
+
 export function isTaskScheduledForDate(
   daysOfWeek: readonly number[] | null | undefined,
   isoDate: string
@@ -542,9 +576,19 @@ export function isTaskScheduledForDate(
 }
 
 export function getScheduledActiveTasksForDate<
-  T extends { active?: boolean; daysOfWeek?: readonly number[] | null },
->(tasks: readonly T[], isoDate: string): T[] {
-  const activeTasks = tasks.filter((t) => Boolean(t.active));
+  T extends {
+    active?: boolean;
+    daysOfWeek?: readonly number[] | null;
+    routineScope?: 'morning' | 'daily' | null;
+    isDefaultBookTask?: boolean;
+  },
+>(tasks: readonly T[], isoDate: string, scope: 'morning' | 'daily' | 'all' = 'morning'): T[] {
+  const activeTasks = tasks.filter((t) => {
+    if (!t.active) return false;
+    if (scope === 'morning') return isMorningStreakTask(t);
+    if (scope === 'daily') return t.routineScope === 'daily';
+    return true;
+  });
   if (activeTasks.length === 0) return [];
   const scheduled = activeTasks.filter((t) => isTaskScheduledForDate(t.daysOfWeek, isoDate));
   return scheduled.length > 0 ? scheduled : activeTasks;
@@ -553,7 +597,8 @@ export function getScheduledActiveTasksForDate<
 export function buildConsistencySeries(
   logs: DailyLog[],
   tasks: MorningTask[],
-  dates: string[]
+  dates: string[],
+  scope: 'morning' | 'all' = 'morning'
 ): Array<{
   date: string;
   label: string;
@@ -565,7 +610,7 @@ export function buildConsistencySeries(
   const logMap = new Map(logs.map((l) => [l.date, l]));
 
   return dates.map((date) => {
-    const dayTasks = getScheduledActiveTasksForDate(tasks, date);
+    const dayTasks = getScheduledActiveTasksForDate(tasks, date, scope);
     const dayTaskIds = new Set(dayTasks.map((t) => t.id));
     const totalCount = dayTaskIds.size;
     const log = logMap.get(date);
@@ -573,10 +618,14 @@ export function buildConsistencySeries(
     const completedCount = uniqueCompleted
       ? Array.from(uniqueCompleted).filter((id) => dayTaskIds.has(id)).length
       : 0;
-    const status = log?.routineCompleted
+    const isCompleted =
+      scope === 'morning'
+        ? Boolean(log?.routineCompleted) || (totalCount > 0 && completedCount >= totalCount)
+        : totalCount > 0 && completedCount >= totalCount;
+    const status = isCompleted
       ? 'completed'
       : computeDayStatus(completedCount, totalCount);
-    const pct = log?.routineCompleted
+    const pct = isCompleted
       ? 100
       : totalCount > 0
         ? Math.min(100, Math.round((completedCount / totalCount) * 100))
@@ -885,12 +934,13 @@ export function buildHorizonTimelineSeries(params: {
   tasks: MorningTask[];
   journalDates?: string[];
   endDate?: Date;
+  scope?: 'morning' | 'all';
 }): HorizonDayNode[] {
   const baseDate = params.endDate ?? new Date();
   const dates =
     params.horizon === 'week' ? getCurrentWeekDates(baseDate) : getCurrentMonthDates(baseDate);
   const todayIso = getLocalIsoDate(baseDate);
-  const series = buildConsistencySeries(params.logs, params.tasks, dates);
+  const series = buildConsistencySeries(params.logs, params.tasks, dates, params.scope ?? 'morning');
   const logMap = new Map(params.logs.map((l) => [l.date, l]));
   const journalSet = new Set(params.journalDates ?? []);
 

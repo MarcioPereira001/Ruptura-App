@@ -23,7 +23,9 @@ export interface AiCareUserContext {
   nextPendingTaskTitle?: string;
   topGoalTitle?: string;
   topGoalProgressPct?: number;
+  activeGoalTitles?: string[];
   topAffirmationText?: string;
+  identityNotes?: string[];
   recentJournals: Array<{
     date: string;
     dominantFeeling?: string;
@@ -377,16 +379,20 @@ export async function generateAiCareNotification(
           .join('\n')
       : 'Nenhum vínculo cadastrado ainda.';
 
+  const freshJournals = ctx.recentJournals.filter(
+    (j) => j.date && isoDaysBetween(j.date, ctx.localIsoDate) >= 0 && isoDaysBetween(j.date, ctx.localIsoDate) <= 1
+  );
+
   const journalSummary =
-    ctx.recentJournals.length > 0
-      ? ctx.recentJournals
-          .slice(0, 3)
+    freshJournals.length > 0
+      ? freshJournals
+          .slice(0, 2)
           .map(
             (j) =>
-              `- [${j.date}] sentimento: ${j.dominantFeeling || 'não informado'}, humor: ${j.moodScore ?? '?'}/10, energia: ${j.energyScore ?? '?'}/10, gratidão: "${(j.gratitude || '').slice(0, 120)}"`
+              `- [${j.date}] sentimento: ${j.dominantFeeling || 'não informado'}, humor: ${j.moodScore ?? '?'}/10, energia: ${j.energyScore ?? '?'}/10`
           )
           .join('\n')
-      : 'Sem entradas recentes no diário.';
+      : 'Sem entradas de diário nas últimas 24h (NÃO mencione diários antigos como se fossem ontem).';
 
   const locationStr = [ctx.careProfile.city, ctx.careProfile.region, ctx.careProfile.country]
     .filter(Boolean)
@@ -396,7 +402,7 @@ export async function generateAiCareNotification(
     preferences: ctx.careProfile.messagePreferences,
     birthday: ctx.careProfile.userBirthday,
     todayIso: ctx.localIsoDate,
-    recentMoodScore: ctx.recentJournals[0]?.moodScore,
+    recentMoodScore: freshJournals[0]?.moodScore,
   });
 
   const zodiacContext = dailyPref.zodiac
@@ -412,9 +418,8 @@ REGRAS ABSOLUTAS:
 3. FOCO TEMÁTICO EXCLUSIVO DO DIA: O tema ativo de hoje para este usuário é "${dailyPref.preference.label}" (${dailyPref.selectionReason}).
    - Diretriz de conhecimento do tema de hoje: ${dailyPref.preference.aiKnowledgeGuide}
    - NÃO misture vários temas diferentes na mesma mensagem para não confundir o usuário; mantenha 100% de fidelidade ao tema ativo de hoje.
-4. Personalize cruzando com inteligência:
-   - Nome/apelido (${callUser}) e Data de Nascimento (Signo: ${zodiacContext}; Numerologia: ${numerologyContext}) quando pertinente ao tema.
-   - Afirmação pessoal / Meta ativa do usuário e contexto recente do Diário / Gratidão ou quem ele ama.
+4. Personalize cruzando com inteligência e sutileza:
+   - Use o nome/apelido (${callUser}), a essência de personalidade (Signo: ${zodiacContext}; Numerologia: ${numerologyContext}), metas ativas e afirmações para falar de forma íntima (como mentor, destino ou Deus conforme a crença), SEM expor fórmulas ("baseado no seu número X", "como seu signo é Y") e NUNCA cite diários antigos como se fossem de ontem.
 5. Mantenha curto para notificação push de celular:
    - "title": máximo 52 caracteres (pode usar 1 emoji coerente com o tema).
    - "body": máximo 165 caracteres, direto ao coração.
@@ -578,12 +583,67 @@ export interface DailyWelcomeMessagePayload {
   date: string;
 }
 
+function isoDaysBetween(olderIso: string, newerIso: string): number {
+  const a = Date.parse(`${olderIso}T12:00:00Z`);
+  const b = Date.parse(`${newerIso}T12:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 999;
+  return Math.round((b - a) / 86_400_000);
+}
+
+function selectIntimateVoice(
+  preferenceId: DailyMessagePreferenceId,
+  todayIso: string,
+  hasFaithBelief: boolean
+): { personaLabel: string; voiceDirective: string } {
+  const dayNum = Number(todayIso.slice(-2)) || 1;
+  const mod = dayNum % 3;
+
+  if (preferenceId === 'deus_fe' || (hasFaithBelief && mod === 0 && ['gratidao', 'reflexoes_vida'].includes(preferenceId))) {
+    if (dayNum % 2 === 0) {
+      return {
+        personaLabel: 'Voz Direta de Deus falando ao coração',
+        voiceDirective:
+          'Fale em 1ª pessoa como a voz amorosa, firme e íntima de Deus falando diretamente com esta pessoa ("Eu tenho visto...", "Eu te chamei..."). Comunique acolhimento profundo misturado com coragem e propósito.',
+      };
+    }
+    return {
+      personaLabel: 'Conselheiro Espiritual Íntimo',
+      voiceDirective:
+        'Fale como um conselheiro espiritual sábio e próximo que conhece as lutas interiores da pessoa e a lembra da presença viva de Deus no dia de hoje.',
+    };
+  }
+
+  if (
+    ['horoscopo_astrologia', 'numerologia', 'lei_atracao_cocriacao', 'fisica_quantica', 'reflexoes_vida'].includes(
+      preferenceId
+    ) &&
+    mod === 1
+  ) {
+    return {
+      personaLabel: 'A Voz do Próprio Destino falando com a pessoa',
+      voiceDirective:
+        'Fale em 1ª pessoa como se fosse o próprio Destino / Futuro da pessoa conversando intimamente com ela ("Eu sou o caminho que você está construindo...", "Não me faça esperar por medo..."). Profundo, magnético e humano.',
+    };
+  }
+
+  return {
+    personaLabel: 'Mentor, Coach e Conselheiro de Vida Próximo',
+    voiceDirective:
+      'Fale como um mentor, coach e conselheiro de altíssimo nível que conhece profundamente a personalidade, os sonhos e os pontos cegos desta pessoa. Seja íntimo, lúcido, respeitoso e provocador na medida certa.',
+  };
+}
+
 export async function generateDailyWelcomeMessage(
   ctx: AiCareUserContext
 ): Promise<DailyWelcomeMessagePayload> {
   const callUser = ctx.careProfile.userNickname || ctx.fullName.split(' ')[0] || 'Praticante';
-  const latestJournal = ctx.recentJournals[0];
   const firstLoved = ctx.careProfile.lovedOnes[0];
+
+  // Só considera humor/gratidão de diário como "recente" se for literalmente de HOJE ou ONTEM (<= 1 dia).
+  // Diários antigos JAMAIS devem ser tratados como "ontem".
+  const freshJournal = ctx.recentJournals.find(
+    (j) => j.date && isoDaysBetween(j.date, ctx.localIsoDate) >= 0 && isoDaysBetween(j.date, ctx.localIsoDate) <= 1
+  );
 
   const localBuilt = buildLocalDailyWelcomeMessage({
     firstName: callUser,
@@ -593,9 +653,9 @@ export async function generateDailyWelcomeMessage(
     customBeliefTopic: ctx.careProfile.customBeliefTopic,
     affirmationText: ctx.topAffirmationText,
     topGoalTitle: ctx.topGoalTitle,
-    recentGratitude: latestJournal?.gratitude,
-    recentFeeling: latestJournal?.dominantFeeling,
-    recentMoodScore: latestJournal?.moodScore,
+    recentGratitude: freshJournal?.gratitude,
+    recentFeeling: freshJournal?.dominantFeeling,
+    recentMoodScore: freshJournal?.moodScore,
     lovedOneName: firstLoved ? firstLoved.nickname || firstLoved.name : undefined,
     streak: ctx.streak,
   });
@@ -613,43 +673,82 @@ export async function generateDailyWelcomeMessage(
     preferences: ctx.careProfile.messagePreferences,
     birthday: ctx.careProfile.userBirthday,
     todayIso: ctx.localIsoDate,
-    recentMoodScore: latestJournal?.moodScore,
+    recentMoodScore: freshJournal?.moodScore,
   });
 
-  const zodiacStr = sel.zodiac
-    ? `${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}, arquétipo: ${sel.zodiac.archetype})`
+  const hasFaithBelief = (ctx.careProfile.messagePreferences ?? []).includes('deus_fe');
+  const voice = selectIntimateVoice(sel.preference.id, ctx.localIsoDate, hasFaithBelief);
+
+  // Apenas em ~15% dos dias (ex.: dia 1, 11, 21 ou aniversário) permite menção sutil ao signo/número.
+  const dayOfMonth = Number(ctx.localIsoDate.slice(-2)) || 1;
+  const allowRareDirectMention = sel.isSpecialPriorityDay || dayOfMonth === 1 || dayOfMonth === 15;
+
+  const zodiacTraits = sel.zodiac
+    ? `Signo ${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regente ${sel.zodiac.rulingPlanet}) — essência de personalidade: ${sel.zodiac.archetype}`
     : 'data de nascimento não informada';
 
-  const numerologyStr = `Caminho de Vida: ${sel.numerology.lifePathNumber ?? 'não informado'} | Dia Pessoal hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? ' [Portal Numerológico]' : ''}`;
+  const numerologyTraits = `Caminho de Vida ${sel.numerology.lifePathNumber ?? 'não informado'} (${sel.numerology.lifePathMeaning}) | Energia pessoal de hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? ' [Portal]' : ''}`;
+
+  const goalsDossier =
+    ctx.activeGoalTitles && ctx.activeGoalTitles.length > 0
+      ? ctx.activeGoalTitles.join(' | ')
+      : ctx.topGoalTitle || 'Cumprir o ritual matinal';
+
+  const identityDossier =
+    ctx.identityNotes && ctx.identityNotes.length > 0
+      ? ctx.identityNotes.join(' | ')
+      : ctx.topAffirmationText || 'Evoluir com consistência e propósito';
+
+  const lovedOnesDossier =
+    ctx.careProfile.lovedOnes.length > 0
+      ? ctx.careProfile.lovedOnes
+          .slice(0, 3)
+          .map((l) => `${l.nickname || l.name} (${l.relationship})`)
+          .join(', ')
+      : 'não informado';
+
+  const freshContextLine = freshJournal
+    ? `- Pulso emocional atual (registrado nas últimas 24h): sentimento "${freshJournal.dominantFeeling || 'em busca de clareza'}", humor ${freshJournal.moodScore ?? 'não informado'}/10.`
+    : '- Pulso emocional atual: não houve registro de diário nas últimas 24h.';
 
   const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
-  const prompt = `Você é um mentor humano de altíssimo impacto — com a presença, empatia cirúrgica e firmeza inspiradora de um grande pastor/conselheiro de vida e coach real que conhece a alma de quem está à sua frente.
-Sua missão é falar diretamente com ${callUser} no primeiro contato da manhã de hoje (${ctx.localIsoDate}), como se você soubesse exatamente o que essa pessoa precisa ouvir neste instante para levantar o queixo e agir.
+  const prompt = `Você é a voz íntima que fala com ${callUser} no início desta manhã (${ctx.localIsoDate}).
 
-REGRA DE OURO DE FOCO TEMÁTICO (NÃO MISTURE TEMAS):
-- O ÚNICO TEMA DE HOJE é: "${sel.preference.label}" (${sel.selectionReason}).
-- Instrução de domínio deste tema: ${sel.preference.aiKnowledgeGuide}
-- Tópico/crença complementar informado pelo usuário: ${ctx.careProfile.customBeliefTopic || 'nenhum'}
+PERSONA E VOZ DE HOJE:
+- Papel: ${voice.personaLabel}
+- Diretriz de voz: ${voice.voiceDirective}
 
-PSICOLOGIA E ESTRUTURA OBRIGATÓRIA (COMUNICAÇÃO HUMANA REAL — ZERO CLICHÊS DE CALENDÁRIO):
-1. Espelho direto e corajoso: comece falando direto para a realidade de ${callUser} hoje (cruzando o que ele/ela escreveu no Diário, sentimento, meta ativa, afirmação e tema preferido, sem parecer robótico).
-2. Chacoalhada necessária (a verdade difícil de ouvir, dita com respeito e firmeza): confronte o adiamento, o conforto disfarçado ou o peso que tenta travar ${callUser}, fazendo-o(a) pensar e acordar pra vida de verdade.
-3. Motivação real + chamado à atitude: feche com força emocional genuína e um chamado prático para ${callUser} tomar atitude nesta manhã e honrar quem escolheu se tornar.
+FOCO TEMÁTICO & CRENÇAS DO USUÁRIO:
+- Tema principal de hoje: "${sel.preference.label}" (${sel.selectionReason})
+- Sabedoria deste tema: ${sel.preference.aiKnowledgeGuide}
+- Crença/tópico pessoal informado pelo usuário: ${ctx.careProfile.customBeliefTopic || 'nenhum'}
 
-DADOS REAIS DO USUÁRIO (USE COM NATURALIDADE E SUTILEZA):
+DOSSIÊ CONSOLIDADO DO USUÁRIO (USE PARA CONHECER A ALMA DELE — NÃO CITE COMO FICHA TÉCNICA):
 - Nome/Apelido: ${callUser}
-- Data de Nascimento: ${ctx.careProfile.userBirthday || 'não informada'}
-- Astrologia Solar calculada: ${zodiacStr}
-- Numerologia Pitagórica calculada para hoje: ${numerologyStr}
-- Afirmação pessoal declarada: ${ctx.topAffirmationText || 'Evoluir com consistência e propósito'}
-- Meta principal ativa: ${ctx.topGoalTitle || 'Cumprir o ritual matinal'}
-- Último registro do Diário/Gratidão: sentimento "${latestJournal?.dominantFeeling || 'em busca de clareza'}", humor ${latestJournal?.moodScore ?? 'não informado'}/10, gratidão "${(latestJournal?.gratitude || '').slice(0, 140) || 'pela vida e saúde'}"
-- Ofensiva atual: ${ctx.streak} dias
+- Personalidade profunda (Astrologia Solar pela data de nascimento): ${zodiacTraits}
+- Essência & momento do ciclo (Numerologia pela data de nascimento): ${numerologyTraits}
+- Metas de vida ativas: ${goalsDossier}
+- Afirmações e identidade declarada: ${identityDossier}
+- Pessoas importantes na vida dele(a): ${lovedOnesDossier}
+- Ofensiva atual no ritual: ${ctx.streak} dias seguidos
+${freshContextLine}
 
-FORMATO OBRIGATÓRIO DA RESPOSTA:
-- Escreva uma mensagem reflexiva de alto impacto em Português do Brasil com **entre 4 e 7 linhas curtas** (entre 320 e 580 caracteres no total — nunca menos de 4 linhas e nunca mais de 7 linhas).
-- Proibido frases vazias como "tenha um ótimo dia", "você consegue", "acredite nos seus sonhos". Fale como um mentor de verdade dando uma chacoalhada lúcida, humana e motivadora.
-- NÃO coloque aspas no início ou no fim, NÃO use markdown (negrito/itálico) e NÃO use hashtags.
+REGRAS INEGOCIÁVEIS DE NATURALIDADE E EXCELÊNCIA:
+1. PROIBIDO CITAR DIÁRIOS ANTIGOS COMO "ONTEM": NUNCA diga "ontem você escreveu no diário...", "no que você anotou ontem..." ou referencie entradas antigas de diário. Fale para quem ${callUser} É hoje e para o futuro que está construindo.
+2. PERSONALIDADE INVISÍVEL (SEM REVELAR A FÓRMULA): Use os traços de personalidade do signo e da numerologia acima para moldar profundamente o tom, os conselhos e a conexão emocional com ${callUser}, mas ${
+    allowRareDirectMention
+      ? 'se citar o signo ou o momento do ciclo, faça de forma extremamente poética e sutil (jamais escreva "baseado no seu número X" ou "como seu signo é Y").'
+      : 'NÃO mencione o nome do signo, nem "Caminho de Vida", nem "Dia Pessoal", nem "baseado no seu número X" ou "segundo sua numerologia". Deixe a pessoa sentir que a mensagem foi feita sob medida para a alma dela sem expor o cálculo!'
+  }
+3. COMUNICAÇÃO ÍNTIMA E PROFUNDA:
+   - Comece tocando diretamente na verdade interior de ${callUser} (sem saudações genéricas de calendário).
+   - Traga uma reflexão lúcida ou chacoalhada carinhosa que quebre o piloto automático e converse com a personalidade real dele(a).
+   - Feche com um chamado íntimo e forte para agir nesta manhã honrando suas metas e quem escolheu ser.
+
+FORMATO OBRIGATÓRIO:
+- Português do Brasil natural, humano e envolvente, com **4 a 6 linhas curtas** (entre 300 e 560 caracteres no total).
+- Proibido clichês vazios ("tenha um ótimo dia", "você consegue", "acredite nos seus sonhos").
+- NÃO use aspas no início ou no fim, NÃO use markdown (negrito/itálico) e NÃO use hashtags.
 - Retorne APENAS o texto puro da mensagem.`;
 
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;

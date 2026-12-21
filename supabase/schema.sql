@@ -1443,6 +1443,62 @@ create policy "vision_board_delete_own"
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
+-- ============================================================================
+-- FASE 5: ROTINA MATINAL VS DIÁRIA, ADIÇÃO EM MASSA, YOUTUBE & LEMBRETES
+-- ============================================================================
+alter table public.morning_tasks
+  add column if not exists routine_scope text not null default 'morning';
+
+alter table public.morning_tasks
+  add column if not exists task_format text not null default 'standard';
+
+alter table public.morning_tasks
+  add column if not exists youtube_url text not null default '';
+
+alter table public.morning_tasks
+  add column if not exists youtube_video_id text not null default '';
+
+alter table public.morning_tasks
+  add column if not exists reminder_enabled boolean not null default false;
+
+alter table public.morning_tasks
+  add column if not exists reminder_time text not null default '';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'chk_morning_tasks_routine_scope'
+      and conrelid = 'public.morning_tasks'::regclass
+  ) then
+    alter table public.morning_tasks
+      add constraint chk_morning_tasks_routine_scope
+      check (routine_scope in ('morning', 'daily'));
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'chk_morning_tasks_task_format'
+      and conrelid = 'public.morning_tasks'::regclass
+  ) then
+    alter table public.morning_tasks
+      add constraint chk_morning_tasks_task_format
+      check (task_format in (
+        'standard',
+        'timer_exercise',
+        'video_youtube',
+        'reading',
+        'writing',
+        'affirmation',
+        'checklist'
+      ));
+  end if;
+end $$;
+
+create index if not exists idx_tasks_user_scope_sort
+  on public.morning_tasks (user_id, routine_scope, active, sort_order);
+
+
 
 
 

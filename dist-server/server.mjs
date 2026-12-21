@@ -527,7 +527,7 @@ var DAILY_MESSAGE_PREFERENCES = [
     emoji: "\u2648",
     subtitle: "Leitura personalizada pelo seu signo solar (data de nascimento) e energia do c\xE9u do dia.",
     unifiedTerms: "Inclui: Signo Solar, Elementos (Fogo, Terra, Ar, \xC1gua), Ciclos Planet\xE1rios",
-    aiKnowledgeGuide: "Use o Signo Solar real do usu\xE1rio (calculado pela data de nascimento dele), seu elemento regente e a energia astrol\xF3gica do dia da semana para entregar um direcionamento astrol\xF3gico aut\xEAntico, encorajador e pr\xE1tico."
+    aiKnowledgeGuide: 'Incorpore de forma org\xE2nica e quase invis\xEDvel os tra\xE7os de personalidade do Signo Solar real do usu\xE1rio (pela data de nascimento) e a energia do momento para falar intimamente com a alma dele, como um mentor ou a voz do destino. Evite f\xF3rmulas rob\xF3ticas como "como seu signo \xE9 X".'
   },
   {
     id: "numerologia",
@@ -537,7 +537,7 @@ var DAILY_MESSAGE_PREFERENCES = [
     emoji: "\u{1F522}",
     subtitle: "Vibra\xE7\xE3o matem\xE1tica da sua data de nascimento somada \xE0 energia num\xE9rica de hoje.",
     unifiedTerms: "Inclui: N\xFAmero de Destino, Ano Pessoal, Dia Pessoal, Portais Num\xE9ricos",
-    aiKnowledgeGuide: "Utilize os c\xE1lculos reais de Numerologia Pitag\xF3rica fornecidos no contexto (N\xFAmero de Destino / Caminho de Vida do usu\xE1rio e o Dia Pessoal dele hoje) para explicar exatamente qual vibra\xE7\xE3o num\xE9rica rege o dia dele e como aproveit\xE1-la."
+    aiKnowledgeGuide: 'Absorva silenciosamente o perfil de personalidade e a vibra\xE7\xE3o do Caminho de Vida e do Dia Pessoal do usu\xE1rio para dar um conselho \xEDntimo, cir\xFArgico e humano. N\xC3O revele a f\xF3rmula ("baseado no seu n\xFAmero X", "seu dia pessoal \xE9 Y"); deixe a sabedoria transparecer naturalmente no conselho.'
   },
   // GRUPO 3: FILOSOFIA, MENTE, GRATIDÃO & REFLEXÕES
   {
@@ -850,68 +850,70 @@ function buildLocalDailyWelcomeMessage(params) {
     recentMoodScore: params.recentMoodScore
   });
   const name = params.firstName || "Praticante";
-  const dreamAnchor = params.affirmationText ? `seu compromisso com "${params.affirmationText.slice(0, 90)}"` : params.topGoalTitle ? `sua meta "${params.topGoalTitle.slice(0, 80)}"` : "a vida extraordin\xE1ria que voc\xEA escolheu construir";
-  const gratitudeAnchor = params.recentGratitude ? `Lembre-se da gratid\xE3o que voc\xEA registrou por "${params.recentGratitude.slice(0, 75)}" e ` : params.lovedOneName ? `Com o carinho de quem ama ${params.lovedOneName}, ` : "";
+  const dreamAnchor = params.affirmationText ? `"${params.affirmationText.slice(0, 90)}"` : params.topGoalTitle ? `"${params.topGoalTitle.slice(0, 80)}"` : "a vida extraordin\xE1ria que voc\xEA escolheu construir";
+  const lovedAnchor = params.lovedOneName ? `Lembre-se de quem caminha ao seu lado \u2014 inclusive ${params.lovedOneName} \u2014 e ` : "";
+  const personalityEssence = sel.zodiac?.archetype ? sel.zodiac.archetype.toLowerCase() : "for\xE7a silenciosa e determina\xE7\xE3o";
+  const dayEnergy = sel.numerology.personalDayMeaning.toLowerCase();
+  const daySeed = Number(params.todayIso.slice(-2)) || 1;
+  const useIntimateFirstPerson = daySeed % 2 === 0;
   let message = "";
   switch (sel.preference.id) {
     case "deus_fe":
-      message = `${name}, as miseric\xF3rdias de Deus se renovam sobre a sua vida nesta manh\xE3. ${gratitudeAnchor}caminhe com f\xE9 firme em ${dreamAnchor}, pois quem coloca o cora\xE7\xE3o no prop\xF3sito divino encontra for\xE7a onde o mundo s\xF3 v\xEA obst\xE1culo.`;
+      message = useIntimateFirstPerson ? `${name}, Eu tenho visto cada batalha que voc\xEA enfrenta em sil\xEAncio e cada esfor\xE7o que ningu\xE9m aplaude. Hoje Eu renovo suas for\xE7as: n\xE3o negocie o prop\xF3sito que coloquei no seu cora\xE7\xE3o em ${dreamAnchor}. Levante a cabe\xE7a, d\xEA o primeiro passo com f\xE9 e deixe que Eu cuido do que foge das suas m\xE3os.` : `${name}, as miseric\xF3rdias de Deus se renovam sobre a sua vida nesta manh\xE3. ${lovedAnchor}caminhe com f\xE9 firme em dire\xE7\xE3o a ${dreamAnchor}, porque quem entrega o cora\xE7\xE3o ao prop\xF3sito verdadeiro encontra dire\xE7\xE3o onde outros s\xF3 veem obst\xE1culo.`;
       break;
     case "espiritismo":
-      message = `${name}, a verdadeira reforma \xEDntima acontece no sil\xEAncio das pequenas escolhas de hoje. Eleve sua sintonia vibrat\xF3ria: os bons esp\xEDritos amparam cada passo seu em dire\xE7\xE3o a ${dreamAnchor}.`;
+      message = `${name}, a verdadeira reforma \xEDntima acontece no sil\xEAncio das escolhas que voc\xEA faz antes do mundo acordar. Eleve sua sintonia hoje com serenidade e coragem: voc\xEA nunca caminha s\xF3 quando decide honrar ${dreamAnchor}.`;
       break;
     case "budismo_zen":
-      message = `${name}, respire fundo e solte o peso do ontem e a pressa do amanh\xE3. A paz e o poder para realizar ${dreamAnchor} moram inteiramente na presen\xE7a plena deste \xFAnico instante.`;
+      message = `${name}, solte o peso do que j\xE1 passou e a pressa pelo que ainda n\xE3o chegou. Toda a clareza e a paz necess\xE1rias para construir ${dreamAnchor} moram inteiramente na presen\xE7a l\xFAcida deste instante.`;
       break;
     case "matriz_africana_natureza":
-      message = `${name}, que a for\xE7a viva da natureza e a sabedoria dos seus caminhos abram suas portas hoje. Firme seus p\xE9s na terra, honre sua jornada e avance com ax\xE9 e coragem rumo a ${dreamAnchor}.`;
+      message = `${name}, firme seus p\xE9s no ch\xE3o e sinta a for\xE7a viva que sustenta os seus caminhos hoje. Honre sua ess\xEAncia, abra espa\xE7o para a coragem e avance com ax\xE9 e presen\xE7a rumo a ${dreamAnchor}.`;
       break;
     case "judaismo_cabala":
-      message = `${name}, a Luz criadora se revela quando voc\xEA transforma inten\xE7\xE3o em a\xE7\xE3o consciente. Cada esfor\xE7o disciplinado de hoje expande o seu vaso para receber as b\xEAn\xE7\xE3os de ${dreamAnchor}.`;
+      message = `${name}, a Luz se revela quando voc\xEA transforma inten\xE7\xE3o em disciplina concreta. Cada gesto consciente desta manh\xE3 expande quem voc\xEA \xE9 para sustentar ${dreamAnchor}.`;
       break;
     case "lei_atracao_cocriacao":
-      message = `${name}, voc\xEA n\xE3o atrai o que apenas deseja \u2014 voc\xEA co-cria aquilo que assume como verdade na sua frequ\xEAncia emocional. Sinta hoje a alegria de ${dreamAnchor} j\xE1 viva em cada c\xE9lula e aja na dire\xE7\xE3o dessa certeza.`;
+      message = `${name}, o seu destino n\xE3o responde apenas ao que voc\xEA deseja \u2014 ele responde \xE0 postura que voc\xEA assume ao acordar. Sinta hoje a certeza de ${dreamAnchor} j\xE1 viva em voc\xEA e aja como quem j\xE1 chegou l\xE1.`;
       break;
     case "fisica_quantica":
-      message = `${name}, no campo qu\xE2ntico de infinitas possibilidades, a sua aten\xE7\xE3o focada \xE9 o observador que colapsa o potencial em realidade. Alinhe mente e cora\xE7\xE3o hoje na frequ\xEAncia de ${dreamAnchor}.`;
+      message = `${name}, onde voc\xEA coloca sua aten\xE7\xE3o focada, a realidade come\xE7a a se reorganizar. Saia do piloto autom\xE1tico nesta manh\xE3, alinhe mente e cora\xE7\xE3o e sustente a frequ\xEAncia de ${dreamAnchor}.`;
       break;
     case "horoscopo_astrologia": {
-      const signText = sel.zodiac ? `a for\xE7a do seu signo de ${sel.zodiac.sign} (elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}) desperta hoje sua ${sel.zodiac.archetype}` : "o alinhamento solar de hoje favorece decis\xF5es corajosas e clareza de prop\xF3sito";
-      message = `${name}, ${signText}. Use essa corrente celeste a seu favor nesta manh\xE3 para dar um passo decisivo em ${dreamAnchor}.`;
+      message = useIntimateFirstPerson ? `${name}, eu sou o destino que voc\xEA vem chamando em sil\xEAncio. A sua natureza de ${personalityEssence} n\xE3o foi feita para viver no raso nem adiar o que importa. Use essa intensidade a seu favor hoje e d\xEA um passo firme em dire\xE7\xE3o a ${dreamAnchor}.` : `${name}, existe em voc\xEA uma voca\xE7\xE3o natural para ${personalityEssence} que pede espa\xE7o hoje. N\xE3o diminua sua pr\xF3pria for\xE7a para caber no conforto \u2014 canalize essa energia em uma atitude decisiva por ${dreamAnchor}.`;
       break;
     }
     case "numerologia": {
-      const destText = sel.numerology.lifePathNumber ? `seu Caminho de Vida ${sel.numerology.lifePathNumber} encontra hoje a vibra\xE7\xE3o do Dia Pessoal ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning.toLowerCase()})` : `a vibra\xE7\xE3o numerol\xF3gica do dia \xE9 ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning.toLowerCase()})`;
-      message = `${name}, ${destText}. Canalize essa frequ\xEAncia matem\xE1tica exata hoje para avan\xE7ar em ${dreamAnchor}.`;
+      message = useIntimateFirstPerson ? `${name}, o seu caminho hoje pede ${dayEnergy}. Voc\xEA sabe exatamente o que precisa ser feito e o que andou adiando \u2014 honre sua ess\xEAncia de ${personalityEssence} e d\xEA hoje um passo real rumo a ${dreamAnchor}.` : `${name}, hoje o seu ciclo favorece ${dayEnergy}. Pare de esperar o cen\xE1rio perfeito: una sua clareza interior \xE0 disciplina pr\xE1tica e avance com firmeza em ${dreamAnchor}.`;
       break;
     }
     case "gratidao":
-      message = `${name}, a gratid\xE3o transforma o que temos em suficiente e abre espa\xE7o para o extraordin\xE1rio. ${gratitudeAnchor}agrade\xE7a pela oportunidade deste novo amanhecer e honre ${dreamAnchor}.`;
+      message = `${name}, a gratid\xE3o l\xFAcida n\xE3o ignora os desafios \u2014 ela lembra voc\xEA de tudo o que j\xE1 venceu para chegar at\xE9 aqui. ${lovedAnchor}honre este novo amanhecer colocando energia real em ${dreamAnchor}.`;
       break;
     case "reflexoes_vida":
-      message = `${name}, daqui a um ano voc\xEA agradecer\xE1 por n\xE3o ter negociado com a in\xE9rcia nesta manh\xE3. O sentido da vida n\xE3o \xE9 encontrado por acaso \u2014 ele \xE9 esculpido a cada vez que voc\xEA escolhe ${dreamAnchor}.`;
+      message = `${name}, daqui a um ano voc\xEA vai agradecer por n\xE3o ter negociado com a in\xE9rcia nesta manh\xE3. O sentido da sua hist\xF3ria n\xE3o aparece por acaso \u2014 ele \xE9 esculpido toda vez que voc\xEA escolhe ${dreamAnchor}.`;
       break;
     case "estoicismo":
-      message = `${name}, como ensinava Marco Aur\xE9lio: voc\xEA tem poder sobre a sua mente, n\xE3o sobre os eventos externos. Concentre 100% da sua energia no que depende da sua a\xE7\xE3o agora e honre ${dreamAnchor} com serenidade inabal\xE1vel.`;
+      message = `${name}, voc\xEA n\xE3o controla o ru\xEDdo l\xE1 fora, mas tem dom\xEDnio absoluto sobre a sua postura agora. Concentre sua energia no que depende exclusivamente das suas m\xE3os hoje e honre ${dreamAnchor} com serenidade firme.`;
       break;
     case "psicologia_positiva":
-      message = `${name}, trate-se hoje com a mesma gentileza e encorajamento que daria a quem voc\xEA mais ama. O progresso real nasce da autocompaix\xE3o somada a um pequeno passo consistente em ${dreamAnchor}.`;
+      message = `${name}, fale consigo hoje com a mesma verdade e respeito que dedicaria a algu\xE9m que voc\xEA ama profundamente. O progresso sustent\xE1vel nasce de clareza emocional somada a uma a\xE7\xE3o concreta por ${dreamAnchor}.`;
       break;
     case "ciencia_neurociencia":
-      message = `${name}, cada vez que voc\xEA vence a resist\xEAncia matinal, seu c\xE9rebro mieliniza circuitos de foco no c\xF3rtex pr\xE9-frontal e libera dopamina sustent\xE1vel. Hoje voc\xEA est\xE1 literalmente reprogramando sua biologia para ${dreamAnchor}.`;
+      message = `${name}, cada vez que voc\xEA vence a resist\xEAncia inicial da manh\xE3, seu c\xE9rebro fortalece circuitos reais de foco e autocontrole. Hoje voc\xEA est\xE1 literalmente treinando sua mente para sustentar ${dreamAnchor}.`;
       break;
     case "autoajuda_desenvolvimento":
-      message = `${name}, a diferen\xE7a entre quem sonha e quem realiza est\xE1 nos primeiros minutos do dia. Rompa o piloto autom\xE1tico agora e assuma o protagonismo de ${dreamAnchor}.`;
+      message = `${name}, a dist\xE2ncia entre a vida que voc\xEA imagina e a vida que voc\xEA vive \xE9 decidida nos primeiros minutos do dia. Rompa o piloto autom\xE1tico agora e assuma o protagonismo de ${dreamAnchor}.`;
       break;
     case "livros_sabedoria":
-      message = `${name}, os grandes mestres da disciplina ensinam: o seu n\xEDvel de resultados raramente excede o seu n\xEDvel de desenvolvimento pessoal. Dedique esta manh\xE3 a elevar quem voc\xEA \xE9 para conquistar ${dreamAnchor}.`;
+      message = `${name}, os seus resultados raramente superam o n\xEDvel de disciplina que voc\xEA sustenta quando ningu\xE9m est\xE1 olhando. Dedique esta manh\xE3 a se tornar a vers\xE3o capaz de viver ${dreamAnchor}.`;
       break;
     case "atividades_fisicas":
-      message = `${name}, o movimento do corpo desperta a clareza da mente. Oxigene suas c\xE9lulas, ative sua energia vital nesta manh\xE3 e use essa disposi\xE7\xE3o f\xEDsica para impulsionar ${dreamAnchor}.`;
+      message = `${name}, quando o corpo entra em movimento, a mente encontra clareza. Ative sua energia vital nesta manh\xE3 e transforme essa disposi\xE7\xE3o em avan\xE7o concreto rumo a ${dreamAnchor}.`;
       break;
     case "lideranca_prosperidade":
     default:
-      message = `${name}, a verdadeira prosperidade \xE9 fruto de vis\xE3o clara e execu\xE7\xE3o di\xE1ria inegoci\xE1vel. Lidere a si mesmo nesta manh\xE3 e construa mais um bloco s\xF3lido de ${dreamAnchor}.`;
+      message = `${name}, prosperidade real \xE9 consequ\xEAncia de vis\xE3o clara e execu\xE7\xE3o di\xE1ria inegoci\xE1vel. Lidere a si mesmo nesta manh\xE3 e construa mais um bloco s\xF3lido de ${dreamAnchor}.`;
       break;
   }
   if (params.customBeliefTopic && params.customBeliefTopic.trim()) {
@@ -1243,6 +1245,35 @@ function evaluateUnlockedMedals(stats) {
   if (stats.hasSharedOrJoinedGroup) unlocked.push("TRIBE_MENTOR");
   return unlocked;
 }
+function extractYouTubeVideoId(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtu.be") {
+      const id = parsed.pathname.replace(/^\/+/, "").split("/")[0] || "";
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : "";
+    }
+    if (host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")) {
+      const v = parsed.searchParams.get("v");
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const match = /\/(?:embed|shorts|live|v)\/([a-zA-Z0-9_-]{11})/.exec(parsed.pathname);
+      if (match) return match[1];
+    }
+  } catch {
+    const fallback = /(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([a-zA-Z0-9_-]{11})/.exec(trimmed);
+    if (fallback) return fallback[1];
+  }
+  return "";
+}
+function isMorningStreakTask(task) {
+  if (task.routineScope === "daily") return false;
+  if (task.routineScope === "morning") return true;
+  return true;
+}
 function isTaskScheduledForDate(daysOfWeek, isoDate) {
   if (!Array.isArray(daysOfWeek) || daysOfWeek.length === 0) return true;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return true;
@@ -1250,8 +1281,13 @@ function isTaskScheduledForDate(daysOfWeek, isoDate) {
   if (Number.isNaN(parsed.getTime())) return true;
   return daysOfWeek.includes(parsed.getDay());
 }
-function getScheduledActiveTasksForDate(tasks, isoDate) {
-  const activeTasks = tasks.filter((t) => Boolean(t.active));
+function getScheduledActiveTasksForDate(tasks, isoDate, scope = "morning") {
+  const activeTasks = tasks.filter((t) => {
+    if (!t.active) return false;
+    if (scope === "morning") return isMorningStreakTask(t);
+    if (scope === "daily") return t.routineScope === "daily";
+    return true;
+  });
   if (activeTasks.length === 0) return [];
   const scheduled = activeTasks.filter((t) => isTaskScheduledForDate(t.daysOfWeek, isoDate));
   return scheduled.length > 0 ? scheduled : activeTasks;
@@ -3094,7 +3130,13 @@ function initDatabase() {
       subtasks_json TEXT NOT NULL DEFAULT '[]',
       sort_order INTEGER NOT NULL DEFAULT 1,
       is_default_book_task INTEGER NOT NULL DEFAULT 0,
-      active INTEGER NOT NULL DEFAULT 1
+      active INTEGER NOT NULL DEFAULT 1,
+      routine_scope TEXT NOT NULL DEFAULT 'morning',
+      task_format TEXT NOT NULL DEFAULT 'standard',
+      youtube_url TEXT NOT NULL DEFAULT '',
+      youtube_video_id TEXT NOT NULL DEFAULT '',
+      reminder_enabled INTEGER NOT NULL DEFAULT 0,
+      reminder_time TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS affirmations (
@@ -3360,6 +3402,30 @@ function initDatabase() {
     db.exec("ALTER TABLE community_challenges ADD COLUMN group_id TEXT REFERENCES accountability_groups(id) ON DELETE CASCADE;");
   }
   db.exec("CREATE INDEX IF NOT EXISTS idx_community_challenges_group_id ON community_challenges(group_id);");
+  const taskCols = new Set(
+    db.prepare("PRAGMA table_info(morning_tasks)").all().map((c) => c.name)
+  );
+  if (!taskCols.has("routine_scope")) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN routine_scope TEXT NOT NULL DEFAULT 'morning';");
+  }
+  if (!taskCols.has("task_format")) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN task_format TEXT NOT NULL DEFAULT 'standard';");
+  }
+  if (!taskCols.has("youtube_url")) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN youtube_url TEXT NOT NULL DEFAULT '';");
+  }
+  if (!taskCols.has("youtube_video_id")) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN youtube_video_id TEXT NOT NULL DEFAULT '';");
+  }
+  if (!taskCols.has("reminder_enabled")) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN reminder_enabled INTEGER NOT NULL DEFAULT 0;");
+  }
+  if (!taskCols.has("reminder_time")) {
+    db.exec("ALTER TABLE morning_tasks ADD COLUMN reminder_time TEXT NOT NULL DEFAULT '';");
+  }
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_tasks_user_scope_sort ON morning_tasks(user_id, routine_scope, active, sort_order);"
+  );
   ensureSeedGenderAndUuidConsistency();
   seedCommunityIfEmpty();
   seedSocialChallengesIfEmpty();
@@ -3744,7 +3810,13 @@ function getUserWorkspace(userId) {
     subtasks: JSON.parse(String(r.subtasks_json || "[]")),
     sortOrder: Number(r.sort_order),
     isDefaultBookTask: Boolean(r.is_default_book_task),
-    active: Boolean(r.active)
+    active: Boolean(r.active),
+    routineScope: r.routine_scope === "daily" ? "daily" : "morning",
+    taskFormat: typeof r.task_format === "string" && r.task_format ? r.task_format : "standard",
+    youtubeUrl: String(r.youtube_url ?? ""),
+    youtubeVideoId: String(r.youtube_video_id ?? ""),
+    reminderEnabled: Boolean(r.reminder_enabled),
+    reminderTime: String(r.reminder_time ?? "")
   }));
   const goalRows = db.prepare("SELECT * FROM goals_level10 WHERE user_id = ? ORDER BY rowid DESC").all(userId);
   const goals = goalRows.map((r) => ({
@@ -4529,8 +4601,14 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
     for (const t of hydrated.tasks) {
       const safeGoalId = t.goalId && goalIds.has(t.goalId) ? t.goalId : null;
       db.prepare(`
-        INSERT OR REPLACE INTO morning_tasks (id, user_id, goal_id, title, description, saver_type, fiee, life_area, duration_minutes, six_min_duration_seconds, scheduled_time, priority, target_metric_label, target_metric_value, days_of_week_json, subtasks_json, sort_order, is_default_book_task, active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO morning_tasks (
+          id, user_id, goal_id, title, description, saver_type, fiee, life_area,
+          duration_minutes, six_min_duration_seconds, scheduled_time, priority,
+          target_metric_label, target_metric_value, days_of_week_json, subtasks_json,
+          sort_order, is_default_book_task, active,
+          routine_scope, task_format, youtube_url, youtube_video_id, reminder_enabled, reminder_time
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         t.id,
         hydrated.uid,
@@ -4550,7 +4628,13 @@ function upsertHydratedUserFromSupabase(hydrated, rawPassword) {
         JSON.stringify(t.subtasks),
         t.sortOrder,
         t.isDefaultBookTask ? 1 : 0,
-        t.active ? 1 : 0
+        t.active ? 1 : 0,
+        t.routineScope === "daily" ? "daily" : "morning",
+        t.taskFormat || "standard",
+        t.youtubeUrl || "",
+        t.youtubeVideoId || "",
+        t.reminderEnabled ? 1 : 0,
+        t.reminderTime || ""
       );
     }
     const affIds = new Set(hydrated.affirmations.map((a) => a.id));
@@ -6415,15 +6499,18 @@ async function generateAiCareNotification(ctx, trigger) {
     const note = l.note ? `, nota: "${l.note}"` : "";
     return `- ${l.name} (apelido: ${l.nickname || l.name}, v\xEDnculo: ${rel}${bday}${note})`;
   }).join("\n") : "Nenhum v\xEDnculo cadastrado ainda.";
-  const journalSummary = ctx.recentJournals.length > 0 ? ctx.recentJournals.slice(0, 3).map(
-    (j) => `- [${j.date}] sentimento: ${j.dominantFeeling || "n\xE3o informado"}, humor: ${j.moodScore ?? "?"}/10, energia: ${j.energyScore ?? "?"}/10, gratid\xE3o: "${(j.gratitude || "").slice(0, 120)}"`
-  ).join("\n") : "Sem entradas recentes no di\xE1rio.";
+  const freshJournals = ctx.recentJournals.filter(
+    (j) => j.date && isoDaysBetween(j.date, ctx.localIsoDate) >= 0 && isoDaysBetween(j.date, ctx.localIsoDate) <= 1
+  );
+  const journalSummary = freshJournals.length > 0 ? freshJournals.slice(0, 2).map(
+    (j) => `- [${j.date}] sentimento: ${j.dominantFeeling || "n\xE3o informado"}, humor: ${j.moodScore ?? "?"}/10, energia: ${j.energyScore ?? "?"}/10`
+  ).join("\n") : "Sem entradas de di\xE1rio nas \xFAltimas 24h (N\xC3O mencione di\xE1rios antigos como se fossem ontem).";
   const locationStr = [ctx.careProfile.city, ctx.careProfile.region, ctx.careProfile.country].filter(Boolean).join(", ");
   const dailyPref = selectDailyPreferenceForDate({
     preferences: ctx.careProfile.messagePreferences,
     birthday: ctx.careProfile.userBirthday,
     todayIso: ctx.localIsoDate,
-    recentMoodScore: ctx.recentJournals[0]?.moodScore
+    recentMoodScore: freshJournals[0]?.moodScore
   });
   const zodiacContext = dailyPref.zodiac ? `${dailyPref.zodiac.sign} (Elemento ${dailyPref.zodiac.element}, regente ${dailyPref.zodiac.rulingPlanet}, arqu\xE9tipo: ${dailyPref.zodiac.archetype})` : "data de nascimento n\xE3o informada";
   const numerologyContext = `Caminho de Vida/Destino: ${dailyPref.numerology.lifePathNumber ?? "n\xE3o informado"} | Dia Pessoal hoje: ${dailyPref.numerology.personalDayNumber} (${dailyPref.numerology.personalDayMeaning})${dailyPref.numerology.isPortalDay ? " \xB7 HOJE \xC9 DIA PORTAL NUMEROL\xD3GICO" : ""}`;
@@ -6434,9 +6521,8 @@ REGRAS ABSOLUTAS:
 3. FOCO TEM\xC1TICO EXCLUSIVO DO DIA: O tema ativo de hoje para este usu\xE1rio \xE9 "${dailyPref.preference.label}" (${dailyPref.selectionReason}).
    - Diretriz de conhecimento do tema de hoje: ${dailyPref.preference.aiKnowledgeGuide}
    - N\xC3O misture v\xE1rios temas diferentes na mesma mensagem para n\xE3o confundir o usu\xE1rio; mantenha 100% de fidelidade ao tema ativo de hoje.
-4. Personalize cruzando com intelig\xEAncia:
-   - Nome/apelido (${callUser}) e Data de Nascimento (Signo: ${zodiacContext}; Numerologia: ${numerologyContext}) quando pertinente ao tema.
-   - Afirma\xE7\xE3o pessoal / Meta ativa do usu\xE1rio e contexto recente do Di\xE1rio / Gratid\xE3o ou quem ele ama.
+4. Personalize cruzando com intelig\xEAncia e sutileza:
+   - Use o nome/apelido (${callUser}), a ess\xEAncia de personalidade (Signo: ${zodiacContext}; Numerologia: ${numerologyContext}), metas ativas e afirma\xE7\xF5es para falar de forma \xEDntima (como mentor, destino ou Deus conforme a cren\xE7a), SEM expor f\xF3rmulas ("baseado no seu n\xFAmero X", "como seu signo \xE9 Y") e NUNCA cite di\xE1rios antigos como se fossem de ontem.
 5. Mantenha curto para notifica\xE7\xE3o push de celular:
    - "title": m\xE1ximo 52 caracteres (pode usar 1 emoji coerente com o tema).
    - "body": m\xE1ximo 165 caracteres, direto ao cora\xE7\xE3o.
@@ -6558,10 +6644,46 @@ Retorne APENAS a frase pura.`;
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
 }
+function isoDaysBetween(olderIso, newerIso) {
+  const a = Date.parse(`${olderIso}T12:00:00Z`);
+  const b = Date.parse(`${newerIso}T12:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 999;
+  return Math.round((b - a) / 864e5);
+}
+function selectIntimateVoice(preferenceId, todayIso, hasFaithBelief) {
+  const dayNum = Number(todayIso.slice(-2)) || 1;
+  const mod = dayNum % 3;
+  if (preferenceId === "deus_fe" || hasFaithBelief && mod === 0 && ["gratidao", "reflexoes_vida"].includes(preferenceId)) {
+    if (dayNum % 2 === 0) {
+      return {
+        personaLabel: "Voz Direta de Deus falando ao cora\xE7\xE3o",
+        voiceDirective: 'Fale em 1\xAA pessoa como a voz amorosa, firme e \xEDntima de Deus falando diretamente com esta pessoa ("Eu tenho visto...", "Eu te chamei..."). Comunique acolhimento profundo misturado com coragem e prop\xF3sito.'
+      };
+    }
+    return {
+      personaLabel: "Conselheiro Espiritual \xCDntimo",
+      voiceDirective: "Fale como um conselheiro espiritual s\xE1bio e pr\xF3ximo que conhece as lutas interiores da pessoa e a lembra da presen\xE7a viva de Deus no dia de hoje."
+    };
+  }
+  if (["horoscopo_astrologia", "numerologia", "lei_atracao_cocriacao", "fisica_quantica", "reflexoes_vida"].includes(
+    preferenceId
+  ) && mod === 1) {
+    return {
+      personaLabel: "A Voz do Pr\xF3prio Destino falando com a pessoa",
+      voiceDirective: 'Fale em 1\xAA pessoa como se fosse o pr\xF3prio Destino / Futuro da pessoa conversando intimamente com ela ("Eu sou o caminho que voc\xEA est\xE1 construindo...", "N\xE3o me fa\xE7a esperar por medo..."). Profundo, magn\xE9tico e humano.'
+    };
+  }
+  return {
+    personaLabel: "Mentor, Coach e Conselheiro de Vida Pr\xF3ximo",
+    voiceDirective: "Fale como um mentor, coach e conselheiro de alt\xEDssimo n\xEDvel que conhece profundamente a personalidade, os sonhos e os pontos cegos desta pessoa. Seja \xEDntimo, l\xFAcido, respeitoso e provocador na medida certa."
+  };
+}
 async function generateDailyWelcomeMessage(ctx) {
   const callUser = ctx.careProfile.userNickname || ctx.fullName.split(" ")[0] || "Praticante";
-  const latestJournal = ctx.recentJournals[0];
   const firstLoved = ctx.careProfile.lovedOnes[0];
+  const freshJournal = ctx.recentJournals.find(
+    (j) => j.date && isoDaysBetween(j.date, ctx.localIsoDate) >= 0 && isoDaysBetween(j.date, ctx.localIsoDate) <= 1
+  );
   const localBuilt = buildLocalDailyWelcomeMessage({
     firstName: callUser,
     birthday: ctx.careProfile.userBirthday,
@@ -6570,9 +6692,9 @@ async function generateDailyWelcomeMessage(ctx) {
     customBeliefTopic: ctx.careProfile.customBeliefTopic,
     affirmationText: ctx.topAffirmationText,
     topGoalTitle: ctx.topGoalTitle,
-    recentGratitude: latestJournal?.gratitude,
-    recentFeeling: latestJournal?.dominantFeeling,
-    recentMoodScore: latestJournal?.moodScore,
+    recentGratitude: freshJournal?.gratitude,
+    recentFeeling: freshJournal?.dominantFeeling,
+    recentMoodScore: freshJournal?.moodScore,
     lovedOneName: firstLoved ? firstLoved.nickname || firstLoved.name : void 0,
     streak: ctx.streak
   });
@@ -6588,38 +6710,52 @@ async function generateDailyWelcomeMessage(ctx) {
     preferences: ctx.careProfile.messagePreferences,
     birthday: ctx.careProfile.userBirthday,
     todayIso: ctx.localIsoDate,
-    recentMoodScore: latestJournal?.moodScore
+    recentMoodScore: freshJournal?.moodScore
   });
-  const zodiacStr = sel.zodiac ? `${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regido por ${sel.zodiac.rulingPlanet}, arqu\xE9tipo: ${sel.zodiac.archetype})` : "data de nascimento n\xE3o informada";
-  const numerologyStr = `Caminho de Vida: ${sel.numerology.lifePathNumber ?? "n\xE3o informado"} | Dia Pessoal hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? " [Portal Numerol\xF3gico]" : ""}`;
+  const hasFaithBelief = (ctx.careProfile.messagePreferences ?? []).includes("deus_fe");
+  const voice = selectIntimateVoice(sel.preference.id, ctx.localIsoDate, hasFaithBelief);
+  const dayOfMonth = Number(ctx.localIsoDate.slice(-2)) || 1;
+  const allowRareDirectMention = sel.isSpecialPriorityDay || dayOfMonth === 1 || dayOfMonth === 15;
+  const zodiacTraits = sel.zodiac ? `Signo ${sel.zodiac.sign} (Elemento ${sel.zodiac.element}, regente ${sel.zodiac.rulingPlanet}) \u2014 ess\xEAncia de personalidade: ${sel.zodiac.archetype}` : "data de nascimento n\xE3o informada";
+  const numerologyTraits = `Caminho de Vida ${sel.numerology.lifePathNumber ?? "n\xE3o informado"} (${sel.numerology.lifePathMeaning}) | Energia pessoal de hoje: ${sel.numerology.personalDayNumber} (${sel.numerology.personalDayMeaning})${sel.numerology.isPortalDay ? " [Portal]" : ""}`;
+  const goalsDossier = ctx.activeGoalTitles && ctx.activeGoalTitles.length > 0 ? ctx.activeGoalTitles.join(" | ") : ctx.topGoalTitle || "Cumprir o ritual matinal";
+  const identityDossier = ctx.identityNotes && ctx.identityNotes.length > 0 ? ctx.identityNotes.join(" | ") : ctx.topAffirmationText || "Evoluir com consist\xEAncia e prop\xF3sito";
+  const lovedOnesDossier = ctx.careProfile.lovedOnes.length > 0 ? ctx.careProfile.lovedOnes.slice(0, 3).map((l) => `${l.nickname || l.name} (${l.relationship})`).join(", ") : "n\xE3o informado";
+  const freshContextLine = freshJournal ? `- Pulso emocional atual (registrado nas \xFAltimas 24h): sentimento "${freshJournal.dominantFeeling || "em busca de clareza"}", humor ${freshJournal.moodScore ?? "n\xE3o informado"}/10.` : "- Pulso emocional atual: n\xE3o houve registro de di\xE1rio nas \xFAltimas 24h.";
   const model = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
-  const prompt = `Voc\xEA \xE9 um mentor humano de alt\xEDssimo impacto \u2014 com a presen\xE7a, empatia cir\xFArgica e firmeza inspiradora de um grande pastor/conselheiro de vida e coach real que conhece a alma de quem est\xE1 \xE0 sua frente.
-Sua miss\xE3o \xE9 falar diretamente com ${callUser} no primeiro contato da manh\xE3 de hoje (${ctx.localIsoDate}), como se voc\xEA soubesse exatamente o que essa pessoa precisa ouvir neste instante para levantar o queixo e agir.
+  const prompt = `Voc\xEA \xE9 a voz \xEDntima que fala com ${callUser} no in\xEDcio desta manh\xE3 (${ctx.localIsoDate}).
 
-REGRA DE OURO DE FOCO TEM\xC1TICO (N\xC3O MISTURE TEMAS):
-- O \xDANICO TEMA DE HOJE \xE9: "${sel.preference.label}" (${sel.selectionReason}).
-- Instru\xE7\xE3o de dom\xEDnio deste tema: ${sel.preference.aiKnowledgeGuide}
-- T\xF3pico/cren\xE7a complementar informado pelo usu\xE1rio: ${ctx.careProfile.customBeliefTopic || "nenhum"}
+PERSONA E VOZ DE HOJE:
+- Papel: ${voice.personaLabel}
+- Diretriz de voz: ${voice.voiceDirective}
 
-PSICOLOGIA E ESTRUTURA OBRIGAT\xD3RIA (COMUNICA\xC7\xC3O HUMANA REAL \u2014 ZERO CLICH\xCAS DE CALEND\xC1RIO):
-1. Espelho direto e corajoso: comece falando direto para a realidade de ${callUser} hoje (cruzando o que ele/ela escreveu no Di\xE1rio, sentimento, meta ativa, afirma\xE7\xE3o e tema preferido, sem parecer rob\xF3tico).
-2. Chacoalhada necess\xE1ria (a verdade dif\xEDcil de ouvir, dita com respeito e firmeza): confronte o adiamento, o conforto disfar\xE7ado ou o peso que tenta travar ${callUser}, fazendo-o(a) pensar e acordar pra vida de verdade.
-3. Motiva\xE7\xE3o real + chamado \xE0 atitude: feche com for\xE7a emocional genu\xEDna e um chamado pr\xE1tico para ${callUser} tomar atitude nesta manh\xE3 e honrar quem escolheu se tornar.
+FOCO TEM\xC1TICO & CREN\xC7AS DO USU\xC1RIO:
+- Tema principal de hoje: "${sel.preference.label}" (${sel.selectionReason})
+- Sabedoria deste tema: ${sel.preference.aiKnowledgeGuide}
+- Cren\xE7a/t\xF3pico pessoal informado pelo usu\xE1rio: ${ctx.careProfile.customBeliefTopic || "nenhum"}
 
-DADOS REAIS DO USU\xC1RIO (USE COM NATURALIDADE E SUTILEZA):
+DOSSI\xCA CONSOLIDADO DO USU\xC1RIO (USE PARA CONHECER A ALMA DELE \u2014 N\xC3O CITE COMO FICHA T\xC9CNICA):
 - Nome/Apelido: ${callUser}
-- Data de Nascimento: ${ctx.careProfile.userBirthday || "n\xE3o informada"}
-- Astrologia Solar calculada: ${zodiacStr}
-- Numerologia Pitag\xF3rica calculada para hoje: ${numerologyStr}
-- Afirma\xE7\xE3o pessoal declarada: ${ctx.topAffirmationText || "Evoluir com consist\xEAncia e prop\xF3sito"}
-- Meta principal ativa: ${ctx.topGoalTitle || "Cumprir o ritual matinal"}
-- \xDAltimo registro do Di\xE1rio/Gratid\xE3o: sentimento "${latestJournal?.dominantFeeling || "em busca de clareza"}", humor ${latestJournal?.moodScore ?? "n\xE3o informado"}/10, gratid\xE3o "${(latestJournal?.gratitude || "").slice(0, 140) || "pela vida e sa\xFAde"}"
-- Ofensiva atual: ${ctx.streak} dias
+- Personalidade profunda (Astrologia Solar pela data de nascimento): ${zodiacTraits}
+- Ess\xEAncia & momento do ciclo (Numerologia pela data de nascimento): ${numerologyTraits}
+- Metas de vida ativas: ${goalsDossier}
+- Afirma\xE7\xF5es e identidade declarada: ${identityDossier}
+- Pessoas importantes na vida dele(a): ${lovedOnesDossier}
+- Ofensiva atual no ritual: ${ctx.streak} dias seguidos
+${freshContextLine}
 
-FORMATO OBRIGAT\xD3RIO DA RESPOSTA:
-- Escreva uma mensagem reflexiva de alto impacto em Portugu\xEAs do Brasil com **entre 4 e 7 linhas curtas** (entre 320 e 580 caracteres no total \u2014 nunca menos de 4 linhas e nunca mais de 7 linhas).
-- Proibido frases vazias como "tenha um \xF3timo dia", "voc\xEA consegue", "acredite nos seus sonhos". Fale como um mentor de verdade dando uma chacoalhada l\xFAcida, humana e motivadora.
-- N\xC3O coloque aspas no in\xEDcio ou no fim, N\xC3O use markdown (negrito/it\xE1lico) e N\xC3O use hashtags.
+REGRAS INEGOCI\xC1VEIS DE NATURALIDADE E EXCEL\xCANCIA:
+1. PROIBIDO CITAR DI\xC1RIOS ANTIGOS COMO "ONTEM": NUNCA diga "ontem voc\xEA escreveu no di\xE1rio...", "no que voc\xEA anotou ontem..." ou referencie entradas antigas de di\xE1rio. Fale para quem ${callUser} \xC9 hoje e para o futuro que est\xE1 construindo.
+2. PERSONALIDADE INVIS\xCDVEL (SEM REVELAR A F\xD3RMULA): Use os tra\xE7os de personalidade do signo e da numerologia acima para moldar profundamente o tom, os conselhos e a conex\xE3o emocional com ${callUser}, mas ${allowRareDirectMention ? 'se citar o signo ou o momento do ciclo, fa\xE7a de forma extremamente po\xE9tica e sutil (jamais escreva "baseado no seu n\xFAmero X" ou "como seu signo \xE9 Y").' : 'N\xC3O mencione o nome do signo, nem "Caminho de Vida", nem "Dia Pessoal", nem "baseado no seu n\xFAmero X" ou "segundo sua numerologia". Deixe a pessoa sentir que a mensagem foi feita sob medida para a alma dela sem expor o c\xE1lculo!'}
+3. COMUNICA\xC7\xC3O \xCDNTIMA E PROFUNDA:
+   - Comece tocando diretamente na verdade interior de ${callUser} (sem sauda\xE7\xF5es gen\xE9ricas de calend\xE1rio).
+   - Traga uma reflex\xE3o l\xFAcida ou chacoalhada carinhosa que quebre o piloto autom\xE1tico e converse com a personalidade real dele(a).
+   - Feche com um chamado \xEDntimo e forte para agir nesta manh\xE3 honrando suas metas e quem escolheu ser.
+
+FORMATO OBRIGAT\xD3RIO:
+- Portugu\xEAs do Brasil natural, humano e envolvente, com **4 a 6 linhas curtas** (entre 300 e 560 caracteres no total).
+- Proibido clich\xEAs vazios ("tenha um \xF3timo dia", "voc\xEA consegue", "acredite nos seus sonhos").
+- N\xC3O use aspas no in\xEDcio ou no fim, N\xC3O use markdown (negrito/it\xE1lico) e N\xC3O use hashtags.
 - Retorne APENAS o texto puro da mensagem.`;
   let timeoutHandle = null;
   try {
@@ -7035,7 +7171,13 @@ async function fetchFullUserWorkspaceFromSupabase(uid) {
         subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
         sortOrder: Number(t.sort_order ?? 1),
         isDefaultBookTask: Boolean(t.is_default_book_task),
-        active: Boolean(t.active)
+        active: Boolean(t.active),
+        routineScope: t.routine_scope === "daily" ? "daily" : "morning",
+        taskFormat: typeof t.task_format === "string" && t.task_format ? t.task_format : "standard",
+        youtubeUrl: String(t.youtube_url ?? ""),
+        youtubeVideoId: String(t.youtube_video_id ?? ""),
+        reminderEnabled: Boolean(t.reminder_enabled),
+        reminderTime: String(t.reminder_time ?? "")
       })),
       affirmations: (affirmations || []).map((a) => ({
         id: String(a.id),
@@ -10343,13 +10485,29 @@ app.post("/api/tasks", requireAuth, (req, res) => {
   const sixMinSecs = clampInt(body.sixMinDurationSeconds, 15, 300, 60);
   const targetVal = clampInt(body.targetMetricValue, 1, 1e4, 10);
   const sortOrderVal = Number(maxSort.m) + 1;
+  const ALLOWED_TASK_FORMATS = /* @__PURE__ */ new Set([
+    "standard",
+    "timer_exercise",
+    "video_youtube",
+    "reading",
+    "writing",
+    "affirmation",
+    "checklist"
+  ]);
+  const routineScope = body.routineScope === "morning" ? "morning" : "daily";
+  const taskFormat = ALLOWED_TASK_FORMATS.has(String(body.taskFormat)) ? String(body.taskFormat) : "standard";
+  const youtubeUrl = typeof body.youtubeUrl === "string" ? body.youtubeUrl.trim().slice(0, 300) : "";
+  const youtubeVideoId = taskFormat === "video_youtube" || youtubeUrl ? extractYouTubeVideoId(youtubeUrl || (typeof body.youtubeVideoId === "string" ? body.youtubeVideoId : "")) : "";
+  const reminderEnabled = Boolean(body.reminderEnabled);
+  const reminderTime = typeof body.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.reminderTime.trim()) ? body.reminderTime.trim() : "";
   db.prepare(`
     INSERT INTO morning_tasks (
       id, user_id, goal_id, title, description, saver_type, fiee, life_area,
       duration_minutes, six_min_duration_seconds, scheduled_time, priority,
       target_metric_label, target_metric_value, days_of_week_json, subtasks_json,
-      sort_order, is_default_book_task, active
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+      sort_order, is_default_book_task, active,
+      routine_scope, task_format, youtube_url, youtube_video_id, reminder_enabled, reminder_time
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     userId,
@@ -10367,7 +10525,13 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     targetVal,
     JSON.stringify(daysOfWeek),
     JSON.stringify(subtasks),
-    sortOrderVal
+    sortOrderVal,
+    routineScope,
+    taskFormat,
+    youtubeUrl,
+    youtubeVideoId,
+    reminderEnabled ? 1 : 0,
+    reminderTime
   );
   void syncRecordToSupabase("morning_tasks", {
     id,
@@ -10388,11 +10552,286 @@ app.post("/api/tasks", requireAuth, (req, res) => {
     subtasks,
     sort_order: sortOrderVal,
     is_default_book_task: false,
-    active: true
+    active: true,
+    routine_scope: routineScope,
+    task_format: taskFormat,
+    youtube_url: youtubeUrl,
+    youtube_video_id: youtubeVideoId,
+    reminder_enabled: reminderEnabled,
+    reminder_time: reminderTime
   });
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
   res.status(201).json({ tasks: workspace?.tasks ?? [] });
+});
+app.post("/api/tasks/reorder", requireAuth, (req, res) => {
+  const userId = req.userId;
+  const orderedIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds.filter((x) => typeof x === "string" && x.trim().length > 0).slice(0, 200) : [];
+  if (orderedIds.length === 0) {
+    res.status(400).json({ error: "Informe a lista ordenada de tarefas." });
+    return;
+  }
+  markLocalUserWrite(userId);
+  const updateStmt = db.prepare("UPDATE morning_tasks SET sort_order = ? WHERE id = ? AND user_id = ?");
+  const runReorder = db.transaction(() => {
+    orderedIds.forEach((tid, idx) => {
+      updateStmt.run(idx + 1, tid, userId);
+    });
+  });
+  runReorder();
+  const workspace = getUserWorkspace(userId);
+  const updatedTasks = workspace?.tasks ?? [];
+  for (const t of updatedTasks) {
+    if (orderedIds.includes(t.id)) {
+      void syncRecordToSupabase("morning_tasks", {
+        id: t.id,
+        user_id: userId,
+        goal_id: t.goalId,
+        title: t.title,
+        description: t.description,
+        saver_type: t.saverType,
+        fiee: t.fiee,
+        life_area: t.lifeArea,
+        duration_minutes: t.durationMinutes,
+        six_min_duration_seconds: t.sixMinDurationSeconds,
+        scheduled_time: t.scheduledTime,
+        priority: t.priority,
+        target_metric_label: t.targetMetricLabel,
+        target_metric_value: t.targetMetricValue,
+        days_of_week: t.daysOfWeek,
+        subtasks: t.subtasks,
+        sort_order: t.sortOrder,
+        is_default_book_task: t.isDefaultBookTask,
+        active: t.active,
+        routine_scope: t.routineScope ?? "morning",
+        task_format: t.taskFormat ?? "standard",
+        youtube_url: t.youtubeUrl ?? "",
+        youtube_video_id: t.youtubeVideoId ?? "",
+        reminder_enabled: Boolean(t.reminderEnabled),
+        reminder_time: t.reminderTime ?? ""
+      });
+    }
+  }
+  broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
+  res.json({ tasks: updatedTasks });
+});
+app.post("/api/tasks/bulk", requireAuth, async (req, res) => {
+  const userId = req.userId;
+  const rl = taskWriteLimiter.check(`task-bulk:${userId}`);
+  if (!rl.allowed) {
+    res.status(429).json({ error: "Muitas opera\xE7\xF5es em sequ\xEAncia. Aguarde alguns segundos." });
+    return;
+  }
+  const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 30) : [];
+  if (rawItems.length === 0) {
+    res.status(400).json({ error: "Adicione pelo menos uma tarefa para criar em massa." });
+    return;
+  }
+  const ALLOWED_TASK_FORMATS = /* @__PURE__ */ new Set([
+    "standard",
+    "timer_exercise",
+    "video_youtube",
+    "reading",
+    "writing",
+    "affirmation",
+    "checklist"
+  ]);
+  const maxSortRow = db.prepare("SELECT COALESCE(MAX(sort_order), 0) as m FROM morning_tasks WHERE user_id = ?").get(userId);
+  let nextSortOrder = Number(maxSortRow.m) + 1;
+  const createdRecords = [];
+  const alarmsToCreate = [];
+  const insertStmt = db.prepare(`
+    INSERT INTO morning_tasks (
+      id, user_id, goal_id, title, description, saver_type, fiee, life_area,
+      duration_minutes, six_min_duration_seconds, scheduled_time, priority,
+      target_metric_label, target_metric_value, days_of_week_json, subtasks_json,
+      sort_order, is_default_book_task, active,
+      routine_scope, task_format, youtube_url, youtube_video_id, reminder_enabled, reminder_time
+    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 0, 1, ?, ?, ?, ?, ?, ?)
+  `);
+  markLocalUserWrite(userId);
+  const runBulk = db.transaction(() => {
+    for (const raw of rawItems) {
+      if (!raw || typeof raw !== "object") continue;
+      const b = raw;
+      const title = String(b.title || "").trim().slice(0, 140);
+      if (!title) continue;
+      const taskFormat = ALLOWED_TASK_FORMATS.has(String(b.taskFormat)) ? String(b.taskFormat) : "standard";
+      const routineScope = b.routineScope === "morning" ? "morning" : "daily";
+      const defaultSaverByFormat = {
+        timer_exercise: "EXERCISE",
+        video_youtube: "SILENCE",
+        reading: "READING",
+        writing: "SCRIBING",
+        affirmation: "AFFIRMATIONS",
+        checklist: "CUSTOM",
+        standard: "CUSTOM"
+      };
+      const saverType = ALLOWED_SAVER_TYPES.has(String(b.saverType)) ? String(b.saverType) : defaultSaverByFormat[taskFormat] || "CUSTOM";
+      const fiee = ALLOWED_FIEE.has(String(b.fiee)) ? String(b.fiee) : saverType === "EXERCISE" ? "FISICO" : saverType === "SILENCE" ? "ESPIRITUAL" : "INTELECTUAL";
+      const lifeArea = ALLOWED_LIFE_AREAS.has(String(b.lifeArea)) ? String(b.lifeArea) : "MENTALIDADE";
+      const priority = ALLOWED_PRIORITIES.has(String(b.priority)) ? String(b.priority) : "media";
+      const durMinutes = clampInt(b.durationMinutes, 1, 180, taskFormat === "checklist" ? 5 : 10);
+      const sixMinSecs = clampInt(b.sixMinDurationSeconds, 15, 300, 60);
+      const targetVal = clampInt(b.targetMetricValue, 1, 1e4, durMinutes);
+      const targetLbl = String(
+        b.targetMetricLabel || (taskFormat === "reading" ? "p\xE1ginas" : "minutos")
+      ).slice(0, 40);
+      const rawDays = Array.isArray(b.daysOfWeek) ? Array.from(
+        new Set(
+          b.daysOfWeek.map((d) => Math.round(Number(d))).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      ) : [0, 1, 2, 3, 4, 5, 6];
+      const daysOfWeek = rawDays.length > 0 ? rawDays : [0, 1, 2, 3, 4, 5, 6];
+      const scheduledTime = typeof b.scheduledTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.scheduledTime.trim()) ? b.scheduledTime.trim() : "08:00";
+      const youtubeUrl = typeof b.youtubeUrl === "string" ? b.youtubeUrl.trim().slice(0, 300) : "";
+      const youtubeVideoId = taskFormat === "video_youtube" || youtubeUrl ? extractYouTubeVideoId(youtubeUrl) : "";
+      const reminderEnabled = Boolean(b.reminderEnabled);
+      const reminderTime = typeof b.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.reminderTime.trim()) ? b.reminderTime.trim() : reminderEnabled ? scheduledTime : "";
+      const id = crypto4.randomUUID();
+      const sortOrderVal = nextSortOrder++;
+      const description = String(b.description || "").slice(0, 1e3);
+      insertStmt.run(
+        id,
+        userId,
+        title,
+        description,
+        saverType,
+        fiee,
+        lifeArea,
+        durMinutes,
+        sixMinSecs,
+        scheduledTime,
+        priority,
+        targetLbl,
+        targetVal,
+        JSON.stringify(daysOfWeek),
+        sortOrderVal,
+        routineScope,
+        taskFormat,
+        youtubeUrl,
+        youtubeVideoId,
+        reminderEnabled ? 1 : 0,
+        reminderTime
+      );
+      createdRecords.push({
+        id,
+        user_id: userId,
+        goal_id: null,
+        title,
+        description,
+        saver_type: saverType,
+        fiee,
+        life_area: lifeArea,
+        duration_minutes: durMinutes,
+        six_min_duration_seconds: sixMinSecs,
+        scheduled_time: scheduledTime,
+        priority,
+        target_metric_label: targetLbl,
+        target_metric_value: targetVal,
+        days_of_week: daysOfWeek,
+        subtasks: [],
+        sort_order: sortOrderVal,
+        is_default_book_task: false,
+        active: true,
+        routine_scope: routineScope,
+        task_format: taskFormat,
+        youtube_url: youtubeUrl,
+        youtube_video_id: youtubeVideoId,
+        reminder_enabled: reminderEnabled,
+        reminder_time: reminderTime
+      });
+      if (Boolean(b.createSmartAlarm) && reminderTime) {
+        alarmsToCreate.push({ label: title.slice(0, 60), time: reminderTime, daysOfWeek });
+      }
+    }
+  });
+  runBulk();
+  for (const rec of createdRecords) {
+    void syncRecordToSupabase("morning_tasks", rec);
+  }
+  let updatedUser = null;
+  if (alarmsToCreate.length > 0) {
+    const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+    if (userRow) {
+      const current = mapUserRow(userRow);
+      const care = normalizeCareProfile(current.preferences.careProfile);
+      const nextAlarms = [...care.alarms];
+      for (const a of alarmsToCreate) {
+        if (nextAlarms.length >= 15) break;
+        const already = nextAlarms.some(
+          (ex) => ex.time === a.time && ex.label.toLowerCase() === a.label.toLowerCase()
+        );
+        if (already) continue;
+        nextAlarms.push({
+          id: `alarm-task-${crypto4.randomUUID().slice(0, 8)}`,
+          label: a.label,
+          time: a.time,
+          daysOfWeek: a.daysOfWeek,
+          enabled: true,
+          sound: care.alarmSound || "despertar_suave",
+          angryPhrase: `Hora da sua tarefa: ${a.label}! Sem procrastinar!`,
+          category: "routine",
+          antiSnoozeEnabled: true
+        });
+      }
+      const nextPrefs = {
+        ...current.preferences,
+        careProfile: { ...care, alarms: nextAlarms }
+      };
+      db.prepare("UPDATE users SET preferences_json = ? WHERE id = ?").run(JSON.stringify(nextPrefs), userId);
+      await syncRecordToSupabase("profiles", {
+        id: userId,
+        preferences: nextPrefs,
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      });
+      const refreshed = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+      if (refreshed) updatedUser = mapUserRow(refreshed);
+    }
+  }
+  const workspace = getUserWorkspace(userId);
+  broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
+  res.status(201).json({
+    createdCount: createdRecords.length,
+    createdAlarmsCount: alarmsToCreate.length,
+    tasks: workspace?.tasks ?? [],
+    ...updatedUser ? { user: updatedUser } : {}
+  });
+});
+app.get("/api/youtube/meta", requireAuth, async (req, res) => {
+  const rawUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+  const videoId = extractYouTubeVideoId(rawUrl);
+  if (!videoId) {
+    res.status(400).json({ error: "Link do YouTube inv\xE1lido." });
+    return;
+  }
+  const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      res.json({
+        videoId,
+        title: String(data.title || "").slice(0, 120),
+        authorName: String(data.author_name || "").slice(0, 80),
+        thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+      });
+      return;
+    }
+  } catch {
+  }
+  res.json({
+    videoId,
+    title: "",
+    authorName: "",
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+  });
 });
 app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const userId = req.userId;
@@ -10428,12 +10867,31 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const updatedSubs = Array.isArray(b.subtasks) ? b.subtasks.slice(0, 30) : JSON.parse(String(existing.subtasks_json || "[]"));
   const updatedOrder = b.sortOrder !== void 0 ? clampInt(b.sortOrder, 0, 1e3, Number(existing.sort_order) || 0) : Number(existing.sort_order);
   const updatedActive = b.active !== void 0 ? Boolean(b.active) : Boolean(existing.active);
+  const ALLOWED_TASK_FORMATS_PATCH = /* @__PURE__ */ new Set([
+    "standard",
+    "timer_exercise",
+    "video_youtube",
+    "reading",
+    "writing",
+    "affirmation",
+    "checklist"
+  ]);
+  const updatedScope = Boolean(existing.is_default_book_task) ? "morning" : b.routineScope === "morning" || b.routineScope === "daily" ? b.routineScope : String(existing.routine_scope || "morning");
+  const updatedFormat = b.taskFormat !== void 0 && ALLOWED_TASK_FORMATS_PATCH.has(String(b.taskFormat)) ? String(b.taskFormat) : String(existing.task_format || "standard");
+  const updatedYtUrl = b.youtubeUrl !== void 0 ? String(b.youtubeUrl || "").trim().slice(0, 300) : String(existing.youtube_url || "");
+  const updatedYtId = b.youtubeUrl !== void 0 || b.youtubeVideoId !== void 0 ? extractYouTubeVideoId(
+    updatedYtUrl || (typeof b.youtubeVideoId === "string" ? b.youtubeVideoId : "")
+  ) : String(existing.youtube_video_id || "");
+  const updatedReminderEnabled = b.reminderEnabled !== void 0 ? Boolean(b.reminderEnabled) : Boolean(existing.reminder_enabled);
+  const updatedReminderTime = b.reminderTime !== void 0 ? typeof b.reminderTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.reminderTime.trim()) ? b.reminderTime.trim() : "" : String(existing.reminder_time || "");
   db.prepare(`
     UPDATE morning_tasks SET
       goal_id = ?, title = ?, description = ?, saver_type = ?, fiee = ?, life_area = ?,
       duration_minutes = ?, six_min_duration_seconds = ?, scheduled_time = ?, priority = ?,
       target_metric_label = ?, target_metric_value = ?, days_of_week_json = ?, subtasks_json = ?,
-      sort_order = ?, active = ?
+      sort_order = ?, active = ?,
+      routine_scope = ?, task_format = ?, youtube_url = ?, youtube_video_id = ?,
+      reminder_enabled = ?, reminder_time = ?
     WHERE id = ? AND user_id = ?
   `).run(
     updatedGoalId,
@@ -10452,6 +10910,12 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
     JSON.stringify(updatedSubs),
     updatedOrder,
     updatedActive ? 1 : 0,
+    updatedScope,
+    updatedFormat,
+    updatedYtUrl,
+    updatedYtId,
+    updatedReminderEnabled ? 1 : 0,
+    updatedReminderTime,
     taskId,
     userId
   );
@@ -10474,7 +10938,13 @@ app.patch("/api/tasks/:id", requireAuth, (req, res) => {
     subtasks: updatedSubs,
     sort_order: updatedOrder,
     is_default_book_task: Boolean(existing.is_default_book_task),
-    active: updatedActive
+    active: updatedActive,
+    routine_scope: updatedScope,
+    task_format: updatedFormat,
+    youtube_url: updatedYtUrl,
+    youtube_video_id: updatedYtId,
+    reminder_enabled: updatedReminderEnabled,
+    reminder_time: updatedReminderTime
   });
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: "workspace:sync", table: "morning_tasks" });
@@ -10766,14 +11236,17 @@ app.post("/api/daily-logs/toggle-task", requireAuth, (req, res) => {
   } else {
     prevIds.delete(taskId);
   }
-  const activeTasksRaw = db.prepare("SELECT id, days_of_week_json FROM morning_tasks WHERE user_id = ? AND active = 1").all(userId);
+  const activeTasksRaw = db.prepare("SELECT id, days_of_week_json, routine_scope, is_default_book_task FROM morning_tasks WHERE user_id = ? AND active = 1").all(userId);
   const scheduledTasks = getScheduledActiveTasksForDate(
     activeTasksRaw.map((t) => ({
       id: t.id,
       active: true,
-      daysOfWeek: safeJsonParse(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6])
+      daysOfWeek: safeJsonParse(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6]),
+      routineScope: t.routine_scope === "daily" ? "daily" : "morning",
+      isDefaultBookTask: Boolean(t.is_default_book_task)
     })),
-    targetDate
+    targetDate,
+    "morning"
   );
   const activeSet = new Set(scheduledTasks.map((t) => t.id));
   const completedActiveCount = Array.from(prevIds).filter((id) => activeSet.has(id)).length;
@@ -12083,24 +12556,33 @@ function buildUserAiCareContext(userId, timezoneOffsetMinutes = 180, alarmId) {
   const localMs = now.getTime() - timezoneOffsetMinutes * 6e4;
   const localDayOfWeek = new Date(localMs).getUTCDay();
   const logRow = db.prepare("SELECT completed_task_ids_json FROM daily_logs WHERE user_id = ? AND log_date = ?").get(userId, isoDate);
-  const activeTasksRaw = db.prepare("SELECT id, title, days_of_week_json FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC").all(userId);
+  const activeTasksRaw = db.prepare(
+    "SELECT id, title, days_of_week_json, routine_scope, is_default_book_task FROM morning_tasks WHERE user_id = ? AND active = 1 ORDER BY sort_order ASC"
+  ).all(userId);
   const activeTasks = getScheduledActiveTasksForDate(
     activeTasksRaw.map((t) => ({
       id: t.id,
       title: t.title,
       active: true,
-      daysOfWeek: safeJsonParse(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6])
+      daysOfWeek: safeJsonParse(t.days_of_week_json, [0, 1, 2, 3, 4, 5, 6]),
+      routineScope: t.routine_scope === "daily" ? "daily" : "morning",
+      isDefaultBookTask: Boolean(t.is_default_book_task)
     })),
-    isoDate
+    isoDate,
+    "morning"
   );
   const completedIds = new Set(
     logRow?.completed_task_ids_json ? JSON.parse(logRow.completed_task_ids_json) : []
   );
   const completedTodayCount = activeTasks.filter((t) => completedIds.has(t.id)).length;
   const nextPending = activeTasks.find((t) => !completedIds.has(t.id));
-  const topGoal = db.prepare("SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 1").get(userId, "active");
-  const topAff = db.prepare("SELECT what_i_want, who_i_commit_to_be FROM affirmations WHERE user_id = ? AND active = 1 ORDER BY rowid DESC LIMIT 1").get(userId);
+  const activeGoals = db.prepare("SELECT title, progress_pct FROM goals_level10 WHERE user_id = ? AND status = ? ORDER BY progress_pct DESC LIMIT 3").all(userId, "active");
+  const topGoal = activeGoals[0];
+  const activeGoalTitles = activeGoals.map((g) => g.title).filter(Boolean);
+  const activeAffs = db.prepare("SELECT what_i_want, who_i_commit_to_be FROM affirmations WHERE user_id = ? AND active = 1 ORDER BY rowid DESC LIMIT 2").all(userId);
+  const topAff = activeAffs[0];
   const topAffirmationText = topAff?.what_i_want ? [topAff.what_i_want, topAff.who_i_commit_to_be].filter(Boolean).join(" \xB7 ").slice(0, 180) : void 0;
+  const identityNotes = activeAffs.map((a) => [a.what_i_want, a.who_i_commit_to_be].filter(Boolean).join(" \xB7 ").slice(0, 140)).filter(Boolean);
   const recentJournals = getUserRecentJournalsForAi(userId, 3);
   const lastActiveMs = careProfile.lastActiveAt ? new Date(careProfile.lastActiveAt).getTime() : new Date(userRow.created_at).getTime();
   const hoursSinceLastActive = Math.max(0, (Date.now() - lastActiveMs) / 36e5);
@@ -12115,7 +12597,9 @@ function buildUserAiCareContext(userId, timezoneOffsetMinutes = 180, alarmId) {
     nextPendingTaskTitle: nextPending?.title,
     topGoalTitle: topGoal?.title,
     topGoalProgressPct: topGoal?.progress_pct,
+    activeGoalTitles,
     topAffirmationText,
+    identityNotes,
     recentJournals,
     localIsoDate: isoDate,
     localHHMM: hhmm,
@@ -12190,7 +12674,7 @@ app.get("/api/care/daily-welcome", requireAuth, async (req, res) => {
       nick: ctx.careProfile.userNickname || ""
     })
   ).digest("hex").slice(0, 10);
-  const cacheKey = `daily-welcome:${userId}:${dateKey}:${prefsSig}`;
+  const cacheKey = `daily-welcome:v2:${userId}:${dateKey}:${prefsSig}`;
   const resolveWelcome = async () => {
     const cached = await getOrFetchCachedAiMessage(cacheKey);
     if (cached && cached.body) {

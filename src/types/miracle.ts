@@ -503,6 +503,17 @@ export interface UserProfile {
   createdAt: string;
 }
 
+export type RoutineScope = 'morning' | 'daily';
+
+export type TaskFormat =
+  | 'standard'
+  | 'timer_exercise'
+  | 'video_youtube'
+  | 'reading'
+  | 'writing'
+  | 'affirmation'
+  | 'checklist';
+
 export interface SubtaskItem {
   id: string;
   label: string;
@@ -529,6 +540,12 @@ export interface MorningTask {
   sortOrder: number;
   isDefaultBookTask: boolean;
   active: boolean;
+  routineScope?: RoutineScope;
+  taskFormat?: TaskFormat;
+  youtubeUrl?: string;
+  youtubeVideoId?: string;
+  reminderEnabled?: boolean;
+  reminderTime?: string;
 }
 
 export interface GoalLevel10 {

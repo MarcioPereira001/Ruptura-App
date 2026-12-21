@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   detectContextualEvents,
   generateAiCareNotification,
+  generateDailyWelcomeMessage,
   isWithinQuietHours,
   type AiCareUserContext,
 } from './aiCareEngine';
@@ -103,6 +104,70 @@ test('generateAiCareNotification generates contextualized fallback messages for 
       'alarm'
     );
     assert.ok(alarmMsg.angryPhrase && alarmMsg.angryPhrase.includes('Bora tomar o remédio'));
+  } finally {
+    if (originalKey !== undefined) {
+      process.env.GEMINI_API_KEY = originalKey;
+    }
+  }
+});
+
+test('generateDailyWelcomeMessage ignores stale journals and speaks intimately without exposing astrology/numerology formulas', async () => {
+  const originalKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    const staleJournal = {
+      date: '2026-03-01', // 38 dias atrás!
+      dominantFeeling: 'Cansaço antigo',
+      moodScore: 4,
+      energyScore: 4,
+      gratitude: 'TEXTO_DIARIO_ANTIGO_NAO_CITAR',
+    };
+
+    const horoMsg = await generateDailyWelcomeMessage(
+      makeContext({
+        localIsoDate: '2026-04-08',
+        careProfile: {
+          ...DEFAULT_CARE_PROFILE,
+          userNickname: 'Julinha',
+          userBirthday: '1992-06-15',
+          messagePreferences: ['horoscopo_astrologia'],
+        },
+        recentJournals: [staleJournal],
+      })
+    );
+    assert.ok(horoMsg.message.includes('Julinha'));
+    assert.ok(!horoMsg.message.includes('TEXTO_DIARIO_ANTIGO_NAO_CITAR'));
+    assert.ok(!/seu signo de/i.test(horoMsg.message));
+    assert.ok(!/ontem/i.test(horoMsg.message));
+
+    const numMsg = await generateDailyWelcomeMessage(
+      makeContext({
+        localIsoDate: '2026-04-08',
+        careProfile: {
+          ...DEFAULT_CARE_PROFILE,
+          userNickname: 'Julinha',
+          userBirthday: '1992-06-15',
+          messagePreferences: ['numerologia'],
+        },
+        recentJournals: [staleJournal],
+      })
+    );
+    assert.ok(numMsg.message.includes('Julinha'));
+    assert.ok(!/Caminho de Vida|Dia Pessoal|baseado no seu número/i.test(numMsg.message));
+
+    const faithMsg = await generateDailyWelcomeMessage(
+      makeContext({
+        localIsoDate: '2026-04-08',
+        careProfile: {
+          ...DEFAULT_CARE_PROFILE,
+          userNickname: 'Julinha',
+          messagePreferences: ['deus_fe'],
+        },
+        recentJournals: [staleJournal],
+      })
+    );
+    assert.ok(faithMsg.message.includes('Julinha'));
+    assert.ok(!faithMsg.message.includes('TEXTO_DIARIO_ANTIGO_NAO_CITAR'));
   } finally {
     if (originalKey !== undefined) {
       process.env.GEMINI_API_KEY = originalKey;

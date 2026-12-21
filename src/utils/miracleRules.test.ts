@@ -12,8 +12,11 @@ import {
   deterministicAchievementUuid,
   evaluateContextualReminder,
   evaluateUnlockedMedals,
+  extractYouTubeVideoId,
   getChallengePhase,
   getMonthRangeIso,
+  getScheduledActiveTasksForDate,
+  isMorningStreakTask,
   normalizeCareProfile,
   shouldFireScheduledReminder,
 } from './miracleRules';
@@ -816,6 +819,62 @@ test('Daily Message Preferences Catalog, Zodiac, Numerology, Equal Looping & Spe
   assert.equal(legacyCare.careSetupVersion, 0);
   assert.ok((legacyCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION);
 });
+
+test('extractYouTubeVideoId parses standard, short, embed, and shorts YouTube URLs', () => {
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=12'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://example.com/not-youtube'), '');
+});
+
+test('isMorningStreakTask separates morning streak rituals from daily non-streak tasks', () => {
+  const baseTask: MorningTask = {
+    id: 'm1',
+    userId: 'u1',
+    title: 'Silêncio',
+    description: '',
+    saverType: 'SILENCE',
+    fiee: 'ESPIRITUAL',
+    lifeArea: 'ESPIRITUALIDADE',
+    goalId: null,
+    durationMinutes: 5,
+    sixMinDurationSeconds: 60,
+    scheduledTime: '05:30',
+    priority: 'essencial',
+    targetMetricLabel: 'min',
+    targetMetricValue: 5,
+    daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    subtasks: [],
+    sortOrder: 1,
+    isDefaultBookTask: true,
+    active: true,
+    routineScope: 'morning',
+  };
+  const dailyTask: MorningTask = {
+    ...baseTask,
+    id: 'd1',
+    title: 'Yoga Vespertina',
+    isDefaultBookTask: false,
+    routineScope: 'daily',
+    taskFormat: 'video_youtube',
+  };
+
+  assert.equal(isMorningStreakTask(baseTask), true);
+  assert.equal(isMorningStreakTask(dailyTask), false);
+
+  const morningOnly = getScheduledActiveTasksForDate([baseTask, dailyTask], '2026-11-16', 'morning');
+  assert.equal(morningOnly.length, 1);
+  assert.equal(morningOnly[0].id, 'm1');
+
+  const allScheduled = getScheduledActiveTasksForDate([baseTask, dailyTask], '2026-11-16', 'all');
+  assert.equal(allScheduled.length, 2);
+
+  // 30-day challenge resets to Phase 1 when streak resets to 0
+  assert.equal(getChallengePhase(0).phaseNumber, 1);
+});
+
 
 
 

@@ -538,6 +538,52 @@ export async function confirmPasswordRecovery(payload: {
   });
 }
 
+export async function reorderMorningTasks(
+  orderedIds: string[]
+): Promise<{ tasks: MorningTask[] }> {
+  return apiFetch('/api/tasks/reorder', {
+    method: 'POST',
+    body: JSON.stringify({ orderedIds }),
+  });
+}
+
+export interface BulkTaskDraftPayload {
+  title: string;
+  description?: string;
+  routineScope: 'morning' | 'daily';
+  taskFormat: NonNullable<MorningTask['taskFormat']>;
+  durationMinutes: number;
+  youtubeUrl?: string;
+  saverType?: MorningTask['saverType'];
+  lifeArea?: MorningTask['lifeArea'];
+  priority?: MorningTask['priority'];
+  scheduledTime?: string;
+  daysOfWeek?: number[];
+  targetMetricLabel?: string;
+  targetMetricValue?: number;
+  reminderEnabled?: boolean;
+  reminderTime?: string;
+  createSmartAlarm?: boolean;
+}
+
+export async function createTasksBulk(
+  items: BulkTaskDraftPayload[]
+): Promise<{ createdCount: number; createdAlarmsCount?: number; tasks: MorningTask[]; user?: UserProfile }> {
+  return apiFetch('/api/tasks/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  });
+}
+
+export async function fetchYouTubeMeta(url: string): Promise<{
+  videoId: string;
+  title: string;
+  authorName: string;
+  thumbnailUrl: string;
+}> {
+  return apiFetch(`/api/youtube/meta?url=${encodeURIComponent(url)}`);
+}
+
 export async function fetchActiveRelease(): Promise<{
   validatedRelease: ValidatedReleaseInfo | null;
   currentBuildId: string;
