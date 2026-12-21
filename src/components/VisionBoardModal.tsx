@@ -318,6 +318,7 @@ export function VisionBoardModal({
       if (e.key === 'Escape') {
         e.stopImmediatePropagation();
         if (fullscreenMode) exitFullscreenLandscape();
+        else if (introSpotlightIdx !== null) setIntroSpotlightIdx(null);
         else if (pickerOpen) setPickerOpen(false);
         else if (introMode && onContinueIntro) onContinueIntro();
         else onClose();
@@ -327,6 +328,11 @@ export function VisionBoardModal({
       if (fullscreenMode) {
         ev.preventDefault();
         exitFullscreenLandscape();
+        return;
+      }
+      if (introSpotlightIdx !== null) {
+        ev.preventDefault();
+        setIntroSpotlightIdx(null);
         return;
       }
       if (pickerOpen) {
@@ -346,7 +352,7 @@ export function VisionBoardModal({
       window.removeEventListener('keydown', onKey, { capture: true });
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
-  }, [open, fullscreenMode, pickerOpen, introMode, onContinueIntro, onClose]);
+  }, [open, fullscreenMode, introSpotlightIdx, pickerOpen, introMode, onContinueIntro, onClose]);
 
   const editGridClass = useMemo(
     () => getEditCollageGridClass(items.length + (editMode && items.length < 10 ? 1 : 0)),
@@ -752,101 +758,6 @@ export function VisionBoardModal({
                   );
                 })}
               </div>
-
-              {/* Destaque sequencial automático: abre e fecha 1 foto por vez (até 10 fotos, 3 em 3 segundos) */}
-              <AnimatePresence mode="wait">
-                {introSpotlightIdx !== null && introSequenceItems[introSpotlightIdx] && (
-                  <motion.div
-                    key={`spotlight-${introSequenceItems[introSpotlightIdx].id}-${introSpotlightIdx}`}
-                    initial={{ opacity: 0, scale: 0.72, y: 20 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.78, y: -16 }}
-                    transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/68 p-3 backdrop-blur-sm sm:p-5"
-                  >
-                    <div className="mb-2 flex w-full max-w-md items-center justify-between gap-2 text-[11px] font-bold text-amber-200">
-                      <span className="font-mono-tabular rounded-full border border-amber-300/40 bg-black/60 px-2.5 py-0.5">
-                        Foto {introSpotlightIdx + 1} de {introSequenceItems.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIntroSpotlightIdx(null)}
-                        className="rounded-full border border-white/25 bg-black/60 px-2.5 py-0.5 text-[10px] font-semibold text-white/90 transition hover:bg-black/85"
-                      >
-                        Pular apresentação
-                      </button>
-                    </div>
-
-                    <div className="relative flex max-h-[76%] w-full max-w-md flex-col overflow-hidden rounded-xl bg-[#faf7f2] p-2 pb-2.5 text-slate-900 shadow-[0_24px_60px_rgba(0,0,0,0.85)] sm:rounded-2xl sm:p-2.5">
-                      <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg bg-slate-200">
-                        {brokenImgIds.has(introSequenceItems[introSpotlightIdx].id) ? (
-                          <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-800/90 p-3 text-center text-slate-300">
-                            <ImagePlus className="h-6 w-6 opacity-70" />
-                            <span className="text-xs font-semibold">
-                              {introSequenceItems[introSpotlightIdx].caption ||
-                                introSequenceItems[introSpotlightIdx].title}
-                            </span>
-                          </div>
-                        ) : (
-                          <img
-                            src={
-                              introSequenceItems[introSpotlightIdx].url ||
-                              introSequenceItems[introSpotlightIdx].thumbUrl
-                            }
-                            alt={
-                              introSequenceItems[introSpotlightIdx].caption ||
-                              introSequenceItems[introSpotlightIdx].title
-                            }
-                            onError={() => {
-                              const badId = introSequenceItems[introSpotlightIdx]?.id;
-                              if (!badId) return;
-                              setBrokenImgIds((prev) => {
-                                const next = new Set(prev);
-                                next.add(badId);
-                                return next;
-                              });
-                            }}
-                            className="h-full w-full object-cover"
-                          />
-                        )}
-                      </div>
-                      <p className="mt-2 truncate text-center font-display text-xs font-extrabold text-slate-900 sm:text-sm">
-                        {introSequenceItems[introSpotlightIdx].caption ||
-                          introSequenceItems[introSpotlightIdx].title}
-                      </p>
-                      {/* Barra de progresso contínua de 3 segundos */}
-                      <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-300">
-                        <motion.div
-                          key={`bar-${introSpotlightIdx}-${fullscreenMode ? 'fs' : 'norm'}`}
-                          initial={{ width: '0%' }}
-                          animate={{ width: fullscreenMode ? '0%' : '100%' }}
-                          transition={{ duration: 2.95, ease: 'linear' }}
-                          className="h-full rounded-full bg-amber-500"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Indicadores clicáveis das até 10 fotos */}
-                    <div className="mt-2.5 flex items-center gap-1.5">
-                      {introSequenceItems.map((it, dotIdx) => (
-                        <button
-                          key={`dot-${it.id}`}
-                          type="button"
-                          onClick={() => setIntroSpotlightIdx(dotIdx)}
-                          aria-label={`Ver foto ${dotIdx + 1}`}
-                          className={`h-1.5 rounded-full transition-all ${
-                            dotIdx === introSpotlightIdx
-                              ? 'w-5 bg-amber-300'
-                              : dotIdx < introSpotlightIdx
-                                ? 'w-2 bg-amber-400/60'
-                                : 'w-1.5 bg-white/30'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
             </div>
           </motion.div>
 
@@ -880,6 +791,129 @@ export function VisionBoardModal({
             </button>
           </motion.div>
         </div>
+
+        {/* Destaque sequencial em TELA INTEIRA sobrepondo o quadro e tudo atrás (1 foto por vez, até 10 fotos, 3 em 3s) */}
+        <AnimatePresence>
+          {introSpotlightIdx !== null && introSequenceItems[introSpotlightIdx] && !fullscreenMode && (
+            <motion.div
+              key="vision-spotlight-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="fixed inset-0 z-[120] flex flex-col items-center justify-between bg-black/88 px-4 py-5 backdrop-blur-md sm:px-8 sm:py-7"
+              style={{
+                paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
+                paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+              }}
+            >
+              {/* Barra superior: contador + botão Pular */}
+              <div className="flex w-full max-w-3xl items-center justify-between gap-3">
+                <span className="font-mono-tabular inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-3 py-1 text-xs font-extrabold text-amber-200">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  Foto {introSpotlightIdx + 1} de {introSequenceItems.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIntroSpotlightIdx(null)}
+                  className="rounded-full border border-white/25 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white/90 transition hover:bg-white/20 active:scale-95"
+                >
+                  Pular
+                </button>
+              </div>
+
+              {/* Palco central: imagem inteira em destaque abrindo e fechando */}
+              <div className="relative my-3 flex w-full max-w-3xl flex-1 items-center justify-center">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={`spotlight-photo-${introSequenceItems[introSpotlightIdx].id}-${introSpotlightIdx}`}
+                    initial={{ opacity: 0, scale: 0.68, y: 28 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.72, y: -22 }}
+                    transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex w-full flex-col items-center"
+                  >
+                    <div className="relative flex w-full items-center justify-center overflow-hidden rounded-2xl border-2 border-amber-300/45 bg-black/75 p-2 shadow-[0_28px_80px_rgba(0,0,0,0.92)] sm:rounded-3xl sm:p-3">
+                      {brokenImgIds.has(introSequenceItems[introSpotlightIdx].id) ? (
+                        <div className="flex h-64 w-full flex-col items-center justify-center gap-2 rounded-xl bg-slate-900 p-6 text-center text-slate-300">
+                          <ImagePlus className="h-10 w-10 opacity-70" />
+                          <span className="text-sm font-semibold">
+                            {introSequenceItems[introSpotlightIdx].caption ||
+                              introSequenceItems[introSpotlightIdx].title}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={
+                            introSequenceItems[introSpotlightIdx].url ||
+                            introSequenceItems[introSpotlightIdx].thumbUrl
+                          }
+                          alt={
+                            introSequenceItems[introSpotlightIdx].caption ||
+                            introSequenceItems[introSpotlightIdx].title
+                          }
+                          onError={() => {
+                            const badId = introSequenceItems[introSpotlightIdx]?.id;
+                            if (!badId) return;
+                            setBrokenImgIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(badId);
+                              return next;
+                            });
+                          }}
+                          className="max-h-[60dvh] w-full rounded-xl object-contain sm:max-h-[66dvh] sm:rounded-2xl"
+                        />
+                      )}
+                    </div>
+
+                    {/* Nome/Legenda da foto em destaque */}
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.14, duration: 0.3 }}
+                      className="mt-4 w-full max-w-2xl text-center"
+                    >
+                      <h3 className="font-display text-lg font-extrabold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.9)] sm:text-2xl">
+                        {introSequenceItems[introSpotlightIdx].caption ||
+                          introSequenceItems[introSpotlightIdx].title}
+                      </h3>
+                    </motion.div>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+
+              {/* Barra inferior: progresso de 3s + bolinhas clicáveis */}
+              <div className="flex w-full max-w-md flex-col items-center gap-3">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <motion.div
+                    key={`bar-${introSpotlightIdx}-${fullscreenMode ? 'fs' : 'norm'}`}
+                    initial={{ width: '0%' }}
+                    animate={{ width: '100%' }}
+                    transition={{ duration: 2.95, ease: 'linear' }}
+                    className="h-full rounded-full bg-gradient-to-r from-amber-400 to-amber-200"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {introSequenceItems.map((it, dotIdx) => (
+                    <button
+                      key={`dot-${it.id}`}
+                      type="button"
+                      onClick={() => setIntroSpotlightIdx(dotIdx)}
+                      aria-label={`Ver foto ${dotIdx + 1}`}
+                      className={`h-2 rounded-full transition-all ${
+                        dotIdx === introSpotlightIdx
+                          ? 'w-6 bg-amber-300'
+                          : dotIdx < introSpotlightIdx
+                            ? 'w-2.5 bg-amber-400/60'
+                            : 'w-2 bg-white/30'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {fullscreenOverlayNode}
       </div>
