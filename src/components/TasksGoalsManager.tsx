@@ -34,7 +34,7 @@ import { GOLD_REWARDS, computeGoalGoldReward } from '../utils/goldShopCatalog';
 import { generateAiAffirmation, type BulkTaskDraftPayload } from '../lib/api';
 import { triggerHaptic } from '../utils/haptics';
 import { GoldNuggetIcon } from './CelebrationOverlay';
-import { BulkTaskWizardModal } from './BulkTaskWizardModal';
+import { BulkTaskWizardModal, hasBulkTaskDraft } from './BulkTaskWizardModal';
 
 interface TasksGoalsManagerProps {
   userId?: string;
@@ -1017,6 +1017,11 @@ export function TasksGoalsManager({
                   >
                     <Layers className="h-4 w-4 text-accent" />
                     Adicionar em Massa
+                    {hasBulkTaskDraft(userId) && (
+                      <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300">
+                        Rascunho
+                      </span>
+                    )}
                   </button>
                 )}
                 {!showTaskForm && (
@@ -1792,6 +1797,8 @@ export function TasksGoalsManager({
       {onBulkCreateTasks && (
         <BulkTaskWizardModal
           open={bulkWizardOpen}
+          userId={userId}
+          existingTasks={tasks}
           onClose={() => setBulkWizardOpen(false)}
           onSubmitBulk={onBulkCreateTasks}
         />

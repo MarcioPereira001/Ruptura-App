@@ -2424,7 +2424,13 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
   let nextSortOrder = Number(maxSortRow.m) + 1;
 
   const createdRecords: Array<Record<string, unknown>> = [];
+  let updatedCount = 0;
   const alarmsToCreate: Array<{ label: string; time: string; daysOfWeek: number[] }> = [];
+
+  const existingTaskRows = db
+    .prepare('SELECT id, is_default_book_task, sort_order FROM morning_tasks WHERE user_id = ?')
+    .all(userId) as Array<{ id: string; is_default_book_task: number; sort_order: number }>;
+  const existingTaskMap = new Map(existingTaskRows.map((r) => [r.id, r]));
 
   const insertStmt = db.prepare(`
     INSERT INTO morning_tasks (
@@ -2434,6 +2440,30 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
       sort_order, is_default_book_task, active,
       routine_scope, task_format, youtube_url, youtube_video_id, reminder_enabled, reminder_time
     ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 0, 1, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const updateExistingStmt = db.prepare(`
+    UPDATE morning_tasks SET
+      title = ?,
+      description = ?,
+      saver_type = ?,
+      fiee = ?,
+      life_area = ?,
+      duration_minutes = ?,
+      six_min_duration_seconds = ?,
+      scheduled_time = ?,
+      priority = ?,
+      target_metric_label = ?,
+      target_metric_value = ?,
+      days_of_week_json = ?,
+      active = 1,
+      routine_scope = ?,
+      task_format = ?,
+      youtube_url = ?,
+      youtube_video_id = ?,
+      reminder_enabled = ?,
+      reminder_time = ?
+    WHERE id = ? AND user_id = ?
   `);
 
   markLocalUserWrite(userId);
@@ -2502,61 +2532,119 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
             ? scheduledTime
             : '';
 
-      const id = crypto.randomUUID();
-      const sortOrderVal = nextSortOrder++;
+      const mergeTargetId =
+        typeof b.mergeTargetTaskId === 'string' && existingTaskMap.has(b.mergeTargetTaskId.trim())
+          ? b.mergeTargetTaskId.trim()
+          : null;
+      const existingTarget = mergeTargetId ? existingTaskMap.get(mergeTargetId) : undefined;
       const description = String(b.description || '').slice(0, 1000);
 
-      insertStmt.run(
-        id,
-        userId,
-        title,
-        description,
-        saverType,
-        fiee,
-        lifeArea,
-        durMinutes,
-        sixMinSecs,
-        scheduledTime,
-        priority,
-        targetLbl,
-        targetVal,
-        JSON.stringify(daysOfWeek),
-        sortOrderVal,
-        routineScope,
-        taskFormat,
-        youtubeUrl,
-        youtubeVideoId,
-        reminderEnabled ? 1 : 0,
-        reminderTime
-      );
+      if (existingTarget && mergeTargetId) {
+        const finalScope = existingTarget.is_default_book_task ? 'morning' : routineScope;
+        updateExistingStmt.run(
+          title,
+          description,
+          saverType,
+          fiee,
+          lifeArea,
+          durMinutes,
+          sixMinSecs,
+          scheduledTime,
+          priority,
+          targetLbl,
+          targetVal,
+          JSON.stringify(daysOfWeek),
+          finalScope,
+          taskFormat,
+          youtubeUrl,
+          youtubeVideoId,
+          reminderEnabled ? 1 : 0,
+          reminderTime,
+          mergeTargetId,
+          userId
+        );
+        updatedCount += 1;
+        createdRecords.push({
+          id: mergeTargetId,
+          user_id: userId,
+          title,
+          description,
+          saver_type: saverType,
+          fiee,
+          life_area: lifeArea,
+          duration_minutes: durMinutes,
+          six_min_duration_seconds: sixMinSecs,
+          scheduled_time: scheduledTime,
+          priority,
+          target_metric_label: targetLbl,
+          target_metric_value: targetVal,
+          days_of_week: daysOfWeek,
+          sort_order: existingTarget.sort_order,
+          is_default_book_task: Boolean(existingTarget.is_default_book_task),
+          active: true,
+          routine_scope: finalScope,
+          task_format: taskFormat,
+          youtube_url: youtubeUrl,
+          youtube_video_id: youtubeVideoId,
+          reminder_enabled: reminderEnabled,
+          reminder_time: reminderTime,
+        });
+      } else {
+        const id = crypto.randomUUID();
+        const sortOrderVal = nextSortOrder++;
 
-      createdRecords.push({
-        id,
-        user_id: userId,
-        goal_id: null,
-        title,
-        description,
-        saver_type: saverType,
-        fiee,
-        life_area: lifeArea,
-        duration_minutes: durMinutes,
-        six_min_duration_seconds: sixMinSecs,
-        scheduled_time: scheduledTime,
-        priority,
-        target_metric_label: targetLbl,
-        target_metric_value: targetVal,
-        days_of_week: daysOfWeek,
-        subtasks: [],
-        sort_order: sortOrderVal,
-        is_default_book_task: false,
-        active: true,
-        routine_scope: routineScope,
-        task_format: taskFormat,
-        youtube_url: youtubeUrl,
-        youtube_video_id: youtubeVideoId,
-        reminder_enabled: reminderEnabled,
-        reminder_time: reminderTime,
-      });
+        insertStmt.run(
+          id,
+          userId,
+          title,
+          description,
+          saverType,
+          fiee,
+          lifeArea,
+          durMinutes,
+          sixMinSecs,
+          scheduledTime,
+          priority,
+          targetLbl,
+          targetVal,
+          JSON.stringify(daysOfWeek),
+          sortOrderVal,
+          routineScope,
+          taskFormat,
+          youtubeUrl,
+          youtubeVideoId,
+          reminderEnabled ? 1 : 0,
+          reminderTime
+        );
+
+        createdRecords.push({
+          id,
+          user_id: userId,
+          goal_id: null,
+          title,
+          description,
+          saver_type: saverType,
+          fiee,
+          life_area: lifeArea,
+          duration_minutes: durMinutes,
+          six_min_duration_seconds: sixMinSecs,
+          scheduled_time: scheduledTime,
+          priority,
+          target_metric_label: targetLbl,
+          target_metric_value: targetVal,
+          days_of_week: daysOfWeek,
+          subtasks: [],
+          sort_order: sortOrderVal,
+          is_default_book_task: false,
+          active: true,
+          routine_scope: routineScope,
+          task_format: taskFormat,
+          youtube_url: youtubeUrl,
+          youtube_video_id: youtubeVideoId,
+          reminder_enabled: reminderEnabled,
+          reminder_time: reminderTime,
+        });
+      }
 
       if (Boolean(b.createSmartAlarm) && reminderTime) {
         alarmsToCreate.push({ label: title.slice(0, 60), time: reminderTime, daysOfWeek });
@@ -2612,7 +2700,8 @@ app.post('/api/tasks/bulk', requireAuth, async (req: AuthedRequest, res) => {
   const workspace = getUserWorkspace(userId);
   broadcastToUser(userId, { type: 'workspace:sync', table: 'morning_tasks' });
   res.status(201).json({
-    createdCount: createdRecords.length,
+    createdCount: Math.max(0, createdRecords.length - updatedCount),
+    updatedCount,
     createdAlarmsCount: alarmsToCreate.length,
     tasks: workspace?.tasks ?? [],
     ...(updatedUser ? { user: updatedUser } : {}),

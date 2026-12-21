@@ -105,6 +105,10 @@ import {
   shouldFireScheduledReminder,
 } from './utils/miracleRules';
 import { playNotificationSound } from './utils/soundEngine';
+import {
+  playGuideTaskSound,
+  syncNativeTaskReminders,
+} from './lib/guideNotificationEngine';
 import { isDarkTheme } from './utils/themes';
 import { AtmosphereBackground } from './components/AtmosphereBackground';
 import {
@@ -230,6 +234,7 @@ export default function App() {
   const [celebrations, setCelebrations] = useState<CelebrationEvent[]>([]);
   const [rewardAnimation, setRewardAnimation] = useState<RewardCelebrationPayload | null>(null);
   const [runnerGuideScope, setRunnerGuideScope] = useState<'morning' | 'daily'>('morning');
+  const [activeTaskReminder, setActiveTaskReminder] = useState<MorningTask | null>(null);
   const [pendingRelease, setPendingRelease] = useState<ValidatedReleaseInfo | null>(null);
   const [releaseCheckDone, setReleaseCheckDone] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
@@ -957,6 +962,12 @@ export default function App() {
     window.addEventListener('focus', onWindowFocus);
     window.addEventListener('ruptura:native-alarm-launch', onNativeAlarmLaunchEvent);
     window.addEventListener('ruptura:open-morning-guide', onOpenGuideGlobalEvent);
+    const onTaskReminderOpen = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ guideScope?: 'morning' | 'daily' }>).detail;
+      setRunnerGuideScope(detail?.guideScope === 'daily' ? 'daily' : 'morning');
+      setRunnerOpen(true);
+    };
+    window.addEventListener('ruptura:task-reminder-open', onTaskReminderOpen);
 
     const removeNativeNotifListener = addNativeAlarmNotificationListener(
       ({ alarmId, angryPhrase }) => {
@@ -1078,6 +1089,7 @@ export default function App() {
       window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('ruptura:native-alarm-launch', onNativeAlarmLaunchEvent);
       window.removeEventListener('ruptura:open-morning-guide', onOpenGuideGlobalEvent);
+      window.removeEventListener('ruptura:task-reminder-open', onTaskReminderOpen);
       removeNativeNotifListener();
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       window.clearInterval(alarmTimer);
@@ -2256,9 +2268,17 @@ export default function App() {
           }
         : prev
     );
+    const created = res.createdCount ?? 0;
+    const updated = res.updatedCount ?? 0;
+    const summaryTitle =
+      updated > 0 && created > 0
+        ? `${created} criada(s) + ${updated} reconfigurada(s)`
+        : updated > 0
+          ? `${updated} ${updated === 1 ? 'Tarefa Reconfigurada' : 'Tarefas Reconfiguradas'}`
+          : `${created} ${created === 1 ? 'Tarefa Criada' : 'Tarefas Criadas'} em Massa`;
     triggerCelebration({
       kind: 'task_done',
-      title: `${res.createdCount} ${res.createdCount === 1 ? 'Tarefa Criada' : 'Tarefas Criadas'} em Massa`,
+      title: summaryTitle,
       subtitle:
         (res.createdAlarmsCount ?? 0) > 0
           ? `Rotina atualizada + ${res.createdAlarmsCount} alarme(s) sincronizado(s) automaticamente.`
@@ -2266,6 +2286,61 @@ export default function App() {
       badgeText: 'Rotina Atualizada',
     });
   }
+
+  // Sincroniza lembretes sonoros de tarefas no dispositivo nativo (Android/iOS)
+  useEffect(() => {
+    const taskList = workspace?.tasks;
+    if (!taskList || taskList.length === 0) return;
+    void syncNativeTaskReminders(taskList);
+  }, [workspace?.tasks]);
+
+  // Motor de Lembretes Sonoros das Tarefas (estilo alarme leve com notificação + som no horário)
+  useEffect(() => {
+    const taskList = workspace?.tasks;
+    if (!taskList || taskList.length === 0) return;
+
+    const checkTaskReminders = () => {
+      const now = new Date();
+      const todayKey = getLocalIsoDate(now);
+      const dow = now.getDay();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const completedToday = new Set(
+        workspace?.logs.find((l) => l.date === todayKey)?.completedTaskIds ?? []
+      );
+
+      for (const task of taskList) {
+        if (!task.active || !task.reminderEnabled) continue;
+        if (completedToday.has(task.id)) continue;
+        const targetTime = (task.reminderTime || task.scheduledTime || '').trim();
+        if (targetTime !== hhmm) continue;
+        const days = Array.isArray(task.daysOfWeek) && task.daysOfWeek.length > 0 ? task.daysOfWeek : [0, 1, 2, 3, 4, 5, 6];
+        if (!days.includes(dow)) continue;
+
+        const dedupKey = `ruptura:task-reminder-fired:${todayKey}:${task.id}:${hhmm}`;
+        try {
+          if (window.localStorage.getItem(dedupKey)) continue;
+          window.localStorage.setItem(dedupKey, '1');
+        } catch {
+          // ignore storage errors
+        }
+
+        playGuideTaskSound(task.taskFormat, 'reminder');
+        triggerHaptic('combo');
+        setActiveTaskReminder(task);
+        void showNativeNotification(
+          `🔔 Hora da tarefa: ${task.title}`,
+          `${task.durationMinutes} min · Toque para iniciar agora no ${
+            task.routineScope === 'morning' ? 'Guia Matinal' : 'Guia Diário'
+          }.`
+        );
+        break;
+      }
+    };
+
+    checkTaskReminders();
+    const timer = window.setInterval(checkTaskReminders, 20_000);
+    return () => window.clearInterval(timer);
+  }, [workspace?.tasks, workspace?.logs]);
 
   async function handleClaimDailyQuest(questId: DailyQuestId) {
     const today = getLocalIsoDate();
@@ -3621,6 +3696,78 @@ export default function App() {
         payload={rewardAnimation}
         onClose={() => setRewardAnimation(null)}
       />
+
+      {/* Lembrete Sonoro de Tarefa (estilo alarme com notificação + som) */}
+      <AnimatePresence>
+        {activeTaskReminder && (
+          <motion.div
+            initial={{ opacity: 0, y: -24, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.96 }}
+            role="alertdialog"
+            aria-label={`Lembrete da tarefa ${activeTaskReminder.title}`}
+            className="surface-elevated fixed top-4 left-1/2 z-[125] w-[min(94vw,26rem)] -translate-x-1/2 rounded-3xl border p-4 shadow-2xl"
+            style={{
+              top: 'max(1rem, env(safe-area-inset-top))',
+              borderColor: 'var(--accent)',
+            }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                  <AlarmClock className="h-5 w-5 animate-bounce" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-mono-tabular text-[10px] font-extrabold tracking-wider text-accent uppercase">
+                    Lembrete de Tarefa · {activeTaskReminder.reminderTime || activeTaskReminder.scheduledTime}
+                  </p>
+                  <h3 className="font-display text-sm font-extrabold">{activeTaskReminder.title}</h3>
+                  <p className="mt-0.5 text-[11px] opacity-75">
+                    {activeTaskReminder.durationMinutes} min ·{' '}
+                    {activeTaskReminder.routineScope === 'morning' ? 'Guia Matinal' : 'Guia Diário'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTaskReminder(null)}
+                aria-label="Fechar lembrete"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border opacity-70 hover:opacity-100"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const scope = activeTaskReminder.routineScope === 'morning' ? 'morning' : 'daily';
+                  setActiveTaskReminder(null);
+                  setRunnerGuideScope(scope);
+                  setRunnerOpen(true);
+                }}
+                className="accent-glow-btn flex-1 rounded-xl px-3 py-2 text-xs font-extrabold"
+              >
+                Iniciar no Guia
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const taskId = activeTaskReminder.id;
+                  const mins = activeTaskReminder.durationMinutes;
+                  setActiveTaskReminder(null);
+                  void handleToggleTask(taskId, todayIso, mins);
+                }}
+                className="rounded-xl border px-3 py-2 text-xs font-bold opacity-85 hover:opacity-100"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                Concluir
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Toast discreto de duplo toque em Voltar para sair do app */}
       <AnimatePresence>

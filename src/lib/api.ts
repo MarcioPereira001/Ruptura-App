@@ -564,11 +564,18 @@ export interface BulkTaskDraftPayload {
   reminderEnabled?: boolean;
   reminderTime?: string;
   createSmartAlarm?: boolean;
+  mergeTargetTaskId?: string;
 }
 
 export async function createTasksBulk(
   items: BulkTaskDraftPayload[]
-): Promise<{ createdCount: number; createdAlarmsCount?: number; tasks: MorningTask[]; user?: UserProfile }> {
+): Promise<{
+  createdCount: number;
+  updatedCount?: number;
+  createdAlarmsCount?: number;
+  tasks: MorningTask[];
+  user?: UserProfile;
+}> {
   return apiFetch('/api/tasks/bulk', {
     method: 'POST',
     body: JSON.stringify({ items }),

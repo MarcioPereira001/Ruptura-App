@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   Feather,
+  Headphones,
   Image as ImageIcon,
   Pause,
   Play,
@@ -34,6 +35,12 @@ import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { triggerHaptic } from '../utils/haptics';
 import { hasCompletedEveningJournal } from '../utils/eveningJournalReminder';
 import { playNotificationSound } from '../utils/soundEngine';
+import {
+  clearLiveGuideNotification,
+  playGuideTaskSound,
+  syncGuideMediaSession,
+  syncLiveGuideNotification,
+} from '../lib/guideNotificationEngine';
 import { MorningAvatarStage } from './MorningAvatarStage';
 import { Avatar2D3D } from './Avatar2D3D';
 
@@ -119,7 +126,9 @@ export function MorningRunnerModal({
   const [sessionCombo, setSessionCombo] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [running, setRunning] = useState(false);
+  const [audioOnlyMode, setAudioOnlyMode] = useState(false);
   const [hasStartedStep, setHasStartedStep] = useState(false);
+  const finishSoundPlayedRef = useRef<string | null>(null);
   const [timerResetKey, setTimerResetKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [subtaskBusyId, setSubtaskBusyId] = useState<string | null>(null);
@@ -443,6 +452,22 @@ export function MorningRunnerModal({
   function handleTogglePlayPause() {
     setRunning((prev) => {
       const next = !prev;
+      if (next && currentTask) {
+        playGuideTaskSound(currentTask.taskFormat, 'start');
+        void syncLiveGuideNotification({
+          guideScope,
+          taskId: currentTask.id,
+          taskTitle: currentTask.title,
+          taskFormat: currentTask.taskFormat || 'standard',
+          stepIndex: safeStepIndex,
+          totalSteps: activeTasks.length,
+          secondsLeft,
+          totalSeconds,
+          running: true,
+          isYoutubeAudio: anyYoutubeVideoActive,
+          forceAlert: true,
+        });
+      }
       if (next) {
         if (secondsLeft <= 0) {
           setSecondsLeft(totalSeconds);
@@ -503,6 +528,124 @@ export function MorningRunnerModal({
       // ignore cross-origin postMessage errors
     }
   }, [anyYoutubeVideoActive, running]);
+
+  // Som ao zerar cronômetro + Notificação fixa dinâmica em tempo real + MediaSession (tela bloqueada)
+  useEffect(() => {
+    if (!open || !currentTask) {
+      void clearLiveGuideNotification();
+      return;
+    }
+
+    const fmt = currentTask.taskFormat || 'standard';
+    const finishedNow = secondsLeft === 0 && hasStartedStep;
+    const finishKey = `${currentTask.id}:${timerResetKey}`;
+
+    if (finishedNow && finishSoundPlayedRef.current !== finishKey) {
+      finishSoundPlayedRef.current = finishKey;
+      playGuideTaskSound(fmt, 'finish');
+      triggerHaptic('success');
+      void syncLiveGuideNotification({
+        guideScope,
+        taskId: currentTask.id,
+        taskTitle: currentTask.title,
+        taskFormat: fmt,
+        stepIndex: safeStepIndex,
+        totalSteps: activeTasks.length,
+        secondsLeft: 0,
+        totalSeconds,
+        running: false,
+        isYoutubeAudio: anyYoutubeVideoActive,
+        forceAlert: true,
+      });
+    } else if (hasStartedStep || running) {
+      void syncLiveGuideNotification({
+        guideScope,
+        taskId: currentTask.id,
+        taskTitle: currentTask.title,
+        taskFormat: fmt,
+        stepIndex: safeStepIndex,
+        totalSteps: activeTasks.length,
+        secondsLeft,
+        totalSeconds,
+        running,
+        isYoutubeAudio: anyYoutubeVideoActive,
+      });
+    }
+
+    syncGuideMediaSession(
+      {
+        guideScope,
+        taskId: currentTask.id,
+        taskTitle: currentTask.title,
+        taskFormat: fmt,
+        stepIndex: safeStepIndex,
+        totalSteps: activeTasks.length,
+        secondsLeft,
+        totalSeconds,
+        running,
+        isYoutubeAudio: anyYoutubeVideoActive,
+      },
+      {
+        onPlay: () => {
+          setHasStartedStep(true);
+          setRunning(true);
+        },
+        onPause: () => setRunning(false),
+        onComplete: () => {
+          void handleFinishCurrentStep();
+        },
+        onSkip: () => {
+          setRunning(false);
+          if (safeStepIndex < activeTasks.length - 1) {
+            setStepIndex(safeStepIndex + 1);
+          } else {
+            onClose();
+          }
+        },
+      }
+    );
+  }, [
+    open,
+    currentTask,
+    guideScope,
+    safeStepIndex,
+    activeTasks.length,
+    secondsLeft,
+    totalSeconds,
+    running,
+    hasStartedStep,
+    timerResetKey,
+    anyYoutubeVideoActive,
+  ]);
+
+  // Limpa notificação fixa ao desmontar o modal
+  useEffect(() => {
+    return () => {
+      void clearLiveGuideNotification();
+    };
+  }, []);
+
+  // Escuta botões "Concluir" e "Não farei" disparados pela notificação fixa (Android/iOS/SW)
+  useEffect(() => {
+    if (!open || !currentTask) return;
+    const onGuideNotifAction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action?: 'complete' | 'skip'; taskId?: string }>).detail;
+      if (!detail?.action) return;
+      if (detail.taskId && detail.taskId !== currentTask.id) return;
+      if (detail.action === 'complete') {
+        void handleFinishCurrentStep();
+      } else if (detail.action === 'skip') {
+        setRunning(false);
+        if (safeStepIndex < activeTasks.length - 1) {
+          setStepIndex(safeStepIndex + 1);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('ruptura:guide-notification-action', onGuideNotifAction);
+    return () => window.removeEventListener('ruptura:guide-notification-action', onGuideNotifAction);
+  }, [open, currentTask, safeStepIndex, activeTasks.length]);
 
   async function handleToggleSubtask(subId: string) {
     if (!onUpdateTask || !currentTask || subtaskBusyId) return;
@@ -691,6 +834,7 @@ export function MorningRunnerModal({
       }
       const focusedMins = Math.max(1, Math.round((totalSeconds - secondsLeft) / 60) || 1);
       if (!isCompleted) {
+        playGuideTaskSound(currentTask.taskFormat, 'complete');
         await onCompleteTask(currentTask.id, focusedMins);
         setSessionCombo((c) => {
           const next = c + 1;
@@ -1064,7 +1208,9 @@ export function MorningRunnerModal({
               )}
               <div className="flex flex-col items-center space-y-2 text-center">
                 <div
-                  className="relative mx-auto aspect-video w-full max-w-md overflow-hidden rounded-2xl border bg-black shadow-2xl"
+                  className={`relative mx-auto w-full max-w-md overflow-hidden rounded-2xl border bg-black shadow-2xl transition-all ${
+                    audioOnlyMode ? 'h-16' : 'aspect-video'
+                  }`}
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
                   <iframe
@@ -1082,18 +1228,39 @@ export function MorningRunnerModal({
                         // noop
                       }
                     }}
-                    className="h-full w-full border-0"
+                    className={`h-full w-full border-0 ${audioOnlyMode ? 'opacity-0 pointer-events-none' : ''}`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   />
+                  {audioOnlyMode && (
+                    <div className="absolute inset-0 z-20 flex items-center justify-center gap-2.5 bg-slate-950/95 px-4 text-xs font-bold text-accent">
+                      <Headphones className="h-4 w-4 animate-pulse" />
+                      <span>Modo Somente Áudio ativo · Economia de bateria</span>
+                    </div>
+                  )}
                   {/* Camada transparente que bloqueia cliques, pausa manual ou saída para o YouTube */}
                   <div
                     className="absolute inset-0 z-10 select-none bg-transparent"
                     aria-hidden="true"
                   />
                 </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAudioOnlyMode((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                      audioOnlyMode
+                        ? 'border-accent-glow bg-accent-soft text-accent'
+                        : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={!audioOnlyMode ? { borderColor: 'var(--border-subtle)' } : undefined}
+                  >
+                    <Headphones className="h-3.5 w-3.5" />
+                    {audioOnlyMode ? 'Mostrar vídeo' : 'Modo Somente Áudio (Economia de bateria)'}
+                  </button>
+                </div>
                 {!running && (
                   <p className="text-xs opacity-75">
-                    Aperte <strong>Play</strong> abaixo para iniciar o vídeo e o cronômetro juntos.
+                    Aperte <strong>Play</strong> abaixo para iniciar o áudio/vídeo e o cronômetro juntos.
                   </p>
                 )}
               </div>
