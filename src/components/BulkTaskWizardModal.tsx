@@ -1,18 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Bell,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Clock,
   Layers,
   ListOrdered,
+  Merge,
   Sparkles,
+  Trash2,
   Youtube,
   X,
 } from 'lucide-react';
 import type { LifeArea, RoutineScope, TaskFormat } from '../types/miracle';
+import {
+  parseSmartBulkText,
+  type BulkParseMode,
+  type ParsedBulkTask,
+} from '../utils/bulkTaskParser';
 import { extractYouTubeVideoId } from '../utils/miracleRules';
 import { acquireBodyScrollLock } from '../utils/scrollLock';
 import { LIFE_AREA_LABELS } from '../utils/themes';
@@ -27,6 +35,7 @@ interface BulkTaskWizardModalProps {
 interface WizardDraftItem {
   key: string;
   title: string;
+  description: string;
   routineScope: RoutineScope;
   taskFormat: TaskFormat;
   durationMinutes: number;
@@ -113,13 +122,13 @@ export function BulkTaskWizardModal({
 }: BulkTaskWizardModalProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [rawText, setRawText] = useState('');
+  const [parseMode, setParseMode] = useState<BulkParseMode>('smart');
+  const [parsedPreview, setParsedPreview] = useState<ParsedBulkTask[]>([]);
   const [defaultScope, setDefaultScope] = useState<RoutineScope>('daily');
   const [items, setItems] = useState<WizardDraftItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadingYtKey, setLoadingYtKey] = useState<string | null>(null);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -146,6 +155,8 @@ export function BulkTaskWizardModal({
     if (!open) {
       setStep(1);
       setRawText('');
+      setParseMode('smart');
+      setParsedPreview([]);
       setDefaultScope('daily');
       setItems([]);
       setError(null);
@@ -153,57 +164,109 @@ export function BulkTaskWizardModal({
     }
   }, [open]);
 
-  const visualLines = useMemo(() => {
-    const split = rawText.split('\n');
-    return split.length > 0 ? split : [''];
-  }, [rawText]);
-
-  const parsedNonEmptyLines = useMemo(
-    () =>
-      rawText
-        .split('\n')
-        .map((line) => line.replace(/^\s*\d+[\.\)\-]\s*/, '').trim())
-        .filter((line) => line.length > 0)
-        .slice(0, 30),
-    [rawText]
-  );
+  useEffect(() => {
+    setParsedPreview(parseSmartBulkText(rawText, parseMode, 30));
+  }, [rawText, parseMode]);
 
   if (!open) return null;
 
+  function handleMergePreviewWithAbove(idx: number) {
+    if (idx <= 0) return;
+    setParsedPreview((prev) => {
+      if (idx >= prev.length) return prev;
+      const target = prev[idx - 1];
+      const current = prev[idx];
+      const mergedDesc = [target.description, current.title, current.description]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, 600);
+      const nextYoutubeUrl = target.youtubeUrl || current.youtubeUrl;
+      const nextYoutubeVideoId = target.youtubeVideoId || current.youtubeVideoId;
+      const merged: ParsedBulkTask = {
+        ...target,
+        description: mergedDesc,
+        youtubeUrl: nextYoutubeUrl,
+        youtubeVideoId: nextYoutubeVideoId,
+        taskFormat: nextYoutubeVideoId ? 'video_youtube' : target.taskFormat,
+        scheduledTime: target.scheduledTime || current.scheduledTime,
+      };
+      return [...prev.slice(0, idx - 1), merged, ...prev.slice(idx + 1)];
+    });
+  }
+
+  function handleRemovePreviewItem(idx: number) {
+    setParsedPreview((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  async function handlePasteClipboard() {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip && clip.trim()) {
+        setRawText((prev) => (prev.trim() ? `${prev.trim()}\n\n${clip.trim()}` : clip.trim()));
+        setError(null);
+      }
+    } catch {
+      setError('Não foi possível ler a área de transferência automaticamente. Cole com Ctrl+V ou toque e segure no campo.');
+    }
+  }
+
   function goToStep2() {
-    if (parsedNonEmptyLines.length === 0) {
-      setError('Digite pelo menos 1 tarefa (uma por linha) para avançar.');
+    if (parsedPreview.length === 0) {
+      setError('Digite ou cole pelo menos 1 tarefa para avançar.');
       return;
     }
     setError(null);
-    setItems((prev) => {
-      const prevByTitle = new Map(prev.map((it) => [it.title.toLowerCase(), it]));
-      return parsedNonEmptyLines.map((title, idx) => {
-        const existing = prevByTitle.get(title.toLowerCase());
-        if (existing) {
-          return { ...existing, title };
-        }
+    const nextItems: WizardDraftItem[] = parsedPreview.map((parsed, idx) => {
+      const existing = items.find((it) => it.title.toLowerCase() === parsed.title.toLowerCase());
+      if (existing) {
         return {
-          key: `bulk-${idx}-${Date.now()}`,
-          title,
-          routineScope: defaultScope,
-          taskFormat: 'timer_exercise',
-          durationMinutes: 10,
-          youtubeUrl: '',
-          youtubeVideoId: '',
-          targetMetricValue: 10,
-          targetMetricLabel: 'minutos',
-          lifeArea: 'MENTALIDADE',
-          priority: defaultScope === 'morning' ? 'essencial' : 'media',
-          scheduledTime: defaultScope === 'morning' ? '06:30' : '14:00',
-          daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
-          reminderEnabled: false,
-          reminderTime: defaultScope === 'morning' ? '06:30' : '14:00',
-          createSmartAlarm: false,
+          ...existing,
+          title: parsed.title,
+          description: existing.description || parsed.description,
         };
-      });
+      }
+      const defaultTime = parsed.scheduledTime || (defaultScope === 'morning' ? '06:30' : '14:00');
+      return {
+        key: `bulk-${idx}-${Date.now()}`,
+        title: parsed.title,
+        description: parsed.description,
+        routineScope: defaultScope,
+        taskFormat: parsed.taskFormat,
+        durationMinutes: parsed.durationMinutes,
+        youtubeUrl: parsed.youtubeUrl,
+        youtubeVideoId: parsed.youtubeVideoId,
+        youtubeThumb: parsed.youtubeVideoId
+          ? `https://i.ytimg.com/vi/${parsed.youtubeVideoId}/hqdefault.jpg`
+          : undefined,
+        targetMetricValue: parsed.targetMetricValue,
+        targetMetricLabel: parsed.targetMetricLabel,
+        lifeArea: parsed.lifeArea,
+        priority: defaultScope === 'morning' ? 'essencial' : 'media',
+        scheduledTime: defaultTime,
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        reminderEnabled: Boolean(parsed.scheduledTime),
+        reminderTime: defaultTime,
+        createSmartAlarm: false,
+      };
     });
+    setItems(nextItems);
     setStep(2);
+
+    // Busca metadados automaticamente para links do YouTube já detectados na colagem
+    for (const it of nextItems) {
+      if (it.youtubeVideoId && !it.youtubeTitle && it.youtubeUrl) {
+        void fetchYouTubeMeta(it.youtubeUrl)
+          .then((meta) => {
+            updateItem(it.key, {
+              youtubeVideoId: meta.videoId,
+              youtubeTitle: meta.title || undefined,
+              youtubeThumb: meta.thumbnailUrl,
+            });
+          })
+          .catch(() => {});
+      }
+    }
   }
 
   function updateItem(key: string, patch: Partial<WizardDraftItem>) {
@@ -252,6 +315,7 @@ export function BulkTaskWizardModal({
     try {
       const payload: BulkTaskDraftPayload[] = items.map((it) => ({
         title: it.title,
+        description: it.description.trim() || undefined,
         routineScope: it.routineScope,
         taskFormat: it.taskFormat,
         durationMinutes: Math.max(1, Math.min(180, Number(it.durationMinutes) || 10)),
@@ -353,15 +417,15 @@ export function BulkTaskWizardModal({
             </div>
           )}
 
-          {/* STEP 1: Numbered line-by-line editor */}
+          {/* STEP 1: Smart List Input + Live Numbered Preview */}
           {step === 1 && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs opacity-80">
-                  Digite uma tarefa por linha. Ao apertar <strong>Enter</strong>, o índice numérico avança automaticamente:
+                  Cole uma lista pronta (WhatsApp, Notas, ChatGPT) ou digite suas tarefas — quebras de linha, descrições, horários e links do YouTube são agrupados automaticamente:
                 </p>
                 <span className="font-mono-tabular rounded-full border border-accent-glow bg-accent-soft px-2.5 py-0.5 text-[11px] font-bold text-accent">
-                  {parsedNonEmptyLines.length} / 30 tarefas
+                  {parsedPreview.length} / 30 tarefas
                 </span>
               </div>
 
@@ -400,50 +464,166 @@ export function BulkTaskWizardModal({
                 </div>
               </div>
 
-              {/* Numbered Editor Box */}
-              <div
-                className="relative flex overflow-hidden rounded-2xl border"
-                style={{
-                  borderColor: 'var(--border-strong)',
-                  backgroundColor: 'var(--bg-surface)',
-                }}
-              >
+              {/* Smart Input Controls + Textarea */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 rounded-xl border p-0.5 text-[11px] font-bold" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setParseMode('smart')}
+                      className={`rounded-lg px-2.5 py-1 transition ${
+                        parseMode === 'smart' ? 'bg-accent-soft text-accent' : 'opacity-65 hover:opacity-100'
+                      }`}
+                    >
+                      ✨ Leitura Inteligente
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setParseMode('per_line')}
+                      className={`rounded-lg px-2.5 py-1 transition ${
+                        parseMode === 'per_line' ? 'bg-accent-soft text-accent' : 'opacity-65 hover:opacity-100'
+                      }`}
+                    >
+                      1 por linha
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteClipboard()}
+                      className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold opacity-85 transition hover:opacity-100"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5 text-accent" />
+                      Colar
+                    </button>
+                    {rawText.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setRawText('')}
+                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold text-rose-300 opacity-80 transition hover:opacity-100"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Limpar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div
-                  ref={gutterRef}
-                  aria-hidden="true"
-                  className="select-none overflow-hidden border-r px-3 py-3 text-right font-mono text-sm leading-7 opacity-55"
+                  className="overflow-hidden rounded-2xl border"
                   style={{
-                    borderColor: 'var(--border-subtle)',
-                    minWidth: '3rem',
-                    maxHeight: '300px',
+                    borderColor: 'var(--border-strong)',
+                    backgroundColor: 'var(--bg-surface)',
                   }}
                 >
-                  {visualLines.map((_, idx) => (
-                    <div key={idx}>{idx + 1}.</div>
-                  ))}
-                </div>
-                <textarea
-                  ref={textareaRef}
-                  rows={10}
-                  value={rawText}
-                  onChange={(e) => setRawText(e.target.value)}
-                  onScroll={(e) => {
-                    if (gutterRef.current) {
-                      gutterRef.current.scrollTop = e.currentTarget.scrollTop;
+                  <textarea
+                    rows={7}
+                    value={rawText}
+                    onChange={(e) => setRawText(e.target.value)}
+                    placeholder={
+                      '1. Yoga matinal guiada (15 min) às 06:30\nAlongamento leve e respiração\nhttps://youtu.be/...\n\n2. Beber 500ml de água com limão\n3. Leitura técnica 20 minutos'
                     }
-                  }}
-                  placeholder={
-                    'Yoga matinal guiada\nTomar 500ml de água com limão\nRevisar metas financeiras\nAlongamento da tarde\nLeitura técnica 20 minutos'
-                  }
-                  className="w-full resize-none bg-transparent px-3.5 py-3 text-sm leading-7 outline-none"
-                  style={{ maxHeight: '300px' }}
-                />
+                    className="w-full resize-y bg-transparent px-3.5 py-3 text-sm leading-relaxed outline-none"
+                    style={{ maxHeight: '260px' }}
+                  />
+                </div>
               </div>
 
-              <p className="flex items-center gap-1.5 text-[11px] opacity-65">
-                <ListOrdered className="h-3.5 w-3.5 text-accent" />
-                Você pode colar uma lista pronta de notas ou WhatsApp — cada linha vira uma tarefa editável na próxima etapa.
-              </p>
+              {/* Live Numbered Preview of Detected Tasks */}
+              {parsedPreview.length > 0 ? (
+                <div
+                  className="space-y-2 rounded-2xl border p-3"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-accent">
+                      <ListOrdered className="h-3.5 w-3.5" />
+                      Prévia Numerada ({parsedPreview.length}{' '}
+                      {parsedPreview.length === 1 ? 'tarefa identificada' : 'tarefas identificadas'})
+                    </p>
+                    <span className="text-[10px] opacity-65">
+                      Use &quot;Unir&quot; se quiser juntar uma linha na tarefa acima
+                    </span>
+                  </div>
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {parsedPreview.map((item, idx) => {
+                      const fmtInfo = FORMAT_OPTIONS.find((f) => f.id === item.taskFormat);
+                      return (
+                        <div
+                          key={`${idx}-${item.title.slice(0, 20)}`}
+                          className="flex items-start justify-between gap-2 rounded-xl border px-2.5 py-2"
+                          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent-soft font-mono text-[11px] font-extrabold text-accent">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="break-words text-xs font-bold">{item.title}</p>
+                              {item.description && (
+                                <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-[11px] opacity-70">
+                                  {item.description}
+                                </p>
+                              )}
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                                {fmtInfo && (
+                                  <span className="rounded-md bg-white/5 px-1.5 py-0.5 opacity-80">
+                                    {fmtInfo.label.split(' ')[0]}
+                                  </span>
+                                )}
+                                <span className="rounded-md bg-white/5 px-1.5 py-0.5 opacity-80">
+                                  ⏱️ {item.durationMinutes} min
+                                </span>
+                                {item.scheduledTime && (
+                                  <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                                    ⏰ {item.scheduledTime}
+                                  </span>
+                                )}
+                                {item.youtubeVideoId && (
+                                  <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-rose-300">
+                                    🎥 YouTube detectado
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleMergePreviewWithAbove(idx)}
+                                title="Unir esta linha como descrição da tarefa acima"
+                                className="inline-flex items-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-bold opacity-75 transition hover:opacity-100"
+                                style={{ borderColor: 'var(--border-subtle)' }}
+                              >
+                                <Merge className="h-3 w-3 text-accent" />
+                                Unir
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePreviewItem(idx)}
+                              title="Remover tarefa"
+                              aria-label="Remover tarefa"
+                              className="flex h-6 w-6 items-center justify-center rounded-lg border text-rose-300 opacity-70 transition hover:opacity-100"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="flex items-center gap-1.5 text-[11px] opacity-65">
+                  <ListOrdered className="h-3.5 w-3.5 text-accent" />
+                  Dica: listas numeradas (1., 2.), com traços (-), bullets (•) ou separadas por linha em branco mantêm descrições e links do YouTube agrupados na mesma tarefa.
+                </p>
+              )}
             </div>
           )}
 
@@ -490,20 +670,31 @@ export function BulkTaskWizardModal({
                   style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-accent-soft font-mono text-xs font-extrabold text-accent">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft font-mono text-xs font-extrabold text-accent">
                         {idx + 1}
                       </span>
                       <input
                         type="text"
                         value={it.title}
                         onChange={(e) => updateItem(it.key, { title: e.target.value.slice(0, 140) })}
-                        className="min-w-[180px] rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-bold outline-none focus:border-[var(--border-strong)]"
+                        className="w-full min-w-[160px] rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-bold outline-none focus:border-[var(--border-strong)]"
                       />
                     </div>
                     <span className="rounded-full border px-2 py-0.5 text-[10px] font-bold opacity-75" style={{ borderColor: 'var(--border-subtle)' }}>
                       {it.routineScope === 'morning' ? '☀️ Guia Matinal' : '📋 Rotina Diária'}
                     </span>
+                  </div>
+
+                  <div>
+                    <input
+                      type="text"
+                      value={it.description}
+                      onChange={(e) => updateItem(it.key, { description: e.target.value.slice(0, 600) })}
+                      placeholder="Descrição / instruções opcionais (preenchido automaticamente ao colar sub-linhas)"
+                      className="w-full rounded-xl border bg-transparent px-3 py-1.5 text-[11px] opacity-85 outline-none focus:border-[var(--accent)]"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
@@ -609,9 +800,52 @@ export function BulkTaskWizardModal({
           {/* STEP 3: Additional Rules, Schedule & Alarms/Reminders */}
           {step === 3 && (
             <div className="space-y-3">
-              <p className="text-xs opacity-80">
-                Configure escopo, dias da semana, horário e se deseja <strong>notificação/alarme</strong> para cada tarefa:
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs opacity-80">
+                  Configure escopo, dias da semana, horário e se deseja <strong>notificação/alarme</strong> para cada tarefa:
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItems((prev) =>
+                        prev.map((it) => ({ ...it, daysOfWeek: [0, 1, 2, 3, 4, 5, 6] }))
+                      )
+                    }
+                    className="rounded-lg border px-2 py-1 text-[10px] font-bold opacity-80 transition hover:opacity-100"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    Todos os dias
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItems((prev) =>
+                        prev.map((it) => ({ ...it, daysOfWeek: [1, 2, 3, 4, 5] }))
+                      )
+                    }
+                    className="rounded-lg border px-2 py-1 text-[10px] font-bold opacity-80 transition hover:opacity-100"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    Seg–Sex
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItems((prev) =>
+                        prev.map((it) => ({
+                          ...it,
+                          reminderEnabled: true,
+                          reminderTime: it.reminderTime || it.scheduledTime,
+                        }))
+                      )
+                    }
+                    className="rounded-lg border border-accent-glow bg-accent-soft px-2 py-1 text-[10px] font-bold text-accent"
+                  >
+                    🔔 Lembrete em todas
+                  </button>
+                </div>
+              </div>
 
               {items.map((it, idx) => (
                 <div
@@ -791,11 +1025,11 @@ export function BulkTaskWizardModal({
           {step === 1 && (
             <button
               type="button"
-              disabled={parsedNonEmptyLines.length === 0}
+              disabled={parsedPreview.length === 0}
               onClick={goToStep2}
               className="accent-glow-btn inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-extrabold disabled:opacity-45"
             >
-              <span>Continuar ({parsedNonEmptyLines.length})</span>
+              <span>Continuar ({parsedPreview.length})</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           )}
