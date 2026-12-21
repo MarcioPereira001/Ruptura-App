@@ -115,6 +115,7 @@ export function VisionBoardModal({
   const prevOpenRef = useRef(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Set<string>>(new Set());
   const [fullscreenMode, setFullscreenMode] = useState(false);
+  const [introSpotlightIdx, setIntroSpotlightIdx] = useState<number | null>(null);
   const enteredNativeFsRef = useRef(false);
   const [isPortraitViewport, setIsPortraitViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
@@ -233,7 +234,25 @@ export function VisionBoardModal({
     setPickerOpen(false);
     setFullscreenMode(false);
     setBrokenImgIds(new Set());
+    setIntroSpotlightIdx(introMode && visionBoard.items.length > 0 ? 0 : null);
   }, [open, visionBoard, introMode, initialEditMode]);
+
+  // Sequência automática de destaque no introMode: abre e fecha 1 foto por vez (até 10 fotos) de 3 em 3 segundos
+  const introSequenceItems = useMemo(() => items.slice(0, 10), [items]);
+  useEffect(() => {
+    if (!open || !introMode || introSpotlightIdx === null || fullscreenMode) return;
+    if (introSequenceItems.length === 0) {
+      setIntroSpotlightIdx(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIntroSpotlightIdx((prev) => {
+        if (prev === null) return null;
+        return prev + 1 < introSequenceItems.length ? prev + 1 : null;
+      });
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [open, introMode, introSpotlightIdx, introSequenceItems.length, fullscreenMode]);
 
   // Fetch personalized daily AI phrase when modal opens
   useEffect(() => {
@@ -686,11 +705,14 @@ export function VisionBoardModal({
                 {items.map((item, idx) => {
                   const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length] * 0.55;
                   const pinColor = PIN_COLORS[idx % PIN_COLORS.length];
+                  const isSpotlit = introSpotlightIdx === idx;
                   return (
                     <div
                       key={item.id}
                       style={{ transform: `rotate(${tilt}deg)` }}
-                      className="relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_6px_14px_rgba(0,0,0,0.45)] sm:rounded-lg sm:p-1.5"
+                      className={`relative flex min-h-0 flex-col rounded-md bg-[#faf7f2] p-1 pb-1 text-slate-900 shadow-[0_6px_14px_rgba(0,0,0,0.45)] transition-all duration-300 sm:rounded-lg sm:p-1.5 ${
+                        isSpotlit ? 'ring-2 ring-amber-300 scale-105 z-10' : introSpotlightIdx !== null ? 'opacity-35' : ''
+                      }`}
                     >
                       <span
                         aria-hidden="true"
@@ -730,6 +752,101 @@ export function VisionBoardModal({
                   );
                 })}
               </div>
+
+              {/* Destaque sequencial automático: abre e fecha 1 foto por vez (até 10 fotos, 3 em 3 segundos) */}
+              <AnimatePresence mode="wait">
+                {introSpotlightIdx !== null && introSequenceItems[introSpotlightIdx] && (
+                  <motion.div
+                    key={`spotlight-${introSequenceItems[introSpotlightIdx].id}-${introSpotlightIdx}`}
+                    initial={{ opacity: 0, scale: 0.72, y: 20 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.78, y: -16 }}
+                    transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/68 p-3 backdrop-blur-sm sm:p-5"
+                  >
+                    <div className="mb-2 flex w-full max-w-md items-center justify-between gap-2 text-[11px] font-bold text-amber-200">
+                      <span className="font-mono-tabular rounded-full border border-amber-300/40 bg-black/60 px-2.5 py-0.5">
+                        Foto {introSpotlightIdx + 1} de {introSequenceItems.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIntroSpotlightIdx(null)}
+                        className="rounded-full border border-white/25 bg-black/60 px-2.5 py-0.5 text-[10px] font-semibold text-white/90 transition hover:bg-black/85"
+                      >
+                        Pular apresentação
+                      </button>
+                    </div>
+
+                    <div className="relative flex max-h-[76%] w-full max-w-md flex-col overflow-hidden rounded-xl bg-[#faf7f2] p-2 pb-2.5 text-slate-900 shadow-[0_24px_60px_rgba(0,0,0,0.85)] sm:rounded-2xl sm:p-2.5">
+                      <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg bg-slate-200">
+                        {brokenImgIds.has(introSequenceItems[introSpotlightIdx].id) ? (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-800/90 p-3 text-center text-slate-300">
+                            <ImagePlus className="h-6 w-6 opacity-70" />
+                            <span className="text-xs font-semibold">
+                              {introSequenceItems[introSpotlightIdx].caption ||
+                                introSequenceItems[introSpotlightIdx].title}
+                            </span>
+                          </div>
+                        ) : (
+                          <img
+                            src={
+                              introSequenceItems[introSpotlightIdx].url ||
+                              introSequenceItems[introSpotlightIdx].thumbUrl
+                            }
+                            alt={
+                              introSequenceItems[introSpotlightIdx].caption ||
+                              introSequenceItems[introSpotlightIdx].title
+                            }
+                            onError={() => {
+                              const badId = introSequenceItems[introSpotlightIdx]?.id;
+                              if (!badId) return;
+                              setBrokenImgIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(badId);
+                                return next;
+                              });
+                            }}
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                      </div>
+                      <p className="mt-2 truncate text-center font-display text-xs font-extrabold text-slate-900 sm:text-sm">
+                        {introSequenceItems[introSpotlightIdx].caption ||
+                          introSequenceItems[introSpotlightIdx].title}
+                      </p>
+                      {/* Barra de progresso contínua de 3 segundos */}
+                      <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-300">
+                        <motion.div
+                          key={`bar-${introSpotlightIdx}-${fullscreenMode ? 'fs' : 'norm'}`}
+                          initial={{ width: '0%' }}
+                          animate={{ width: fullscreenMode ? '0%' : '100%' }}
+                          transition={{ duration: 2.95, ease: 'linear' }}
+                          className="h-full rounded-full bg-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Indicadores clicáveis das até 10 fotos */}
+                    <div className="mt-2.5 flex items-center gap-1.5">
+                      {introSequenceItems.map((it, dotIdx) => (
+                        <button
+                          key={`dot-${it.id}`}
+                          type="button"
+                          onClick={() => setIntroSpotlightIdx(dotIdx)}
+                          aria-label={`Ver foto ${dotIdx + 1}`}
+                          className={`h-1.5 rounded-full transition-all ${
+                            dotIdx === introSpotlightIdx
+                              ? 'w-5 bg-amber-300'
+                              : dotIdx < introSpotlightIdx
+                                ? 'w-2 bg-amber-400/60'
+                                : 'w-1.5 bg-white/30'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </motion.div>
 

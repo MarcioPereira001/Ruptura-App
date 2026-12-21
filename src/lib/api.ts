@@ -481,6 +481,15 @@ export async function completeQuickOnboarding(payload: {
   primaryFocus: 'energy' | 'focus' | 'peace' | 'discipline';
   wakeUpTargetTime: string;
   avatar?: Partial<UserProfile['avatar']>;
+  userNickname?: string;
+  userBirthday?: string;
+  messagePreferences?: UserProfile['preferences']['careProfile'] extends infer C
+    ? C extends { messagePreferences?: infer M }
+      ? M
+      : string[]
+    : string[];
+  routineMode?: 'full' | 'six_min';
+  createInitialAlarm?: boolean;
 }): Promise<{
   user: UserProfile;
   goldGain: number;

@@ -6,6 +6,8 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import * as webpush from 'web-push';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { DailyMessagePreferenceId } from './src/types/miracle';
+import { CARE_SETUP_CURRENT_VERSION, DAILY_MESSAGE_PREFERENCES } from './src/utils/dailyMessageCatalog';
 import {
   extractAdminTokenFromRequest,
   extractTokenFromRequest,
@@ -2122,6 +2124,13 @@ app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
     if (typeof p.reminderEnabled === 'boolean') merged.reminderEnabled = p.reminderEnabled;
     if (typeof p.shareAchievements === 'boolean') merged.shareAchievements = p.shareAchievements;
     if (typeof p.avatarSetupDone === 'boolean') merged.avatarSetupDone = p.avatarSetupDone;
+    if (typeof p.onboardingCompleted === 'boolean') merged.onboardingCompleted = p.onboardingCompleted;
+    if (
+      typeof p.primaryFocus === 'string' &&
+      ['energy', 'focus', 'peace', 'discipline'].includes(p.primaryFocus)
+    ) {
+      merged.primaryFocus = p.primaryFocus as typeof merged.primaryFocus;
+    }
     if (p.careProfile && typeof p.careProfile === 'object') {
       const normalizedCare = normalizeCareProfile({
         ...current.preferences.careProfile,
@@ -6208,6 +6217,11 @@ app.post('/api/onboarding/complete', requireAuth, async (req: AuthedRequest, res
     primaryFocus?: string;
     wakeUpTargetTime?: string;
     avatar?: Record<string, unknown>;
+    userNickname?: string;
+    userBirthday?: string;
+    messagePreferences?: unknown;
+    routineMode?: string;
+    createInitialAlarm?: boolean;
   };
 
   const ws = getUserWorkspace(userId);
@@ -6225,6 +6239,53 @@ app.post('/api/onboarding/complete', requireAuth, async (req: AuthedRequest, res
     typeof body.wakeUpTargetTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.wakeUpTargetTime)
       ? body.wakeUpTargetTime
       : ws.user.preferences.wakeUpTarget || '06:00';
+  const routineMode: 'full' | 'six_min' =
+    body.routineMode === 'six_min' ? 'six_min' : 'full';
+  const userNickname =
+    typeof body.userNickname === 'string' ? body.userNickname.trim().slice(0, 40) : '';
+  const userBirthday =
+    typeof body.userBirthday === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.userBirthday.trim())
+      ? body.userBirthday.trim()
+      : '';
+  const validPrefIds = new Set(DAILY_MESSAGE_PREFERENCES.map((p) => p.id));
+  const messagePreferences = Array.isArray(body.messagePreferences)
+    ? Array.from(
+        new Set(
+          body.messagePreferences
+            .map((p) => String(p))
+            .filter((p) => validPrefIds.has(p as DailyMessagePreferenceId))
+        )
+      ).slice(0, 6) as DailyMessagePreferenceId[]
+    : [];
+
+  const currentCare = normalizeCareProfile(ws.user.preferences.careProfile);
+  const nextAlarms = [...currentCare.alarms];
+  if (body.createInitialAlarm !== false && nextAlarms.length === 0) {
+    nextAlarms.push({
+      id: `alarm-wake-${crypto.randomUUID().slice(0, 8)}`,
+      label: 'Despertar · Guia Matinal',
+      time: wakeUpTarget,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      enabled: true,
+      sound: currentCare.alarmSound || 'despertar_suave',
+      angryPhrase: `${userNickname || ws.user.fullName.split(' ')[0] || 'Campeão'}, hora de acordar e vencer a manhã!`,
+      category: 'wake',
+      antiSnoozeEnabled: true,
+    });
+  }
+
+  const nextCareProfile = {
+    ...currentCare,
+    userNickname: userNickname || currentCare.userNickname,
+    userBirthday: userBirthday || currentCare.userBirthday,
+    messagePreferences:
+      messagePreferences.length > 0 ? messagePreferences : currentCare.messagePreferences,
+    wakeUpStartTime: wakeUpTarget,
+    wakeUpGoalTime: wakeUpTarget,
+    alarms: nextAlarms,
+    careSetupDone: true,
+    careSetupVersion: CARE_SETUP_CURRENT_VERSION,
+  };
 
   const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
     xp: ws.user.xp,
@@ -6238,6 +6299,10 @@ app.post('/api/onboarding/complete', requireAuth, async (req: AuthedRequest, res
   const nextPrefs = {
     ...ws.user.preferences,
     wakeUpTarget,
+    routineMode,
+    reminderEnabled: true,
+    reminderTime: wakeUpTarget,
+    careProfile: nextCareProfile,
     onboardingCompleted: true,
     primaryFocus,
     goldWallet: goldRes.wallet,

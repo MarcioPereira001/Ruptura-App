@@ -30,25 +30,26 @@ export function DailyStreakIntroOverlay({
   lostStreak,
   onStart,
 }: DailyStreakIntroOverlayProps) {
-  // Para o caso de perda de ofensiva: começa brilhando forte e apaga dramaticamente após 1.3s
-  const [lightFaded, setLightFaded] = useState(false);
-  // Para o caso avançando: alterna entre pose musculoso ('flex') e celebração ('victory')
+  // Para o caso de ofensiva ativa: alterna entre pose musculoso ('flex') e celebração ('victory')
   const [poseTick, setPoseTick] = useState(0);
   const [soundPlayed, setSoundPlayed] = useState(false);
   const soundPlayedRef = useRef(false);
   const openRef = useRef(open);
   openRef.current = open;
+  const onStartRef = useRef(onStart);
+  onStartRef.current = onStart;
+
+  const isFirstDay = !lostStreak && streak === 0;
+  const isStreakActive = !lostStreak && streak > 0;
+  const isPowerActive = isStreakActive || isFirstDay;
 
   useEffect(() => {
     if (!open) return;
-    setLightFaded(false);
     setPoseTick(0);
     setSoundPlayed(false);
     soundPlayedRef.current = false;
 
     const releaseScrollLock = acquireBodyScrollLock();
-
-    let fadeTimer: number | null = null;
     let poseTimer: number | null = null;
 
     const triggerIntroSound = (defeat: boolean) => {
@@ -60,11 +61,9 @@ export function DailyStreakIntroOverlay({
       }
     };
 
+    // Sem fase de espera/verificação: vai direto para a animação correta da ofensiva real
     if (lostStreak) {
-      fadeTimer = window.setTimeout(() => {
-        setLightFaded(true);
-        triggerIntroSound(true);
-      }, 1350);
+      triggerIntroSound(true);
     } else {
       triggerIntroSound(false);
       poseTimer = window.setInterval(() => {
@@ -74,7 +73,7 @@ export function DailyStreakIntroOverlay({
 
     const handleCloseTopModal = (ev: Event) => {
       ev.preventDefault();
-      onStart();
+      onStartRef.current();
     };
     window.addEventListener('ruptura:close-top-modal', handleCloseTopModal);
 
@@ -82,10 +81,9 @@ export function DailyStreakIntroOverlay({
       window.removeEventListener('ruptura:close-top-modal', handleCloseTopModal);
       releaseScrollLock();
       stopNotificationSound();
-      if (fadeTimer !== null) window.clearTimeout(fadeTimer);
       if (poseTimer !== null) window.clearInterval(poseTimer);
     };
-  }, [open, lostStreak, onStart]);
+  }, [open, lostStreak, isFirstDay, isStreakActive]);
 
   function handleReplaySound() {
     void unlockAudioContext().then((running) => {
@@ -100,10 +98,15 @@ export function DailyStreakIntroOverlay({
 
   if (!open) return null;
 
-  const isPowerActive = !lostStreak || !lightFaded;
-  const activePose = lostStreak ? (lightFaded ? 'idle' : 'flex') : poseTick % 2 === 0 ? 'flex' : 'victory';
-  const activeMood = lostStreak && lightFaded ? 'sad' : undefined;
-  const speechText = lostStreak ? (lightFaded ? 'Ajuda' : '...') : 'Vamoos!';
+  const activePose = lostStreak ? 'idle' : poseTick % 2 === 0 ? 'flex' : 'victory';
+  const activeMood = lostStreak ? 'sad' : undefined;
+  const speechText = lostStreak
+    ? 'Vamos recomeçar!'
+    : isFirstDay
+      ? 'Dia 1 — Bora!'
+      : streak >= 7
+        ? `${streak} dias voando!`
+        : 'Vamoos!';
 
   return (
     <div
@@ -112,7 +115,7 @@ export function DailyStreakIntroOverlay({
       aria-label="Abertura diária de ofensiva"
       onClick={() => {
         void unlockAudioContext();
-        if (!soundPlayedRef.current && (!lostStreak || lightFaded)) {
+        if (!soundPlayedRef.current) {
           handleReplaySound();
         }
       }}
@@ -174,7 +177,7 @@ export function DailyStreakIntroOverlay({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ type: 'spring', stiffness: 420, damping: 22 }}
           className={`relative mb-1 rounded-2xl border px-5 py-2 font-display text-lg font-black tracking-wide shadow-xl ${
-            lostStreak && lightFaded
+            !isPowerActive
               ? 'border-sky-400/50 bg-slate-900/95 text-sky-200'
               : 'border-amber-300 bg-white text-slate-950'
           }`}
@@ -183,7 +186,7 @@ export function DailyStreakIntroOverlay({
           <span
             aria-hidden="true"
             className={`absolute -bottom-2 left-1/2 h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-r border-b ${
-              lostStreak && lightFaded
+              !isPowerActive
                 ? 'border-sky-400/50 bg-slate-900'
                 : 'border-amber-300 bg-white'
             }`}
@@ -208,7 +211,7 @@ export function DailyStreakIntroOverlay({
         >
           <Avatar2D3D
             config={
-              lostStreak && lightFaded
+              !isPowerActive
                 ? { ...avatar, aura: 'none' }
                 : avatar
             }
@@ -224,21 +227,22 @@ export function DailyStreakIntroOverlay({
         <motion.p
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ delay: 0.25 }}
+          transition={{ delay: 0.15 }}
           className="mt-1 max-w-xs text-xs leading-relaxed text-slate-300 sm:text-sm"
         >
-          {lostStreak && lightFaded ? (
+          {lostStreak ? (
             <>
-              Sua chama apagou, <strong className="text-white">{userFirstName}</strong>. Complete uma etapa hoje para acender seu poder novamente!
+              Sua ofensiva está zerada hoje, <strong className="text-white">{userFirstName}</strong>. Complete seu Guia Matinal hoje para acender sua chama novamente!
             </>
-          ) : lostStreak ? (
+          ) : isFirstDay ? (
             <>
-              Verificando sua chama diária, <strong className="text-white">{userFirstName}</strong>...
+              <Sparkles className="mr-1 inline h-3.5 w-3.5 text-amber-300" />
+              Bem-vindo à Arena, <strong className="text-white">{userFirstName}</strong>! Complete seu primeiro Guia Matinal hoje para acender sua ofensiva.
             </>
           ) : (
             <>
               <Sparkles className="mr-1 inline h-3.5 w-3.5 text-amber-300" />
-              Sua energia está em alta, <strong className="text-white">{userFirstName}</strong>! Vamos conquistar mais um dia.
+              Ofensiva ativa de <strong className="text-amber-300">{streak} {streak === 1 ? 'dia' : 'dias'}</strong>, <strong className="text-white">{userFirstName}</strong>! Vamos conquistar mais um dia.
             </>
           )}
         </motion.p>

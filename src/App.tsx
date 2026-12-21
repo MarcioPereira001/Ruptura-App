@@ -295,15 +295,17 @@ export default function App() {
     // Enquanto o alarme, atualização obrigatória ou sequência de abertura estiver ativa, o botão voltar não sai do app
     if (activeAlarmModal || pendingRelease) return true;
     if (dailyWelcomeOpen && !dailyWelcomeReviewOnly) return true;
-    if (streakIntroOpen) return true;
-    if (visionBoardOpen && visionBoardIntroMode) return true;
 
-    // 1. Tenta fechar modais internos de componentes filhos (Calendário 14d, Provador da Loja, Resumo Semanal, etc.)
+    // 1. Tenta fechar modais/sub-overlays no topo (ex.: Fullscreen do VisionBoard, Calendário 14d, Provador, etc.)
     const closeEv = new CustomEvent('ruptura:close-top-modal', { cancelable: true });
     window.dispatchEvent(closeEv);
     if (closeEv.defaultPrevented) {
       return true;
     }
+
+    // Bloqueia saída do app durante a sequência obrigatória de entrada diária
+    if (streakIntroOpen) return true;
+    if (visionBoardOpen && visionBoardIntroMode) return true;
 
     // 2. Modais controlados por App.tsx
     if (weeklySummaryOpen) {
@@ -1137,6 +1139,9 @@ export default function App() {
 
     if (!seenDailyWelcomeToday) {
       setDailyWelcomeOpen(true);
+    } else if (u.totalCompletedDays === 0 && !u.preferences.onboardingCompleted) {
+      // Conta nova aguardando configuração inicial: vai direto para o QuickOnboardingModal
+      return;
     } else {
       setStreakIntroOpen(true);
     }
@@ -3669,6 +3674,9 @@ export default function App() {
           user.totalCompletedDays === 0 &&
           !user.preferences.onboardingCompleted &&
           !dailyWelcomeOpen &&
+          !streakIntroOpen &&
+          !visionBoardOpen &&
+          !alarmPermsOpen &&
           !runnerOpen
         }
         user={user}

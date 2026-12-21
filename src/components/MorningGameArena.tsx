@@ -431,8 +431,21 @@ export function MorningGameArena({
         ? activeTasks.filter((t) => !completedSet.has(t.id))
         : activeTasks;
 
+      const stripLeadingTimePrefix = (rawTitle: string): string =>
+        rawTitle
+          .replace(
+            /^\s*(?:\d{1,2}:\d{2}|\d{1,2}h\d{2}|\d{1,2}h(?=\s*[-–—:·àa]))(?:\s*(?:-|–|—|às|as|a)\s*(?:\d{1,2}:\d{2}|\d{1,2}h\d{0,2}))?\s*[-–—:·]?\s*/i,
+            ''
+          )
+          .trim();
+
+      const getCompactTaskLabel = (t: MorningTask): string => {
+        const cleaned = stripLeadingTimePrefix(t.title);
+        if (!cleaned) return (SAVER_LABELS[t.saverType] ?? SAVER_LABELS.CUSTOM).title.split(' ')[0];
+        return cleaned.length > 14 ? `${cleaned.slice(0, 13).trim()}…` : cleaned;
+      };
+
       const taskNodes: ArenaNode[] = visibleTasks.map((t) => {
-        const saver = SAVER_LABELS[t.saverType];
         const dur =
           user.preferences.routineMode === 'six_min'
             ? `${t.sixMinDurationSeconds}s`
@@ -440,7 +453,7 @@ export function MorningGameArena({
         return {
           id: `node-task-${t.id}`,
           kind: 'task',
-          shortLabel: `${saver.letter} · ${saver.title.split(' ')[0]}`,
+          shortLabel: getCompactTaskLabel(t),
           subLabel: t.scheduledTime,
           title: t.title,
           subtitle: `${t.scheduledTime} · ${dur} · ${t.targetMetricValue} ${t.targetMetricLabel}`,
@@ -665,7 +678,7 @@ export function MorningGameArena({
   useEffect(() => {
     cancelAvatarSequences();
     setPlayState({ mode: 'resting' });
-  }, [avatarNodeIndex, cancelAvatarSequences, horizon, onlyPending]);
+  }, [avatarNodeIndex, cancelAvatarSequences, climbScope, horizon, onlyPending]);
 
   useEffect(() => {
     return () => {
@@ -1766,7 +1779,9 @@ export function MorningGameArena({
                           ? `Exibindo todo o mês atual (${currentMonthLabel}).`
                           : horizon === 'week'
                             ? 'Exibindo todos os dias da semana atual.'
-                            : 'Exibindo as etapas da sua manhã de hoje.'}
+                            : climbScope === 'daily'
+                              ? 'Exibindo todas as tarefas da sua rotina diária de hoje.'
+                              : 'Exibindo as etapas da sua manhã de hoje.'}
                       </p>
                     </div>
 
@@ -2136,7 +2151,23 @@ export function MorningGameArena({
                       </span>
                     ) : (
                       <span className="font-mono-tabular text-sm font-bold">
-                        {SAVER_LABELS[node.task?.saverType ?? 'CUSTOM'].letter}
+                        {(() => {
+                          const t = node.task;
+                          if (!t) return '•';
+                          if (t.taskFormat === 'video_youtube') return '▶';
+                          if (t.taskFormat === 'timer_exercise') return '⏱';
+                          if (t.taskFormat === 'reading') return '📖';
+                          if (t.taskFormat === 'writing') return '✎';
+                          if (t.taskFormat === 'checklist') return <ListChecks className="h-4 w-4" />;
+                          const cleaned = t.title
+                            .replace(
+                              /^\s*(?:\d{1,2}:\d{2}|\d{1,2}h\d{2}|\d{1,2}h(?=\s*[-–—:·àa]))(?:\s*(?:-|–|—|às|as|a)\s*(?:\d{1,2}:\d{2}|\d{1,2}h\d{0,2}))?\s*[-–—:·]?\s*/i,
+                              ''
+                            )
+                            .trim();
+                          const firstLetter = cleaned.match(/[A-Za-zÀ-ÿ0-9]/)?.[0]?.toUpperCase();
+                          return firstLetter || (SAVER_LABELS[t.saverType] ?? SAVER_LABELS.CUSTOM).letter;
+                        })()}
                       </span>
                     )}
                   </button>

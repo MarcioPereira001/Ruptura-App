@@ -8,439 +8,8 @@ import express from "express";
 import * as webpush from "web-push";
 import { WebSocket, WebSocketServer } from "ws";
 
-// src/server/auth.ts
-import crypto2 from "node:crypto";
-var DEV_FALLBACK_SECRET = "ruptura-ritual-matinal-dev-secret-change-in-prod";
-function resolveAuthSecret() {
-  const configured = process.env.AUTH_SECRET?.trim();
-  if (process.env.NODE_ENV === "production") {
-    if (!configured || configured.length < 16 || configured === DEV_FALLBACK_SECRET) {
-      throw new Error(
-        "FATAL: AUTH_SECRET deve estar configurado com ao menos 16 caracteres em produ\xE7\xE3o (NODE_ENV=production)."
-      );
-    }
-    return configured;
-  }
-  return configured || DEV_FALLBACK_SECRET;
-}
-var AUTH_SECRET = resolveAuthSecret();
-function hashPassword(password) {
-  const salt = crypto2.randomBytes(16).toString("hex");
-  const derived = crypto2.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derived}`;
-}
-function verifyPassword(password, storedHash) {
-  const parts = storedHash.split(":");
-  if (parts.length !== 2) return false;
-  const [salt, keyHex] = parts;
-  const derived = crypto2.scryptSync(password, salt, 64);
-  const keyBuf = Buffer.from(keyHex, "hex");
-  if (derived.length !== keyBuf.length) return false;
-  return crypto2.timingSafeEqual(derived, keyBuf);
-}
-var MAX_REVOKED_TOKENS = 1e4;
-var revokedTokenExpiries = /* @__PURE__ */ new Map();
-function hashTokenForRevocation(token) {
-  return crypto2.createHash("sha256").update(token).digest("hex");
-}
-function pruneRevokedTokens(now) {
-  if (revokedTokenExpiries.size <= MAX_REVOKED_TOKENS) return;
-  for (const [k, exp] of revokedTokenExpiries.entries()) {
-    if (exp <= now) {
-      revokedTokenExpiries.delete(k);
-    }
-  }
-  if (revokedTokenExpiries.size > MAX_REVOKED_TOKENS) {
-    const oldest = revokedTokenExpiries.keys().next().value;
-    if (oldest !== void 0) {
-      revokedTokenExpiries.delete(oldest);
-    }
-  }
-}
-function revokeSessionToken(token) {
-  if (!token || typeof token !== "string") return;
-  const parsed = verifySessionToken(token);
-  const exp = parsed?.exp ?? Date.now() + 1e3 * 60 * 60 * 24 * 30;
-  const now = Date.now();
-  pruneRevokedTokens(now);
-  revokedTokenExpiries.set(hashTokenForRevocation(token), exp);
-}
-function isSessionTokenRevoked(token) {
-  const hash = hashTokenForRevocation(token);
-  const exp = revokedTokenExpiries.get(hash);
-  if (exp === void 0) return false;
-  if (exp <= Date.now()) {
-    revokedTokenExpiries.delete(hash);
-    return false;
-  }
-  return true;
-}
-function signSessionToken(userId, username, tokenVersion = 0) {
-  const payload = {
-    userId,
-    username,
-    exp: Date.now() + 1e3 * 60 * 60 * 24 * 30,
-    // 30 days
-    v: Number.isFinite(tokenVersion) && tokenVersion >= 0 ? Math.floor(tokenVersion) : 0
-  };
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto2.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
-  return `${encoded}.${sig}`;
-}
-function verifySessionToken(token) {
-  if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [encoded, sig] = parts;
-  const expected = crypto2.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expected);
-  if (sigBuf.length !== expectedBuf.length || !crypto2.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
-  }
-  if (isSessionTokenRevoked(token)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    if (!parsed.userId || !parsed.exp || parsed.exp < Date.now()) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-function extractTokenFromRequest(req) {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.slice(7).trim();
-  }
-  const cookieHeader = req.headers.cookie;
-  if (cookieHeader) {
-    const cookies = cookieHeader.split(";").map((c) => c.trim());
-    for (const c of cookies) {
-      if (c.startsWith("ruptura_token=")) {
-        try {
-          return decodeURIComponent(c.slice("ruptura_token=".length));
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-  return null;
-}
-function safeStringEqual(a, b) {
-  const ha = crypto2.createHash("sha256").update(a).digest();
-  const hb = crypto2.createHash("sha256").update(b).digest();
-  return crypto2.timingSafeEqual(ha, hb);
-}
-function isAdminConfigured() {
-  const email = (process.env.ADMIN_EMAIL || "").trim();
-  const pass = process.env.ADMIN_PASSWORD || "";
-  return email.length > 3 && pass.length >= 8;
-}
-function verifyAdminCredentials(email, password) {
-  const targetEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-  const targetPass = process.env.ADMIN_PASSWORD || "";
-  if (!targetEmail || targetPass.length < 8) {
-    return false;
-  }
-  const cleanEmail = (email || "").trim().toLowerCase();
-  const emailOk = safeStringEqual(cleanEmail, targetEmail);
-  const passOk = safeStringEqual(password || "", targetPass);
-  return emailOk && passOk;
-}
-function signAdminToken(email) {
-  const payload = {
-    role: "admin",
-    email: email.trim().toLowerCase(),
-    exp: Date.now() + 1e3 * 60 * 60 * 12
-    // 12 hours
-  };
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto2.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
-  return `${encoded}.${sig}`;
-}
-function verifyAdminToken(token) {
-  if (!token || typeof token !== "string") return null;
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [encoded, sig] = parts;
-  const expected = crypto2.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expected);
-  if (sigBuf.length !== expectedBuf.length || !crypto2.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    if (parsed.role !== "admin" || !parsed.email || !parsed.exp || parsed.exp < Date.now()) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-function extractAdminTokenFromRequest(req) {
-  const headerToken = req.headers["x-admin-token"];
-  if (typeof headerToken === "string" && headerToken.trim()) {
-    return headerToken.trim();
-  }
-  const cookieHeader = req.headers.cookie;
-  if (cookieHeader) {
-    const cookies = cookieHeader.split(";").map((c) => c.trim());
-    for (const c of cookies) {
-      if (c.startsWith("ruptura_admin_token=")) {
-        try {
-          return decodeURIComponent(c.slice("ruptura_admin_token=".length));
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-  return null;
-}
-
-// src/server/db.ts
-import Database from "better-sqlite3";
-import crypto3 from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-
-// src/utils/socialCompetition.ts
-var LEAGUE_TIERS = [
-  {
-    id: "bronze",
-    order: 0,
-    name: "Bronze",
-    emoji: "\u{1F949}",
-    color: "#cd7f32",
-    accentBg: "rgba(205, 127, 50, 0.16)",
-    promotionRewardGold: 40,
-    top1RewardGold: 80
-  },
-  {
-    id: "silver",
-    order: 1,
-    name: "Prata",
-    emoji: "\u{1F948}",
-    color: "#cbd5e1",
-    accentBg: "rgba(203, 213, 225, 0.16)",
-    promotionRewardGold: 55,
-    top1RewardGold: 110
-  },
-  {
-    id: "gold",
-    order: 2,
-    name: "Ouro",
-    emoji: "\u{1F947}",
-    color: "#f59e0b",
-    accentBg: "rgba(245, 158, 11, 0.16)",
-    promotionRewardGold: 75,
-    top1RewardGold: 150
-  },
-  {
-    id: "sapphire",
-    order: 3,
-    name: "Safira",
-    emoji: "\u{1F48E}",
-    color: "#38bdf8",
-    accentBg: "rgba(56, 189, 248, 0.16)",
-    promotionRewardGold: 95,
-    top1RewardGold: 190
-  },
-  {
-    id: "ruby",
-    order: 4,
-    name: "Rubi",
-    emoji: "\u2764\uFE0F\u200D\u{1F525}",
-    color: "#f43f5e",
-    accentBg: "rgba(244, 63, 94, 0.16)",
-    promotionRewardGold: 120,
-    top1RewardGold: 240
-  },
-  {
-    id: "emerald",
-    order: 5,
-    name: "Esmeralda",
-    emoji: "\u{1F49A}",
-    color: "#10b981",
-    accentBg: "rgba(16, 185, 129, 0.16)",
-    promotionRewardGold: 150,
-    top1RewardGold: 300
-  },
-  {
-    id: "obsidian",
-    order: 6,
-    name: "Obsidiana",
-    emoji: "\u{1F5A4}",
-    color: "#a855f7",
-    accentBg: "rgba(168, 85, 247, 0.18)",
-    promotionRewardGold: 185,
-    top1RewardGold: 370
-  },
-  {
-    id: "apex",
-    order: 7,
-    name: "\xC1pice",
-    emoji: "\u{1F451}",
-    color: "#facc15",
-    accentBg: "rgba(250, 204, 21, 0.18)",
-    promotionRewardGold: 220,
-    top1RewardGold: 500
-  }
-];
-var LEAGUE_BUCKET_SIZE = 25;
-var PACT_MILESTONE_7_GOLD = 100;
-var PACT_MILESTONE_7_XP = 60;
-function getLeagueTierMeta(tier) {
-  const found = LEAGUE_TIERS.find((item) => item.id === tier);
-  return found ?? LEAGUE_TIERS[0];
-}
-function getNextLeagueTier(tier) {
-  const current = getLeagueTierMeta(tier);
-  const next = LEAGUE_TIERS[current.order + 1];
-  return next ? next.id : current.id;
-}
-function getPreviousLeagueTier(tier) {
-  const current = getLeagueTierMeta(tier);
-  const prev = LEAGUE_TIERS[current.order - 1];
-  return prev ? prev.id : current.id;
-}
-function getIsoWeekKey(date = /* @__PURE__ */ new Date()) {
-  const utc = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const dayNum = utc.getUTCDay() || 7;
-  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil(((utc.getTime() - yearStart.getTime()) / 864e5 + 1) / 7);
-  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
-}
-function getPreviousIsoWeekKey(date = /* @__PURE__ */ new Date()) {
-  const prev = new Date(date.getTime() - 7 * 864e5);
-  return getIsoWeekKey(prev);
-}
-function getWeekRemainingMs(now = /* @__PURE__ */ new Date()) {
-  const utcDay = now.getUTCDay() || 7;
-  const daysUntilSunday = 7 - utcDay;
-  const endOfWeek = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() + daysUntilSunday,
-    23,
-    59,
-    59,
-    999
-  );
-  return Math.max(0, endOfWeek - now.getTime());
-}
-function computeLeagueStandings(members, tier, currentUserId) {
-  const sorted = [...members].sort((a, b) => {
-    if (b.weeklyXp !== a.weeklyXp) return b.weeklyXp - a.weeklyXp;
-    return a.joinedAt.localeCompare(b.joinedAt);
-  });
-  const total = sorted.length;
-  const isTopTier = tier === "apex";
-  const isBottomTier = tier === "bronze";
-  const promotionCutoff = isTopTier ? Math.min(3, total) : total >= 10 ? 5 : total >= 4 ? 3 : total >= 2 ? 1 : 0;
-  const relegationCount = !isBottomTier && total >= 12 ? 5 : 0;
-  const relegationStartRank = relegationCount > 0 ? total - relegationCount + 1 : null;
-  const ranked = sorted.map((item, idx) => {
-    const rank = idx + 1;
-    let zone = "safe";
-    if (promotionCutoff > 0 && rank <= promotionCutoff) {
-      zone = "promotion";
-    } else if (relegationStartRank !== null && rank >= relegationStartRank) {
-      zone = "relegation";
-    }
-    return { ...item, rank, zone };
-  });
-  const me = ranked.find((item) => item.userId === currentUserId) ?? null;
-  const myRank = me?.rank ?? null;
-  const myZone = me?.zone ?? "safe";
-  let xpToPromotion = 0;
-  if (me && myZone !== "promotion" && promotionCutoff > 0 && ranked[promotionCutoff - 1]) {
-    const targetXp = ranked[promotionCutoff - 1].weeklyXp;
-    xpToPromotion = Math.max(1, targetXp - me.weeklyXp + 1);
-  }
-  let xpToSafety = 0;
-  if (me && myZone === "relegation" && relegationStartRank !== null && ranked[relegationStartRank - 2]) {
-    const safeXp = ranked[relegationStartRank - 2].weeklyXp;
-    xpToSafety = Math.max(1, safeXp - me.weeklyXp + 1);
-  }
-  return {
-    ranked,
-    promotionCutoff,
-    relegationStartRank,
-    myRank,
-    myZone,
-    xpToPromotion,
-    xpToSafety
-  };
-}
-function computeNextWeekTierAndReward(params) {
-  const { previousTier, previousRank, previousBucketSize, previousWeeklyXp } = params;
-  const meta = getLeagueTierMeta(previousTier);
-  if (previousWeeklyXp <= 0) {
-    return {
-      nextTier: previousTier,
-      promoted: false,
-      relegated: false,
-      rewardGold: 0
-    };
-  }
-  const promotionCutoff = previousTier === "apex" ? Math.min(3, previousBucketSize) : previousBucketSize >= 10 ? 5 : previousBucketSize >= 4 ? 3 : previousBucketSize >= 2 ? 1 : 0;
-  const relegationCount = previousTier !== "bronze" && previousBucketSize >= 12 ? 5 : 0;
-  const relegationStartRank = relegationCount > 0 ? previousBucketSize - relegationCount + 1 : null;
-  if (promotionCutoff > 0 && previousRank <= promotionCutoff) {
-    const promoted = previousTier !== "apex";
-    const rewardGold = previousRank === 1 ? meta.top1RewardGold : meta.promotionRewardGold;
-    return {
-      nextTier: promoted ? getNextLeagueTier(previousTier) : previousTier,
-      promoted,
-      relegated: false,
-      rewardGold
-    };
-  }
-  if (relegationStartRank !== null && previousRank >= relegationStartRank) {
-    return {
-      nextTier: getPreviousLeagueTier(previousTier),
-      promoted: false,
-      relegated: true,
-      rewardGold: 0
-    };
-  }
-  return {
-    nextTier: previousTier,
-    promoted: false,
-    relegated: false,
-    rewardGold: 0
-  };
-}
-function computeDuoStreakAdvance(params) {
-  const { currentDuoStreak, bestDuoStreak, lastBothCompletedDate, todayIso, yesterdayIso } = params;
-  if (lastBothCompletedDate && todayIso <= lastBothCompletedDate) {
-    return {
-      duoStreak: currentDuoStreak,
-      bestDuoStreak,
-      lastBothCompletedDate,
-      changed: false
-    };
-  }
-  const nextStreak = lastBothCompletedDate === yesterdayIso ? currentDuoStreak + 1 : 1;
-  const nextBest = Math.max(bestDuoStreak, nextStreak);
-  return {
-    duoStreak: nextStreak,
-    bestDuoStreak: nextBest,
-    lastBothCompletedDate: todayIso,
-    changed: true
-  };
-}
-
 // src/utils/dailyMessageCatalog.ts
+var CARE_SETUP_CURRENT_VERSION = 2;
 var DEFAULT_MESSAGE_PREFERENCES = [
   "gratidao",
   "reflexoes_vida",
@@ -925,6 +494,438 @@ function buildLocalDailyWelcomeMessage(params) {
     themeEmoji: sel.preference.emoji,
     selectionReason: sel.selectionReason,
     preferenceId: sel.preference.id
+  };
+}
+
+// src/server/auth.ts
+import crypto2 from "node:crypto";
+var DEV_FALLBACK_SECRET = "ruptura-ritual-matinal-dev-secret-change-in-prod";
+function resolveAuthSecret() {
+  const configured = process.env.AUTH_SECRET?.trim();
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || configured.length < 16 || configured === DEV_FALLBACK_SECRET) {
+      throw new Error(
+        "FATAL: AUTH_SECRET deve estar configurado com ao menos 16 caracteres em produ\xE7\xE3o (NODE_ENV=production)."
+      );
+    }
+    return configured;
+  }
+  return configured || DEV_FALLBACK_SECRET;
+}
+var AUTH_SECRET = resolveAuthSecret();
+function hashPassword(password) {
+  const salt = crypto2.randomBytes(16).toString("hex");
+  const derived = crypto2.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+function verifyPassword(password, storedHash) {
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  const derived = crypto2.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, "hex");
+  if (derived.length !== keyBuf.length) return false;
+  return crypto2.timingSafeEqual(derived, keyBuf);
+}
+var MAX_REVOKED_TOKENS = 1e4;
+var revokedTokenExpiries = /* @__PURE__ */ new Map();
+function hashTokenForRevocation(token) {
+  return crypto2.createHash("sha256").update(token).digest("hex");
+}
+function pruneRevokedTokens(now) {
+  if (revokedTokenExpiries.size <= MAX_REVOKED_TOKENS) return;
+  for (const [k, exp] of revokedTokenExpiries.entries()) {
+    if (exp <= now) {
+      revokedTokenExpiries.delete(k);
+    }
+  }
+  if (revokedTokenExpiries.size > MAX_REVOKED_TOKENS) {
+    const oldest = revokedTokenExpiries.keys().next().value;
+    if (oldest !== void 0) {
+      revokedTokenExpiries.delete(oldest);
+    }
+  }
+}
+function revokeSessionToken(token) {
+  if (!token || typeof token !== "string") return;
+  const parsed = verifySessionToken(token);
+  const exp = parsed?.exp ?? Date.now() + 1e3 * 60 * 60 * 24 * 30;
+  const now = Date.now();
+  pruneRevokedTokens(now);
+  revokedTokenExpiries.set(hashTokenForRevocation(token), exp);
+}
+function isSessionTokenRevoked(token) {
+  const hash = hashTokenForRevocation(token);
+  const exp = revokedTokenExpiries.get(hash);
+  if (exp === void 0) return false;
+  if (exp <= Date.now()) {
+    revokedTokenExpiries.delete(hash);
+    return false;
+  }
+  return true;
+}
+function signSessionToken(userId, username, tokenVersion = 0) {
+  const payload = {
+    userId,
+    username,
+    exp: Date.now() + 1e3 * 60 * 60 * 24 * 30,
+    // 30 days
+    v: Number.isFinite(tokenVersion) && tokenVersion >= 0 ? Math.floor(tokenVersion) : 0
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto2.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifySessionToken(token) {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto2.createHmac("sha256", AUTH_SECRET).update(encoded).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto2.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  if (isSessionTokenRevoked(token)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!parsed.userId || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function extractTokenFromRequest(req) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies = cookieHeader.split(";").map((c) => c.trim());
+    for (const c of cookies) {
+      if (c.startsWith("ruptura_token=")) {
+        try {
+          return decodeURIComponent(c.slice("ruptura_token=".length));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+function safeStringEqual(a, b) {
+  const ha = crypto2.createHash("sha256").update(a).digest();
+  const hb = crypto2.createHash("sha256").update(b).digest();
+  return crypto2.timingSafeEqual(ha, hb);
+}
+function isAdminConfigured() {
+  const email = (process.env.ADMIN_EMAIL || "").trim();
+  const pass = process.env.ADMIN_PASSWORD || "";
+  return email.length > 3 && pass.length >= 8;
+}
+function verifyAdminCredentials(email, password) {
+  const targetEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+  const targetPass = process.env.ADMIN_PASSWORD || "";
+  if (!targetEmail || targetPass.length < 8) {
+    return false;
+  }
+  const cleanEmail = (email || "").trim().toLowerCase();
+  const emailOk = safeStringEqual(cleanEmail, targetEmail);
+  const passOk = safeStringEqual(password || "", targetPass);
+  return emailOk && passOk;
+}
+function signAdminToken(email) {
+  const payload = {
+    role: "admin",
+    email: email.trim().toLowerCase(),
+    exp: Date.now() + 1e3 * 60 * 60 * 12
+    // 12 hours
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto2.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifyAdminToken(token) {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto2.createHmac("sha256", `${AUTH_SECRET}:admin`).update(encoded).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto2.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (parsed.role !== "admin" || !parsed.email || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function extractAdminTokenFromRequest(req) {
+  const headerToken = req.headers["x-admin-token"];
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies = cookieHeader.split(";").map((c) => c.trim());
+    for (const c of cookies) {
+      if (c.startsWith("ruptura_admin_token=")) {
+        try {
+          return decodeURIComponent(c.slice("ruptura_admin_token=".length));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// src/server/db.ts
+import Database from "better-sqlite3";
+import crypto3 from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+// src/utils/socialCompetition.ts
+var LEAGUE_TIERS = [
+  {
+    id: "bronze",
+    order: 0,
+    name: "Bronze",
+    emoji: "\u{1F949}",
+    color: "#cd7f32",
+    accentBg: "rgba(205, 127, 50, 0.16)",
+    promotionRewardGold: 40,
+    top1RewardGold: 80
+  },
+  {
+    id: "silver",
+    order: 1,
+    name: "Prata",
+    emoji: "\u{1F948}",
+    color: "#cbd5e1",
+    accentBg: "rgba(203, 213, 225, 0.16)",
+    promotionRewardGold: 55,
+    top1RewardGold: 110
+  },
+  {
+    id: "gold",
+    order: 2,
+    name: "Ouro",
+    emoji: "\u{1F947}",
+    color: "#f59e0b",
+    accentBg: "rgba(245, 158, 11, 0.16)",
+    promotionRewardGold: 75,
+    top1RewardGold: 150
+  },
+  {
+    id: "sapphire",
+    order: 3,
+    name: "Safira",
+    emoji: "\u{1F48E}",
+    color: "#38bdf8",
+    accentBg: "rgba(56, 189, 248, 0.16)",
+    promotionRewardGold: 95,
+    top1RewardGold: 190
+  },
+  {
+    id: "ruby",
+    order: 4,
+    name: "Rubi",
+    emoji: "\u2764\uFE0F\u200D\u{1F525}",
+    color: "#f43f5e",
+    accentBg: "rgba(244, 63, 94, 0.16)",
+    promotionRewardGold: 120,
+    top1RewardGold: 240
+  },
+  {
+    id: "emerald",
+    order: 5,
+    name: "Esmeralda",
+    emoji: "\u{1F49A}",
+    color: "#10b981",
+    accentBg: "rgba(16, 185, 129, 0.16)",
+    promotionRewardGold: 150,
+    top1RewardGold: 300
+  },
+  {
+    id: "obsidian",
+    order: 6,
+    name: "Obsidiana",
+    emoji: "\u{1F5A4}",
+    color: "#a855f7",
+    accentBg: "rgba(168, 85, 247, 0.18)",
+    promotionRewardGold: 185,
+    top1RewardGold: 370
+  },
+  {
+    id: "apex",
+    order: 7,
+    name: "\xC1pice",
+    emoji: "\u{1F451}",
+    color: "#facc15",
+    accentBg: "rgba(250, 204, 21, 0.18)",
+    promotionRewardGold: 220,
+    top1RewardGold: 500
+  }
+];
+var LEAGUE_BUCKET_SIZE = 25;
+var PACT_MILESTONE_7_GOLD = 100;
+var PACT_MILESTONE_7_XP = 60;
+function getLeagueTierMeta(tier) {
+  const found = LEAGUE_TIERS.find((item) => item.id === tier);
+  return found ?? LEAGUE_TIERS[0];
+}
+function getNextLeagueTier(tier) {
+  const current = getLeagueTierMeta(tier);
+  const next = LEAGUE_TIERS[current.order + 1];
+  return next ? next.id : current.id;
+}
+function getPreviousLeagueTier(tier) {
+  const current = getLeagueTierMeta(tier);
+  const prev = LEAGUE_TIERS[current.order - 1];
+  return prev ? prev.id : current.id;
+}
+function getIsoWeekKey(date = /* @__PURE__ */ new Date()) {
+  const utc = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((utc.getTime() - yearStart.getTime()) / 864e5 + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+function getPreviousIsoWeekKey(date = /* @__PURE__ */ new Date()) {
+  const prev = new Date(date.getTime() - 7 * 864e5);
+  return getIsoWeekKey(prev);
+}
+function getWeekRemainingMs(now = /* @__PURE__ */ new Date()) {
+  const utcDay = now.getUTCDay() || 7;
+  const daysUntilSunday = 7 - utcDay;
+  const endOfWeek = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + daysUntilSunday,
+    23,
+    59,
+    59,
+    999
+  );
+  return Math.max(0, endOfWeek - now.getTime());
+}
+function computeLeagueStandings(members, tier, currentUserId) {
+  const sorted = [...members].sort((a, b) => {
+    if (b.weeklyXp !== a.weeklyXp) return b.weeklyXp - a.weeklyXp;
+    return a.joinedAt.localeCompare(b.joinedAt);
+  });
+  const total = sorted.length;
+  const isTopTier = tier === "apex";
+  const isBottomTier = tier === "bronze";
+  const promotionCutoff = isTopTier ? Math.min(3, total) : total >= 10 ? 5 : total >= 4 ? 3 : total >= 2 ? 1 : 0;
+  const relegationCount = !isBottomTier && total >= 12 ? 5 : 0;
+  const relegationStartRank = relegationCount > 0 ? total - relegationCount + 1 : null;
+  const ranked = sorted.map((item, idx) => {
+    const rank = idx + 1;
+    let zone = "safe";
+    if (promotionCutoff > 0 && rank <= promotionCutoff) {
+      zone = "promotion";
+    } else if (relegationStartRank !== null && rank >= relegationStartRank) {
+      zone = "relegation";
+    }
+    return { ...item, rank, zone };
+  });
+  const me = ranked.find((item) => item.userId === currentUserId) ?? null;
+  const myRank = me?.rank ?? null;
+  const myZone = me?.zone ?? "safe";
+  let xpToPromotion = 0;
+  if (me && myZone !== "promotion" && promotionCutoff > 0 && ranked[promotionCutoff - 1]) {
+    const targetXp = ranked[promotionCutoff - 1].weeklyXp;
+    xpToPromotion = Math.max(1, targetXp - me.weeklyXp + 1);
+  }
+  let xpToSafety = 0;
+  if (me && myZone === "relegation" && relegationStartRank !== null && ranked[relegationStartRank - 2]) {
+    const safeXp = ranked[relegationStartRank - 2].weeklyXp;
+    xpToSafety = Math.max(1, safeXp - me.weeklyXp + 1);
+  }
+  return {
+    ranked,
+    promotionCutoff,
+    relegationStartRank,
+    myRank,
+    myZone,
+    xpToPromotion,
+    xpToSafety
+  };
+}
+function computeNextWeekTierAndReward(params) {
+  const { previousTier, previousRank, previousBucketSize, previousWeeklyXp } = params;
+  const meta = getLeagueTierMeta(previousTier);
+  if (previousWeeklyXp <= 0) {
+    return {
+      nextTier: previousTier,
+      promoted: false,
+      relegated: false,
+      rewardGold: 0
+    };
+  }
+  const promotionCutoff = previousTier === "apex" ? Math.min(3, previousBucketSize) : previousBucketSize >= 10 ? 5 : previousBucketSize >= 4 ? 3 : previousBucketSize >= 2 ? 1 : 0;
+  const relegationCount = previousTier !== "bronze" && previousBucketSize >= 12 ? 5 : 0;
+  const relegationStartRank = relegationCount > 0 ? previousBucketSize - relegationCount + 1 : null;
+  if (promotionCutoff > 0 && previousRank <= promotionCutoff) {
+    const promoted = previousTier !== "apex";
+    const rewardGold = previousRank === 1 ? meta.top1RewardGold : meta.promotionRewardGold;
+    return {
+      nextTier: promoted ? getNextLeagueTier(previousTier) : previousTier,
+      promoted,
+      relegated: false,
+      rewardGold
+    };
+  }
+  if (relegationStartRank !== null && previousRank >= relegationStartRank) {
+    return {
+      nextTier: getPreviousLeagueTier(previousTier),
+      promoted: false,
+      relegated: true,
+      rewardGold: 0
+    };
+  }
+  return {
+    nextTier: previousTier,
+    promoted: false,
+    relegated: false,
+    rewardGold: 0
+  };
+}
+function computeDuoStreakAdvance(params) {
+  const { currentDuoStreak, bestDuoStreak, lastBothCompletedDate, todayIso, yesterdayIso } = params;
+  if (lastBothCompletedDate && todayIso <= lastBothCompletedDate) {
+    return {
+      duoStreak: currentDuoStreak,
+      bestDuoStreak,
+      lastBothCompletedDate,
+      changed: false
+    };
+  }
+  const nextStreak = lastBothCompletedDate === yesterdayIso ? currentDuoStreak + 1 : 1;
+  const nextBest = Math.max(bestDuoStreak, nextStreak);
+  return {
+    duoStreak: nextStreak,
+    bestDuoStreak: nextBest,
+    lastBothCompletedDate: todayIso,
+    changed: true
   };
 }
 
@@ -10412,6 +10413,10 @@ app.patch("/api/profile", requireAuth, async (req, res) => {
     if (typeof p.reminderEnabled === "boolean") merged.reminderEnabled = p.reminderEnabled;
     if (typeof p.shareAchievements === "boolean") merged.shareAchievements = p.shareAchievements;
     if (typeof p.avatarSetupDone === "boolean") merged.avatarSetupDone = p.avatarSetupDone;
+    if (typeof p.onboardingCompleted === "boolean") merged.onboardingCompleted = p.onboardingCompleted;
+    if (typeof p.primaryFocus === "string" && ["energy", "focus", "peace", "discipline"].includes(p.primaryFocus)) {
+      merged.primaryFocus = p.primaryFocus;
+    }
     if (p.careProfile && typeof p.careProfile === "object") {
       const normalizedCare = normalizeCareProfile({
         ...current.preferences.careProfile,
@@ -13731,6 +13736,41 @@ app.post("/api/onboarding/complete", requireAuth, async (req, res) => {
   const allowedFocus = /* @__PURE__ */ new Set(["energy", "focus", "peace", "discipline"]);
   const primaryFocus = typeof body.primaryFocus === "string" && allowedFocus.has(body.primaryFocus) ? body.primaryFocus : "discipline";
   const wakeUpTarget = typeof body.wakeUpTargetTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.wakeUpTargetTime) ? body.wakeUpTargetTime : ws.user.preferences.wakeUpTarget || "06:00";
+  const routineMode = body.routineMode === "six_min" ? "six_min" : "full";
+  const userNickname = typeof body.userNickname === "string" ? body.userNickname.trim().slice(0, 40) : "";
+  const userBirthday = typeof body.userBirthday === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.userBirthday.trim()) ? body.userBirthday.trim() : "";
+  const validPrefIds = new Set(DAILY_MESSAGE_PREFERENCES.map((p) => p.id));
+  const messagePreferences = Array.isArray(body.messagePreferences) ? Array.from(
+    new Set(
+      body.messagePreferences.map((p) => String(p)).filter((p) => validPrefIds.has(p))
+    )
+  ).slice(0, 6) : [];
+  const currentCare = normalizeCareProfile(ws.user.preferences.careProfile);
+  const nextAlarms = [...currentCare.alarms];
+  if (body.createInitialAlarm !== false && nextAlarms.length === 0) {
+    nextAlarms.push({
+      id: `alarm-wake-${crypto4.randomUUID().slice(0, 8)}`,
+      label: "Despertar \xB7 Guia Matinal",
+      time: wakeUpTarget,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+      enabled: true,
+      sound: currentCare.alarmSound || "despertar_suave",
+      angryPhrase: `${userNickname || ws.user.fullName.split(" ")[0] || "Campe\xE3o"}, hora de acordar e vencer a manh\xE3!`,
+      category: "wake",
+      antiSnoozeEnabled: true
+    });
+  }
+  const nextCareProfile = {
+    ...currentCare,
+    userNickname: userNickname || currentCare.userNickname,
+    userBirthday: userBirthday || currentCare.userBirthday,
+    messagePreferences: messagePreferences.length > 0 ? messagePreferences : currentCare.messagePreferences,
+    wakeUpStartTime: wakeUpTarget,
+    wakeUpGoalTime: wakeUpTarget,
+    alarms: nextAlarms,
+    careSetupDone: true,
+    careSetupVersion: CARE_SETUP_CURRENT_VERSION
+  };
   const wallet = normalizeGoldWallet(ws.user.preferences.goldWallet, {
     xp: ws.user.xp,
     totalCompletedDays: ws.user.totalCompletedDays,
@@ -13742,6 +13782,10 @@ app.post("/api/onboarding/complete", requireAuth, async (req, res) => {
   const nextPrefs = {
     ...ws.user.preferences,
     wakeUpTarget,
+    routineMode,
+    reminderEnabled: true,
+    reminderTime: wakeUpTarget,
+    careProfile: nextCareProfile,
     onboardingCompleted: true,
     primaryFocus,
     goldWallet: goldRes.wallet
