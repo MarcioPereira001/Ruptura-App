@@ -39,6 +39,15 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <service
+            android:name=".RupturaGuideForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".RupturaGuideActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".RupturaAlarmReceiver"
             android:directBootAware="true"

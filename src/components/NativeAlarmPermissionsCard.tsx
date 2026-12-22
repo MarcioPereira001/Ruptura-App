@@ -16,6 +16,7 @@ import {
   type NativeAlarmPermissionStatus,
   type NativePermissionTarget,
 } from '../lib/nativeAlarmBridge';
+import { openNativeGuideChannelSettings } from '../lib/guideNotificationEngine';
 
 interface NativeAlarmPermissionsCardProps {
   compact?: boolean;
@@ -120,9 +121,9 @@ export function NativeAlarmPermissionsCard({
       : []),
     {
       key: 'battery',
-      title: '3. Funcionar Sempre em Segundo Plano (Bateria Livre)',
+      title: '3. Segundo Plano, Áudio YouTube & Tela Desligada (Bateria Livre)',
       benefit:
-        'Impede que o sistema desligue o Ruptura durante a madrugada, garantindo que alarmes e lembretes fiquem 100% ativos.',
+        'Impede que o sistema desligue o Ruptura em segundo plano, mantendo alarmes, cronômetro fixo do Guia e áudio do YouTube tocando mesmo minimizado ou com a tela desligada.',
       granted: Boolean(status?.batteryOptimizationIgnored),
       buttonLabel: 'Liberar Segundo Plano (Sem Restrição)',
       Icon: BatteryCharging,
@@ -263,6 +264,18 @@ export function NativeAlarmPermissionsCard({
           );
         })}
       </div>
+
+      {isAndroid && (
+        <button
+          type="button"
+          onClick={() => void openNativeGuideChannelSettings()}
+          className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/20 active:scale-[0.99]"
+        >
+          <Bell className="h-3.5 w-3.5 text-amber-300" />
+          <span>Ajustar Notificação Prioritária Fixa do Guia (Canal do Sistema)</span>
+          <ExternalLink className="h-3 w-3 opacity-80" />
+        </button>
+      )}
 
       {isNative && (
         <div className="flex justify-end">

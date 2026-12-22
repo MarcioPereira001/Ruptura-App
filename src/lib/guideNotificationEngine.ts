@@ -1,9 +1,28 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { MorningTask, TaskFormat } from '../types/miracle';
 
+interface RupturaGuideNativePlugin {
+  startOrUpdateGuideForeground(options: {
+    guideScope: 'morning' | 'daily';
+    taskId: string;
+    taskTitle: string;
+    taskFormat: string;
+    stepIndex: number;
+    totalSteps: number;
+    secondsLeft: number;
+    totalSeconds: number;
+    running: boolean;
+    isYoutubeAudio: boolean;
+  }): Promise<{ started: boolean }>;
+  stopGuideForeground(): Promise<{ stopped: boolean }>;
+  openGuideChannelSettings(): Promise<{ opened: boolean }>;
+}
+
+const RupturaGuideNative = registerPlugin<RupturaGuideNativePlugin>('RupturaAlarm');
+
 const LIVE_GUIDE_NOTIF_ID = 880100;
-const LIVE_GUIDE_CHANNEL_ID = 'ruptura_guide_live_sticky';
+const LIVE_GUIDE_CHANNEL_ID = 'ruptura_guide_live_fgs_v3';
 const LIVE_GUIDE_WEB_TAG = 'ruptura-guide-live-sticky';
 const LIVE_GUIDE_ACTION_TYPE_ID = 'RUPTURA_GUIDE_LIVE';
 const PAUSED_AUTO_DISMISS_MS = 10 * 60 * 1000; // 10 minutos pausado -> fecha notificação fixa
@@ -14,8 +33,35 @@ let nativeGuideInitPromise: Promise<void> | null = null;
 let sharedGuideAudioCtx: AudioContext | null = null;
 let taskReminderSyncSeq = 0;
 let lastWebTickUpdateMs = 0;
+let lastNativeSyncMs = 0;
+let lastNativeSyncSig = '';
 let pausedAutoCloseTimer: number | null = null;
 let pausedSinceMs: number | null = null;
+
+/**
+ * Regra exata de avisos sonoros durante o Guia (sem loop e sem sobrepor YouTube):
+ * - Nos últimos 5 minutos (300s..60s): 1 aviso discreto a cada minuto exato (5m, 4m, 3m, 2m, 1m).
+ * - Nos últimos 30 segundos (30s..10s): 1 aviso discreto a cada 10 segundos (30s, 20s, 10s).
+ * Nunca toca no instante inicial exato da tarefa (secondsLeft === totalSeconds).
+ */
+export function shouldPlayGuideCountdownCue(secondsLeft: number, totalSeconds: number): boolean {
+  if (!Number.isFinite(secondsLeft) || !Number.isFinite(totalSeconds)) return false;
+  const sec = Math.floor(secondsLeft);
+  if (sec <= 0 || sec >= totalSeconds) return false;
+  if (sec <= 300 && sec >= 60 && sec % 60 === 0) return true;
+  if (sec <= 30 && sec >= 10 && sec % 10 === 0) return true;
+  return false;
+}
+
+export async function openNativeGuideChannelSettings(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return false;
+  try {
+    const res = await RupturaGuideNative.openGuideChannelSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
 
 function cancelPausedAutoCloseTimer(): void {
   if (pausedAutoCloseTimer !== null && typeof window !== 'undefined') {
@@ -104,7 +150,7 @@ function getSharedGuideAudioContext(): AudioContext | null {
  */
 export function playGuideTaskSound(
   taskFormat: TaskFormat | undefined,
-  event: 'start' | 'finish' | 'complete' | 'reminder'
+  event: 'start' | 'countdown_cue' | 'finish' | 'complete' | 'reminder'
 ): void {
   const ctx = getSharedGuideAudioContext();
   if (!ctx) return;
@@ -131,6 +177,13 @@ export function playGuideTaskSound(
       osc.start(now + startOffset);
       osc.stop(now + startOffset + duration + 0.03);
     };
+
+    if (event === 'countdown_cue') {
+      // Aviso curto e suave para marcos de 5m..1m e 30s/20s/10s (não atrapalha áudio do YouTube)
+      scheduleTone(783.99, 0, 0.14, 'sine', 0.09);
+      scheduleTone(1046.5, 0.12, 0.18, 'sine', 0.08);
+      return;
+    }
 
     if (event === 'reminder') {
       scheduleTone(659.25, 0, 0.22, 'triangle', 0.18);
@@ -181,23 +234,8 @@ async function ensureNativeGuideActionTypes(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   if (nativeGuideInitPromise) return nativeGuideInitPromise;
   nativeGuideInitPromise = (async () => {
-    // Canal Android 100% isolado exclusivo para as notificações fixas do Guia (nunca misturado com alarmes ou push)
-    if (Capacitor.getPlatform() === 'android') {
-      try {
-        await LocalNotifications.createChannel({
-          id: LIVE_GUIDE_CHANNEL_ID,
-          name: 'Guia Matinal & Diário (Ao Vivo)',
-          description: 'Notificação fixa com cronômetro em tempo real exclusivamente enquanto o Guia estiver aberto.',
-          importance: 3,
-          visibility: 1,
-          lights: false,
-          vibration: false,
-        });
-      } catch {
-        // noop
-      }
-    }
-
+    // No Android, o canal silencioso prioritário (ruptura_guide_live_fgs_v3) é criado exclusivamente
+    // pelo RupturaGuideForegroundService para garantir IMPORTANCE_HIGH + setSound(null, null) imutáveis.
     await LocalNotifications.registerActionTypes({
       types: [
         {
@@ -329,11 +367,42 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
   }
 
   const now = Date.now();
-  // Evita spam excessivo no OS: atualiza a cada 5s durante ticks normais, ou imediatamente em transições/forceAlert/pausa
-  if (!state.forceAlert && !state.forceSilentUpdate && now - lastWebTickUpdateMs < 4800) {
+  const syncSig = `${state.guideScope}|${state.taskId}|${state.stepIndex}|${state.running ? '1' : '0'}|${state.isYoutubeAudio ? '1' : '0'}`;
+  const stateChanged = syncSig !== lastNativeSyncSig;
+
+  // 1. Android Nativo: Foreground Service dedicado (prioritário, 100% silencioso no canal, realmente fixo, sempre expandido e com cronômetro nativo de 1s)
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    // No Android, o Foreground Service já decrementa 1s nativamente — reenviamos imediatamente em qualquer mudança de estado/etapa, ou a cada 15s para resync
+    if (!state.forceAlert && !state.forceSilentUpdate && !stateChanged && now - lastNativeSyncMs < 15000) {
+      return;
+    }
+    lastNativeSyncSig = syncSig;
+    lastNativeSyncMs = now;
+    try {
+      await RupturaGuideNative.startOrUpdateGuideForeground({
+        guideScope: state.guideScope,
+        taskId: state.taskId,
+        taskTitle: state.taskTitle,
+        taskFormat: state.taskFormat,
+        stepIndex: state.stepIndex,
+        totalSteps: state.totalSteps,
+        secondsLeft: Math.max(0, Math.floor(state.secondsLeft)),
+        totalSeconds: Math.max(1, Math.floor(state.totalSeconds)),
+        running: state.running,
+        isYoutubeAudio: state.isYoutubeAudio,
+      });
+    } catch {
+      // noop
+    }
+    return;
+  }
+
+  // Evita spam excessivo no OS Web/iOS: atualiza imediatamente se mudou etapa/estado, ou a cada 5s nos ticks normais
+  if (!state.forceAlert && !state.forceSilentUpdate && !stateChanged && now - lastWebTickUpdateMs < 4800) {
     return;
   }
   lastWebTickUpdateMs = now;
+  lastNativeSyncSig = syncSig;
 
   const timerText = formatMMSS(state.secondsLeft);
   const guideLabel = state.guideScope === 'daily' ? 'Guia Diário' : 'Guia Matinal';
@@ -343,11 +412,14 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
     : 'Pausado (some em 10 min se não retomar)';
   const title = `⏱️ ${timerText} · ${state.taskTitle}`;
   const body = `${guideLabel} (${state.stepIndex + 1}/${state.totalSteps}) · ${formatLabel} · ${statusTag}${
-    state.isYoutubeAudio ? ' · 🎧 Áudio contínuo' : ''
+    state.isYoutubeAudio ? ' · 🎧 Modo Som YouTube' : ''
   }`;
 
-  // 1. Nativo Android / iOS via Capacitor LocalNotifications (canal isolado + fixa ongoing)
+  // 2. iOS Nativo via Capacitor LocalNotifications (100% silencioso nas atualizações para nunca tocar em loop)
   if (Capacitor.isNativePlatform()) {
+    if (!state.forceAlert && !state.forceSilentUpdate && !stateChanged) {
+      return;
+    }
     try {
       await ensureNativeGuideActionTypes();
       const perm = await LocalNotifications.checkPermissions();
@@ -356,12 +428,11 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
         notifications: [
           {
             id: LIVE_GUIDE_NOTIF_ID,
-            channelId: Capacitor.getPlatform() === 'android' ? LIVE_GUIDE_CHANNEL_ID : undefined,
             title,
             body,
             ongoing: true,
             autoCancel: false,
-            silent: !state.forceAlert,
+            silent: true,
             actionTypeId: LIVE_GUIDE_ACTION_TYPE_ID,
             extra: {
               kind: 'live_guide',
@@ -378,7 +449,7 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
     return;
   }
 
-  // 2. Web / PWA via Service Worker (tag isolada + fixa requireInteraction + botões de ação)
+  // 3. Web / PWA via Service Worker (tag isolada + fixa requireInteraction + sempre SILENCIOSA para nunca tocar em loop)
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
@@ -395,8 +466,8 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
           badge: '/pwa-192x192.png',
           tag: LIVE_GUIDE_WEB_TAG,
           requireInteraction: true,
-          silent: !state.forceAlert,
-          renotify: Boolean(state.forceAlert),
+          silent: true,
+          renotify: false,
           data: {
             kind: 'live_guide',
             channel: LIVE_GUIDE_CHANNEL_ID,
@@ -422,7 +493,7 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
       icon: '/pwa-192x192.png',
       tag: LIVE_GUIDE_WEB_TAG,
       requireInteraction: true,
-      silent: !state.forceAlert,
+      silent: true,
     });
   } catch {
     // noop
@@ -432,9 +503,18 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
 export async function clearLiveGuideNotification(): Promise<void> {
   cancelPausedAutoCloseTimer();
   lastWebTickUpdateMs = 0;
+  lastNativeSyncMs = 0;
+  lastNativeSyncSig = '';
   clearGuideMediaSession();
 
   if (Capacitor.isNativePlatform()) {
+    if (Capacitor.getPlatform() === 'android') {
+      try {
+        await RupturaGuideNative.stopGuideForeground();
+      } catch {
+        // noop
+      }
+    }
     try {
       await LocalNotifications.cancel({ notifications: [{ id: LIVE_GUIDE_NOTIF_ID }] });
     } catch {

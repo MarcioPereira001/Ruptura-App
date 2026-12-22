@@ -38,6 +38,7 @@ import { playNotificationSound } from '../utils/soundEngine';
 import {
   clearLiveGuideNotification,
   playGuideTaskSound,
+  shouldPlayGuideCountdownCue,
   syncGuideMediaSession,
   syncLiveGuideNotification,
 } from '../lib/guideNotificationEngine';
@@ -129,6 +130,7 @@ export function MorningRunnerModal({
   const [audioOnlyMode, setAudioOnlyMode] = useState(false);
   const [hasStartedStep, setHasStartedStep] = useState(false);
   const finishSoundPlayedRef = useRef<string | null>(null);
+  const lastCueMarkRef = useRef<string | null>(null);
   const savingRef = useRef(false);
   const finishStepRef = useRef<() => Promise<void>>(async () => {});
   const onCloseRef = useRef(onClose);
@@ -252,8 +254,11 @@ export function MorningRunnerModal({
       mode === 'six_min' ? currentTask.sixMinDurationSeconds : fullMins * 60;
     setSecondsLeft(initialSeconds);
     endAtRef.current = null;
+    lastCueMarkRef.current = null;
+    finishSoundPlayedRef.current = null;
     setRunning(false);
     setHasStartedStep(false);
+    setAudioOnlyMode(false);
     setStepError(null);
     setEditingTaskOpen(false);
     setEditingAffOpen(false);
@@ -467,7 +472,10 @@ export function MorningRunnerModal({
       }
       setHasStartedStep(true);
       if (currentTask) {
-        playGuideTaskSound(currentTask.taskFormat, 'start');
+        // Não dispara som ao iniciar vídeo YouTube para nunca sobrepor o áudio do vídeo
+        if (!anyYoutubeVideoActive) {
+          playGuideTaskSound(currentTask.taskFormat, 'start');
+        }
         void syncLiveGuideNotification({
           guideScope,
           taskId: currentTask.id,
@@ -479,7 +487,7 @@ export function MorningRunnerModal({
           totalSeconds,
           running: true,
           isYoutubeAudio: anyYoutubeVideoActive,
-          forceAlert: true,
+          forceSilentUpdate: true,
         });
       }
     } else if (currentTask && hasStartedStep) {
@@ -504,6 +512,8 @@ export function MorningRunnerModal({
     setRunning(false);
     setHasStartedStep(false);
     endAtRef.current = null;
+    lastCueMarkRef.current = null;
+    finishSoundPlayedRef.current = null;
     setTimerResetKey((k) => k + 1);
   }
 
@@ -549,7 +559,27 @@ export function MorningRunnerModal({
     }
   }, [anyYoutubeVideoActive, running]);
 
-  // Som ao zerar cronômetro + Notificação fixa dinâmica em tempo real + MediaSession (tela bloqueada)
+  // Ao minimizar o app ou desligar a tela com vídeo YouTube rodando, ativa Modo Som automaticamente e mantém reprodução viva
+  useEffect(() => {
+    if (!open || !anyYoutubeVideoActive || !running) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        setAudioOnlyMode(true);
+        try {
+          youtubeIframeRef.current?.contentWindow?.postMessage(
+            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+            '*'
+          );
+        } catch {
+          // noop
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [open, anyYoutubeVideoActive, running]);
+
+  // Avisos sonoros pontuais (5m..1m a cada minuto + 30s/20s/10s + fim 0s) + Notificação fixa prioritária silenciosa + MediaSession
   useEffect(() => {
     if (!open || !currentTask) {
       void clearLiveGuideNotification();
@@ -559,6 +589,15 @@ export function MorningRunnerModal({
     const fmt = currentTask.taskFormat || 'standard';
     const finishedNow = secondsLeft === 0 && hasStartedStep;
     const finishKey = `${currentTask.id}:${timerResetKey}`;
+
+    if (running && shouldPlayGuideCountdownCue(secondsLeft, totalSeconds)) {
+      const cueKey = `${currentTask.id}:${timerResetKey}:${secondsLeft}`;
+      if (lastCueMarkRef.current !== cueKey) {
+        lastCueMarkRef.current = cueKey;
+        playGuideTaskSound(fmt, 'countdown_cue');
+        triggerHaptic('light');
+      }
+    }
 
     if (finishedNow && finishSoundPlayedRef.current !== finishKey) {
       finishSoundPlayedRef.current = finishKey;
@@ -575,7 +614,7 @@ export function MorningRunnerModal({
         totalSeconds,
         running: false,
         isYoutubeAudio: anyYoutubeVideoActive,
-        forceAlert: true,
+        forceSilentUpdate: true,
       });
     } else {
       // Notificação fixa ativa exclusivamente enquanto o Guia estiver aberto (rodando ou pausado por até 10 min)
@@ -646,11 +685,20 @@ export function MorningRunnerModal({
     };
   }, []);
 
-  // Escuta botões "Concluir", "Não farei" e "Parar Guia" disparados pela notificação fixa (Android/iOS/SW)
+  // Escuta botões "Concluir", "Não farei" e "Parar Guia" disparados pela notificação fixa (Android FGS / iOS / SW)
   useEffect(() => {
     if (!open || !currentTask) return;
     const onGuideNotifAction = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ action?: 'complete' | 'skip' | 'stop'; taskId?: string }>).detail;
+      const rawEv = ev as CustomEvent<{ action?: 'complete' | 'skip' | 'stop'; taskId?: string }> & {
+        action?: 'complete' | 'skip' | 'stop';
+        taskId?: string;
+      };
+      const detail =
+        rawEv.detail?.action
+          ? rawEv.detail
+          : rawEv.action
+            ? { action: rawEv.action, taskId: rawEv.taskId }
+            : undefined;
       if (!detail?.action) return;
       if (detail.action === 'stop') {
         setRunning(false);
@@ -1340,24 +1388,60 @@ export function MorningRunnerModal({
               </div>
 
               {meditationVideoActive ? (
-                /* Após os ciclos de respiração: vídeo do YouTube inicia automaticamente */
+                /* Após os ciclos de respiração: vídeo do YouTube inicia automaticamente (com suporte a Modo Som em 2º plano) */
                 <div className="mt-3 flex flex-col items-center space-y-2 text-center">
                   <div
-                    className="relative mx-auto aspect-video w-full max-w-sm overflow-hidden rounded-2xl border bg-black shadow-2xl"
+                    className={`relative mx-auto w-full max-w-sm overflow-hidden rounded-2xl border bg-black shadow-2xl transition-all ${
+                      audioOnlyMode ? 'h-16' : 'aspect-video'
+                    }`}
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     <iframe
                       ref={youtubeIframeRef}
                       title="Meditação Matinal — Vídeo Guiado"
-                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&controls=0&disablekb=1&fs=0&enablejsapi=1&rel=0&modestbranding=1&playsinline=1`}
-                      className="h-full w-full border-0"
+                      src={`https://www.youtube.com/embed/${MEDITATION_VIDEO_ID}?autoplay=1&controls=0&disablekb=1&fs=0&enablejsapi=1&rel=0&modestbranding=1&playsinline=1${
+                        typeof window !== 'undefined'
+                          ? `&origin=${encodeURIComponent(window.location.origin)}`
+                          : ''
+                      }`}
+                      onLoad={() => {
+                        if (!running) return;
+                        try {
+                          youtubeIframeRef.current?.contentWindow?.postMessage(
+                            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                            '*'
+                          );
+                        } catch {
+                          // noop
+                        }
+                      }}
+                      className={`h-full w-full border-0 ${audioOnlyMode ? 'pointer-events-none opacity-0' : ''}`}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     />
+                    {audioOnlyMode && (
+                      <div className="absolute inset-0 z-20 flex items-center justify-center gap-2 bg-slate-950/95 px-3 text-xs font-bold text-accent">
+                        <Headphones className="h-4 w-4 animate-pulse" />
+                        <span>Modo Somente Áudio ativo · Economia de bateria</span>
+                      </div>
+                    )}
                     <div
                       className="absolute inset-0 z-10 select-none bg-transparent"
                       aria-hidden="true"
                     />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setAudioOnlyMode((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                      audioOnlyMode
+                        ? 'border-accent-glow bg-accent-soft text-accent'
+                        : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={!audioOnlyMode ? { borderColor: 'var(--border-subtle)' } : undefined}
+                  >
+                    <Headphones className="h-3.5 w-3.5" />
+                    {audioOnlyMode ? 'Mostrar vídeo' : 'Modo Somente Áudio (Economia de bateria)'}
+                  </button>
                   {!running && (
                     <p className="text-xs leading-relaxed opacity-80">
                       Feche os olhos ou acompanhe com serenidade enquanto o cronômetro segue rodando.

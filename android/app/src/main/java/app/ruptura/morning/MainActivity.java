@@ -15,8 +15,29 @@ import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    public static volatile boolean keepWebViewAudioAlive = false;
+    private static MainActivity activeInstance = null;
     private static String pendingAlarmId = null;
     private static boolean pendingOpenRunner = false;
+
+    public static void dispatchGuideNotificationAction(String action, String taskId) {
+        MainActivity inst = activeInstance;
+        if (inst == null) return;
+        inst.runOnUiThread(() -> {
+            try {
+                if (inst.getBridge() != null) {
+                    String safeAction = action.replace("\\", "\\\\").replace("\"", "\\\"");
+                    String safeTaskId = taskId.replace("\\", "\\\\").replace("\"", "\\\"");
+                    inst.getBridge().triggerWindowJSEvent(
+                            "ruptura:guide-notification-action",
+                            "{\"detail\":{\"action\":\"" + safeAction + "\",\"taskId\":\"" + safeTaskId + "\"}}"
+                    );
+                }
+            } catch (Exception ignored) {
+                // ignore
+            }
+        });
+    }
 
     public static synchronized String consumePendingAlarmId() {
         String value = pendingAlarmId;
@@ -49,6 +70,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        activeInstance = this;
         registerPlugin(RupturaAlarmPlugin.class);
         super.onCreate(savedInstanceState);
         captureAlarmIntent(getIntent());
@@ -80,7 +102,45 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStart() {
         super.onStart();
+        activeInstance = this;
         hideNativeWebViewScrollbars();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        // Quando o Guia Matinal/Diário está rodando (ex.: áudio do YouTube), impede o WebView de pausar o som em 2º plano / tela desligada
+        if (keepWebViewAudioAlive && getBridge() != null && getBridge().getWebView() != null) {
+            try {
+                WebView webView = getBridge().getWebView();
+                webView.onResume();
+                webView.resumeTimers();
+            } catch (Exception ignored) {
+                // ignore
+            }
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (keepWebViewAudioAlive && getBridge() != null && getBridge().getWebView() != null) {
+            try {
+                WebView webView = getBridge().getWebView();
+                webView.onResume();
+                webView.resumeTimers();
+            } catch (Exception ignored) {
+                // ignore
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        super.onDestroy();
     }
 
     private void hideNativeWebViewScrollbars() {

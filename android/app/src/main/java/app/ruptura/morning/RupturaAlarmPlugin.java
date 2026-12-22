@@ -379,4 +379,82 @@ public class RupturaAlarmPlugin extends Plugin {
         ret.put("stopped", true);
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void startOrUpdateGuideForeground(PluginCall call) {
+        Context context = getContext();
+        Intent serviceIntent = new Intent(context, RupturaGuideForegroundService.class);
+        serviceIntent.setAction(RupturaGuideForegroundService.ACTION_UPDATE);
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_GUIDE_SCOPE, call.getString("guideScope", "morning"));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TASK_ID, call.getString("taskId", ""));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TASK_TITLE, call.getString("taskTitle", "Guia Matinal"));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TASK_FORMAT, call.getString("taskFormat", "standard"));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_STEP_INDEX, call.getInt("stepIndex", 0));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TOTAL_STEPS, call.getInt("totalSteps", 1));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_SECONDS_LEFT, call.getInt("secondsLeft", 60));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TOTAL_SECONDS, call.getInt("totalSeconds", 60));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_RUNNING, Boolean.TRUE.equals(call.getBoolean("running", false)));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_IS_YOUTUBE_AUDIO, Boolean.TRUE.equals(call.getBoolean("isYoutubeAudio", false)));
+
+        boolean started = false;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent);
+            } else {
+                context.startService(serviceIntent);
+            }
+            started = true;
+        } catch (Exception ignored) {
+            started = false;
+        }
+        JSObject ret = new JSObject();
+        ret.put("started", started);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopGuideForeground(PluginCall call) {
+        Context context = getContext();
+        MainActivity.keepWebViewAudioAlive = false;
+        Intent stopIntent = new Intent(context, RupturaGuideForegroundService.class);
+        stopIntent.setAction(RupturaGuideForegroundService.ACTION_STOP);
+        try {
+            context.startService(stopIntent);
+        } catch (Exception ignored) {
+            try {
+                context.stopService(stopIntent);
+            } catch (Exception ignored2) {
+                // ignore
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openGuideChannelSettings(PluginCall call) {
+        Context context = getContext();
+        RupturaGuideForegroundService.ensureNotificationChannel(context);
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+                intent.putExtra(Settings.EXTRA_CHANNEL_ID, RupturaGuideForegroundService.CHANNEL_ID);
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + context.getPackageName()));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("opened", false);
+            call.resolve(ret);
+        }
+    }
 }

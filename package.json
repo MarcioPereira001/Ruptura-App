@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/miracleRules.test.ts src/utils/bulkTaskParser.test.ts src/utils/passwordPolicy.test.ts src/utils/contactParser.test.ts src/utils/dailyQuests.test.ts src/utils/socialCompetition.test.ts src/utils/companionEngine.test.ts src/lib/pwaInstallStore.test.ts src/server/serverUtils.test.ts src/server/aiCareEngine.test.ts src/server/dbLeaguesPacts.test.ts",
+    "test": "tsx --test src/utils/miracleRules.test.ts src/utils/bulkTaskParser.test.ts src/utils/passwordPolicy.test.ts src/utils/contactParser.test.ts src/utils/dailyQuests.test.ts src/utils/socialCompetition.test.ts src/utils/companionEngine.test.ts src/lib/pwaInstallStore.test.ts src/lib/guideNotificationEngine.test.ts src/server/serverUtils.test.ts src/server/aiCareEngine.test.ts src/server/dbLeaguesPacts.test.ts",
     "cap:sync": "vite build --mode capacitor && npx cap sync",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios"
