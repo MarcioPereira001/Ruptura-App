@@ -4,6 +4,7 @@ import {
   BatteryCharging,
   Bell,
   CheckCircle2,
+  Download,
   ExternalLink,
   Layers,
   RefreshCw,
@@ -21,11 +22,13 @@ import { openNativeGuideChannelSettings } from '../lib/guideNotificationEngine';
 interface NativeAlarmPermissionsCardProps {
   compact?: boolean;
   onRequestWebPush?: () => Promise<void> | void;
+  onStatusChange?: (status: NativeAlarmPermissionStatus) => void;
 }
 
 export function NativeAlarmPermissionsCard({
   compact = false,
   onRequestWebPush,
+  onStatusChange,
 }: NativeAlarmPermissionsCardProps) {
   const [status, setStatus] = useState<NativeAlarmPermissionStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -35,10 +38,11 @@ export function NativeAlarmPermissionsCard({
     try {
       const next = await getNativeAlarmPermissions();
       setStatus(next);
+      onStatusChange?.(next);
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [onStatusChange]);
 
   useEffect(() => {
     void refreshStatus();
@@ -138,6 +142,16 @@ export function NativeAlarmPermissionsCard({
       buttonLabel: isNative ? 'Configurar Notificações no Sistema' : 'Permitir Notificações Agora',
       Icon: Bell,
     },
+    {
+      key: 'install_packages',
+      title: '5. Atualizações Diretas no App (Instalar desta Fonte)',
+      benefit:
+        'Permite que o Ruptura baixe e atualize novas versões diretamente por cima do aplicativo instalado, sem precisar abrir o navegador.',
+      granted: Boolean(status?.installPackages),
+      buttonLabel: 'Permitir Atualizações Diretas no App',
+      Icon: Download,
+      androidOnly: true,
+    },
   ];
 
   // Itens androidOnly só aparecem no Android nativo; nativeOnly só aparecem no App Android/iOS
@@ -147,6 +161,7 @@ export function NativeAlarmPermissionsCard({
     return true;
   });
   const grantedCount = visibleItems.filter((it) => it.granted).length;
+  const firstPendingKey = visibleItems.find((it) => !it.granted)?.key ?? null;
 
   return (
     <div
@@ -214,13 +229,16 @@ export function NativeAlarmPermissionsCard({
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {visibleItems.map((item) => {
           const Icon = item.Icon;
+          const isNextStep = !item.granted && item.key === firstPendingKey;
           return (
             <div
               key={item.key}
               className={`flex flex-col justify-between gap-2.5 rounded-2xl border p-3 transition ${
                 item.granted
                   ? 'border-emerald-500/45 bg-emerald-500/10'
-                  : 'border-white/10 bg-black/15'
+                  : isNextStep
+                    ? 'border-amber-400/75 bg-amber-500/15 shadow-[0_0_24px_rgba(245,158,11,0.18)]'
+                    : 'border-white/10 bg-black/15'
               }`}
             >
               <div className="space-y-1">
@@ -237,6 +255,10 @@ export function NativeAlarmPermissionsCard({
                     <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
                       <CheckCircle2 className="h-3 w-3" />
                       Ativo
+                    </span>
+                  ) : isNextStep ? (
+                    <span className="shrink-0 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950">
+                      Faça agora
                     </span>
                   ) : (
                     <span className="shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
@@ -266,15 +288,26 @@ export function NativeAlarmPermissionsCard({
       </div>
 
       {isAndroid && (
-        <button
-          type="button"
-          onClick={() => void openNativeGuideChannelSettings()}
-          className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-2 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/20 active:scale-[0.99]"
-        >
-          <Bell className="h-3.5 w-3.5 text-amber-300" />
-          <span>Ajustar Notificação Prioritária Fixa do Guia (Canal do Sistema)</span>
-          <ExternalLink className="h-3 w-3 opacity-80" />
-        </button>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => void openNativeGuideChannelSettings()}
+            className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] font-extrabold text-amber-200 transition hover:bg-amber-500/20 active:scale-[0.99]"
+          >
+            <Bell className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span className="truncate">Canal Fixo do Guia</span>
+            <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleOpen('default_apps')}
+            className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/35 bg-sky-500/10 px-3 py-2 text-[11px] font-extrabold text-sky-200 transition hover:bg-sky-500/20 active:scale-[0.99]"
+          >
+            <AlarmClock className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+            <span className="truncate">Apps Padrão / Alarme</span>
+            <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
+          </button>
+        </div>
       )}
 
       {isNative && (

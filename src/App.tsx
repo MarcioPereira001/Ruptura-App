@@ -67,7 +67,9 @@ import {
   consumePendingNativeAlarmLaunch,
   consumePendingNativeOpenRunner,
   exitNativeApp,
+  getNativeAlarmPermissions,
   getNativePlatformName,
+  hasMissingCriticalNativePermissions,
   isNativePlatformApp,
   notifyNativeAppUpdate,
   scheduleNativeMorningGuideReminders,
@@ -261,6 +263,8 @@ export default function App() {
   const [dailyWelcomeReviewOnly, setDailyWelcomeReviewOnly] = useState(false);
   const [streakIntroOpen, setStreakIntroOpen] = useState(false);
   const [alarmPermsOpen, setAlarmPermsOpen] = useState(false);
+  const [alarmPermsMandatory, setAlarmPermsMandatory] = useState(false);
+  const nativePermsSkippedSessionRef = useRef(false);
   const [weeklySummaryOpen, setWeeklySummaryOpen] = useState(false);
   const [exitBackToast, setExitBackToast] = useState(false);
   const [activeMorningGuideReminder, setActiveMorningGuideReminder] =
@@ -1151,6 +1155,58 @@ export default function App() {
       setStreakIntroOpen(true);
     }
   }, [workspace, isAdminRoute, activeAlarmModal, currentLocalDateKey]);
+
+  // Auditoria automática de permissões reais no Android/iOS (detecta reinstalação, nova permissão ou revogação no SO)
+  useEffect(() => {
+    if (!workspace || isAdminRoute || !isNativePlatformApp()) return;
+    if (dailyWelcomeOpen || streakIntroOpen || visionBoardOpen || activeAlarmModal || pendingRelease) {
+      return;
+    }
+    const u = workspace.user;
+    const needsAvatar = u.preferences.avatarSetupDone === false;
+    const normalizedCare = normalizeCareProfile(u.preferences.careProfile);
+    const needsCare =
+      !normalizedCare.careSetupDone ||
+      (normalizedCare.careSetupVersion ?? 0) < CARE_SETUP_CURRENT_VERSION;
+    if (needsAvatar || needsCare) return;
+
+    let cancelled = false;
+    const verifyNativePermissions = async () => {
+      try {
+        const status = await getNativeAlarmPermissions();
+        if (cancelled) return;
+        const missing = hasMissingCriticalNativePermissions(status);
+        setAlarmPermsMandatory(missing);
+        if (missing && !nativePermsSkippedSessionRef.current) {
+          setAlarmPermsOpen(true);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    void verifyNativePermissions();
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyNativePermissions();
+      }
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, [
+    workspace,
+    isAdminRoute,
+    dailyWelcomeOpen,
+    streakIntroOpen,
+    visionBoardOpen,
+    activeAlarmModal,
+    pendingRelease,
+  ]);
 
   function handleDailyWelcomeStart() {
     setDailyWelcomeOpen(false);
@@ -3664,7 +3720,13 @@ export default function App() {
       {/* Smart Mobile Permissions & Default Alarm Setup Assistant */}
       <AlarmPermissionsModal
         open={alarmPermsOpen}
-        onClose={() => setAlarmPermsOpen(false)}
+        mandatory={alarmPermsMandatory}
+        onClose={() => {
+          if (alarmPermsMandatory) {
+            nativePermsSkippedSessionRef.current = true;
+          }
+          setAlarmPermsOpen(false);
+        }}
         onOpenAlarmsTab={() => {
           setActiveTab('care');
           window.scrollTo({ top: 0, behavior: 'smooth' });

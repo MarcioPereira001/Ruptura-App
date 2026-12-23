@@ -12,7 +12,11 @@ import {
 import { getActivePushSubscription, isWebPushSupported, subscribeToWebPush } from '../lib/pushClient';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isAudioContextRunning, playNotificationSound, unlockAudioContext } from '../utils/soundEngine';
-import { isNativePlatformApp } from '../lib/nativeAlarmBridge';
+import {
+  hasMissingCriticalNativePermissions,
+  isNativePlatformApp,
+  type NativeAlarmPermissionStatus,
+} from '../lib/nativeAlarmBridge';
 import { NativeAlarmPermissionsCard } from './NativeAlarmPermissionsCard';
 import { acquireBodyScrollLock } from '../utils/scrollLock';
 
@@ -29,16 +33,19 @@ export function shouldPromptAlarmPermissions(): boolean {
 
 interface AlarmPermissionsModalProps {
   open: boolean;
+  mandatory?: boolean;
   onClose: () => void;
   onOpenAlarmsTab?: () => void;
 }
 
 export function AlarmPermissionsModal({
   open,
+  mandatory = false,
   onClose,
   onOpenAlarmsTab,
 }: AlarmPermissionsModalProps) {
   const { isInstallable, isInstalled, isIOS, platform, install } = usePWAInstall();
+  const [nativeStatus, setNativeStatus] = useState<NativeAlarmPermissionStatus | null>(null);
   const [pushGranted, setPushGranted] = useState(
     typeof Notification !== 'undefined' && Notification.permission === 'granted'
   );
@@ -49,6 +56,8 @@ export function AlarmPermissionsModal({
 
   const isIos = isIOS;
   const isAndroid = platform === 'android';
+  const hasMissingNative = hasMissingCriticalNativePermissions(nativeStatus);
+  const isStrictBlocking = mandatory && isNativePlatformApp() && hasMissingNative;
 
   useEffect(() => {
     if (!open) return;
@@ -60,11 +69,11 @@ export function AlarmPermissionsModal({
 
     const releaseScrollLock = acquireBodyScrollLock();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isStrictBlocking) onClose();
     };
     const onCloseTopModal = (ev: Event) => {
       ev.preventDefault();
-      onClose();
+      if (!isStrictBlocking) onClose();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('ruptura:close-top-modal', onCloseTopModal);
@@ -73,7 +82,7 @@ export function AlarmPermissionsModal({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('ruptura:close-top-modal', onCloseTopModal);
     };
-  }, [open, onClose]);
+  }, [open, onClose, isStrictBlocking]);
 
   if (!open) return null;
 
@@ -116,7 +125,9 @@ export function AlarmPermissionsModal({
       role="dialog"
       aria-modal="true"
       aria-label="Permissões e configuração do alarme padrão no celular"
-      onClick={onClose}
+      onClick={() => {
+        if (!isStrictBlocking) onClose();
+      }}
       className="fixed inset-0 z-[82] flex items-end justify-center p-0 sm:items-center sm:p-4"
       style={{
         backgroundColor: '#080c18',
@@ -147,21 +158,38 @@ export function AlarmPermissionsModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border opacity-75 hover:opacity-100"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {!isStrictBlocking && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border opacity-75 hover:opacity-100"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {/* Checklist Body */}
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
+          {isStrictBlocking && (
+            <div className="rounded-2xl border border-amber-400/55 bg-amber-500/15 px-3.5 py-2.5 text-xs leading-relaxed text-amber-100">
+              <p className="font-extrabold text-amber-300">
+                ⚠️ Permissões obrigatórias pendentes neste dispositivo
+              </p>
+              <p className="mt-0.5 text-[11px] opacity-90">
+                Detectamos que uma ou mais permissões do sistema ainda não estão ativas (comum após instalar ou reinstalar o app). Siga os passos destacados com <strong>"Faça agora"</strong> abaixo — o checklist atualiza automaticamente quando você voltar.
+              </p>
+            </div>
+          )}
+
           {/* Permissões Nativas do Sistema (Android APK/AAB e iOS) */}
-          <NativeAlarmPermissionsCard compact onRequestWebPush={handleRequestPush} />
+          <NativeAlarmPermissionsCard
+            compact
+            onRequestWebPush={handleRequestPush}
+            onStatusChange={setNativeStatus}
+          />
 
           {/* 1. Push & Notificações (Web/PWA — no app nativo já é gerenciado pelo NativeAlarmPermissionsCard) */}
           {!isNativePlatformApp() && (
@@ -324,17 +352,18 @@ export function AlarmPermissionsModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] rounded-xl border px-3 py-2 text-xs font-semibold opacity-80 hover:opacity-100"
+              className="min-h-[42px] rounded-xl border px-3 py-2 text-xs font-semibold opacity-75 hover:opacity-100"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
-              Depois
+              {isStrictBlocking ? 'Pular por agora' : 'Depois'}
             </button>
             <button
               type="button"
+              disabled={isStrictBlocking}
               onClick={handleMarkAllConfigured}
-              className="accent-glow-btn min-h-[42px] rounded-xl px-4 py-2 text-xs font-extrabold"
+              className="accent-glow-btn min-h-[42px] rounded-xl px-4 py-2 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45"
             >
-              Já configurei tudo ✓
+              {isStrictBlocking ? 'Conclua as etapas acima' : 'Já configurei tudo ✓'}
             </button>
           </div>
         </div>

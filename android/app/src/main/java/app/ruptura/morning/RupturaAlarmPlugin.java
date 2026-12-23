@@ -12,6 +12,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -21,6 +22,13 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
+
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 @CapacitorPlugin(name = "RupturaAlarm")
 public class RupturaAlarmPlugin extends Plugin {
@@ -49,12 +57,16 @@ public class RupturaAlarmPlugin extends Plugin {
             fullScreenIntent = notificationManager.canUseFullScreenIntent();
         }
 
+        boolean installPackages = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || context.getPackageManager().canRequestPackageInstalls();
+
         JSObject ret = new JSObject();
         ret.put("exactAlarm", exactAlarm);
         ret.put("overlay", overlay);
         ret.put("batteryOptimizationIgnored", batteryIgnored);
         ret.put("notifications", notifications);
         ret.put("fullScreenIntent", fullScreenIntent);
+        ret.put("installPackages", installPackages);
         call.resolve(ret);
     }
 
@@ -165,6 +177,51 @@ public class RupturaAlarmPlugin extends Plugin {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
                 intent.setData(Uri.parse("package:" + context.getPackageName()));
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + context.getPackageName()));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            openAppSettings(call);
+        }
+    }
+
+    @PluginMethod
+    public void openInstallPackagesSettings(PluginCall call) {
+        Context context = getContext();
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + context.getPackageName())
+                );
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + context.getPackageName()));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            openAppSettings(call);
+        }
+    }
+
+    @PluginMethod
+    public void openDefaultAppsSettings(PluginCall call) {
+        Context context = getContext();
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                intent = new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS);
             } else {
                 intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                 intent.setData(Uri.parse("package:" + context.getPackageName()));
@@ -434,6 +491,141 @@ public class RupturaAlarmPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("stopped", true);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadAndInstallNativeApk(PluginCall call) {
+        final Context context = getContext();
+        final String rawUrl = call.getString("url", "https://ruptura-app.onrender.com/api/downloads/android-apk");
+        final String targetUrl = (rawUrl != null && (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")))
+                ? rawUrl
+                : "https://ruptura-app.onrender.com/api/downloads/android-apk";
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + context.getPackageName())
+                );
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(permIntent);
+            } catch (Exception ignored) {
+                // fallback handled by JS prompt
+            }
+            JSObject ret = new JSObject();
+            ret.put("status", "permission_required");
+            call.resolve(ret);
+            return;
+        }
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = targetUrl;
+                int redirects = 0;
+                while (redirects < 6) {
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "Ruptura-Android-Updater");
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == HttpURLConnection.HTTP_MOVED_PERM
+                            || code == HttpURLConnection.HTTP_SEE_OTHER
+                            || code == 307
+                            || code == 308) {
+                        String location = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (location == null || location.isEmpty()) {
+                            throw new Exception("Redirecionamento inválido ao baixar atualização.");
+                        }
+                        currentUrl = new URL(url, location).toString();
+                        redirects++;
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("Servidor retornou HTTP " + code + " ao baixar APK.");
+                    }
+                    break;
+                }
+
+                if (conn == null) {
+                    throw new Exception("Falha de conexão ao baixar atualização.");
+                }
+
+                long contentLength = conn.getContentLengthLong();
+                File updatesDir = new File(context.getCacheDir(), "updates");
+                if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                    throw new Exception("Não foi possível preparar pasta temporária de atualização.");
+                }
+                File apkFile = new File(updatesDir, "Ruptura-Android.apk");
+                if (apkFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    apkFile.delete();
+                }
+
+                int lastNotifiedPct = -1;
+                long downloaded = 0L;
+                try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                     FileOutputStream out = new FileOutputStream(apkFile)) {
+                    byte[] buf = new byte[16384];
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                        downloaded += read;
+                        if (contentLength > 0) {
+                            int pct = (int) Math.min(99, (downloaded * 100L) / contentLength);
+                            if (pct != lastNotifiedPct && (pct - lastNotifiedPct >= 2 || pct >= 99)) {
+                                lastNotifiedPct = pct;
+                                JSObject ev = new JSObject();
+                                ev.put("percent", pct);
+                                notifyListeners("apkDownloadProgress", ev);
+                            }
+                        }
+                    }
+                    out.flush();
+                } finally {
+                    conn.disconnect();
+                }
+
+                // Garante integridade mínima (APK válido tem vários MBs, nunca < 100KB)
+                if (!apkFile.exists() || apkFile.length() < 100_000L) {
+                    throw new Exception("Arquivo APK incompleto. Tente novamente.");
+                }
+
+                JSObject doneEv = new JSObject();
+                doneEv.put("percent", 100);
+                notifyListeners("apkDownloadProgress", doneEv);
+
+                Uri apkUri = FileProvider.getUriForFile(
+                        context,
+                        context.getPackageName() + ".fileprovider",
+                        apkFile
+                );
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(installIntent);
+
+                JSObject ret = new JSObject();
+                ret.put("status", "installer_opened");
+                call.resolve(ret);
+            } catch (Exception e) {
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("status", "error");
+                ret.put("message", e.getMessage() != null ? e.getMessage() : "Falha ao baixar atualização.");
+                call.resolve(ret);
+            }
+        }).start();
     }
 
     @PluginMethod

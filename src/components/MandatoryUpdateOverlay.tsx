@@ -3,7 +3,12 @@ import { motion } from 'motion/react';
 import { CheckCircle2, Download, RefreshCw, ShieldCheck, Sparkles, Sunrise } from 'lucide-react';
 import type { ValidatedReleaseInfo } from '../types/miracle';
 import { resolveApiUrl } from '../lib/api';
-import { clearNativeWebViewCache, isNativePlatformApp } from '../lib/nativeAlarmBridge';
+import {
+  clearNativeWebViewCache,
+  downloadAndInstallNativeApk,
+  getNativePlatformName,
+  isNativePlatformApp,
+} from '../lib/nativeAlarmBridge';
 import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 interface MandatoryUpdateOverlayProps {
@@ -88,8 +93,49 @@ export function MandatoryUpdateOverlay({
         }
       }
 
-      // 3) Em App Nativo (APK/AAB Android), limpa também o cache interno do WebView
-      if (isNativePlatformApp()) {
+      // 3) Em App Nativo Android: baixa o APK oficial direto no app e abre o instalador do sistema por cima do app atual
+      if (isNativePlatformApp() && getNativePlatformName() === 'android') {
+        await clearNativeWebViewCache();
+        setStageLabel('Baixando nova versão nativa (.APK) direto no app...');
+        setProgress(15);
+        const apkRes = await downloadAndInstallNativeApk(
+          resolveApiUrl('/api/downloads/android-apk'),
+          (pct) => {
+            setProgress(Math.max(15, Math.min(98, pct)));
+            setStageLabel(
+              pct >= 98
+                ? 'Abrindo instalador do Android...'
+                : `Baixando atualização nativa (.APK)... ${pct}%`
+            );
+          }
+        );
+
+        if (apkRes.status === 'permission_required') {
+          setErrorMsg(
+            'Autorize "Permitir desta fonte" para o Ruptura na tela que abriu e depois toque novamente em "Baixar e Atualizar Agora" para instalar por cima.'
+          );
+          setUpdating(false);
+          return;
+        }
+
+        if (apkRes.status === 'installer_opened') {
+          try {
+            window.localStorage.setItem(installedReleaseKey, release.versionTag);
+          } catch {
+            // ignore
+          }
+          setProgress(100);
+          setStageLabel('Instalador aberto! Toque em "Atualizar" para sobrepor o app atual.');
+          await sleep(1200);
+          setUpdating(false);
+          return;
+        }
+
+        if (apkRes.status === 'error') {
+          throw new Error(apkRes.message || 'Falha ao baixar o APK de atualização.');
+        }
+        // Se status === 'unsupported' (APK antigo sem Self-Updater), segue para atualização do WebView abaixo
+      } else if (isNativePlatformApp()) {
         await clearNativeWebViewCache();
       }
 

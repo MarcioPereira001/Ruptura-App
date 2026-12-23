@@ -15,6 +15,7 @@ export interface NativeAlarmPermissionStatus {
   batteryOptimizationIgnored: boolean;
   notifications: boolean;
   fullScreenIntent: boolean;
+  installPackages: boolean;
 }
 
 export type NativePermissionTarget =
@@ -23,6 +24,8 @@ export type NativePermissionTarget =
   | 'exact_alarm'
   | 'notifications'
   | 'full_screen_intent'
+  | 'install_packages'
+  | 'default_apps'
   | 'app_settings';
 
 interface RupturaAlarmPluginContract {
@@ -32,12 +35,15 @@ interface RupturaAlarmPluginContract {
     batteryOptimizationIgnored: boolean;
     notifications: boolean;
     fullScreenIntent: boolean;
+    installPackages?: boolean;
   }>;
   openOverlaySettings(): Promise<{ opened: boolean }>;
   openBatteryOptimizationSettings(): Promise<{ opened: boolean }>;
   openExactAlarmSettings(): Promise<{ opened: boolean }>;
   openNotificationSettings(): Promise<{ opened: boolean }>;
   openFullScreenIntentSettings(): Promise<{ opened: boolean }>;
+  openInstallPackagesSettings(): Promise<{ opened: boolean }>;
+  openDefaultAppsSettings(): Promise<{ opened: boolean }>;
   openAppSettings(): Promise<{ opened: boolean }>;
   syncAlarms(options: {
     alarms: Array<{
@@ -74,6 +80,14 @@ interface RupturaAlarmPluginContract {
   }>;
   previewSystemAlarmSound(options: { uri: string }): Promise<{ playing: boolean }>;
   stopPreviewSound(): Promise<{ stopped: boolean }>;
+  downloadAndInstallNativeApk(options: { url: string }): Promise<{
+    status: 'installer_opened' | 'permission_required' | 'error';
+    message?: string;
+  }>;
+  addListener(
+    eventName: 'apkDownloadProgress',
+    listenerFunc: (event: { percent: number }) => void
+  ): Promise<{ remove: () => Promise<void> }>;
 }
 
 export interface NativeSystemAlarmSound {
@@ -120,6 +134,7 @@ export async function getNativeAlarmPermissions(): Promise<NativeAlarmPermission
         batteryOptimizationIgnored: Boolean(res.batteryOptimizationIgnored),
         notifications: Boolean(res.notifications),
         fullScreenIntent: Boolean(res.fullScreenIntent),
+        installPackages: res.installPackages === undefined ? true : Boolean(res.installPackages),
       };
     } catch {
       return {
@@ -131,6 +146,7 @@ export async function getNativeAlarmPermissions(): Promise<NativeAlarmPermission
         batteryOptimizationIgnored: false,
         notifications: false,
         fullScreenIntent: false,
+        installPackages: false,
       };
     }
   }
@@ -152,6 +168,7 @@ export async function getNativeAlarmPermissions(): Promise<NativeAlarmPermission
       batteryOptimizationIgnored: true,
       notifications: notifGranted,
       fullScreenIntent: false,
+      installPackages: true,
     };
   }
 
@@ -165,7 +182,26 @@ export async function getNativeAlarmPermissions(): Promise<NativeAlarmPermission
     batteryOptimizationIgnored: false,
     notifications: webNotif,
     fullScreenIntent: false,
+    installPackages: true,
   };
+}
+
+export function hasMissingCriticalNativePermissions(status: NativeAlarmPermissionStatus | null): boolean {
+  if (!status || !status.isNativeApp) return false;
+  if (status.isNativeAndroid) {
+    return (
+      !status.notifications ||
+      !status.exactAlarm ||
+      !status.overlay ||
+      !status.batteryOptimizationIgnored ||
+      !status.fullScreenIntent ||
+      !status.installPackages
+    );
+  }
+  if (status.isNativeIos) {
+    return !status.notifications;
+  }
+  return false;
 }
 
 export async function openNativePermissionScreen(target: NativePermissionTarget): Promise<boolean> {
@@ -187,6 +223,14 @@ export async function openNativePermissionScreen(target: NativePermissionTarget)
       }
       if (target === 'full_screen_intent') {
         const res = await RupturaAlarmNative.openFullScreenIntentSettings();
+        return Boolean(res?.opened);
+      }
+      if (target === 'install_packages') {
+        const res = await RupturaAlarmNative.openInstallPackagesSettings();
+        return Boolean(res?.opened);
+      }
+      if (target === 'default_apps') {
+        const res = await RupturaAlarmNative.openDefaultAppsSettings();
         return Boolean(res?.opened);
       }
       if (target === 'notifications') {
@@ -781,6 +825,43 @@ export async function syncNativeEveningJournalReminders(
     }
   } catch {
     // ignore native scheduling errors
+  }
+}
+
+export async function downloadAndInstallNativeApk(
+  apkUrl: string,
+  onProgress?: (percent: number) => void
+): Promise<{
+  status: 'installer_opened' | 'permission_required' | 'unsupported' | 'error';
+  message?: string;
+}> {
+  if (getNativePlatformName() !== 'android') {
+    return { status: 'unsupported' };
+  }
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  try {
+    if (onProgress && typeof RupturaAlarmNative.addListener === 'function') {
+      listenerHandle = await RupturaAlarmNative.addListener('apkDownloadProgress', (ev) => {
+        if (typeof ev?.percent === 'number') {
+          onProgress(ev.percent);
+        }
+      });
+    }
+    const res = await RupturaAlarmNative.downloadAndInstallNativeApk({ url: apkUrl });
+    if (!res?.status) {
+      return { status: 'unsupported' };
+    }
+    return res;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (/not implemented|UNIMPLEMENTED/i.test(msg)) {
+      return { status: 'unsupported' };
+    }
+    return { status: 'error', message: msg || 'Não foi possível baixar o APK.' };
+  } finally {
+    if (listenerHandle) {
+      void listenerHandle.remove().catch(() => {});
+    }
   }
 }
 
