@@ -367,6 +367,13 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
   }
 
   const now = Date.now();
+  const isExplicitPlay = state.running && Boolean(state.forceSilentUpdate);
+  if (isExplicitPlay) {
+    // Garante que dar Play SEMPRE republica a notificação fixa, mesmo se o usuário a tiver dispensado antes
+    lastNativeSyncSig = '';
+    lastNativeSyncMs = 0;
+    lastWebTickUpdateMs = 0;
+  }
   const syncSig = `${state.guideScope}|${state.taskId}|${state.stepIndex}|${state.running ? '1' : '0'}|${state.isYoutubeAudio ? '1' : '0'}`;
   const stateChanged = syncSig !== lastNativeSyncSig;
 
@@ -451,12 +458,27 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
 
   // 3. Web / PWA via Service Worker (tag isolada + fixa requireInteraction + sempre SILENCIOSA para nunca tocar em loop)
   if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission === 'default' && isExplicitPlay) {
+    try {
+      await Notification.requestPermission();
+    } catch {
+      // noop
+    }
+  }
   if (Notification.permission !== 'granted') return;
 
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.ready;
       if (reg && typeof reg.showNotification === 'function') {
+        if (isExplicitPlay) {
+          try {
+            const existing = await reg.getNotifications({ tag: LIVE_GUIDE_WEB_TAG });
+            for (const n of existing) n.close();
+          } catch {
+            // noop
+          }
+        }
         const options: NotificationOptions & {
           actions?: Array<{ action: string; title: string }>;
           renotify?: boolean;
@@ -467,7 +489,7 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
           tag: LIVE_GUIDE_WEB_TAG,
           requireInteraction: true,
           silent: true,
-          renotify: false,
+          renotify: isExplicitPlay,
           data: {
             kind: 'live_guide',
             channel: LIVE_GUIDE_CHANNEL_ID,
@@ -531,6 +553,27 @@ export async function clearLiveGuideNotification(): Promise<void> {
     } catch {
       // noop
     }
+  }
+}
+
+/**
+ * Suspende temporariamente os lembretes nativos de outras tarefas enquanto um Guia (Matinal ou Diário)
+ * estiver ativamente em Play, evitando interrupções paralelas.
+ */
+export async function suspendNativeTaskReminders(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  const seqToken = ++taskReminderSyncSeq;
+  try {
+    const pending = await LocalNotifications.getPending();
+    if (seqToken !== taskReminderSyncSeq) return;
+    const toCancel = pending.notifications
+      .filter((n) => n.id >= TASK_REMINDER_ID_BASE && n.id <= TASK_REMINDER_ID_MAX)
+      .map((n) => ({ id: n.id }));
+    if (toCancel.length > 0) {
+      await LocalNotifications.cancel({ notifications: toCancel });
+    }
+  } catch {
+    // noop
   }
 }
 

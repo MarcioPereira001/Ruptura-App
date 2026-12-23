@@ -61,6 +61,47 @@ const BREATHING_INTRO_CYCLES = 3;
 const BREATHING_CYCLE_SECONDS = 9; // 3s inspire + 3s pausa + 3s expire
 const BREATHING_INTRO_TOTAL_SECONDS = BREATHING_INTRO_CYCLES * BREATHING_CYCLE_SECONDS; // 27s
 
+/**
+ * Gera um Data URI WAV PCM silencioso de 0.5s (8kHz mono) para manter a MediaSession
+ * do dispositivo (Android WebView / Chrome / iOS Safari) classificada como player ativo em 2º plano.
+ */
+function buildSilentKeepAliveWavUri(): string {
+  if (typeof btoa !== 'function') return '';
+  const sampleRate = 8000;
+  const numSamples = 4000; // 0.5s
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+let cachedSilentKeepAliveWavUri: string | null = null;
+function getSilentKeepAliveWavUri(): string {
+  if (cachedSilentKeepAliveWavUri === null) {
+    cachedSilentKeepAliveWavUri = buildSilentKeepAliveWavUri();
+  }
+  return cachedSilentKeepAliveWavUri;
+}
+
 interface MorningRunnerModalProps {
   open: boolean;
   mode: 'full' | 'six_min';
@@ -91,6 +132,7 @@ interface MorningRunnerModalProps {
   onOpenVisionBoard?: (editMode?: boolean) => void;
   onOpenJournal: () => void;
   onChangeMode?: (mode: 'full' | 'six_min') => Promise<void> | void;
+  onPlayingChange?: (isPlaying: boolean) => void;
 }
 
 export function MorningRunnerModal({
@@ -114,6 +156,7 @@ export function MorningRunnerModal({
   onOpenVisionBoard,
   onOpenJournal,
   onChangeMode,
+  onPlayingChange,
 }: MorningRunnerModalProps) {
   const activeTasks = useMemo(() => {
     const enabled = [...tasks].filter((t) => t.active).sort((a, b) => a.sortOrder - b.sortOrder);
@@ -144,6 +187,11 @@ export function MorningRunnerModal({
   const endAtRef = useRef<number | null>(null);
   const wasRunningBeforeEditRef = useRef(false);
   const youtubeIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const keepAliveAudioRef = useRef<HTMLAudioElement | null>(null);
+  const runningRef = useRef(false);
+  const anyYoutubeVideoActiveRef = useRef(false);
+  const lastAutoResumeMsRef = useRef(0);
+  const silentKeepAliveSrc = useMemo(() => getSilentKeepAliveWavUri(), []);
 
   // Inline Pause & Edit states (saved directly to Supabase)
   const [editingTaskOpen, setEditingTaskOpen] = useState(false);
@@ -539,12 +587,67 @@ export function MorningRunnerModal({
     hasStartedStep &&
     elapsedSeconds >= effectiveIntroTotal;
   const anyYoutubeVideoActive = isCustomYoutubeTask || meditationVideoActive;
+  runningRef.current = open && running;
+  anyYoutubeVideoActiveRef.current = anyYoutubeVideoActive;
+
+  // Informa o App.tsx se um Guia está ativamente em Play (para suprimir lembretes de outras tarefas)
+  useEffect(() => {
+    const activelyPlaying = open && running;
+    onPlayingChange?.(activelyPlaying);
+    return () => {
+      onPlayingChange?.(false);
+    };
+  }, [open, running, onPlayingChange]);
+
+  // Mantém áudio silencioso em loop ativo APENAS durante etapas com vídeo/áudio YouTube em Play
+  // (mantém MediaSession viva em 2º plano sem nunca pausar Spotify/música externa em etapas sem vídeo)
+  useEffect(() => {
+    const audioEl = keepAliveAudioRef.current;
+    if (!audioEl || !silentKeepAliveSrc) return;
+    if (open && running && anyYoutubeVideoActive) {
+      audioEl.volume = 0.01;
+      void audioEl.play().catch(() => {});
+    } else {
+      try {
+        audioEl.pause();
+      } catch {
+        // noop
+      }
+    }
+  }, [open, running, anyYoutubeVideoActive, silentKeepAliveSrc]);
+
+  const sendYoutubeListeningHandshake = () => {
+    try {
+      youtubeIframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+        '*'
+      );
+    } catch {
+      // ignore cross-origin postMessage errors
+    }
+  };
+
+  const sendYoutubePlayCommand = () => {
+    try {
+      youtubeIframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+        '*'
+      );
+    } catch {
+      // ignore cross-origin postMessage errors
+    }
+  };
 
   // Sincroniza Play/Pause do cronômetro com o player do YouTube via postMessage (enablejsapi=1)
   useEffect(() => {
     if (!anyYoutubeVideoActive) return;
     const iframe = youtubeIframeRef.current;
     if (!iframe?.contentWindow) return;
+    sendYoutubeListeningHandshake();
+    let handshakeTid: number | null = null;
+    if (running) {
+      handshakeTid = window.setTimeout(sendYoutubeListeningHandshake, 800);
+    }
     try {
       iframe.contentWindow.postMessage(
         JSON.stringify({
@@ -557,26 +660,75 @@ export function MorningRunnerModal({
     } catch {
       // ignore cross-origin postMessage errors
     }
+    return () => {
+      if (handshakeTid !== null) window.clearTimeout(handshakeTid);
+    };
   }, [anyYoutubeVideoActive, running]);
 
-  // Ao minimizar o app ou desligar a tela com vídeo YouTube rodando, ativa Modo Som automaticamente e mantém reprodução viva
+  // Escuta eventos do YouTube IFrame API + minimização do app / Android MainActivity para impedir pausa em 2º plano
   useEffect(() => {
     if (!open || !anyYoutubeVideoActive || !running) return;
+    const timers: number[] = [];
+    const scheduleStaggeredResume = () => {
+      const now = Date.now();
+      if (now - lastAutoResumeMsRef.current < 120) return;
+      lastAutoResumeMsRef.current = now;
+      void keepAliveAudioRef.current?.play().catch(() => {});
+      sendYoutubePlayCommand();
+      for (const delay of [160, 520, 1150, 2500]) {
+        const tid = window.setTimeout(() => {
+          if (runningRef.current && anyYoutubeVideoActiveRef.current) {
+            void keepAliveAudioRef.current?.play().catch(() => {});
+            sendYoutubePlayCommand();
+          }
+        }, delay);
+        timers.push(tid);
+      }
+    };
+
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         setAudioOnlyMode(true);
-        try {
-          youtubeIframeRef.current?.contentWindow?.postMessage(
-            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-            '*'
-          );
-        } catch {
-          // noop
-        }
+        scheduleStaggeredResume();
       }
     };
+
+    const onForceResumeMedia = () => {
+      if (runningRef.current && anyYoutubeVideoActiveRef.current) {
+        setAudioOnlyMode(true);
+        scheduleStaggeredResume();
+      }
+    };
+
+    const onYoutubeMessage = (ev: MessageEvent) => {
+      if (typeof ev.origin !== 'string' || !ev.origin.includes('youtube')) return;
+      if (!runningRef.current || !anyYoutubeVideoActiveRef.current) return;
+      try {
+        const data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+        const playerState =
+          data?.event === 'onStateChange'
+            ? data?.info
+            : data?.event === 'infoDelivery'
+              ? data?.info?.playerState
+              : undefined;
+        // playerState === 2 (PAUSED) disparado automaticamente pelo YouTube ao minimizar -> retoma imediatamente
+        if (playerState === 2) {
+          scheduleStaggeredResume();
+        }
+      } catch {
+        // ignore non-JSON messages
+      }
+    };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('ruptura:force-resume-media', onForceResumeMedia);
+    window.addEventListener('message', onYoutubeMessage);
+    return () => {
+      for (const tid of timers) window.clearTimeout(tid);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('ruptura:force-resume-media', onForceResumeMedia);
+      window.removeEventListener('message', onYoutubeMessage);
+    };
   }, [open, anyYoutubeVideoActive, running]);
 
   // Avisos sonoros pontuais (5m..1m a cada minuto + 30s/20s/10s + fim 0s) + Notificação fixa prioritária silenciosa + MediaSession
@@ -1004,6 +1156,18 @@ export function MorningRunnerModal({
         backgroundImage: `radial-gradient(ellipse 85% 45% at 50% 0%, ${stageGlow.topGlow} 0%, transparent 70%), radial-gradient(ellipse 75% 40% at 50% 100%, ${stageGlow.bottomGlow} 0%, transparent 72%)`,
       }}
     >
+      {/* Keep-alive silencioso para manter MediaSession ativa no Android/iOS com app minimizado ou tela desligada */}
+      {silentKeepAliveSrc && (
+        <audio
+          ref={keepAliveAudioRef}
+          src={silentKeepAliveSrc}
+          loop
+          playsInline
+          preload="auto"
+          aria-hidden="true"
+          className="hidden"
+        />
+      )}
       {/* TOP GAME HUD FIXO (Seguro contra safe-area + Barra de Progresso Segmentada) */}
       <header
         className="relative z-20 shrink-0 border-b px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 backdrop-blur-xl sm:px-6"
@@ -1301,12 +1465,17 @@ export function MorningRunnerModal({
                         : ''
                     }`}
                     onLoad={() => {
-                      if (!running) return;
                       try {
                         youtubeIframeRef.current?.contentWindow?.postMessage(
-                          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                          JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
                           '*'
                         );
+                        if (runningRef.current) {
+                          youtubeIframeRef.current?.contentWindow?.postMessage(
+                            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                            '*'
+                          );
+                        }
                       } catch {
                         // noop
                       }
@@ -1405,12 +1574,17 @@ export function MorningRunnerModal({
                           : ''
                       }`}
                       onLoad={() => {
-                        if (!running) return;
                         try {
                           youtubeIframeRef.current?.contentWindow?.postMessage(
-                            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                            JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
                             '*'
                           );
+                          if (runningRef.current) {
+                            youtubeIframeRef.current?.contentWindow?.postMessage(
+                              JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                              '*'
+                            );
+                          }
                         } catch {
                           // noop
                         }

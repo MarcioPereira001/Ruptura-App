@@ -8,6 +8,9 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -27,11 +30,16 @@ import androidx.core.app.NotificationCompat;
  */
 public class RupturaGuideForegroundService extends Service {
     public static final String CHANNEL_ID = "ruptura_guide_live_fgs_v3";
+    public static final String NOTIFICATION_GROUP_KEY = "ruptura_guide_live_isolated";
     public static final int NOTIFICATION_ID = 880100;
     private static final long PAUSED_AUTO_CLOSE_MS = 10L * 60L * 1000L; // 10 minutos
 
     public static final String ACTION_UPDATE = "app.ruptura.morning.GUIDE_FGS_UPDATE";
+    public static final String ACTION_REPOST = "app.ruptura.morning.GUIDE_FGS_REPOST";
     public static final String ACTION_STOP = "app.ruptura.morning.GUIDE_FGS_STOP";
+
+    /** True exclusivamente enquanto um Guia (Matinal ou Diário) estiver aberto e em Play. */
+    public static volatile boolean isGuideActivelyPlaying = false;
 
     public static final String EXTRA_GUIDE_SCOPE = "guideScope";
     public static final String EXTRA_TASK_ID = "taskId";
@@ -46,6 +54,11 @@ public class RupturaGuideForegroundService extends Service {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
+        // Mantém o foco de mídia sem pausar o guia em interrupções transitórias
+    };
 
     private String guideScope = "morning";
     private String taskId = "";
@@ -68,7 +81,9 @@ public class RupturaGuideForegroundService extends Service {
             }
             if (secondsLeft <= 0) {
                 running = false;
+                isGuideActivelyPlaying = false;
                 MainActivity.keepWebViewAudioAlive = false;
+                abandonMediaAudioFocus();
                 releasePartialWakeLock();
                 pausedSinceMs = System.currentTimeMillis();
                 updateNotification();
@@ -116,6 +131,29 @@ public class RupturaGuideForegroundService extends Service {
             return START_NOT_STICKY;
         }
 
+        // Android 14+ permite arrastar notificações FGS: se o usuário tentou fechar com o guia em Play, republica imediatamente
+        if (ACTION_REPOST.equals(intent.getAction())) {
+            if (!running) {
+                return START_NOT_STICKY;
+            }
+            handler.postDelayed(() -> {
+                if (!running) return;
+                Notification repostNotif = buildNotification();
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, repostNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    } else {
+                        startForeground(NOTIFICATION_ID, repostNotif);
+                    }
+                } catch (Exception ignored) {
+                    // fallback abaixo
+                }
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(NOTIFICATION_ID, repostNotif);
+            }, 150L);
+            return START_NOT_STICKY;
+        }
+
         guideScope = nonNull(intent.getStringExtra(EXTRA_GUIDE_SCOPE), "morning");
         taskId = nonNull(intent.getStringExtra(EXTRA_TASK_ID), "");
         taskTitle = nonNull(intent.getStringExtra(EXTRA_TASK_TITLE), "Prática Guiada");
@@ -127,6 +165,7 @@ public class RupturaGuideForegroundService extends Service {
         running = intent.getBooleanExtra(EXTRA_RUNNING, false);
         isYoutubeAudio = intent.getBooleanExtra(EXTRA_IS_YOUTUBE_AUDIO, false);
 
+        isGuideActivelyPlaying = running;
         MainActivity.keepWebViewAudioAlive = running;
 
         handler.removeCallbacks(tickRunnable);
@@ -134,9 +173,16 @@ public class RupturaGuideForegroundService extends Service {
 
         if (running) {
             pausedSinceMs = 0L;
+            // Requisita AudioFocus APENAS em etapas com vídeo/áudio YouTube para nunca pausar Spotify/música externa em outras tarefas
+            if (isYoutubeAudio) {
+                requestMediaAudioFocus();
+            } else {
+                abandonMediaAudioFocus();
+            }
             acquirePartialWakeLock();
             handler.postDelayed(tickRunnable, 1000L);
         } else {
+            abandonMediaAudioFocus();
             releasePartialWakeLock();
             if (pausedSinceMs == 0L) {
                 pausedSinceMs = System.currentTimeMillis();
@@ -156,11 +202,18 @@ public class RupturaGuideForegroundService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, notif);
             }
+            // No Android 14+, força notify() explícito ao dar Play para garantir reexibição mesmo se dispensada enquanto pausada
+            if (running) {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(NOTIFICATION_ID, notif);
+            }
         } catch (Exception e) {
             // Se FGS for bloqueado pelo SO em Android 14+, limpa recursos e encerra sem vazar WakeLock/Service
+            isGuideActivelyPlaying = false;
             MainActivity.keepWebViewAudioAlive = false;
             handler.removeCallbacks(tickRunnable);
             handler.removeCallbacks(pausedAutoCloseRunnable);
+            abandonMediaAudioFocus();
             releasePartialWakeLock();
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIFICATION_ID, notif);
@@ -200,6 +253,10 @@ public class RupturaGuideForegroundService extends Service {
         PendingIntent skipPi = buildActionPendingIntent("skip", 880103);
         PendingIntent stopPi = buildActionPendingIntent("stop", 880104);
 
+        Intent repostIntent = new Intent(this, RupturaGuideActionReceiver.class);
+        repostIntent.setAction(RupturaGuideActionReceiver.ACTION_GUIDE_REPOST);
+        PendingIntent repostPi = PendingIntent.getBroadcast(this, 880105, repostIntent, piFlags);
+
         int elapsed = Math.max(0, Math.min(totalSeconds, totalSeconds - secondsLeft));
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
@@ -215,6 +272,8 @@ public class RupturaGuideForegroundService extends Service {
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setShowWhen(false)
+                .setGroup(NOTIFICATION_GROUP_KEY)
+                .setGroupSummary(false)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -223,6 +282,11 @@ public class RupturaGuideForegroundService extends Service {
                 .addAction(0, "✅ Concluir", completePi)
                 .addAction(0, "⏭ Não farei", skipPi)
                 .addAction(0, "⏹ Parar", stopPi);
+
+        // Enquanto o Guia estiver em Play, qualquer tentativa de arrastar/fechar a notificação (Android 14+) a republica imediatamente
+        if (running) {
+            builder.setDeleteIntent(repostPi);
+        }
 
         Notification notif = builder.build();
         notif.flags |= Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR;
@@ -237,6 +301,55 @@ public class RupturaGuideForegroundService extends Service {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT |
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         return PendingIntent.getBroadcast(this, reqCode, intent, piFlags);
+    }
+
+    private void requestMediaAudioFocus() {
+        try {
+            if (audioManager == null) {
+                audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setAcceptsDelayedFocusGain(true)
+                            .setWillPauseWhenDucked(false)
+                            .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                            .build();
+                }
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                @SuppressWarnings("deprecation")
+                int ignored = audioManager.requestAudioFocus(
+                        audioFocusChangeListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private void abandonMediaAudioFocus() {
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                }
+            } else {
+                @SuppressWarnings("deprecation")
+                int ignored = audioManager.abandonAudioFocus(audioFocusChangeListener);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
     }
 
     private void acquirePartialWakeLock() {
@@ -268,9 +381,12 @@ public class RupturaGuideForegroundService extends Service {
     }
 
     private void stopSelfCleanly() {
+        running = false;
+        isGuideActivelyPlaying = false;
         MainActivity.keepWebViewAudioAlive = false;
         handler.removeCallbacks(tickRunnable);
         handler.removeCallbacks(pausedAutoCloseRunnable);
+        abandonMediaAudioFocus();
         releasePartialWakeLock();
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -284,9 +400,12 @@ public class RupturaGuideForegroundService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
+        isGuideActivelyPlaying = false;
         MainActivity.keepWebViewAudioAlive = false;
         handler.removeCallbacks(tickRunnable);
         handler.removeCallbacks(pausedAutoCloseRunnable);
+        abandonMediaAudioFocus();
         releasePartialWakeLock();
         super.onDestroy();
     }

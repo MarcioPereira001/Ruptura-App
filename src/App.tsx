@@ -107,6 +107,7 @@ import {
 import { playNotificationSound } from './utils/soundEngine';
 import {
   playGuideTaskSound,
+  suspendNativeTaskReminders,
   syncNativeTaskReminders,
 } from './lib/guideNotificationEngine';
 import { isDarkTheme } from './utils/themes';
@@ -234,6 +235,9 @@ export default function App() {
   const [celebrations, setCelebrations] = useState<CelebrationEvent[]>([]);
   const [rewardAnimation, setRewardAnimation] = useState<RewardCelebrationPayload | null>(null);
   const [runnerGuideScope, setRunnerGuideScope] = useState<'morning' | 'daily'>('morning');
+  const [isGuidePlaying, setIsGuidePlaying] = useState(false);
+  const isGuidePlayingRef = useRef(false);
+  isGuidePlayingRef.current = isGuidePlaying;
   const [activeTaskReminder, setActiveTaskReminder] = useState<MorningTask | null>(null);
   const [pendingRelease, setPendingRelease] = useState<ValidatedReleaseInfo | null>(null);
   const [releaseCheckDone, setReleaseCheckDone] = useState<boolean>(() =>
@@ -736,7 +740,7 @@ export default function App() {
     if (doneEvening) return;
 
     const checkWebEveningJournalReminder = () => {
-      if (isNativePlatformApp()) return;
+      if (isNativePlatformApp() || isGuidePlayingRef.current) return;
       const now = new Date();
       const iso = getLocalIsoDate(now);
       const hr = now.getHours();
@@ -838,6 +842,7 @@ export default function App() {
       'Campeão';
 
     const evaluatePostWakeStep = () => {
+      if (isGuidePlayingRef.current) return;
       const state = loadPostWakeReminderState(activeUserId);
       if (!state) return;
       const elapsedMinutes = (Date.now() - state.wakeAtMs) / 60_000;
@@ -2301,11 +2306,16 @@ export default function App() {
     });
   }
 
-  // Sincroniza lembretes sonoros de tarefas no dispositivo nativo (Android/iOS)
+  // Sincroniza lembretes sonoros de tarefas no dispositivo nativo (Android/iOS).
+  // Enquanto um Guia (Matinal ou Diário) estiver em Play, suspende lembretes nativos de outras tarefas para evitar interrupções.
   useEffect(() => {
     if (!workspace?.user?.id) return;
+    if (isGuidePlaying) {
+      void suspendNativeTaskReminders();
+      return;
+    }
     void syncNativeTaskReminders(workspace.tasks ?? []);
-  }, [workspace?.user?.id, workspace?.tasks]);
+  }, [workspace?.user?.id, workspace?.tasks, isGuidePlaying]);
 
   // Motor de Lembretes Sonoros das Tarefas (estilo alarme leve com notificação + som no horário)
   useEffect(() => {
@@ -2313,6 +2323,8 @@ export default function App() {
     if (!taskList || taskList.length === 0) return;
 
     const checkTaskReminders = () => {
+      // Com Guia Matinal ou Diário em Play, não dispara lembretes de outras tarefas
+      if (isGuidePlayingRef.current) return;
       const now = new Date();
       const todayKey = getLocalIsoDate(now);
       const dow = now.getDay();
@@ -3600,6 +3612,7 @@ export default function App() {
         onChangeMode={(mode) =>
           handleSaveProfile({ preferences: { ...user.preferences, routineMode: mode } })
         }
+        onPlayingChange={setIsGuidePlaying}
       />
 
       {/* 3D Dream Vision Board Modal (Manual or Step 2 after Streak Intro when configured) */}

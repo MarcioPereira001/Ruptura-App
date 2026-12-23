@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -52,6 +54,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private boolean emergencyBridgeAttached = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final class OfflineEmergencyBridge {
         @JavascriptInterface
@@ -110,33 +113,48 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         super.onPause();
         // Quando o Guia Matinal/Diário está rodando (ex.: áudio do YouTube), impede o WebView de pausar o som em 2º plano / tela desligada
-        if (keepWebViewAudioAlive && getBridge() != null && getBridge().getWebView() != null) {
-            try {
-                WebView webView = getBridge().getWebView();
-                webView.onResume();
-                webView.resumeTimers();
-            } catch (Exception ignored) {
-                // ignore
-            }
-        }
+        keepAudioWebViewAlive();
     }
 
     @Override
     public void onStop() {
         super.onStop();
-        if (keepWebViewAudioAlive && getBridge() != null && getBridge().getWebView() != null) {
-            try {
-                WebView webView = getBridge().getWebView();
-                webView.onResume();
-                webView.resumeTimers();
-            } catch (Exception ignored) {
-                // ignore
+        keepAudioWebViewAlive();
+    }
+
+    private void keepAudioWebViewAlive() {
+        if (!keepWebViewAudioAlive) return;
+        resumeWebViewForBackgroundAudio(false);
+        // YouTube embed pausa ~150-450ms após visibilitychange: hidden; reforça onResume e dispara retomada no JS
+        mainHandler.postDelayed(() -> {
+            if (keepWebViewAudioAlive) {
+                resumeWebViewForBackgroundAudio(true);
             }
+        }, 160L);
+        mainHandler.postDelayed(() -> {
+            if (keepWebViewAudioAlive) {
+                resumeWebViewForBackgroundAudio(true);
+            }
+        }, 520L);
+    }
+
+    private void resumeWebViewForBackgroundAudio(boolean notifyJs) {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        try {
+            WebView webView = getBridge().getWebView();
+            webView.onResume();
+            webView.resumeTimers();
+            if (notifyJs) {
+                getBridge().triggerWindowJSEvent("ruptura:force-resume-media", "{\"detail\":{}}");
+            }
+        } catch (Exception ignored) {
+            // ignore
         }
     }
 
     @Override
     public void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
         if (activeInstance == this) {
             activeInstance = null;
         }

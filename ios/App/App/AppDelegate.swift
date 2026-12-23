@@ -11,7 +11,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Permite reprodução contínua de áudio em 2º plano, tela bloqueada e controles na Central de Mídia (Now Playing)
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
         } catch {
             print("[Ruptura iOS] AVAudioSession setup error: \(error)")
