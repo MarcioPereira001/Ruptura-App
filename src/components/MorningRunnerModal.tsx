@@ -1451,7 +1451,7 @@ export function MorningRunnerModal({
               style={{ borderColor: 'var(--border-strong)' }}
             >
               {!running && (
-                <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-semibold tracking-wider text-accent uppercase">
                     Vídeo Guiado Sincronizado
                   </p>
@@ -2665,7 +2665,7 @@ export function MorningRunnerModal({
             <button
               type="button"
               onClick={handleTogglePlayPause}
-              className={`flex min-h-[52px] flex-[4] items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-base font-extrabold shadow-xl transition active:scale-[0.98] ${
+              className={`flex min-h-[52px] min-w-0 flex-[4] items-center justify-center gap-2.5 rounded-2xl px-4 py-3 text-base font-extrabold shadow-xl transition active:scale-[0.98] ${
                 running
                   ? 'border border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/25'
                   : 'accent-glow-btn'
@@ -2699,10 +2699,10 @@ export function MorningRunnerModal({
                       ? 'Concluir Guia Diário'
                       : 'Concluir Rotina Matinal'
               }
-              className="flex min-h-[52px] flex-[1] flex-col items-center justify-center gap-0.5 rounded-2xl border border-emerald-400/50 bg-emerald-500/15 px-2 py-2 text-[11px] font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-[0.98] disabled:opacity-50"
+              className="flex min-h-[52px] min-w-0 flex-[1] flex-col items-center justify-center gap-0.5 rounded-2xl border border-emerald-400/50 bg-emerald-500/15 px-2 py-2 text-[11px] font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-[0.98] disabled:opacity-50"
             >
-              <Check className="h-4 w-4 stroke-[2.8]" />
-              <span className="truncate">
+              <Check className="h-4 w-4 shrink-0 stroke-[2.8]" />
+              <span className="max-w-full truncate">
                 {isCompleted
                   ? safeStepIndex < activeTasks.length - 1
                     ? 'Próxima'

@@ -382,6 +382,10 @@ public class RupturaAlarmPlugin extends Plugin {
 
     @PluginMethod
     public void startOrUpdateGuideForeground(PluginCall call) {
+        boolean isRunning = Boolean.TRUE.equals(call.getBoolean("running", false));
+        // Atualiza a flag imediatamente (síncrono) antes de startForegroundService para proteger o WebView no mesmo instante
+        MainActivity.keepWebViewAudioAlive = isRunning;
+
         Context context = getContext();
         Intent serviceIntent = new Intent(context, RupturaGuideForegroundService.class);
         serviceIntent.setAction(RupturaGuideForegroundService.ACTION_UPDATE);
@@ -393,7 +397,7 @@ public class RupturaAlarmPlugin extends Plugin {
         serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TOTAL_STEPS, call.getInt("totalSteps", 1));
         serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_SECONDS_LEFT, call.getInt("secondsLeft", 60));
         serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_TOTAL_SECONDS, call.getInt("totalSeconds", 60));
-        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_RUNNING, Boolean.TRUE.equals(call.getBoolean("running", false)));
+        serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_RUNNING, isRunning);
         serviceIntent.putExtra(RupturaGuideForegroundService.EXTRA_IS_YOUTUBE_AUDIO, Boolean.TRUE.equals(call.getBoolean("isYoutubeAudio", false)));
 
         boolean started = false;
