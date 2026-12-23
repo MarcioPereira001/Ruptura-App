@@ -18,6 +18,17 @@ import { acquireBodyScrollLock } from '../utils/scrollLock';
 
 const ANDROID_APK_DOWNLOAD_PATH = '/api/downloads/android-apk';
 
+function triggerAndroidApkDownload() {
+  if (typeof document === 'undefined') return;
+  const a = document.createElement('a');
+  a.href = ANDROID_APK_DOWNLOAD_PATH;
+  a.download = 'Ruptura-Android.apk';
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 const TOP_BANNER_DURATION_MS = 7000;
 let topPromptCollapsedThisLoad = false;
 
@@ -146,33 +157,30 @@ function PWAInstallGuideModal({
             <>
               <div className="mb-2.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 p-3">
                 <p className="font-bold text-emerald-300">
-                  ⚡ Recomendado: App Nativo Android (.APK)
+                  ⚡ Aplicativo Nativo Android (.APK)
                 </p>
                 <p className="mt-0.5 text-[11px] opacity-90">
-                  Baixe e instale o aplicativo nativo para liberar o <strong>Alarme Real em 2º Plano</strong> acordando a tela bloqueada por cima de todos os apps.
+                  Baixe e instale o aplicativo nativo real do <strong>Ruptura</strong> para liberar o <strong>Alarme em 2º Plano</strong>, <strong>Áudio com tela desligada</strong> e a <strong>Notificação Fixa do Guia</strong>.
                 </p>
                 <a
                   href={ANDROID_APK_DOWNLOAD_PATH}
                   download="Ruptura-Android.apk"
-                  className="accent-glow-btn mt-2.5 inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold"
+                  className="accent-glow-btn mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Baixar Ruptura-Android.apk Agora
                 </a>
               </div>
-              <p className="text-[11px] font-semibold opacity-75">
-                Ou instale como atalho rápido pelo navegador:
-              </p>
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">1.</span>
                 <span>
-                  Toque no menu <strong>⋮</strong> (três pontinhos) no canto superior direito do Chrome / navegador Android.
+                  Toque no botão acima para baixar o arquivo <strong>Ruptura-Android.apk</strong>.
                 </span>
               </p>
               <p className="flex items-start gap-2">
                 <span className="font-mono-tabular font-bold text-accent">2.</span>
                 <span>
-                  Selecione <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.
+                  Abra o arquivo baixado na barra de downloads e toque em <strong>Instalar</strong> (se o Android pedir, permita instalar apps desta fonte).
                 </span>
               </p>
             </>
@@ -214,7 +222,7 @@ function PWAInstallGuideModal({
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {isInstallable && (
+          {!isAndroid && isInstallable && (
             <button
               type="button"
               onClick={async () => {
@@ -231,9 +239,9 @@ function PWAInstallGuideModal({
             type="button"
             onClick={onClose}
             className={`flex-1 rounded-xl py-2.5 text-xs font-semibold ${
-              isInstallable ? 'border hover:bg-white/5' : 'accent-glow-btn'
+              !isAndroid && isInstallable ? 'border hover:bg-white/5' : 'accent-glow-btn'
             }`}
-            style={isInstallable ? { borderColor: 'var(--border-strong)' } : undefined}
+            style={!isAndroid && isInstallable ? { borderColor: 'var(--border-strong)' } : undefined}
           >
             Entendi
           </button>
@@ -256,14 +264,20 @@ export function PWAInstallButton({
   label,
   className = '',
 }: PWAInstallButtonProps) {
-  const { isInstallable, isInstalled, isIOS, platform, osLabel, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isAndroid, platform, osLabel, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
-  if (isInstalled || isNativePlatformApp()) {
+  // No Android, só oculta se já estiver rodando no App Nativo real (APK).
+  // Assim, mesmo quem abriu no Chrome ou no atalho PWA do Chrome continua podendo baixar o APK nativo!
+  if (isNativePlatformApp() || (!isAndroid && isInstalled)) {
     return null;
   }
 
   async function handleClick() {
+    if (isAndroid) {
+      triggerAndroidApkDownload();
+      return;
+    }
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
@@ -272,7 +286,7 @@ export function PWAInstallButton({
   }
 
   const resolvedLabel =
-    label ?? (isIOS ? 'App iOS' : isInstallable ? 'Instalar App' : 'Baixar App');
+    label ?? (isAndroid ? 'Baixar App (.APK)' : isIOS ? 'App iOS' : isInstallable ? 'Instalar App' : 'Baixar App');
 
   return (
     <>
@@ -329,19 +343,25 @@ export function PWAFloatingInstallPrompt({
     setCollapsedToCorner(true);
   };
 
+  const shouldHidePrompt = isNativePlatformApp() || (!isAndroid && isInstalled);
+
   useEffect(() => {
-    if (isInstalled || collapsedToCorner || showGuide) return;
+    if (shouldHidePrompt || collapsedToCorner || showGuide) return;
     const timer = window.setTimeout(() => {
       collapseNow();
     }, TOP_BANNER_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [collapsedToCorner, isInstalled, showGuide]);
+  }, [collapsedToCorner, shouldHidePrompt, showGuide]);
 
-  if (isInstalled || isNativePlatformApp()) {
+  if (shouldHidePrompt) {
     return null;
   }
 
   async function handleAction() {
+    if (isAndroid) {
+      triggerAndroidApkDownload();
+      return;
+    }
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
@@ -352,7 +372,7 @@ export function PWAFloatingInstallPrompt({
   const headline = isIOS
     ? 'Instalar App no iPhone / iPad (iOS)'
     : isAndroid
-      ? 'Baixar App Ruptura no Android'
+      ? 'Baixar App Nativo Android (.APK)'
       : platform === 'mac-safari'
         ? 'Adicionar Ruptura ao Dock do Mac'
         : 'Baixar App Ruptura no Computador';
@@ -360,14 +380,16 @@ export function PWAFloatingInstallPrompt({
   const subtitle = isIOS
     ? 'Validado para Apple iOS · abra pela Tela Inicial com notificações em 2º plano.'
     : isAndroid
-      ? 'Validado para Android · instale em 1 toque e receba lembretes mesmo fechado.'
+      ? 'App nativo real (.APK) · alarme em 2º plano, áudio com tela desligada e notificação fixa.'
       : `Validado para ${osLabel} · use como aplicativo independente em janela própria.`;
 
-  const buttonText = isIOS
-    ? 'App iOS'
-    : isInstallable
-      ? 'Instalar App'
-      : 'Baixar App';
+  const buttonText = isAndroid
+    ? 'Baixar APK'
+    : isIOS
+      ? 'App iOS'
+      : isInstallable
+        ? 'Instalar App'
+        : 'Baixar App';
 
   const topOffsetClass = isAuthenticated
     ? 'top-[calc(env(safe-area-inset-top,0px)+3.85rem)] sm:top-[4.35rem]'
@@ -416,7 +438,7 @@ export function PWAFloatingInstallPrompt({
                     className="accent-glow-btn inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    {isInstallable ? 'Instalar' : 'Baixar'}
+                    {isAndroid ? 'Baixar APK' : isInstallable ? 'Instalar' : 'Baixar'}
                   </button>
                   <button
                     type="button"
@@ -480,8 +502,9 @@ export function PWAFloatingInstallPrompt({
 }
 
 export function PWAInstallStatusCard() {
-  const { isInstalled, osLabel } = usePWAInstall();
-  const installed = isInstalled || isNativePlatformApp();
+  const { isInstalled, isAndroid, osLabel } = usePWAInstall();
+  const isNative = isNativePlatformApp();
+  const installed = isNative || (!isAndroid && isInstalled);
 
   return (
     <div
@@ -493,16 +516,18 @@ export function PWAInstallStatusCard() {
         <p className="text-[11px] opacity-75">
           {installed
             ? 'Você já está utilizando pelo aplicativo instalado em modo nativo.'
-            : 'Instale na tela inicial do celular ou no computador para abrir direto como aplicativo.'}
+            : isAndroid
+              ? 'Baixe o aplicativo nativo (.APK) para liberar alarme real, áudio com tela desligada e notificação fixa.'
+              : 'Instale na tela inicial do celular ou no computador para abrir direto como aplicativo.'}
         </p>
       </div>
       {installed ? (
         <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
-          App Instalado
+          {isNative ? 'App Nativo Instalado' : 'App Instalado'}
         </span>
       ) : (
-        <PWAInstallButton label="Baixar / Instalar App" />
+        <PWAInstallButton label={isAndroid ? 'Baixar App (.APK)' : 'Baixar / Instalar App'} />
       )}
     </div>
   );

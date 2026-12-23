@@ -244,25 +244,37 @@ export function AlarmPermissionsModal({
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-2 text-xs font-bold sm:text-sm">
                 <Download className="h-4 w-4 text-accent" />
-                3. App Instalado na Tela de Início
-                {isInstalled && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+                {isAndroid ? '3. App Nativo Android (.APK)' : '3. App Instalado na Tela de Início'}
+                {!isAndroid && isInstalled && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
               </p>
               <p className="mt-0.5 text-[11px] opacity-75">
-                {isInstalled
-                  ? 'App instalado em modo tela cheia com suporte completo a notificações.'
-                  : isIos
-                    ? 'No Safari do iPhone: toque em Compartilhar (↑) → "Adicionar à Tela de Início" e abra pelo ícone.'
-                    : 'Instale o Ruptura como aplicativo para receber notificações prioritárias em tela cheia.'}
+                {isAndroid
+                  ? 'Baixe e instale o aplicativo nativo (.APK) do Ruptura para liberar alarme real, áudio em 2º plano e notificação fixa.'
+                  : isInstalled
+                    ? 'App instalado em modo tela cheia com suporte completo a notificações.'
+                    : isIos
+                      ? 'No Safari do iPhone: toque em Compartilhar (↑) → "Adicionar à Tela de Início" e abra pelo ícone.'
+                      : 'Instale o Ruptura como aplicativo para receber notificações prioritárias em tela cheia.'}
               </p>
             </div>
-            {!isInstalled && isInstallable && (
-              <button
-                type="button"
-                onClick={() => void install()}
-                className="accent-glow-btn min-h-[40px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold"
+            {isAndroid ? (
+              <a
+                href="/api/downloads/android-apk"
+                download="Ruptura-Android.apk"
+                className="accent-glow-btn inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl px-3.5 py-2 text-xs font-bold"
               >
-                Instalar App
-              </button>
+                Baixar APK
+              </a>
+            ) : (
+              !isInstalled && isInstallable && (
+                <button
+                  type="button"
+                  onClick={() => void install()}
+                  className="accent-glow-btn min-h-[40px] shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold"
+                >
+                  Instalar App
+                </button>
+              )
             )}
           </div>
           )}
