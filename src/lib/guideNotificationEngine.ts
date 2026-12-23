@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { MorningTask, TaskFormat } from '../types/miracle';
+import { reportClientTelemetry } from './clientTelemetry';
 
 interface RupturaGuideNativePlugin {
   startOrUpdateGuideForeground(options: {
@@ -386,7 +387,7 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
     lastNativeSyncSig = syncSig;
     lastNativeSyncMs = now;
     try {
-      await RupturaGuideNative.startOrUpdateGuideForeground({
+      const fgsRes = await RupturaGuideNative.startOrUpdateGuideForeground({
         guideScope: state.guideScope,
         taskId: state.taskId,
         taskTitle: state.taskTitle,
@@ -398,8 +399,21 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
         running: state.running,
         isYoutubeAudio: state.isYoutubeAudio,
       });
-    } catch {
-      // noop
+      if (fgsRes && fgsRes.started === false) {
+        reportClientTelemetry({
+          level: 'WARN',
+          source: 'guide.android_fgs',
+          message: 'ForegroundService do Guia retornou started=false no Android',
+          meta: { guideScope: state.guideScope, running: state.running, isYoutubeAudio: state.isYoutubeAudio },
+        });
+      }
+    } catch (err) {
+      reportClientTelemetry({
+        level: 'ERROR',
+        source: 'guide.android_fgs',
+        message: err instanceof Error ? err.message : 'Falha ao iniciar ForegroundService do Guia',
+        meta: { guideScope: state.guideScope, running: state.running },
+      });
     }
     return;
   }
@@ -465,7 +479,17 @@ export async function syncLiveGuideNotification(state: LiveGuideNotificationStat
       // noop
     }
   }
-  if (Notification.permission !== 'granted') return;
+  if (Notification.permission !== 'granted') {
+    if (isExplicitPlay && Notification.permission === 'denied') {
+      reportClientTelemetry({
+        level: 'WARN',
+        source: 'guide.web_notif_denied',
+        message: 'Permissão de notificação negada no navegador ao iniciar Guia',
+        meta: { guideScope: state.guideScope },
+      });
+    }
+    return;
+  }
 
   try {
     if ('serviceWorker' in navigator) {

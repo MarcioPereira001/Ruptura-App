@@ -1155,6 +1155,23 @@ async function executeUpsert(
   return { ok: true };
 }
 
+type SupabaseErrorReporter = (op: 'upsert' | 'delete', table: string, errorMessage: string) => void;
+let supabaseErrorReporter: SupabaseErrorReporter | null = null;
+
+export function setSupabaseErrorReporter(reporter: SupabaseErrorReporter | null): void {
+  supabaseErrorReporter = reporter;
+}
+
+export async function clearSupabaseSystemLogs(): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+  try {
+    await client.from('system_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+  } catch (err) {
+    console.error('[SupabaseSync] Falha ao limpar system_logs no Supabase:', err);
+  }
+}
+
 export async function syncRecordToSupabase(
   table: string,
   payload: Record<string, unknown>,
@@ -1182,6 +1199,9 @@ export async function syncRecordToSupabase(
     const result = await executeUpsert(client, table, payload, onConflict);
     if (!result.ok) {
       console.error(`[SupabaseSync] Falha em upsert (${table}):`, result.errorMessage);
+      if (table !== 'system_logs') {
+        supabaseErrorReporter?.('upsert', table, result.errorMessage || 'Erro desconhecido em upsert');
+      }
       return false;
     }
     return true;
@@ -1194,6 +1214,9 @@ export async function syncRecordToSupabase(
     }
   } catch (err) {
     console.error(`[SupabaseSync] Exceção em upsert (${table}):`, err);
+    if (table !== 'system_logs') {
+      supabaseErrorReporter?.('upsert', table, err instanceof Error ? err.message : String(err));
+    }
     scheduleRetry(`upsert:${table}`, runOnce, 0);
   }
 }

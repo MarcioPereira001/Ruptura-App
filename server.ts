@@ -27,6 +27,7 @@ import {
   buildSocialConnectionItem,
   bumpUserTokenVersion,
   canAccessAccountabilityGroup,
+  clearSystemLogs,
   createMorningPact,
   createUserFeedback,
   createUserStarterData,
@@ -117,6 +118,7 @@ import {
   safeJsonParse,
 } from './src/server/serverUtils';
 import {
+  clearSupabaseSystemLogs,
   deactivateOtherReleasesInSupabase,
   deleteAuthUserFromSupabase,
   deleteRecordFromSupabase,
@@ -133,6 +135,7 @@ import {
   isSupabaseConfigured,
   pruneOperationalLogsInSupabase,
   sendSupabasePasswordRecoveryEmail,
+  setSupabaseErrorReporter,
   subscribeToSupabaseCommunityRealtime,
   syncRecordToSupabase,
   syncRegisterToSupabase,
@@ -462,6 +465,18 @@ function logSystemEvent(params: {
   }
 }
 
+// Registra automaticamente falhas de sincronização com Supabase nos logs do Painel ADM (sem loop em system_logs)
+setSupabaseErrorReporter((op, table, errorMessage) => {
+  logSystemEvent({
+    level: 'ERROR',
+    method: 'SUPABASE',
+    path: `supabase:${table}`,
+    statusCode: 502,
+    message: `[Supabase ${op}] ${errorMessage.slice(0, 260)}`,
+    persistRemote: false,
+  });
+});
+
 app.use((req, res, next) => {
   if (!req.originalUrl.startsWith('/api')) {
     next();
@@ -492,24 +507,29 @@ app.use((req, res, next) => {
 
     if (!isSilentCheck) {
       const authedReq = req as AuthedRequest;
+      const isSlowRequest = status < 400 && durationMs >= 2500;
       const level: SystemLogLevel =
         status >= 500
           ? 'ERROR'
-          : status >= 400
+          : status >= 400 || isSlowRequest
             ? 'WARN'
             : req.originalUrl.startsWith('/api/admin')
               ? 'ADMIN'
               : req.originalUrl.startsWith('/api/auth')
                 ? 'AUTH'
                 : 'INFO';
+      const cleanPath = req.originalUrl.split('?')[0];
       logSystemEvent({
         level,
         method: req.method,
-        path: req.originalUrl.split('?')[0],
+        path: cleanPath,
         statusCode: status,
         latencyMs: durationMs,
         userId: authedReq.userId ?? null,
-        message: `${req.method} ${req.originalUrl.split('?')[0]} -> ${status} (${durationMs}ms)`,
+        message: isSlowRequest
+          ? `[SLOW API] ${req.method} ${cleanPath} -> ${status} (${durationMs}ms)`
+          : `${req.method} ${cleanPath} -> ${status} (${durationMs}ms)`,
+        persistRemote: status >= 500 || isSlowRequest,
       });
     }
   });
@@ -525,6 +545,14 @@ function rateLimitAuth(req: Request, res: Response, next: NextFunction): void {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   const result = authRateLimiter.check(`auth:${ip}`);
   if (!result.allowed) {
+    logSystemEvent({
+      level: 'WARN',
+      method: req.method,
+      path: req.originalUrl.split('?')[0],
+      statusCode: 429,
+      message: `[RATE LIMIT] Bloqueio temporário em ${req.originalUrl.split('?')[0]} (retry ${result.retryAfterSeconds}s)`,
+      persistRemote: true,
+    });
     res.setHeader('Retry-After', String(result.retryAfterSeconds));
     res.status(429).json({
       error: `Muitas tentativas de acesso. Aguarde ${result.retryAfterSeconds}s e tente novamente.`,
@@ -7089,17 +7117,28 @@ app.post('/api/client-error', (req, res) => {
     return;
   }
   const b = (req.body || {}) as {
+    level?: string;
     message?: string;
     stack?: string;
     source?: string;
     platform?: string;
     url?: string;
+    meta?: Record<string, unknown>;
   };
+  const level: SystemLogLevel = b.level === 'WARN' ? 'WARN' : 'ERROR';
   const msg = String(b.message || 'Erro de cliente sem mensagem').trim().slice(0, 300);
   const stack = String(b.stack || '').trim().slice(0, 1200);
   const source = String(b.source || 'window.error').trim().slice(0, 60);
   const platform = String(b.platform || 'web').trim().slice(0, 40);
   const clientUrl = String(b.url || '').trim().slice(0, 200);
+  const safeExtraMeta: Record<string, unknown> = {};
+  if (b.meta && typeof b.meta === 'object' && !Array.isArray(b.meta)) {
+    for (const [k, v] of Object.entries(b.meta).slice(0, 6)) {
+      const cleanK = String(k).slice(0, 40);
+      if (typeof v === 'string') safeExtraMeta[cleanK] = v.slice(0, 200);
+      else if (typeof v === 'number' || typeof v === 'boolean') safeExtraMeta[cleanK] = v;
+    }
+  }
 
   let reportedUserId: string | null = null;
   try {
@@ -7113,20 +7152,35 @@ app.post('/api/client-error', (req, res) => {
   }
 
   logSystemEvent({
-    level: 'ERROR',
+    level,
     method: 'CLIENT',
     path: `CLIENT:${platform}`,
-    statusCode: 500,
+    statusCode: level === 'WARN' ? 400 : 500,
     userId: reportedUserId,
     message: `[${source}] ${msg}`,
     meta: {
       platform,
       url: clientUrl,
+      ...safeExtraMeta,
       stack: stack || undefined,
     },
     persistRemote: true,
   });
   res.json({ ok: true });
+});
+
+app.delete('/api/admin/logs', requireAdmin, async (_req, res) => {
+  const deletedLocal = clearSystemLogs();
+  await clearSupabaseSystemLogs();
+  logSystemEvent({
+    level: 'ADMIN',
+    method: 'DELETE',
+    path: '/api/admin/logs',
+    statusCode: 200,
+    message: `Logs históricos limpos pelo ADM (${deletedLocal} registros locais removidos).`,
+    persistRemote: true,
+  });
+  res.json({ ok: true, deletedLocal });
 });
 
 app.get('/api/admin/users/:id/full', requireAdmin, async (req, res) => {
@@ -8404,6 +8458,14 @@ async function startServer(): Promise<void> {
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, '0.0.0.0', () => {
     console.log(`Ruptura server running on http://0.0.0.0:${port}`);
+    logSystemEvent({
+      level: 'DEPLOY',
+      method: 'SERVER',
+      path: '/boot',
+      statusCode: 200,
+      message: `Servidor iniciado (build=${SERVER_BUILD_ID}, supabase=${isSupabaseConfigured() ? 'ON' : 'OFF'}, mem=${Math.round(process.memoryUsage().rss / 1024 / 1024)}MB)`,
+      persistRemote: true,
+    });
   });
 }
 

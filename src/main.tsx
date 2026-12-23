@@ -4,8 +4,8 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 import { initPWAInstallListener } from './lib/pwaInstallStore';
-import { getNativePlatformName, isNativePlatformApp } from './lib/nativeAlarmBridge';
-import { getStoredToken, resolveApiUrl } from './lib/api';
+import { isNativePlatformApp } from './lib/nativeAlarmBridge';
+import { reportClientTelemetry } from './lib/clientTelemetry';
 
 class RootErrorBoundary extends Component<
   { children: ReactNode },
@@ -19,6 +19,12 @@ class RootErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[RootErrorBoundary]', error, info.componentStack);
+    reportClientTelemetry({
+      level: 'ERROR',
+      source: 'react.ErrorBoundary',
+      message: error?.message || 'Erro de renderização React',
+      stack: [error?.stack, info?.componentStack].filter(Boolean).join('\n').slice(0, 1200),
+    });
   }
 
   render() {
@@ -71,47 +77,46 @@ initPWAInstallListener();
 
 // Telemetria global de erros do cliente (APK Android, iOS, PWA e Desktop) -> Logs do Painel ADM
 if (typeof window !== 'undefined') {
-  const recentErrors = new Map<string, number>();
-  const reportClientError = (source: string, message: string, stack?: string) => {
-    const cleanMsg = String(message || 'Erro desconhecido').slice(0, 300);
-    if (!cleanMsg || cleanMsg.includes('ResizeObserver loop')) return;
-    const key = `${source}:${cleanMsg}`;
-    const now = Date.now();
-    const prev = recentErrors.get(key) ?? 0;
-    if (now - prev < 30_000) return;
-    if (recentErrors.size > 100) {
-      recentErrors.clear();
-    }
-    recentErrors.set(key, now);
-    try {
-      const token = getStoredToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers.Authorization = `Bearer ${token}`;
-      void fetch(resolveApiUrl('/api/client-error'), {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({
-          source,
-          message: cleanMsg,
-          stack: stack ? String(stack).slice(0, 1200) : undefined,
-          platform: getNativePlatformName(),
-          url: window.location.pathname,
-        }),
-      }).catch(() => {});
-    } catch {
-      // ignore telemetry network errors
-    }
-  };
-
-  window.addEventListener('error', (ev) => {
-    reportClientError('window.error', ev.message || 'Runtime error', ev.error?.stack);
-  });
+  window.addEventListener(
+    'error',
+    (ev) => {
+      if (ev instanceof ErrorEvent) {
+        reportClientTelemetry({
+          level: 'ERROR',
+          source: 'window.error',
+          message: ev.message || 'Runtime error',
+          stack: ev.error?.stack,
+          meta: ev.filename ? { file: ev.filename, line: ev.lineno, col: ev.colno } : undefined,
+        });
+      } else {
+        const target = (ev as Event).target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag && ['script', 'link', 'audio', 'video', 'iframe'].includes(tag)) {
+          const src =
+            (target as HTMLScriptElement | HTMLAudioElement | HTMLIFrameElement).src ||
+            (target as HTMLLinkElement).href ||
+            '';
+          reportClientTelemetry({
+            level: 'WARN',
+            source: `resource.${tag}`,
+            message: `Falha ao carregar recurso <${tag}>`,
+            meta: src ? { src: src.slice(0, 200) } : undefined,
+          });
+        }
+      }
+    },
+    true
+  );
   window.addEventListener('unhandledrejection', (ev) => {
     const reason = ev.reason;
     const msg = reason instanceof Error ? reason.message : String(reason || 'Unhandled promise rejection');
     const stack = reason instanceof Error ? reason.stack : undefined;
-    reportClientError('unhandledrejection', msg, stack);
+    reportClientTelemetry({
+      level: 'ERROR',
+      source: 'window.unhandledrejection',
+      message: msg,
+      stack,
+    });
   });
 }
 
@@ -155,6 +160,11 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !isNativePl
     },
     onRegisterError(err) {
       console.warn('[PWA] Falha ao registrar Service Worker:', err);
+      reportClientTelemetry({
+        level: 'WARN',
+        source: 'pwa.sw_register',
+        message: err instanceof Error ? err.message : String(err || 'SW register error'),
+      });
     },
   });
 

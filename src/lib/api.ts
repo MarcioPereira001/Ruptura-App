@@ -88,6 +88,7 @@ export interface WorkspacePayload {
 }
 
 import { isNativePlatformApp } from './nativeAlarmBridge';
+import { reportClientTelemetry } from './clientTelemetry';
 
 const DEFAULT_NATIVE_API_ORIGIN =
   (typeof import.meta !== 'undefined' &&
@@ -116,6 +117,13 @@ async function fetchWithTimeout(url: string, options: RequestInit): Promise<Resp
     return await fetch(resolvedUrl, { ...options, signal: controller.signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
+      if (!url.includes('/api/client-error')) {
+        reportClientTelemetry({
+          level: 'WARN',
+          source: 'api.timeout',
+          message: `Timeout (${DEFAULT_FETCH_TIMEOUT_MS}ms) em ${url.split('?')[0]}`,
+        });
+      }
       throw new ApiError('Tempo limite de conexão esgotado. Tente novamente.', 408);
     }
     throw err;
@@ -142,6 +150,13 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
+    if (res.status >= 500 && !url.includes('/api/client-error')) {
+      reportClientTelemetry({
+        level: 'ERROR',
+        source: 'api.http_5xx',
+        message: `HTTP ${res.status} em ${url.split('?')[0]}: ${data.error || 'Erro no servidor'}`,
+      });
+    }
     throw new ApiError(data.error || `Erro na requisição (${res.status}).`, res.status);
   }
   return data;

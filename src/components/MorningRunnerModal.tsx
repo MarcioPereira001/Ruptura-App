@@ -42,6 +42,7 @@ import {
   syncGuideMediaSession,
   syncLiveGuideNotification,
 } from '../lib/guideNotificationEngine';
+import { reportClientTelemetry } from '../lib/clientTelemetry';
 import { MorningAvatarStage } from './MorningAvatarStage';
 import { Avatar2D3D } from './Avatar2D3D';
 
@@ -714,6 +715,16 @@ export function MorningRunnerModal({
         // playerState === 2 (PAUSED) disparado automaticamente pelo YouTube ao minimizar -> retoma imediatamente
         if (playerState === 2) {
           scheduleStaggeredResume();
+        } else if (data?.event === 'onError') {
+          reportClientTelemetry({
+            level: 'ERROR',
+            source: 'guide.youtube_player',
+            message: `YouTube player onError (code=${String(data?.info ?? 'unknown')})`,
+            meta: {
+              taskId: currentTask?.id,
+              youtubeVideoId: currentTask?.youtubeVideoId || MEDITATION_VIDEO_ID,
+            },
+          });
         }
       } catch {
         // ignore non-JSON messages

@@ -3078,6 +3078,15 @@ export function insertSystemLog(params: {
   };
 }
 
+export function clearSystemLogs(): number {
+  try {
+    const info = db.prepare('DELETE FROM system_logs').run();
+    return Number(info.changes ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 export function getSystemLogs(params?: {
   limit?: number;
   level?: string;

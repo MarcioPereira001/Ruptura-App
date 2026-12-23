@@ -24,6 +24,7 @@ import {
   Sparkles,
   Star,
   Terminal,
+  Trash2,
   UserCheck,
   Users,
   Wifi,
@@ -1038,6 +1039,23 @@ export const AdminPortalView: React.FC = () => {
                 >
                   <AlertTriangle className="w-3.5 h-3.5" />
                   Copiar Só Erros
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!window.confirm('Limpar todos os logs antigos do Painel ADM (local e Supabase)?')) return;
+                    try {
+                      await adminFetch('/api/admin/logs', { method: 'DELETE' });
+                      showNotice('ok', 'Logs antigos limpos com sucesso!');
+                      await fetchOverview(true);
+                    } catch (err) {
+                      showNotice('err', err instanceof Error ? err.message : 'Falha ao limpar logs.');
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Limpar Logs
                 </button>
               </div>
 
